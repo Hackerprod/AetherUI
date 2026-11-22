@@ -126,6 +126,42 @@ bool signed_length(std::string_view v,double& out) {
     out=value;
     return true;
 }
+
+// Ciclo 07 (Cambio 1): parser propio de opacity, espejo exacto de
+// bi_opacity_value (builtin_properties.cpp:242-261). Un numero o un
+// porcentaje. "5." se rechaza (tokeniza como 5 + delimitador: 2
+// componentes). "50 %" se rechaza (espacio entre numero y %).
+// "1e999" se rechaza (overflow no finito). "1e-999" se admite
+// (underflow a 0.0, finito). El CLAMP es del runtime (Q1), no de aqui:
+// este parser solo valida la forma; 2, -1, 150% y -50% se admiten y
+// el runtime los clampa a [0,1].
+static bool opacity_value(std::string_view v) {
+    size_t i=0;
+    if(i<v.size()&&(v[i]=='+'||v[i]=='-'))++i;
+    bool has_digits=false;
+    while(i<v.size()&&v[i]>='0'&&v[i]<='9'){++i;has_digits=true;}
+    if(i<v.size()&&v[i]=='.'&&i+1<v.size()&&v[i+1]>='0'&&v[i+1]<='9') {
+        ++i;
+        while(i<v.size()&&v[i]>='0'&&v[i]<='9'){++i;has_digits=true;}
+    }
+    if(!has_digits)return false;
+    if(i<v.size()&&(v[i]=='e'||v[i]=='E')) {
+        size_t j=i+1;
+        if(j<v.size()&&(v[j]=='+'||v[j]=='-'))++j;
+        if(j>=v.size()||v[j]<'0'||v[j]>'9')return false;
+        i=j;
+        while(i<v.size()&&v[i]>='0'&&v[i]<='9')++i;
+    }
+    bool percent=false;
+    if(i<v.size()&&v[i]=='%') { percent=true; ++i; }
+    if(i!=v.size())return false;
+    std::string num(v.substr(0,percent?v.size()-1:v.size()));
+    char* end=nullptr;
+    const double value=std::strtod(num.c_str(),&end);
+    if(end==nullptr||*end!='\0'||!std::isfinite(value))return false;
+    return true;
+}
+
 // Ciclo 04 (Cambio 1): una sombra de la lista, espejo de parse_component
 // (shadow_values.cpp:11-81). El color y `inset` pueden rodear el grupo de
 // longitudes pero nunca partirlo; color duplicado o `inset` duplicado →
@@ -196,6 +232,59 @@ bool shadow_value(std::string_view v) {
     }
     return true;
 }
+// Ciclo 05 (Cambio 1): una función de traslación, espejo de
+// parse_transform_function (transforms.cpp:146-168). El nombre va pegado al
+// '(' (sin espacio: el runtime tokeniza `translate (` como ident, no como
+// función); los argumentos se separan por ',' y se recortan; cada longitud
+// es signed_length (:95) con |v| <= 65536 (bounded_offset del kernel,
+// render_kernel.h:136). translateZ solo admite el cero (identidad).
+bool transform_component(std::string_view v,bool& is_translate_z) {
+    is_translate_z=false;
+    const std::size_t open=v.find('(');
+    if(open==std::string_view::npos||open==0||v.back()!=')')return false;
+    for(std::size_t k=0;k<open;++k)if(!alpha(v[k]))return false;
+    const std::string_view name=v.substr(0,open);
+    const bool is_z=iequals(name,"translatez");
+    is_translate_z=is_z;
+    if(!is_z&&!iequals(name,"translate")&&!iequals(name,"translatex")&&!iequals(name,"translatey"))return false;
+    const std::string_view inner=v.substr(open+1,v.size()-open-2);
+    std::size_t argc=0;
+    std::size_t i=0;
+    for(;;) {
+        const std::size_t comma=inner.find(',',i);
+        const std::string_view arg=trim(comma==std::string_view::npos?inner.substr(i):inner.substr(i,comma-i));
+        double value=0;
+        if(!signed_length(arg,value))return false;
+        if(std::fabs(value)>65536)return false;
+        if(is_z&&value!=0.0)return false;
+        ++argc;
+        if(comma==std::string_view::npos)break;
+        i=comma+1;
+    }
+    if(is_z)return argc==1;
+    if(iequals(name,"translatex")||iequals(name,"translatey"))return argc==1;
+    return argc>=1&&argc<=2;
+}
+// Ciclo 05 (Cambio 1): lista de traslaciones, espejo de parse_transform_list
+// (transforms.cpp:203-232). "none" solo, o 1+ funciones; un '(' dentro de un
+// argumento hace fallar signed_length (p. ej. calc(...)), así que las
+// funciones anidadas se rechazan sin contar paréntesis.
+bool transform_value(std::string_view v) {
+    if(iequals(v,"none"))return true;
+    std::size_t i=0;
+    for(;;) {
+        while(i<v.size()&&css_ws(v[i]))++i;
+        if(i>=v.size())return false;
+        const std::size_t close=v.find(')',i);
+        if(close==std::string_view::npos)return false;
+        bool is_z=false;
+        if(!transform_component(v.substr(i,close-i+1),is_z))return false;
+        i=close+1;
+        while(i<v.size()&&css_ws(v[i]))++i;
+        if(i>=v.size())return true;
+        if(!alpha(v[i]))return false;
+    }
+}
 void css(Node& node,std::string_view input) {
     bool gradient_layer=false; // Ciclo 03 (Cambio 3): background-image es un gradiente.
     std::size_t i=0;
@@ -217,12 +306,20 @@ void css(Node& node,std::string_view input) {
         const std::size_t vs=i;
         while(i<input.size()&&input[i]!=';') {
             const unsigned c=static_cast<unsigned char>(input[i]);
-            if(c>=128||input[i]=='\\'||input[i]=='/'||input[i]=='@'||input[i]=='!'||(prop!="background-image"&&(input[i]=='('||input[i]==')')))unsupported();
+            if(c>=128||input[i]=='\\'||input[i]=='/'||input[i]=='@'||input[i]=='!'||(prop!="background-image"&&prop!="transform"&&(input[i]=='('||input[i]==')')))unsupported();
             ++i;
         }
         auto value=trim(input.substr(vs,i-vs));if(value.empty())invalid();if(i<input.size())++i;
         if(std::any_of(node.declarations.begin(),node.declarations.end(),[&](const auto& d){return d.first==prop;}))unsupported();
         if(node.tag=="html"&&!inherited_property(prop))unsupported();
+        // Ciclo 07 (Cambio 1, Q2): opacity en <body> se rechaza aqui, no
+        // en verify_style. El body ES la raiz del layout y el builder
+        // lanza "root opacity unsupported" (display_list_builder.cpp:429);
+        // aether_display_list_build_with_styles lo caza (:1086-1087) y
+        // devuelve INVALID_STATE; core() lo convierte en INTERNAL
+        // (superficie -14, sonda P7: build=-2). En css() el rechazo es
+        // limpio: UNSUPPORTED (-10) con el frame preservado.
+        if(prop=="opacity"&&node.tag=="body")unsupported();
         if(prop=="color")node.inherited.color_rgb=color(value);
         else if(prop=="background-color") {if(value!="transparent") (void)color(value);}
         else if(prop=="background-image") {
@@ -304,6 +401,23 @@ void css(Node& node,std::string_view input) {
             // builder); los topes del kernel (blur 0 o 1..64, |offset| y
             // |spread| <= 8192) se comprueban aquí (§2.5 R2).
             if(!shadow_value(value))unsupported();
+        }
+        else if(prop=="transform") {
+            // Ciclo 05 (Cambio 1): parser propio px-only, espejo de la
+            // estructura del parser del runtime (parse_transform_list,
+            // transforms.cpp:203-232; parse_transform_function :146-168).
+            // `none` → lista vacía; una o varias traslaciones; translateZ
+            // solo identidad. Escala, rotación, skew y matrix se rechazan
+            // aquí (§2.5 R2); los topes del kernel (|dx|,|dy| <= 65536)
+            // se comprueban por función.
+            if(!transform_value(value))unsupported();
+        }
+        else if(prop=="opacity") {
+            // Ciclo 07 (Cambio 1): parser propio, espejo de bi_opacity_value
+            // (builtin_properties.cpp:242-261). Un numero o porcentaje; el
+            // runtime clampa a [0,1] (Q1), asi que 2, -1, 150% y -50% se
+            // admiten. Sin topes aqui.
+            if(!opacity_value(value))unsupported();
         }
         else if(prop=="border-color") (void)color(value);
         else if(prop=="font-family") {if(value!="AetherLTR")unsupported();}

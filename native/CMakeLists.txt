@@ -544,6 +544,42 @@ if(AETHERUI_BUILD_TESTS)
     set_target_properties(aether_shadow_cost_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.shadow-cost COMMAND aether_shadow_cost_test)
 
+    # Ciclo 05 (§3.4): coste y píxeles del kernel para translate (K1–K7).
+    # Mismo patrón que el test de coste de sombra: compila las fuentes
+    # internas en el binario, sin enlazar AetherUI::Core. Sin assert() para
+    # Release. (native_command_source.cpp no se compila: referencia símbolos
+    # ABI que solo existen en Core — desviación D1 del ciclo 03.)
+    add_executable(aether_translate_cost_test tests/test_translate_cost.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_translate_cost_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_translate_cost_test PRIVATE cxx_std_20)
+    set_target_properties(aether_translate_cost_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.translate-cost COMMAND aether_translate_cost_test)
+
+    # Ciclo 07 (§3.4): coste y píxeles del kernel para opacity (K1–K8).
+    # Mismo patrón que el test de coste de translate: compila las fuentes
+    # internas en el binario, sin enlazar AetherUI::Core. Sin assert() para
+    # Release. (native_command_source.cpp no se compila: referencia símbolos
+    # ABI que solo existen en Core — desviación D1 del ciclo 03.)
+    add_executable(aether_opacity_cost_test tests/test_opacity_cost.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_opacity_cost_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_opacity_cost_test PRIVATE cxx_std_20)
+    set_target_properties(aether_opacity_cost_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.opacity-cost COMMAND aether_opacity_cost_test)
+
     # Exercise registered private callbacks, including the shorthand fallback,
     # without adding exports to the public library.
     add_executable(aether_gradient_boundary_dispatch_test tests/test_gradient_boundary_dispatch.cpp
@@ -719,6 +755,66 @@ if(AETHERUI_BUILD_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
 
+    # Ciclo 06: gradientes g1 en B0. Desviación D1: el plan prescribía no
+    # enlazar $<TARGET_OBJECTS:aether_background_image_test_core>, pero ese
+    # objeto ES el core (get_target_property SOURCES de aether_core), no las
+    # fixtures: B0SourceSession no se exporta del .so (nm -D: sin símbolos)
+    # y sin él el enlace falla (verificado por ejecución, implementation.md
+    # §4.0). Sin fixtures: los gradientes son procedurales.
+    add_executable(aether_b0_gradient_test tests/test_b0_gradient.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_gradient_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_gradient_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_gradient_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_gradient_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-gradient COMMAND aether_b0_gradient_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
+    # Ciclo 08: opacity en B0. Copia verbatim del bloque b0-gradient
+    # (ciclo 06, D1): el test usa B0SourceSession + render_a8, que no se
+    # exportan del .so, asi que enlaza $<TARGET_OBJECTS:aether_background_image_test_core>
+    # (el core, no las fixtures). Sin fixtures: la opacidad es procedural.
+    add_executable(aether_b0_opacity_test tests/test_b0_opacity.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_opacity_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_opacity_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_opacity_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_opacity_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-opacity COMMAND aether_b0_opacity_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
+    # Ciclo 09: box-shadow en B0. Copia verbatim del bloque b0-opacity
+    # (ciclo 08): el test usa B0SourceSession + render_a8, que no se
+    # exportan del .so, asi que enlaza $<TARGET_OBJECTS:aether_background_image_test_core>
+    # (el core, no las fixtures). Sin fixtures: la sombra es procedural.
+    add_executable(aether_b0_box_shadow_test tests/test_b0_box_shadow.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_box_shadow_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_box_shadow_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_box_shadow_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_box_shadow_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-box-shadow COMMAND aether_b0_box_shadow_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
+    # Ciclo 10: translate en B0. Copia verbatim del bloque b0-box-shadow
+    # (ciclo 09): el test usa B0SourceSession + render_a8, que no se
+    # exportan del .so, asi que enlaza $<TARGET_OBJECTS:aether_background_image_test_core>
+    # (el core, no las fixtures). Sin PNG en disco: la fila B-T13.13 usa
+    # los bytes embebidos de background_image_fixtures.h (patron de
+    # test_b0_background_image.cpp); el resto del test es procedural.
+    add_executable(aether_b0_translate_test tests/test_b0_translate.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_translate_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_translate_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_translate_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_translate_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-translate COMMAND aether_b0_translate_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
     add_executable(aether_background_position_parser_test tests/test_background_position_parser.cpp
         src/style_runtime/builtin_properties.cpp src/style_runtime/transition_properties.cpp
         src/style_runtime/shadow_values.cpp src/style_runtime/css_variable_tokens.cpp
@@ -855,10 +951,13 @@ if(AETHERUI_BUILD_TESTS)
     target_include_directories(aether_has_strict_list_parser_test PRIVATE include src/style_runtime)
     add_test(NAME aether.has-strict-list-parser COMMAND aether_has_strict_list_parser_test)
 
+    # Ciclo 06 (Cambio 1, desviación D2): style_source_compiler.cpp llama a
+    # aether_linear_gradient_g1_source_supported; todo target que lo compila
+    # standalone necesita src/css/linear_gradient.cpp (el .so no lo exporta).
     add_executable(aether_has_strict_list_compiler_test tests/test_has_strict_list_compiler.cpp
         src/style_runtime/style_source_compiler.cpp src/style_runtime/selector_parser.cpp
         src/style_runtime/rule_index.cpp src/style_runtime/media_condition.cpp
-        src/style_runtime/css_variable_tokens.cpp src/css/css_length.cpp)
+        src/style_runtime/css_variable_tokens.cpp src/css/css_length.cpp src/css/linear_gradient.cpp)
     target_include_directories(aether_has_strict_list_compiler_test PRIVATE include src/style_runtime)
     target_compile_definitions(aether_has_strict_list_compiler_test PRIVATE AETHER_CSS_NUMERIC_ONLY)
     target_link_libraries(aether_has_strict_list_compiler_test PRIVATE AetherUI::Core)
@@ -873,7 +972,7 @@ if(AETHERUI_BUILD_TESTS)
     add_executable(aether_forgiving_empty_list_compiler_test tests/test_forgiving_empty_list_compiler.cpp
         src/style_runtime/style_source_compiler.cpp src/style_runtime/selector_parser.cpp
         src/style_runtime/rule_index.cpp src/style_runtime/media_condition.cpp
-        src/style_runtime/css_variable_tokens.cpp src/css/css_length.cpp)
+        src/style_runtime/css_variable_tokens.cpp src/css/css_length.cpp src/css/linear_gradient.cpp)
     target_include_directories(aether_forgiving_empty_list_compiler_test PRIVATE include src/style_runtime)
     target_compile_definitions(aether_forgiving_empty_list_compiler_test PRIVATE AETHER_CSS_NUMERIC_ONLY)
     target_link_libraries(aether_forgiving_empty_list_compiler_test PRIVATE AetherUI::Core)
@@ -894,7 +993,7 @@ if(AETHERUI_BUILD_TESTS)
     add_executable(aether_has_pseudo_element_compiler_test tests/test_has_pseudo_element_compiler.cpp
         src/style_runtime/style_source_compiler.cpp src/style_runtime/selector_parser.cpp
         src/style_runtime/rule_index.cpp src/style_runtime/media_condition.cpp
-        src/style_runtime/css_variable_tokens.cpp src/css/css_length.cpp)
+        src/style_runtime/css_variable_tokens.cpp src/css/css_length.cpp src/css/linear_gradient.cpp)
     target_include_directories(aether_has_pseudo_element_compiler_test PRIVATE include src/style_runtime)
     target_compile_definitions(aether_has_pseudo_element_compiler_test PRIVATE AETHER_CSS_NUMERIC_ONLY)
     target_link_libraries(aether_has_pseudo_element_compiler_test PRIVATE AetherUI::Core)
@@ -930,7 +1029,7 @@ if(AETHERUI_BUILD_TESTS)
     add_executable(aether_selector_identifier_start_compiler_test tests/test_selector_identifier_start_compiler.cpp
         src/style_runtime/style_source_compiler.cpp src/style_runtime/selector_parser.cpp
         src/style_runtime/rule_index.cpp src/style_runtime/media_condition.cpp
-        src/style_runtime/css_variable_tokens.cpp src/css/css_length.cpp)
+        src/style_runtime/css_variable_tokens.cpp src/css/css_length.cpp src/css/linear_gradient.cpp)
     target_include_directories(aether_selector_identifier_start_compiler_test PRIVATE include src/style_runtime)
     target_compile_definitions(aether_selector_identifier_start_compiler_test PRIVATE AETHER_CSS_NUMERIC_ONLY)
     target_link_libraries(aether_selector_identifier_start_compiler_test PRIVATE AetherUI::Core)
@@ -953,7 +1052,7 @@ if(AETHERUI_BUILD_TESTS)
     add_executable(aether_selector_multiple_ids_compiler_test tests/test_selector_multiple_ids_compiler.cpp
         src/style_runtime/style_source_compiler.cpp src/style_runtime/selector_parser.cpp
         src/style_runtime/rule_index.cpp src/style_runtime/media_condition.cpp
-        src/style_runtime/css_variable_tokens.cpp src/css/css_length.cpp)
+        src/style_runtime/css_variable_tokens.cpp src/css/css_length.cpp src/css/linear_gradient.cpp)
     target_include_directories(aether_selector_multiple_ids_compiler_test PRIVATE include src/style_runtime)
     target_compile_definitions(aether_selector_multiple_ids_compiler_test PRIVATE AETHER_CSS_NUMERIC_ONLY)
     target_link_libraries(aether_selector_multiple_ids_compiler_test PRIVATE AetherUI::Core)
@@ -980,7 +1079,7 @@ if(AETHERUI_BUILD_TESTS)
     add_executable(aether_selector_comments_compiler_test tests/test_selector_comments_compiler.cpp
         src/style_runtime/style_source_compiler.cpp src/style_runtime/selector_parser.cpp
         src/style_runtime/media_condition.cpp src/style_runtime/css_variable_tokens.cpp
-        src/css/css_length.cpp)
+        src/css/css_length.cpp src/css/linear_gradient.cpp)
     target_include_directories(aether_selector_comments_compiler_test PRIVATE src/style_runtime)
     target_compile_definitions(aether_selector_comments_compiler_test PRIVATE AETHER_CSS_NUMERIC_ONLY)
     target_link_libraries(aether_selector_comments_compiler_test PRIVATE AetherUI::Core)
@@ -994,7 +1093,7 @@ if(AETHERUI_BUILD_TESTS)
     add_executable(aether_stylesheet_eof_compiler_test tests/test_stylesheet_eof_compiler.cpp
         src/style_runtime/style_source_compiler.cpp src/style_runtime/selector_parser.cpp
         src/style_runtime/media_condition.cpp src/style_runtime/css_variable_tokens.cpp
-        src/css/css_length.cpp)
+        src/css/css_length.cpp src/css/linear_gradient.cpp)
     target_include_directories(aether_stylesheet_eof_compiler_test PRIVATE src/style_runtime)
     target_compile_definitions(aether_stylesheet_eof_compiler_test PRIVATE AETHER_CSS_NUMERIC_ONLY)
     target_link_libraries(aether_stylesheet_eof_compiler_test PRIVATE AetherUI::Core)
@@ -1033,7 +1132,7 @@ if(AETHERUI_BUILD_TESTS)
     add_executable(aether_stylesheet_source_order_compiler_test tests/test_stylesheet_source_order_compiler.cpp
         src/style_runtime/style_source_compiler.cpp src/style_runtime/selector_parser.cpp
         src/style_runtime/media_condition.cpp src/style_runtime/css_variable_tokens.cpp
-        src/style_runtime/cascade.cpp src/css/css_length.cpp)
+        src/style_runtime/cascade.cpp src/css/css_length.cpp src/css/linear_gradient.cpp)
     target_include_directories(aether_stylesheet_source_order_compiler_test PRIVATE src/style_runtime)
     target_compile_definitions(aether_stylesheet_source_order_compiler_test PRIVATE AETHER_CSS_NUMERIC_ONLY)
     target_link_libraries(aether_stylesheet_source_order_compiler_test PRIVATE AetherUI::Core)
@@ -1222,7 +1321,7 @@ if(AETHERUI_BUILD_TESTS)
     add_executable(aether_shorthand_compiler_test tests/test_shorthand_compiler.cpp
         src/style_runtime/style_source_compiler.cpp src/style_runtime/selector_parser.cpp
         src/style_runtime/media_condition.cpp src/style_runtime/css_variable_tokens.cpp
-        src/css/css_length.cpp)
+        src/css/css_length.cpp src/css/linear_gradient.cpp)
     target_include_directories(aether_shorthand_compiler_test PRIVATE src/style_runtime)
     target_compile_definitions(aether_shorthand_compiler_test PRIVATE AETHER_CSS_NUMERIC_ONLY)
     target_link_libraries(aether_shorthand_compiler_test PRIVATE AetherUI::Core)
@@ -2100,6 +2199,32 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
         "${CMAKE_CURRENT_BINARY_DIR}/native-surface-box-shadow")
+endif()
+
+if(AETHERUI_BUILD_TESTS AND UNIX)
+    # Ciclo 05 (§3.5): translate por la API pública de superficie (G1–G8 + G-B0).
+    add_executable(aether_native_surface_translate_test tests/test_native_surface_translate.c)
+    set_target_properties(aether_native_surface_translate_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_include_directories(aether_native_surface_translate_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(aether_native_surface_translate_test PRIVATE AetherUI::Core Threads::Threads)
+    target_compile_options(aether_native_surface_translate_test PRIVATE -Werror)
+    add_test(NAME aether.native-surface-translate COMMAND aether_native_surface_translate_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_BINARY_DIR}/native-surface-translate")
+endif()
+
+if(AETHERUI_BUILD_TESTS AND UNIX)
+    # Ciclo 07 (§3.5): opacity por la API pública de superficie (O1–O8b, G7, G8, G-B0).
+    add_executable(aether_native_surface_opacity_test tests/test_native_surface_opacity.c)
+    set_target_properties(aether_native_surface_opacity_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_include_directories(aether_native_surface_opacity_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(aether_native_surface_opacity_test PRIVATE AetherUI::Core Threads::Threads)
+    target_compile_options(aether_native_surface_opacity_test PRIVATE -Werror)
+    add_test(NAME aether.native-surface-opacity COMMAND aether_native_surface_opacity_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_BINARY_DIR}/native-surface-opacity")
 endif()
 
 if(AETHERUI_BUILD_TESTS AND UNIX)

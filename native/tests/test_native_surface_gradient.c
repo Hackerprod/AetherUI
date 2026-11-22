@@ -91,19 +91,29 @@ int main(int argc,char** argv){
   char* style=div_with_image(stops);char* html=div_page(style);g8_rejected(s,&o,html,"G8 65 stops");free(style);free(html);}
  {char* style=div_with_extra("background-size:200px 200px");char* html=div_page(style);g8_rejected(s,&o,html,"G8 explicit size");free(style);free(html);}
  {char* style=div_with_extra("background:linear-gradient(in srgb 90deg, red, blue)");char* html=div_page(style);g8_rejected(s,&o,html,"G8 shorthand");free(style);free(html);}
- /* G-B0 — la ruta B0 sigue rechazando el gradiente. Etapa observada: CSS
-  * con razón CSS_LOSS — el runtime de estilos B0 descarta la declaración
-  * linear-gradient (no la admite) y el chequeo de aceptación de hojas
-  * (b0_source_stylesheets_accepted) la rechaza antes de llegar al
-  * verify_style, que también la rechazaría (kind != IMAGE_URL). */
+ /* G-B0 — ciclo 06 (desviación D3): la ruta B0 YA admite el gradiente.
+  * El ciclo 03 fijó aquí el rechazo (CSS_LOSS); el Cambio 1–2 de este ciclo
+  * lo abre, así que la fila pasa a exigir éxito con los píxeles canónicos
+  * de B1 del test b0-gradient (misma página: .box 100x40 en (0,0),
+  * linear-gradient(in srgb 90deg, red, blue), no-repeat, 200x100). */
  {
   aether_b0_source_options_v2 bo;memset(&bo,0,sizeof(bo));bo.struct_size=sizeof(bo);bo.version=2;bo.regular_font=regular;bo.regular_font_size=regular_size;bo.bold_font=bold;bo.bold_font_size=bold_size;
   aether_b0_source_diagnostic_v1 d;memset(&d,0,sizeof(d));d.struct_size=sizeof(d);d.version=1;
   aether_b0_source_t bs=NULL;
   int rc=aether_b0_source_create_v2(200,100,g_b0_page,strlen(g_b0_page),&bo,&bs,&d);
   fprintf(stderr,"G-B0 diag: rc=%d status=%d stage=%u reason=%u\n",rc,d.status,d.stage,d.reason);
-  CHECK(rc==AETHER_ERROR_UNSUPPORTED&&bs==NULL);
-  CHECK(d.status==AETHER_ERROR_UNSUPPORTED&&d.stage==AETHER_B0_STAGE_CSS&&d.reason==AETHER_B0_REASON_CSS_LOSS);
+  CHECK(rc==AETHER_OK&&bs!=NULL);
+  CHECK(d.status==AETHER_OK&&d.stage==0&&d.reason==0);
+  OK(aether_b0_source_render(bs,&d));
+  aether_b0_source_frame_info_v1 fi;memset(&fi,0,sizeof(fi));fi.struct_size=sizeof(fi);fi.version=1;
+  OK(aether_b0_source_copy_frame(bs,&fi,NULL,0));
+  CHECK(fi.width==200&&fi.height==100&&fi.stride==800&&fi.byte_count==80000&&fi.sequence==1&&fi.format==AETHER_PIXEL_FORMAT_BGRA8_PREMULTIPLIED);
+  {Saved b0;memset(&b0,0,sizeof(b0));b0.i.struct_size=sizeof(b0.i);b0.i.width=fi.width;b0.i.height=fi.height;b0.i.format=fi.format;b0.i.stride=fi.stride;b0.i.byte_count=fi.byte_count;b0.i.sequence=fi.sequence;
+   b0.pixels=(uint8_t*)malloc((size_t)fi.byte_count);CHECK(b0.pixels);
+   OK(aether_b0_source_copy_frame(bs,&fi,b0.pixels,(size_t)fi.byte_count));
+   ++checks;pixel(&b0,0,0,1,0,254,255);pixel(&b0,50,20,129,0,126,255);pixel(&b0,99,39,254,0,1,255);
+   save(prefix,"g-b0",&b0);release(&b0);}
+  OK(aether_b0_source_destroy(bs));
  }
  succeeds(s,g1_page,&o,"final recovery");
  free(regular);free(bold);c=capture(s);save(prefix,"final",&c);release(&c);OK(aether_surface_destroy(s));printf("PASS surface gradient checks=%u\n",checks);return 0;

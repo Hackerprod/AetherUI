@@ -97,19 +97,29 @@ int main(int argc,char** argv){
  {char* style=div_with_extra("background:4px 4px 8px #000000");char* html=div_page(style);g8_rejected(s,&o,html,"G8 shorthand");free(style);free(html);}
  {char* style=div_with_extra("box-shadow:");char* html=div_page(style);fails(s,html,&o,AETHER_ERROR_INVALID_ARGUMENT,"G8 empty value");free(style);free(html);}
  {succeeds(s,g8_zero_page,&o,"G8 zero area");c=capture(s);pixel(&c,24,24,255,255,255,255);save(prefix,"g8-zero",&c);release(&c);}
- /* G-B0 — la ruta B0 sigue rechazando box-shadow. Etapa observada: CSS
-  * con razón CSS_LOSS — el runtime de estilos B0 descarta la declaración
-  * box-shadow (no la admite) y el chequeo de aceptación de hojas
-  * (b0_source_stylesheets_accepted) la rechaza antes de llegar al
-  * verify_style, que también la rechazaría (!box_shadows.count). */
+ /* G-B0 — ciclo 09 (Cambio 6): la ruta B0 YA admite box-shadow. El ciclo 04
+  * fijo aqui el rechazo (CSS_LOSS); los Cambios 1-2 de este ciclo lo
+  * abren, asi que la fila pasa a exigir exito con los pixeles de marco
+  * transparente (T0, plan §2.3): la pagina NO cambia (sigue sin fondo
+  * en body); el div es azul (#0000ff), no rojo como en el test B0. */
  {
   aether_b0_source_options_v2 bo;memset(&bo,0,sizeof(bo));bo.struct_size=sizeof(bo);bo.version=2;bo.regular_font=regular;bo.regular_font_size=regular_size;bo.bold_font=bold;bo.bold_font_size=bold_size;
   aether_b0_source_diagnostic_v1 d;memset(&d,0,sizeof(d));d.struct_size=sizeof(d);d.version=1;
   aether_b0_source_t bs=NULL;
   int rc=aether_b0_source_create_v2(200,100,g_b0_page,strlen(g_b0_page),&bo,&bs,&d);
   fprintf(stderr,"G-B0 diag: rc=%d status=%d stage=%u reason=%u\n",rc,d.status,d.stage,d.reason);
-  CHECK(rc==AETHER_ERROR_UNSUPPORTED&&bs==NULL);
-  CHECK(d.status==AETHER_ERROR_UNSUPPORTED&&d.stage==AETHER_B0_STAGE_CSS&&d.reason==AETHER_B0_REASON_CSS_LOSS);
+  CHECK(rc==AETHER_OK&&bs!=NULL);
+  CHECK(d.status==AETHER_OK&&d.stage==0&&d.reason==0);
+  OK(aether_b0_source_render(bs,&d));
+  aether_b0_source_frame_info_v1 fi;memset(&fi,0,sizeof(fi));fi.struct_size=sizeof(fi);fi.version=1;
+  OK(aether_b0_source_copy_frame(bs,&fi,NULL,0));
+  CHECK(fi.width==200&&fi.height==100&&fi.stride==800&&fi.byte_count==80000&&fi.sequence==1&&fi.format==AETHER_PIXEL_FORMAT_BGRA8_PREMULTIPLIED);
+  {Saved b0;memset(&b0,0,sizeof(b0));b0.i.struct_size=sizeof(b0.i);b0.i.width=fi.width;b0.i.height=fi.height;b0.i.format=fi.format;b0.i.stride=fi.stride;b0.i.byte_count=fi.byte_count;b0.i.sequence=fi.sequence;
+   b0.pixels=(uint8_t*)malloc((size_t)fi.byte_count);CHECK(b0.pixels);
+   OK(aether_b0_source_copy_frame(bs,&fi,b0.pixels,(size_t)fi.byte_count));
+   ++checks;pixel(&b0,50,20,255,0,0,255);pixel(&b0,103,20,0,0,0,140);pixel(&b0,104,20,0,0,0,115);pixel(&b0,108,20,0,0,0,33);pixel(&b0,150,50,0,0,0,0);
+   save(prefix,"g-b0",&b0);release(&b0);}
+  OK(aether_b0_source_destroy(bs));
  }
  succeeds(s,g1_page,&o,"final recovery");
  free(regular);free(bold);c=capture(s);save(prefix,"final",&c);release(&c);OK(aether_surface_destroy(s));printf("PASS surface box-shadow checks=%u\n",checks);return 0;

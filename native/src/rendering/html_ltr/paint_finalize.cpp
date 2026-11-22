@@ -76,7 +76,10 @@ void validate_controls(const NativePaintList& native,FontProvider& provider,BoxP
  if(list->native_gradient_unproven)unsupported(); // Ciclo 03 (Cambio 7): los gradientes probados
  // ya no se rechazan aquí; solo el flag unproven sigue siendo un rechazo.
  reserve_items(provider,list->commands.size(),sizeof(std::pair<int,std::int64_t>));
+ reserve_items(provider,list->commands.size(),sizeof(std::pair<double,double>)); // Ciclo 05 (Cambio 3, m12): la pila transform_stack, como máximo una entrada por PUSH_TRANSFORM.
  std::vector<std::pair<int,std::int64_t>> controls;
+ double transform_acc_x=0,transform_acc_y=0; // Ciclo 05 (Cambio 3): acumulado de traslaciones, espejo de la pila transforms del kernel (render_kernel.h:211-212).
+ std::vector<std::pair<double,double>> transform_stack;
  const auto& focus=native.interaction_focus;
  if(focus.owner){if(focus.owner!=focus.requested||focus.command_index>=list->commands.size()||list->commands[focus.command_index].tag!=AETHER_PAINT_STROKE_ROUNDED_RECT)internal();rect(focus.border);if(focus.border.width<=0||focus.border.height<=0)internal();}
  else if(focus.command_index!=SIZE_MAX)internal();
@@ -112,13 +115,26 @@ void validate_controls(const NativePaintList& native,FontProvider& provider,BoxP
    if(controls.empty()||controls.back().first!=AETHER_PAINT_PUSH_CLIP)internal();
    controls.pop_back();break;
   case AETHER_PAINT_PUSH_TRANSFORM: {
+   // Ciclo 05 (Cambio 3): espejo del kernel (render_kernel.h:135-136,233-242).
+   // El snapshot solo comprueba finitud (paint_snapshot.cpp:131-132); los
+   // topes los aplica el kernel en render, y este caso es el último guardián
+   // antes. La pila espeja la del kernel (transforms, render_kernel.h:211,242):
+   // el push guarda el acumulado previo y el pop lo restaura.
    const auto& m=command.data.push_transform.matrix;
-   if(m.m11!=1||m.m12!=0||m.m21!=0||m.m22!=1||m.dx!=0||m.dy!=0)unsupported();
+   if(m.m11!=1||m.m12!=0||m.m21!=0||m.m22!=1)unsupported(); // translation()
+   if(!std::isfinite(m.dx)||!std::isfinite(m.dy))unsupported();
+   if(std::fabs(double(m.dx))>65536||std::fabs(double(m.dy))>65536)unsupported(); // bounded_offset
+   const double acc_x=transform_acc_x+double(m.dx),acc_y=transform_acc_y+double(m.dy);
+   if(std::fabs(acc_x)>65536||std::fabs(acc_y)>65536)unsupported(); // acumulado
+   transform_stack.emplace_back(transform_acc_x,transform_acc_y);
+   transform_acc_x=acc_x;transform_acc_y=acc_y;
    controls.emplace_back(AETHER_PAINT_PUSH_TRANSFORM,0);break;
   }
   case AETHER_PAINT_POP_TRANSFORM:
    if(controls.empty()||controls.back().first!=AETHER_PAINT_PUSH_TRANSFORM)internal();
-   controls.pop_back();break;
+   controls.pop_back();
+   transform_acc_x=transform_stack.back().first;transform_acc_y=transform_stack.back().second;
+   transform_stack.pop_back();break;
   case AETHER_PAINT_BEGIN_PAINT_CHUNK:
    if(command.data.paint_chunk.style_node_id<=0)internal();
    controls.emplace_back(AETHER_PAINT_BEGIN_PAINT_CHUNK,command.data.paint_chunk.style_node_id);break;
@@ -192,7 +208,11 @@ void validate_controls(const NativePaintList& native,FontProvider& provider,BoxP
  for(const auto& e:native.events) {
   if(e.boundary<previous||e.boundary>list->commands.size()||!e.id)internal();
   previous=e.boundary;
-  if(e.opacity!=1)unsupported();
+  // Ciclo 07 (Cambio 3): eventos de opacidad admitidos en [0,1], espejo
+  // exacto del snapshot (paint_snapshot.cpp:79-82: id no nulo,
+  // 0<=opacity<=1). El resto del bucle (disciplina de pila, ids, padres,
+  // limites) no cambia.
+  if(!std::isfinite(e.opacity)||e.opacity<0||e.opacity>1)unsupported();
   if(e.open) {
    if(e.parent!=(stack.empty()?0:stack.back())||!ids.insert(e.id).second)internal();
    stack.push_back(e.id);

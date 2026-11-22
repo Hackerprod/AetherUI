@@ -9,8 +9,10 @@
 #include "supports_condition.h"
 #include "paused_keyframes.h"
 #include "style_property_registry_internal.h"
+#include "../css/linear_gradient.h"
 #include <string_view>
 #include <cctype>
+#include <limits>
 
 namespace {
 struct source_budget_exhausted {};
@@ -317,6 +319,197 @@ bool style_source_compile_shorthand(
     return true;
 }
 
+// Ciclo 09 (Cambio 1): replica local de la admision de box-shadow de
+// superficie (admission.cpp), renombrada con prefijo b0_. Copia VERBATIM
+// de css_ws/split_words/iequals/signed_length/shadow_component/
+// shadow_value (admission.cpp:46-56, :64-77, :84-89, :95-128, :172-218,
+// :223-234): la unica diferencia es el nombre. Sin includes nuevos
+// (m9 de la validacion Rev 1): <string_view>/<cctype>/<limits> ya estan
+// (:13/:14/:15); std::strtod/std::isfinite/std::fabs llegan por los
+// headers incluidos (la TU ya los usa en el lambda `number`);
+// aether_color_rgba_try_parse es visible via style_runtime_types.h ->
+// <aether/aether.h> (declaracion en aether.h:223).
+static bool b0_ws(char c) noexcept { return c==' ' || c=='\t' || c=='\r' || c=='\n'; }
+static bool b0_css_ws(char c) noexcept { return b0_ws(c) || c=='\f'; }
+static bool b0_split_words(std::string_view v,std::string_view* words,std::size_t max,std::size_t& count) {
+    count=0;std::size_t i=0;
+    while(i<v.size()) {
+        while(i<v.size()&&b0_css_ws(v[i]))++i;
+        if(i==v.size())break;
+        if(count==max)return false;
+        const std::size_t start=i;
+        while(i<v.size()&&!b0_css_ws(v[i]))++i;
+        words[count++]=v.substr(start,i-start);
+    }
+    return count>0;
+}
+static bool b0_iequals(std::string_view a,std::string_view b) {
+    if(a.size()!=b.size())return false;
+    for(std::size_t i=0;i<a.size();++i)
+        if(char(std::tolower(static_cast<unsigned char>(a[i])))!=char(std::tolower(static_cast<unsigned char>(b[i]))))return false;
+    return true;
+}
+static bool b0_signed_length(std::string_view v,double& out) {
+    std::size_t i=0;
+    if(i<v.size()&&(v[i]=='+'||v[i]=='-'))++i;
+    const std::size_t digits_start=i;
+    bool nonzero=false;
+    while(i<v.size()&&v[i]>='0'&&v[i]<='9'){nonzero|=(v[i]!='0');++i;}
+    bool has_digits=i!=digits_start;
+    if(i<v.size()&&v[i]=='.'&&i+1<v.size()&&v[i+1]>='0'&&v[i+1]<='9') {
+        ++i;
+        while(i<v.size()&&v[i]>='0'&&v[i]<='9'){nonzero|=(v[i]!='0');++i;}
+        has_digits=true;
+    }
+    if(!has_digits)return false;
+    if(i<v.size()&&(v[i]=='e'||v[i]=='E')) {
+        std::size_t e=i+1;
+        if(e<v.size()&&(v[e]=='+'||v[e]=='-'))++e;
+        if(e>=v.size()||v[e]<'0'||v[e]>'9')return false;
+        while(e<v.size()&&v[e]>='0'&&v[e]<='9')++e;
+        i=e;
+    }
+    const std::size_t number_end=i;
+    bool px=false;
+    if(number_end+2==v.size()&&b0_iequals(v.substr(number_end,2),"px"))px=true;
+    else if(number_end!=v.size())return false;
+    std::string num(v.substr(0,number_end));
+    char* end=nullptr;
+    const double value=std::strtod(num.c_str(),&end);
+    if(end==nullptr||*end!='\0')return false;
+    if(!std::isfinite(value))return false;
+    if(value==0.0&&nonzero)return false;
+    if(!px&&value!=0.0)return false;
+    out=value;
+    return true;
+}
+static bool b0_shadow_component(std::string_view v) {
+    std::string_view w[6];std::size_t n=0;
+    if(!b0_split_words(v,w,6,n))return false;
+    bool has_color=false,lengths_closed=false;
+    int length_count=0;
+    for(std::size_t k=0;k<n;++k) {
+        auto word=w[k];
+        if(b0_iequals(word,"inset"))return false;
+        if(b0_iequals(word,"currentcolor")) {
+            if(has_color)return false;
+            has_color=true;
+            if(length_count)lengths_closed=true;
+            continue;
+        }
+        {
+            std::string token(word);
+            aether_color_rgba c{};
+            if(aether_color_rgba_try_parse(token.c_str(),&c)) {
+                if(has_color)return false;
+                has_color=true;
+                if(length_count)lengths_closed=true;
+                continue;
+            }
+        }
+        if(lengths_closed)return false;
+        double value=0;
+        if(!b0_signed_length(word,value))return false;
+        if(length_count==4)return false;
+        if(length_count==0||length_count==1) {
+            if(std::fabs(value)>8192)return false;
+        } else if(length_count==2) {
+            if(value<0)return false;
+            if(value!=0&&value<1)return false;
+            if(value>64)return false;
+        } else {
+            if(std::fabs(value)>8192)return false;
+        }
+        ++length_count;
+    }
+    return length_count>=2;
+}
+static bool b0_shadow_value(std::string_view v) {
+    if(b0_iequals(v,"none"))return true;
+    std::size_t i=0;
+    for(;;) {
+        const std::size_t comma=v.find(',',i);
+        const std::string_view component=comma==std::string_view::npos?v.substr(i):v.substr(i,comma-i);
+        if(!b0_shadow_component(component))return false;
+        if(comma==std::string_view::npos)break;
+        i=comma+1;
+    }
+    return true;
+}
+// Ciclo 06 (Cambio 1): ¿empieza el valor por "linear-gradient("?
+// Réplica exacta del bucle insensible a mayúsculas de la superficie
+// (admission.cpp:73-79); starts_gradient no es reutilizable (namespace
+// anónimo de esa TU). El fallback rfind es sensible a mayúsculas y queda
+// prohibido: un LINEAR-GRADIENT(...) divergiría entre B0 y superficie.
+static bool b0_starts_gradient(const std::string& value) noexcept {
+    constexpr std::string_view prefix="linear-gradient(";
+    if(value.size()<prefix.size())return false;
+    for(std::size_t i=0;i<prefix.size();++i)
+        if(char(std::tolower(static_cast<unsigned char>(value[i])))!=prefix[i])return false;
+    return true;
+}
+// Ciclo 10 (Cambio 1): réplicas de trim/alpha (admission.cpp:35, :32)
+// para la réplica de transform_value/transform_component. La TU ya
+// tiene b0_ws (:332), b0_css_ws (:333), b0_iequals (:346-351) y
+// b0_signed_length (:352-385): NO se duplican.
+static std::string_view b0_trim(std::string_view s) {while(!s.empty()&&b0_css_ws(s.front()))s.remove_prefix(1);while(!s.empty()&&b0_css_ws(s.back()))s.remove_suffix(1);return s;}
+static bool b0_alpha(char c) noexcept { return (c>='a'&&c<='z') || (c>='A'&&c<='Z'); }
+// Ciclo 10 (Cambio 1): una función de traslación, réplica token a token
+// de transform_component (admission.cpp:241-267). Espejo de
+// parse_transform_function (transforms.cpp:146-168). El nombre va pegado
+// al '(' (sin espacio: el runtime tokeniza `translate (` como ident, no
+// como función); los argumentos se separan por ',' y se recortan; cada
+// longitud es b0_signed_length con |v| <= 65536 (bounded_offset del
+// kernel, render_kernel.h:136). translateZ solo admite el cero
+// (identidad).
+static bool b0_transform_component(std::string_view v,bool& is_translate_z) {
+    is_translate_z=false;
+    const std::size_t open=v.find('(');
+    if(open==std::string_view::npos||open==0||v.back()!=')')return false;
+    for(std::size_t k=0;k<open;++k)if(!b0_alpha(v[k]))return false;
+    const std::string_view name=v.substr(0,open);
+    const bool is_z=b0_iequals(name,"translatez");
+    is_translate_z=is_z;
+    if(!is_z&&!b0_iequals(name,"translate")&&!b0_iequals(name,"translatex")&&!b0_iequals(name,"translatey"))return false;
+    const std::string_view inner=v.substr(open+1,v.size()-open-2);
+    std::size_t argc=0;
+    std::size_t i=0;
+    for(;;) {
+        const std::size_t comma=inner.find(',',i);
+        const std::string_view arg=b0_trim(comma==std::string_view::npos?inner.substr(i):inner.substr(i,comma-i));
+        double value=0;
+        if(!b0_signed_length(arg,value))return false;
+        if(std::fabs(value)>65536)return false;
+        if(is_z&&value!=0.0)return false;
+        ++argc;
+        if(comma==std::string_view::npos)break;
+        i=comma+1;
+    }
+    if(is_z)return argc==1;
+    if(b0_iequals(name,"translatex")||b0_iequals(name,"translatey"))return argc==1;
+    return argc>=1&&argc<=2;
+}
+// Ciclo 10 (Cambio 1): lista de traslaciones, réplica token a token de
+// transform_value (admission.cpp:272-287). "none" solo, o 1+ funciones;
+// un '(' dentro de un argumento hace fallar b0_signed_length (p. ej.
+// calc(...)), así que las funciones anidadas se rechazan sin contar
+// paréntesis.
+static bool b0_transform_value(std::string_view v) {
+    if(b0_iequals(v,"none"))return true;
+    std::size_t i=0;
+    for(;;) {
+        while(i<v.size()&&b0_css_ws(v[i]))++i;
+        if(i>=v.size())return false;
+        const std::size_t close=v.find(')',i);
+        if(close==std::string_view::npos)return false;
+        bool is_z=false;
+        if(!b0_transform_component(v.substr(i,close-i+1),is_z))return false;
+        i=close+1;
+        while(i<v.size()&&b0_css_ws(v[i]))++i;
+        if(i>=v.size())return true;
+        if(!b0_alpha(v[i]))return false;
+    }
+}
 // B0 capability evidence uses the compiler's decoded declaration name and
 // component lexer. It never extracts CSS or reconstructs selector syntax.
 // This is deliberately stricter than general CSS acceptance.
@@ -327,6 +520,14 @@ static bool b0_declaration_supported(const std::string& name,const std::string& 
     // exige que todo el valor sea la url (url(a), url(b) falla → CSS_LOSS).
     // Sin data-URLs en el ciclo 01 (§6).
     if(name=="background-image") {
+        // Ciclo 06 (Cambio 1): gradiente lineal g1. Al inicio del bloque,
+        // ANTES de decode_url: la misma función que fija la evidencia del
+        // builder (builtin_properties.cpp:1383-1384), así nada admitido
+        // puede fallar la evidencia y terminar en INTERNAL (trampa M1 del
+        // ciclo 03). No hay caso `none` en B0: `background-image:none` hoy
+        // falla en decode_url -> CSS_LOSS (preexistente, fuera de alcance);
+        // esta rama no debe añadir un caso `none` ni tocar el camino url().
+        if(b0_starts_gradient(value)) return aether_linear_gradient_g1_source_supported(value.c_str());
         css_variable_lexer lexer(value.data(),value.size());
         std::string source;
         if(!lexer.decode_url(source)) return false;
@@ -338,6 +539,32 @@ static bool b0_declaration_supported(const std::string& name,const std::string& 
         }
         return true;
     }
+    // Ciclo 09 (Cambio 1): box-shadow en B0. Replica local de
+    // shadow_value/shadow_component/signed_length (admission.cpp:172-234,
+    // :95-128): px-only, topes del kernel (render_kernel.h:374-377),
+    // rechazo de `inset`, `none` admitido, sombras multiples admitidas.
+    // La puerta es px-only como la admision de superficie: el runtime
+    // (shadow_list_parse, shadow_values.cpp:69-73) admite em/rem y los
+    // resuelve con font 16, pero el aplicado usa el font real (trampa
+    // em/rem del ciclo 04, §2.4); admitir em aqui divergiria.
+    // Va ANTES del bucle de un solo token (junto a background-image):
+    // una rama junto a `opacity` (:533) seria inalcanzable para valores
+    // multi-token (el bucle ya devolvio `false`).
+    if(name=="box-shadow")return b0_shadow_value(value);
+    // Ciclo 10 (Cambio 1): transform en B0. Réplica local de
+    // transform_value/transform_component (admission.cpp:272-287,
+    // :241-267): px-only, topes del kernel (bounded_offset,
+    // render_kernel.h:136), `none` admitido, translateX/Y/Z admitidos
+    // (Z solo cero), escala / rotación / skew / matrix rechazados. La
+    // puerta es px-only como la admisión de superficie: el runtime
+    // (parse_length, transforms.cpp:120-137) admite em/rem/% y los
+    // resuelve con el font y la caja, pero el aplicado usa el font real
+    // y la caja real (trampa em/rem del ciclo 04, §2.4); admitir em
+    // aquí divergiría. Va ANTES del bucle de un solo token (junto a
+    // background-image y box-shadow): una rama junto a `opacity`
+    // (:533) seria inalcanzable para valores multi-token (el bucle ya
+    // devolvio `false`).
+    if(name=="transform")return b0_transform_value(value);
     css_component_lexer lexer(value.data(),value.size());
     css_variable_token first; bool found=false;
     for(;;){auto t=lexer.next();if(t.kind==css_variable_token_kind::end)break;
@@ -379,7 +606,7 @@ static bool b0_declaration_supported(const std::string& name,const std::string& 
     if(name=="white-space")return word("nowrap")||word("normal");
     if(name=="direction")return word("ltr");
     if(name=="text-align")return word("start")||word("center");
-    if(name=="opacity")return number(1,1,false,false);
+    if(name=="opacity")return number(-std::numeric_limits<double>::max(),std::numeric_limits<double>::max(),false,false)||percent(-std::numeric_limits<double>::max(),std::numeric_limits<double>::max(),false);
     if(name=="height")return word("auto");
     if(name=="width")return word("auto")||number(0,8192,true,false);
     if(name=="color" || name=="border-color")return color();

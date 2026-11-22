@@ -40,7 +40,23 @@ int main(int argc,char**argv){assert(argc==3);auto r=read(argv[1]),b=read(argv[2
  const auto identity=document("<style>section{background-color:#112233}div{background-color:#445566}main aside{background-color:#778899}.mark{background-color:#abcdef}section{background-color:#aabbcc}</style>","<main><section id='s'><p>S</p></section><div id='d'><p>D</p></div><aside id='a'><p>A</p></aside><section id='c' class='mark'><p>C</p></section></main>");
  aether_doc_t dom{};assert(aether_doc_create(&dom)==AETHER_OK);assert(aether_doc_parse_html(dom,identity.c_str())==AETHER_OK);for(auto id:{"s","d","a","c"})tag(aether_doc_get_element_by_id(dom,id),!std::strcmp(id,"d")?"div":!std::strcmp(id,"a")?"aside":"section");aether_doc_destroy(dom);
  auto px=accept(identity);color(px,0,170,187,204);color(px,24,68,85,102);color(px,48,119,136,153);color(px,72,171,205,239);
- for(auto css:{"main{display:flex}","main{display:none}","@media(min-width:0px){main{color:#ffffff}}","main{border-radius:33px}","main{box-shadow:1px 1px #000000}","main{background:linear-gradient(red,blue)}","main{opacity:0.5}","main{font-family:Arial}",".absent{unknown-property:1}"})reject(document(vp+"<style>"+css+"</style>","<main><p>Page</p></main>"));
+ for(auto css:{"main{display:flex}","main{display:none}","@media(min-width:0px){main{color:#ffffff}}","main{border-radius:33px}","main{background:linear-gradient(red,blue)}","main{font-family:Arial}",".absent{unknown-property:1}"})reject(document(vp+"<style>"+css+"</style>","<main><p>Page</p></main>"));
+ // Ciclo 08 (D5): B0 ya admite opacity y B1 usa la misma sesion B0, asi
+ // que main{opacity:0.5} ya no se rechaza (antes estaba en la lista de
+ // arriba). La pagina se acepta y el marco difiere del mismo documento
+ // sin opacity: el texto "Page" compone al 50% sobre marco transparente
+ // (premultiplicado; medido por ejecucion: 292 pixeles difieren; el
+ // primer pixel que difiere es (1,5): (1,1,1,7) con opacity frente a
+ // (2,2,2,14) sin ella).
+ {auto op=accept(document(vp+"<style>main{opacity:0.5}</style>","<main><p>Page</p></main>"));auto plain=accept(document(vp,"<main><p>Page</p></main>"));assert(op!=plain);size_t at=((size_t)5*640+1)*4;assert(op[at]==1&&op[at+1]==1&&op[at+2]==1&&op[at+3]==7);assert(plain[at]==2&&plain[at+1]==2&&plain[at+2]==2&&plain[at+3]==14);}
+ // Ciclo 09 (Cambio 7): B0 ya admite box-shadow y B1 usa la misma sesion B0, asi
+ // que main{box-shadow:1px 1px #000000} ya no se rechaza (antes estaba en la lista
+ // de arriba). La pagina se acepta y el marco difiere del mismo documento sin
+ // sombra: la sombra 1px 1px blur 0 del main (640 de ancho, borde inferior en
+ // y=23) aparece en la fila y=24, x=1..639 (medido por ejecucion, sonda temporal
+ // probe_b1_shadow.cpp: 639 pixeles difieren; el primer pixel que difiere es
+ // (1,24): (0,0,0,255) con sombra frente a (0,0,0,0) sin ella).
+ {auto sh=accept(document(vp+"<style>main{box-shadow:1px 1px #000000}</style>","<main><p>Page</p></main>"));auto plain=accept(document(vp,"<main><p>Page</p></main>"));assert(sh!=plain);size_t at=((size_t)24*640+1)*4;assert(sh[at]==0&&sh[at+1]==0&&sh[at+2]==0&&sh[at+3]==255);assert(plain[at]==0&&plain[at+1]==0&&plain[at+2]==0&&plain[at+3]==0);}
  for(auto body:{"<main><input type='email'></main>","<main><input type='checkbox'></main>","<main><button type='submit'>Go</button></main>"})reject(document(vp,body),AETHER_B0_STAGE_DOM);
  reject(document(vp,"<main style='unknown-property:1'><p>Page</p></main>"),AETHER_B0_STAGE_CSS);reject(document(vp+"<style>head{unknown-property:1}</style>","<main></main>"),AETHER_B0_STAGE_CSS);
  // Inline span/br admission is covered by the additive B2 consumer.

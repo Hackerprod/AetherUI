@@ -180,11 +180,36 @@ struct B0SourceSession::State {
   Flat flat;core(aether::style::export_owned_flat(record->style_view(),&flat.s));const auto& s=flat.s;
   const auto supported=[&](bool v){if(!v)fail();};
   supported(std::string_view(s.font_family)=="AetherB0"&&std::isfinite(s.font_size)&&s.font_size>=8&&s.font_size<=48&&std::floor(s.font_size)==s.font_size&&(s.font_weight==400||s.font_weight==700)&&std::isfinite(s.line_height)&&s.line_height>=s.font_size&&s.line_height<=96&&std::floor(s.line_height)==s.line_height);
-  supported(s.display==(metadata(node)?AETHER_DISPLAY_NONE:br(node)?AETHER_DISPLAY_LINE_BREAK:inline_node(node)?AETHER_DISPLAY_INLINE:AETHER_DISPLAY_BLOCK)&&s.position==AETHER_POSITION_STATIC&&s.box_sizing==AETHER_BOX_SIZING_CONTENT_BOX&&s.height.unit==AETHER_CSS_UNIT_AUTO&&s.opacity==1&&s.visible&&(s.white_space==AETHER_WHITE_SPACE_NOWRAP||(!control(node)&&s.white_space==AETHER_WHITE_SPACE_NORMAL))&&(s.text_align==AETHER_TEXT_ALIGN_START||(!control(node)&&s.text_align==AETHER_TEXT_ALIGN_CENTER))&&s.text_transform==AETHER_TEXT_TRANSFORM_NONE&&s.overflow_x==(node->tag_name=="html"?AETHER_OVERFLOW_CLIP:AETHER_OVERFLOW_VISIBLE)&&s.overflow_y==(node->tag_name=="html"?AETHER_OVERFLOW_CLIP:AETHER_OVERFLOW_VISIBLE));
-  supported(!s.has_text_gradient&&!s.backdrop_filters.count&&!s.transforms.count&&!s.text_shadows.count&&!s.box_shadows.count&&!s.transition_properties&&!s.transition_duration&&!s.transition_delay&&s.z_index_kind==AETHER_Z_INDEX_AUTO&&(s.background_layers.count==0||(s.background_layers.count==1&&s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_IMAGE_URL&&s.background_layers.items[0].image_source&&*s.background_layers.items[0].image_source)));
+  supported(s.display==(metadata(node)?AETHER_DISPLAY_NONE:br(node)?AETHER_DISPLAY_LINE_BREAK:inline_node(node)?AETHER_DISPLAY_INLINE:AETHER_DISPLAY_BLOCK)&&s.position==AETHER_POSITION_STATIC&&s.box_sizing==AETHER_BOX_SIZING_CONTENT_BOX&&s.height.unit==AETHER_CSS_UNIT_AUTO&&s.visible&&(s.white_space==AETHER_WHITE_SPACE_NOWRAP||(!control(node)&&s.white_space==AETHER_WHITE_SPACE_NORMAL))&&(s.text_align==AETHER_TEXT_ALIGN_START||(!control(node)&&s.text_align==AETHER_TEXT_ALIGN_CENTER))&&s.text_transform==AETHER_TEXT_TRANSFORM_NONE&&s.overflow_x==(node->tag_name=="html"?AETHER_OVERFLOW_CLIP:AETHER_OVERFLOW_VISIBLE)&&s.overflow_y==(node->tag_name=="html"?AETHER_OVERFLOW_CLIP:AETHER_OVERFLOW_VISIBLE));
+  supported(!s.has_text_gradient&&!s.backdrop_filters.count&&!s.text_shadows.count&&!s.transition_properties&&!s.transition_duration&&!s.transition_delay&&s.z_index_kind==AETHER_Z_INDEX_AUTO&&(s.background_layers.count==0||(s.background_layers.count==1&&((s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_IMAGE_URL&&s.background_layers.items[0].image_source&&*s.background_layers.items[0].image_source)||s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_LINEAR_GRADIENT))));
   const auto color_ok=[](aether_color_rgba c,bool transparent){return std::isfinite(c.r)&&std::isfinite(c.g)&&std::isfinite(c.b)&&c.r>=0&&c.r<=1&&c.g>=0&&c.g<=1&&c.b>=0&&c.b<=1&&(c.a==1||(transparent&&c.a==0));};
   supported(color_ok(s.color,false)&&color_ok(s.background_color,true));
   if(node->tag_name=="html")supported(s.background_color.a==0);
+  // Ciclo 08 (Cambio 2): opacity admitida en [0,1] en la ruta B0. La
+  // comprobacion de rango es defensa en profundidad (la puerta 1 admite
+  // exactamente lo que el runtime acepta y el runtime clampa a [0,1],
+  // asi que es inalcanzable por CSS declarado; si disparase, seria un
+  // bug del runtime y el rechazo es STYLE/UNSUPPORTED, no INTERNAL).
+  // NaN falla ambas comparaciones sin necesitar isfinite.
+  supported(s.opacity>=0&&s.opacity<=1);
+  // Ciclo 08 (Cambio 2, Q2): opacity en <body> se rechaza aqui. Sin esta
+  // regla el observable es -14/7/7 (verificado por ejecucion, sonda
+  // temporal §4.0a): validate_native_root (display_list_builder.cpp:805-
+  // 818) lanza "canvas opacity unsupported" si html o body tienen opacity
+  // != 1, antes de que paint_box llegue al :429 ("root opacity
+  // unsupported", que daria el mismo triple pero nunca se alcanza para
+  // body); aether_display_list_build_with_styles lo caza (:1086-1087) y
+  // devuelve INVALID_STATE; core() lo convierte en INTERNAL (B0: -14/7/7,
+  // §2.1). En verify_style el rechazo es limpio: STYLE/UNSUPPORTED (-10/4/3).
+  if(node->tag_name=="body")supported(s.opacity==1);
+  // Ciclo 08 (Cambio 2, Q3): opacity en <html> se rechaza aqui, espejo
+  // de la superficie (css() la rechaza por inherited_property). Sin esta
+  // regla el observable es -14/7/7, NO rc=0 como preveia el plan: el
+  // mismo validate_native_root (display_list_builder.cpp:805-818) tambien
+  // comprueba html, asi que "canvas opacity unsupported" dispara igual
+  // (sonda temporal §4.0b, implementation.md D4). La regla se anade en
+  // cualquier caso (Q3) y con ella B8 da -10/4/3.
+  if(node->tag_name=="html")supported(s.opacity==1);
   const float radius=s.border_radii.top_left.horizontal.value;
   for(const auto corner:{s.border_radii.top_left,s.border_radii.top_right,s.border_radii.bottom_left,s.border_radii.bottom_right})
    for(const auto component:{corner.horizontal,corner.vertical})
@@ -194,6 +219,60 @@ struct B0SourceSession::State {
   // evalúa aquí, tras el bucle de radios, no en la línea de background_layers.
   // El rechazo es en etapa STYLE, no en validate_controls (m7).
   if(s.background_layers.count==1&&s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_IMAGE_URL)supported(radius==0);
+  // Ciclo 06 (Cambio 2b/2c): espejo exacto de la línea de imagen para el
+  // gradiente (radio 0) + regla de tamaño (espejo del Cambio 3 del ciclo 03
+  // en superficie): gradiente solo auto|cover|contain; tamaño explícito ->
+  // STYLE/UNSUPPORTED. Sin la regla, size:0.001px + gradiente llegaría al
+  // validate y lanzaría ("native gradient geometry unsupported", ratio
+  // 100/0.001 > max_tiles) -> INTERNAL / TRANSPORT / INVARIANT.
+  if(s.background_layers.count==1&&s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_LINEAR_GRADIENT)supported(radius==0);
+  if(s.background_layers.count==1&&s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_LINEAR_GRADIENT)supported(s.background_layers.items[0].size_kind!=AETHER_BACKGROUND_SIZE_EXPLICIT);
+  // Ciclo 09 (Cambio 2a): box-shadow admitida solo en cajas de radio 0,
+  // espejo exacto de las lineas de imagen (:221) y gradiente (:228).
+  // Sin esta regla, radio != 0 llegaria al kernel y fallaria en RENDER
+  // (-10/9/3, render_kernel.h:374-377; medido K-R8/K-R8N/K-R32, §0.1),
+  // no en prepare: el observable seria create rc=0 + render -10/9/3.
+  // En verify_style el rechazo es limpio: STYLE/UNSUPPORTED (-10/4/3).
+  if(s.box_shadows.count)supported(radius==0);
+  // Ciclo 09 (Cambio 2b): caps de defensa en profundidad sobre los
+  // valores resueltos (la puerta 1 ya los garantiza; si disparasen,
+  // seria un bug del runtime y el rechazo seguiria siendo
+  // STYLE/UNSUPPORTED, no RASTER). NaN falla las comparaciones sin
+  // necesitar isfinite (patron del ciclo 08, :194).
+  for(int32_t i=0;i<s.box_shadows.count;++i){
+   const auto& item=s.box_shadows.items[i];
+   supported(item.inset==AETHER_FALSE);
+   supported(item.blur_radius==0||(item.blur_radius>=1&&item.blur_radius<=64));
+   supported(std::fabs(item.offset_x)<=8192&&std::fabs(item.offset_y)<=8192&&std::fabs(item.spread_radius)<=8192);
+  }
+  // Ciclo 10 (Cambio 2): transforms admitidas exigiendo kind TRANSLATE
+  // y topes por componente (espejo de verify_style de superficie,
+  // session_validation.h:52, que solo exige el kind porque css()
+  // garantiza los topes; aqui la puerta 1 los garantiza y esto es
+  // defensa en profundidad, patron del ciclo 09, :237-247). La suma
+  // acumulada NO se comprueba aqui: la resuelve el builder
+  // (transform_matrix.cpp:58-78) y la guarda validate_controls
+  // (paint_finalize.cpp:127-128). La unidad debe ser PX: el runtime
+  // normaliza el 0 sin unidad a {PX,0} (transforms.cpp:128-133,
+  // css_length.cpp:369-372), asi que el cero pasa; %/em/rem nunca
+  // llegan por la puerta 1 y fallarian aqui si llegasen. NaN falla las
+  // comparaciones sin necesitar isfinite (patron del ciclo 08, :194).
+  for(int32_t i=0;i<s.transforms.count;++i){
+   const auto& op=s.transforms.items[i];
+   supported(op.kind==AETHER_TRANSFORM_TRANSLATE);
+   supported(op.x.unit==AETHER_CSS_UNIT_PX&&std::isfinite(op.x.value)&&std::fabs(op.x.value)<=65536);
+   supported(op.y.unit==AETHER_CSS_UNIT_PX&&std::isfinite(op.y.value)&&std::fabs(op.y.value)<=65536);
+  }
+  // Ciclo 10 (Cambio 2, Q3): transform en <html> se rechaza aqui,
+  // espejo de la superficie (css() la rechaza por inherited_property,
+  // admission.cpp:314) y de la regla opacity-html (:212). Sin esta
+  // regla el observable seria rc=0 con la transformada ignorada en
+  // silencio: el builder pinta desde layout->root, que es body
+  // (layout_engine.cpp:2716-2717; display_list_builder.cpp:1078), y
+  // validate_native_root (:805-818) solo comprueba opacity, no
+  // transforms. En verify_style el rechazo es limpio:
+  // STYLE/UNSUPPORTED (-10/4/3).
+  if(node->tag_name=="html")supported(!s.transforms.count);
   const auto length=[&](aether_css_length x,bool aut=false,float max=8192){supported((aut&&x.unit==AETHER_CSS_UNIT_AUTO)||(x.unit==AETHER_CSS_UNIT_PX&&std::isfinite(x.value)&&x.value>=0&&x.value<=max));};
   length(s.width,true);
   for(auto x:{s.margin.top,s.margin.right,s.margin.bottom,s.margin.left,s.padding.top,s.padding.right,s.padding.bottom,s.padding.left})length(x);

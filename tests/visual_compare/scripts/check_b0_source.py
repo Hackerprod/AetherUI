@@ -71,7 +71,7 @@ run('missing-font-selection',6,bold_path='fonts/absent.ttf')
 (source/'bad-utf8.html').write_bytes(b'\xc0\xaf');run('bad-utf8',4,html='bad-utf8.html')
 for name,body in [('image','<img src="private-secret.png">'),('shadow','<div style="box-shadow:1px 1px red">PRIVATE_SECRET</div>'),('gradient','<div style="background-image:linear-gradient(red,blue)">PRIVATE_SECRET</div>')]:
     (source/(name+'.html')).write_text('<html><body>'+body+'</body></html>')
-    run(name,10,html=name+'.html')
+    run(name,0 if name=='shadow' else 10,html=name+'.html')
     assert 'PRIVATE_SECRET' not in (output/name/'report.json').read_text()
 broken=[dict(e) for e in entries];broken[0]['sha256']='0'*64
 manifest('mismatch.json',broken);run('hash-mismatch',4,inventory='mismatch.json')

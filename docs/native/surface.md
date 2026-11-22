@@ -8,10 +8,15 @@ this API cannot retrospectively detect all such omissions. Color alpha is not
 proof of overlapping CSS opacity groups. Text, images, unsupported scroll and
 other unsupported commands fail rather than falling back. Gradient budgets
 are per-pixel interior 1 / border 2048 (cycle 03); large gradients render
-in the surface route, and large-gradient P4 is PASS there. B0 still does
-not admit gradients. Box-shadow budgets are `(columns+rows)·256 + 2/px`
+in the surface route, and large-gradient P4 is PASS there. Gradients render
+in the B0 route too (cycle 06): `linear-gradient(` g1, `auto|cover|contain`
+size only, radius 0; explicit sizes and radius > 0 are STYLE/UNSUPPORTED.
+Box-shadow budgets are `(columns+rows)·256 + 2/px`
 (cycle 04); exterior shadows render in the surface route; `inset` is
-rejected. B0 still does not admit box-shadow. Native text,
+rejected. B0 admits box-shadow since cycle 09. Translate budgets are 0 for
+the transform itself; a translated Fill charges its clipped pixel count
+(cycle 05); only translations render in the surface route; scale, rotation,
+skew and matrix are rejected. B0 admits translate since cycle 10: `translate` / `translateX` / `translateY` / `translateZ` (Z only zero), `none`, px-only, |component| ≤ 65536 per function; the accumulated sum is guarded by validate_controls; translate on `<html>` is STYLE/UNSUPPORTED; 65437px on a 100-wide box is create rc=0 + render -10/9/3. Opacity budgets are surface_bytes/4·2 per group (cycle 07); groups nest to 8, the 9th is LIMIT_EXCEEDED in preparation; opacity clamps to [0,1] (2 → 1, -1 → 0); opacity on <body> is rejected (the body is the layout root); opacity on <html> is rejected. B0 admits opacity since cycle 08. Native text,
 resources and a complete real page remain R2 work.
 
 ## Ownership and states
