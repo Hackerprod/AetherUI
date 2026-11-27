@@ -81,7 +81,7 @@ struct B0SourceSession::State {
 
  // DOM and style validators below.
  static constexpr const char* b0_ua=
- "html,head,title,style,meta,body,div,main,section,aside,h1,h2,p,form,label,input,button {display:block;position:static;box-sizing:content-box;width:auto;height:auto;margin-top:0px;margin-right:0px;margin-bottom:0px;margin-left:0px;padding-top:0px;padding-right:0px;padding-bottom:0px;padding-left:0px;border-width:0px;border-style:none;overflow:visible;opacity:1;background-color:transparent;}"
+ "html,head,title,style,meta,body,div,main,section,aside,h1,h2,p,form,label,input,button,img {display:block;position:static;box-sizing:content-box;width:auto;height:auto;margin-top:0px;margin-right:0px;margin-bottom:0px;margin-left:0px;padding-top:0px;padding-right:0px;padding-bottom:0px;padding-left:0px;border-width:0px;border-style:none;overflow:visible;opacity:1;background-color:transparent;}"
  "html {overflow-x:clip;overflow-y:clip;font-family:AetherB0;font-size:16px;font-weight:400;line-height:24px;color:#202020;white-space:nowrap;text-align:start;direction:ltr;writing-mode:horizontal-tb;}"
  "head,title,style,meta {display:none;}"
  "span,strong,a,br {position:static;box-sizing:content-box;width:auto;height:auto;margin-top:0px;margin-right:0px;margin-bottom:0px;margin-left:0px;padding-top:0px;padding-right:0px;padding-bottom:0px;padding-left:0px;border-width:0px;border-style:none;overflow:visible;opacity:1;background-color:transparent;}"
@@ -92,6 +92,8 @@ struct B0SourceSession::State {
  static bool leaf(aether_node_t node){return node->tag_name=="h1"||node->tag_name=="h2"||node->tag_name=="p"||node->tag_name=="label"||node->tag_name=="button";}
  static bool container(aether_node_t node){const auto& t=node->tag_name;return t=="body"||t=="div"||t=="form"||t=="main"||t=="section"||t=="aside";}
  static bool control(aether_node_t node){return node->tag_name=="input"||node->tag_name=="button";}
+ // Ciclo 12 (Cambio 4, Edición 2): clasificador <img>.
+ static bool image(aether_node_t node){return node->tag_name=="img";}
  static bool inline_node(aether_node_t n){return n->tag_name=="span"||n->tag_name=="strong"||n->tag_name=="a";}
  static bool br(aether_node_t n){return n->tag_name=="br";}
  static bool paragraph(aether_node_t n){return leaf(n)&&!control(n);}
@@ -122,19 +124,19 @@ struct B0SourceSession::State {
    if(node->type!=AETHER_NODE_ELEMENT||node->is_generated)fail();
    if(depth>16||nodes.size()>=256)fail(AETHER_B0_REASON_LIMIT,AETHER_ERROR_LIMIT_EXCEEDED);
    const auto& t=node->tag_name;auto* parent=node->parent;
-   if(t!="html"&&!metadata(node)&&!container(node)&&!leaf(node)&&!control(node)&&!inline_node(node)&&!br(node))fail();
+   if(t!="html"&&!metadata(node)&&!container(node)&&!leaf(node)&&!control(node)&&!inline_node(node)&&!br(node)&&!image(node))fail();
    if(t=="html"&&node!=root)fail();
    if(t=="head"){if(parent!=root||++heads!=1)fail();}
    if(t=="body"){if(parent!=root||++bodies!=1)fail();}
    if(t=="meta"||t=="title"||t=="style"){if(!parent||parent->tag_name!="head")fail();}
    if(parent==root&&t!="head"&&t!="body")fail();
    if(parent&&parent->tag_name=="head"&&!metadata(node))fail();
-   if((container(node)&&t!="body")||paragraph(node)||control(node))if(!parent||!container(parent))fail();
+   if((container(node)&&t!="body")||paragraph(node)||control(node)||image(node))if(!parent||!container(parent))fail();
    if(inline_node(node)||br(node))if(!parent||!(container(parent)||paragraph(parent)||inline_node(parent)))fail();
    if(t=="a")for(auto* a=parent;a;a=a->parent)if(a->tag_name=="a")fail();
    for(const auto& [key,value]:node->attributes){
     bool ok=key=="id"||key=="class"||(!br(node)&&(key=="lang"||key=="style"));
-    ok=ok||(t=="a"&&key=="href")||(t=="label"&&key=="for")||(t=="input"&&(key=="type"||key=="value"||key=="placeholder"))||(t=="button"&&key=="type")||(t=="meta"&&(key=="charset"||key=="name"||key=="content"));
+    ok=ok||(t=="a"&&key=="href")||(t=="label"&&key=="for")||(t=="input"&&(key=="type"||key=="value"||key=="placeholder"))||(t=="button"&&key=="type")||(t=="img"&&(key=="src"||key=="alt"))||(t=="meta"&&(key=="charset"||key=="name"||key=="content"));
     if(!ok)fail();
     if(t=="a"&&key=="href"){
      const auto alpha=[](unsigned char c){return(c>='A'&&c<='Z')||(c>='a'&&c<='z');};
@@ -157,6 +159,11 @@ struct B0SourceSession::State {
     total+=count?count:placeholder;
    }
    if(br(node)&&!node->children.empty())fail();
+   // Ciclo 12 (Cambio 4, Edición 6): <img> void — src obligatorio no vacío, sin hijos.
+   if(t=="img"){
+    if(attribute(node,"src").empty())fail();
+    if(!node->children.empty())fail();
+   }
    if(t=="button"&&attribute(node,"type")!="button")fail();
    std::string text;bool pure=leaf(node);
    for(auto it=node->children.rbegin();it!=node->children.rend();++it){auto* child=*it;
@@ -180,8 +187,16 @@ struct B0SourceSession::State {
   Flat flat;core(aether::style::export_owned_flat(record->style_view(),&flat.s));const auto& s=flat.s;
   const auto supported=[&](bool v){if(!v)fail();};
   supported(std::string_view(s.font_family)=="AetherB0"&&std::isfinite(s.font_size)&&s.font_size>=8&&s.font_size<=48&&std::floor(s.font_size)==s.font_size&&(s.font_weight==400||s.font_weight==700)&&std::isfinite(s.line_height)&&s.line_height>=s.font_size&&s.line_height<=96&&std::floor(s.line_height)==s.line_height);
-  supported(s.display==(metadata(node)?AETHER_DISPLAY_NONE:br(node)?AETHER_DISPLAY_LINE_BREAK:inline_node(node)?AETHER_DISPLAY_INLINE:AETHER_DISPLAY_BLOCK)&&s.position==AETHER_POSITION_STATIC&&s.box_sizing==AETHER_BOX_SIZING_CONTENT_BOX&&s.height.unit==AETHER_CSS_UNIT_AUTO&&s.visible&&(s.white_space==AETHER_WHITE_SPACE_NOWRAP||(!control(node)&&s.white_space==AETHER_WHITE_SPACE_NORMAL))&&(s.text_align==AETHER_TEXT_ALIGN_START||(!control(node)&&s.text_align==AETHER_TEXT_ALIGN_CENTER))&&s.text_transform==AETHER_TEXT_TRANSFORM_NONE&&s.overflow_x==(node->tag_name=="html"?AETHER_OVERFLOW_CLIP:AETHER_OVERFLOW_VISIBLE)&&s.overflow_y==(node->tag_name=="html"?AETHER_OVERFLOW_CLIP:AETHER_OVERFLOW_VISIBLE));
-  supported(!s.has_text_gradient&&!s.backdrop_filters.count&&!s.text_shadows.count&&!s.transition_properties&&!s.transition_duration&&!s.transition_delay&&s.z_index_kind==AETHER_Z_INDEX_AUTO&&(s.background_layers.count==0||(s.background_layers.count==1&&((s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_IMAGE_URL&&s.background_layers.items[0].image_source&&*s.background_layers.items[0].image_source)||s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_LINEAR_GRADIENT))));
+  supported(s.display==(metadata(node)?AETHER_DISPLAY_NONE:br(node)?AETHER_DISPLAY_LINE_BREAK:inline_node(node)?AETHER_DISPLAY_INLINE:AETHER_DISPLAY_BLOCK)&&s.position==AETHER_POSITION_STATIC&&s.box_sizing==AETHER_BOX_SIZING_CONTENT_BOX&&(image(node)?(s.width.unit==AETHER_CSS_UNIT_PX&&s.height.unit==AETHER_CSS_UNIT_PX):(s.height.unit==AETHER_CSS_UNIT_AUTO||(!control(node)&&node->tag_name!="html"&&node->tag_name!="body"&&s.height.unit==AETHER_CSS_UNIT_PX&&s.height.value>=1&&s.height.value<=2048)))&&s.visible&&(s.white_space==AETHER_WHITE_SPACE_NOWRAP||(!control(node)&&s.white_space==AETHER_WHITE_SPACE_NORMAL))&&(s.text_align==AETHER_TEXT_ALIGN_START||(!control(node)&&s.text_align==AETHER_TEXT_ALIGN_CENTER))&&s.text_transform==AETHER_TEXT_TRANSFORM_NONE&&((node->tag_name=="html")?(s.overflow_x==AETHER_OVERFLOW_CLIP&&s.overflow_y==AETHER_OVERFLOW_CLIP):((s.overflow_x==AETHER_OVERFLOW_VISIBLE||s.overflow_x==AETHER_OVERFLOW_HIDDEN||s.overflow_x==AETHER_OVERFLOW_AUTO||s.overflow_x==AETHER_OVERFLOW_SCROLL||s.overflow_x==AETHER_OVERFLOW_CLIP)&&(s.overflow_y==AETHER_OVERFLOW_VISIBLE||s.overflow_y==AETHER_OVERFLOW_HIDDEN||s.overflow_y==AETHER_OVERFLOW_AUTO||s.overflow_y==AETHER_OVERFLOW_SCROLL||s.overflow_y==AETHER_OVERFLOW_CLIP))));
+ // Ciclo 14 (Cambio 4, Q3): overflow no-visible en <body> se rechaza aqui
+ // (el subset es tag-blind, como text-shadow en controles, ciclo 13
+ // Cambio 4). Sin esta regla el observable seria create -14/7/7
+ // (TRANSPORT/INVARIANT): el chrome de la raiz lo rechaza build_scroll
+ // (display_list_builder.cpp:1400-1413) y core() lo convierte en INTERNAL.
+ // En verify_style el rechazo es limpio: STYLE/UNSUPPORTED (-10/4/3).
+ // Espejo de if(node->tag_name=="body")supported(s.opacity==1); (:211).
+ if(node->tag_name=="body")supported(s.overflow_x==AETHER_OVERFLOW_VISIBLE&&s.overflow_y==AETHER_OVERFLOW_VISIBLE);
+  supported(!s.has_text_gradient&&!s.backdrop_filters.count&&!s.transition_properties&&!s.transition_duration&&!s.transition_delay&&s.z_index_kind==AETHER_Z_INDEX_AUTO&&(s.background_layers.count==0||(s.background_layers.count==1&&((s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_IMAGE_URL&&s.background_layers.items[0].image_source&&*s.background_layers.items[0].image_source)||s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_LINEAR_GRADIENT))));
   const auto color_ok=[](aether_color_rgba c,bool transparent){return std::isfinite(c.r)&&std::isfinite(c.g)&&std::isfinite(c.b)&&c.r>=0&&c.r<=1&&c.g>=0&&c.g<=1&&c.b>=0&&c.b<=1&&(c.a==1||(transparent&&c.a==0));};
   supported(color_ok(s.color,false)&&color_ok(s.background_color,true));
   if(node->tag_name=="html")supported(s.background_color.a==0);
@@ -245,6 +260,22 @@ struct B0SourceSession::State {
    supported(item.blur_radius==0||(item.blur_radius>=1&&item.blur_radius<=64));
    supported(std::fabs(item.offset_x)<=8192&&std::fabs(item.offset_y)<=8192&&std::fabs(item.spread_radius)<=8192);
   }
+  // Ciclo 13 (Cambio 4): caps de defensa en profundidad sobre los
+  // valores resueltos (la puerta 1 ya los garantiza; si disparasen,
+  // seria un bug del runtime y el rechazo seguiria siendo
+  // STYLE/UNSUPPORTED, no RASTER). NaN falla las comparaciones sin
+  // necesitar isfinite (patron del ciclo 08, :194).
+  for(int32_t i=0;i<s.text_shadows.count;++i){
+   const auto& item=s.text_shadows.items[i];
+   supported(item.inset==AETHER_FALSE);
+   supported(item.blur_radius==0);
+   supported(std::fabs(item.offset_x)<=8192&&std::fabs(item.offset_y)<=8192);
+   supported(item.spread_radius==0);
+  }
+  // Ciclo 13 (Cambio 4): text-shadow en controles (input/button) se
+  // rechaza aqui (el subset es tag-blind): la ruta atomica no emite
+  // sombras y la legacy queda fuera del slice.
+  if(control(node))supported(!s.text_shadows.count);
   // Ciclo 10 (Cambio 2): transforms admitidas exigiendo kind TRANSLATE
   // y topes por componente (espejo de verify_style de superficie,
   // session_validation.h:52, que solo exige el kind porque css()

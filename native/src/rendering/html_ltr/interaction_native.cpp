@@ -51,7 +51,12 @@ struct InteractionNativeDocument::State {
   aether_style_runtime_options_t options{};aether_style_environment_t env{float(std::max(1,width)),float(std::max(1,height)),1,16,0,0,0};
   core(aether_style_runtime_create(&options,&env,nullptr,nullptr,&runtime));
   OwnedString stylesheet(ua,OwnedAllocator<char>(budget,OwnedCategory::temporary));
-  stylesheet.replace(0,std::strlen("html,body,div,h1,p {"),"html,body,div,h1,p,input,button {");
+  // Ciclo 12 (D2): el prefijo de la UA cambió con el Cambio 3 (ahora
+  // "html,body,div,h1,p,img {"); el reemplazo debe cubrir el prefijo
+  // nuevo o corrompería la hoja (los primeros 21 caracteres ya no son
+  // la regla vieja). Semántica idéntica: input,button se añaden a la
+  // misma regla display:block.
+  stylesheet.replace(0,std::strlen("html,body,div,h1,p,img {"),"html,body,div,h1,p,img,input,button {");
   int64_t id{};core(aether_style_runtime_add_stylesheet(runtime,stylesheet.c_str(),0,"private-html-ltr",&id,nullptr));
   auto current=std::allocate_shared<StyleBundle>(OwnedAllocator<StyleBundle>(budget,OwnedCategory::document_style));
   current->width=width;current->height=height;

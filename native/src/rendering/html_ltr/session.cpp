@@ -66,7 +66,10 @@ struct HtmlLtrSession::State {
   require(!prepared);core(aether_doc_create(&doc));core(aether_doc_parse_html(doc,html.c_str()));verify_dom();
   HTML_LTR_STAGE(runtime);
   aether_style_runtime_options_t options{};aether_style_environment_t env{float(viewport.width),float(viewport.height),1,16,0,0,0};core(aether_style_runtime_create(&options,&env,nullptr,nullptr,&runtime));int64_t id{};std::string stylesheet=ua;
-  if(profile==2){auto start=stylesheet.find("html,body,div,h1,p {");require(start==0);stylesheet.replace(0,std::strlen("html,body,div,h1,p {"),"html,body,div,h1,p,input,button {");}
+  // Ciclo 12 (D2): el prefijo de la UA cambió con el Cambio 3 (ahora
+  // "html,body,div,h1,p,img {"); el find/replace debe usar el prefijo
+  // nuevo (con el viejo, require(start==0) lanzaba -14 en perfil 2).
+  if(profile==2){auto start=stylesheet.find("html,body,div,h1,p,img {");require(start==0);stylesheet.replace(0,std::strlen("html,body,div,h1,p,img {"),"html,body,div,h1,p,img,input,button {");}
   core(aether_style_runtime_add_stylesheet(runtime,stylesheet.c_str(),0,"private-html-ltr",&id,nullptr));
   aether_style_transaction_t tx{};core(aether_style_runtime_prepare_revision(runtime,nodes[0],&env,&tx));const auto committed=aether_style_runtime_commit_revision(runtime,tx,&revision);aether_style_transaction_destroy(tx);core(committed);core(aether_style_revision_create_map(revision,&map));
   epoch=doc->identity->structure_epoch;nonstate=doc->identity->non_state_epoch;

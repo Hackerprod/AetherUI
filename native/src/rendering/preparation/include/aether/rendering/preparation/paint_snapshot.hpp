@@ -42,6 +42,13 @@ struct NativeText {
 };
 struct Text { std::string text; Rect rect{}; std::string font_family; float font_size{};
  std::int32_t font_weight{}; std::int32_t text_align{}; Color color{}; aether_bool_t wrap{}; std::optional<NativeText> native; };
+// Ciclo 13 (Cambio 8): sombra de texto blur 0. Mismos campos de texto que
+// Text (el color vive en shadow.color); la nativa se adjunta por peek en el
+// snapshot (D9/Cambio 9): la sombra comparte el ShapedRun del texto que la
+// sigue. El ABI draw_text_shadow no tiene campo native (aether.h:902).
+struct TextShadow { std::string text; Rect rect{}; std::string font_family; float font_size{};
+ std::int32_t font_weight{}; std::int32_t text_align{}; aether_shadow shadow{}; aether_bool_t wrap{};
+ std::optional<NativeText> native; };
 struct BorderSide { bool present{}; int style{}; Color color{}; };
 struct BorderGroup { Rect outer{}, inner{}; Radii outer_radii{}, inner_radii{}; std::array<BorderSide,4> sides{}; };
 struct BoxShadow { Rect rect{}; Radii radii{}; aether_shadow shadow{}; };
@@ -68,7 +75,7 @@ struct PushScroll { std::int64_t id{}; double x{},y{}; };
 struct PopScroll {};
 struct ScrollChrome { aether_scrollbar_geometry_t geometry{}; };
 using Command = std::variant<Fill, Stroke, Text, PushClip, PopClip, PushTransform,
- PopTransform, BeginChunk, EndChunk, BoxShadow, BorderGroup, BeginOpacity, EndOpacity, PushScroll, PopScroll, ScrollChrome, LinearGradientFill, Image>;
+ PopTransform, BeginChunk, EndChunk, BoxShadow, BorderGroup, BeginOpacity, EndOpacity, PushScroll, PopScroll, ScrollChrome, LinearGradientFill, Image, TextShadow>;
 struct Snapshot { std::vector<Command> commands; bool native_text_required{}; };
 int command_tag(const Command&) noexcept;
 // Shared field validation; updates string budget only on success. Does not check scopes.

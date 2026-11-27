@@ -79,7 +79,7 @@ static std::string nested_page() {
            "html{font-family:AetherB0;font-size:16px;font-weight:400;line-height:24px;"
            "color:#202020;white-space:nowrap}"
            "body{display:block}"
-           ".outer{display:block;transform:translate(10px,10px);}"
+           ".outer{display:block;background-color:#ff0000;width:100px;padding-top:20px;padding-bottom:20px;transform:translate(10px,10px);}"
            ".inner{display:block;background-color:#0000ff;width:50px;padding-top:10px;padding-bottom:10px;transform:translate(20px,10px);}"
            "</style></head><body><div class=\"outer\"><div class=\"inner\"></div></div></body></html>";
 }
@@ -185,7 +185,13 @@ int main(int argc, char** argv) {
         expect_pixel(rendered.pixels, 50, 90, 0, 0, 0, 0);
     }
     // B-T5: anidadas (outer (10,10) + inner (20,10), composición por suma;
-    // presupuesto T5 = 47.000, §2.3 del plan).
+    // presupuesto T5 = 47.000, §2.3 del plan). Geometría: outer rojo 100x40
+    // con padding 20; inner en la content-box (0,20)-(50,40), total
+    // (30,40)-(80,60): (35,45) azul, (15,35) rojo (fuera del inner).
+    // Desviación D1: el §2.6 del plan prescribía el outer sin fondo ni
+    // tamaño ni padding, con lo que (35,45) y (15,35) daban transparente;
+    // C pone el outer de la página T5 de la sonda (única verdad de terreno
+    // medida, failures=0) para que B-T5 mida lo mismo que T5.
     {
         B0SourceSession session(nested_page(), regular, bold, Viewport{200, 100, 1});
         auto rendered = render_session(session);

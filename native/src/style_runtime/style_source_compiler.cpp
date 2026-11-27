@@ -436,6 +436,55 @@ static bool b0_shadow_value(std::string_view v) {
     }
     return true;
 }
+static bool b0_text_shadow_component(std::string_view v) {
+    std::string_view w[6];std::size_t n=0;
+    if(!b0_split_words(v,w,6,n))return false;
+    bool has_color=false,lengths_closed=false;
+    int length_count=0;
+    for(std::size_t k=0;k<n;++k) {
+        auto word=w[k];
+        if(b0_iequals(word,"inset"))return false;
+        if(b0_iequals(word,"currentcolor")) {
+            if(has_color)return false;
+            has_color=true;
+            if(length_count)lengths_closed=true;
+            continue;
+        }
+        {
+            std::string token(word);
+            aether_color_rgba c{};
+            if(aether_color_rgba_try_parse(token.c_str(),&c)) {
+                if(has_color)return false;
+                has_color=true;
+                if(length_count)lengths_closed=true;
+                continue;
+            }
+        }
+        if(lengths_closed)return false;
+        double value=0;
+        if(!b0_signed_length(word,value))return false;
+        if(length_count==3)return false;
+        if(length_count==0||length_count==1) {
+            if(std::fabs(value)>8192)return false;
+        } else {
+            if(value!=0)return false;
+        }
+        ++length_count;
+    }
+    return length_count>=2;
+}
+static bool b0_text_shadow_value(std::string_view v) {
+    if(b0_iequals(v,"none"))return true;
+    std::size_t i=0;
+    for(;;) {
+        const std::size_t comma=v.find(',',i);
+        const std::string_view component=comma==std::string_view::npos?v.substr(i):v.substr(i,comma-i);
+        if(!b0_text_shadow_component(component))return false;
+        if(comma==std::string_view::npos)break;
+        i=comma+1;
+    }
+    return true;
+}
 // Ciclo 06 (Cambio 1): ¿empieza el valor por "linear-gradient("?
 // Réplica exacta del bucle insensible a mayúsculas de la superficie
 // (admission.cpp:73-79); starts_gradient no es reutilizable (namespace
@@ -510,6 +559,29 @@ static bool b0_transform_value(std::string_view v) {
         if(!b0_alpha(v[i]))return false;
     }
 }
+// Ciclo 14 (Cambio 3): overflow en B0. Espejo de la rama de admision de
+// superficie (admission.cpp, Cambio 1): longhands 1 palabra, shorthand
+// 1-2 palabras, keywords visible|hidden|auto|scroll|clip (b0_iequals,
+// insensible a mayusculas, como box-shadow/text-shadow/transform).
+// `inherit` y globales se rechazan (los gates pinnean computados).
+// Va ANTES del bucle de un solo token (junto a box-shadow/text-shadow/
+// transform, :602-627): el shorthand de 2 valores es multi-token y el
+// bucle ya habria devuelto `false` (misma trampa que text-shadow,
+// ciclo 13 Cambio 3).
+static bool b0_overflow_value(std::string_view v,bool shorthand) {
+    std::size_t i=0,n=0;
+    for(;;) {
+        while(i<v.size()&&b0_css_ws(v[i]))++i;
+        if(i>=v.size())return n>0&&(!shorthand||n<=2);
+        const std::size_t start=i;
+        while(i<v.size()&&!b0_css_ws(v[i]))++i;
+        const std::string_view word=v.substr(start,i-start);
+        if(!b0_iequals(word,"visible")&&!b0_iequals(word,"hidden")&&!b0_iequals(word,"auto")&&!b0_iequals(word,"scroll")&&!b0_iequals(word,"clip"))return false;
+        ++n;
+        if(!shorthand&&n>1)return false;
+        if(shorthand&&n>2)return false;
+    }
+}
 // B0 capability evidence uses the compiler's decoded declaration name and
 // component lexer. It never extracts CSS or reconstructs selector syntax.
 // This is deliberately stricter than general CSS acceptance.
@@ -551,6 +623,17 @@ static bool b0_declaration_supported(const std::string& name,const std::string& 
     // una rama junto a `opacity` (:533) seria inalcanzable para valores
     // multi-token (el bucle ya devolvio `false`).
     if(name=="box-shadow")return b0_shadow_value(value);
+    // Ciclo 13 (Cambio 3): text-shadow en B0. Replica local de
+    // text_shadow_value/text_shadow_component (admission.cpp): px-only,
+    // blur == 0, maximo 3 longitudes (sin spread), `inset` rechazado,
+    // `none` admitido, sombras multiples admitidas. La puerta es px-only
+    // como la admision de superficie: el runtime (shadow_list_parse,
+    // shadow_values.cpp:69-73) admite em/rem y los resuelve con font 16,
+    // pero el aplicado usa el font real (trampa em/rem del ciclo 04,
+    // §2.4); admitir em aqui divergiria. Va ANTES del bucle de un solo
+    // token (junto a box-shadow): una rama junto a `opacity` seria
+    // inalcanzable para valores multi-token (el bucle ya devolvio `false`).
+    if(name=="text-shadow")return b0_text_shadow_value(value);
     // Ciclo 10 (Cambio 1): transform en B0. Réplica local de
     // transform_value/transform_component (admission.cpp:272-287,
     // :241-267): px-only, topes del kernel (bounded_offset,
@@ -565,6 +648,8 @@ static bool b0_declaration_supported(const std::string& name,const std::string& 
     // (:533) seria inalcanzable para valores multi-token (el bucle ya
     // devolvio `false`).
     if(name=="transform")return b0_transform_value(value);
+    if(name=="overflow")return b0_overflow_value(value,true);
+    if(name=="overflow-x"||name=="overflow-y")return b0_overflow_value(value,false);
     css_component_lexer lexer(value.data(),value.size());
     css_variable_token first; bool found=false;
     for(;;){auto t=lexer.next();if(t.kind==css_variable_token_kind::end)break;
@@ -607,7 +692,7 @@ static bool b0_declaration_supported(const std::string& name,const std::string& 
     if(name=="direction")return word("ltr");
     if(name=="text-align")return word("start")||word("center");
     if(name=="opacity")return number(-std::numeric_limits<double>::max(),std::numeric_limits<double>::max(),false,false)||percent(-std::numeric_limits<double>::max(),std::numeric_limits<double>::max(),false);
-    if(name=="height")return word("auto");
+    if(name=="height")return word("auto")||number(0,8192,true,false); // Ciclo 12: altura px solo para <img> (verify_style la exige por tag); la puerta 8 de B0 se mueve de -10/3/4 a -10/4/3 (documentado §1 Q2).
     if(name=="width")return word("auto")||number(0,8192,true,false);
     if(name=="color" || name=="border-color")return color();
     if(name=="background-color")return color()||word("transparent");

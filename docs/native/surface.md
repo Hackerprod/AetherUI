@@ -6,7 +6,15 @@ preparation and software rendering, not a host-supplied command adapter. Public
 lists have already lost some native metadata, including CSS opacity grouping;
 this API cannot retrospectively detect all such omissions. Color alpha is not
 proof of overlapping CSS opacity groups. Text, images, unsupported scroll and
-other unsupported commands fail rather than falling back. Gradient budgets
+other unsupported commands fail rather than falling back. Horizontal and
+vertical scroll containers with offset 0 are admitted since cycles 14-15
+(overflow-x and overflow-y in {visible,hidden,auto,scroll,clip}); `height`
+px 1..2048 is admitted in non-root block boxes (`auto` remains the normal
+case; `height` in html/body and in controls rejects; out of range in the
+surface route is LIMIT_EXCEEDED -11, not UNSUPPORTED); the scrollbar chrome
+is published per `scrollbar_is_visible` (scroll always, auto only with
+overflow); anything else still fails out loud.
+Gradient budgets
 are per-pixel interior 1 / border 2048 (cycle 03); large gradients render
 in the surface route, and large-gradient P4 is PASS there. Gradients render
 in the B0 route too (cycle 06): `linear-gradient(` g1, `auto|cover|contain`
@@ -16,7 +24,7 @@ Box-shadow budgets are `(columns+rows)·256 + 2/px`
 rejected. B0 admits box-shadow since cycle 09. Translate budgets are 0 for
 the transform itself; a translated Fill charges its clipped pixel count
 (cycle 05); only translations render in the surface route; scale, rotation,
-skew and matrix are rejected. B0 admits translate since cycle 10: `translate` / `translateX` / `translateY` / `translateZ` (Z only zero), `none`, px-only, |component| ≤ 65536 per function; the accumulated sum is guarded by validate_controls; translate on `<html>` is STYLE/UNSUPPORTED; 65437px on a 100-wide box is create rc=0 + render -10/9/3. Opacity budgets are surface_bytes/4·2 per group (cycle 07); groups nest to 8, the 9th is LIMIT_EXCEEDED in preparation; opacity clamps to [0,1] (2 → 1, -1 → 0); opacity on <body> is rejected (the body is the layout root); opacity on <html> is rejected. B0 admits opacity since cycle 08. Native text,
+skew and matrix are rejected. B0 admits translate since cycle 10: `translate` / `translateX` / `translateY` / `translateZ` (Z only zero), `none`, px-only, |component| ≤ 65536 per function; the accumulated sum is guarded by validate_controls; translate on `<html>` is STYLE/UNSUPPORTED; 65437px on a 100-wide box is create rc=0 + render -10/9/3. Fractional translate over text renders since cycle 11: finalize_paint prepares each glyph mask with the displaced pen's subpixel phase (mod-64 addition), so 1/64-multiples render and non-multiples still reject in the kernel grid (-10); fractional translate over controls and gradients still rejects (-10, fractional clip). Images render in the surface route since cycle 12: `<img>` with explicit `width`/`height` px in style, registered raster `src` (reuses the `DRAW_BACKGROUND_IMAGE` command; no clip, so fractional translate renders); no size, HTML size attributes, `srcset`, unregistered `src` and SVG reject. Text shadows render in the surface route since cycle 13: `text-shadow` with blur 0 only, offsets on the 1/64 grid up to 8192, hex/name/currentColor; the shadow reuses the text glyph mask translated by the offset (same mask, shadow color); blur > 0, inset, spread, off-grid offsets and controls reject. Opacity budgets are surface_bytes/4·2 per group (cycle 07); groups nest to 8, the 9th is LIMIT_EXCEEDED in preparation; opacity clamps to [0,1] (2 → 1, -1 → 0); opacity on <body> is rejected (the body is the layout root); opacity on <html> is rejected. B0 admits opacity since cycle 08. Native text,
 resources and a complete real page remain R2 work.
 
 ## Ownership and states

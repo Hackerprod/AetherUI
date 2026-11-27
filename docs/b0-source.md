@@ -57,10 +57,29 @@ U+2022 bullets, one per scalar, never the authored value.
   bytes total <=64 MiB per frame, <=16384 tiles per layer. An unregistered
   source rejects with UNSUPPORTED at stage PREPARATION (8), never paints
   without the image.
-* Block/static/content-box, width auto/px, height auto, nonnegative px edges,
-  uniform solid/none border, opaque text/solid background or transparent
-  background. No authored display:none, flex, positions, percentages, calc,
-  custom properties, gradients, shadows, transforms or authored overflow.
+* Image elements (`<img>`, cycle 12): explicit `width` and `height` px required
+  (inline or class); registered raster `src` only (`alt` ignored); unregistered
+  `src` rejects with UNSUPPORTED at stage PREPARATION (8); `<img/>` and
+  `</img>` render (tolerant parser).
+* Text shadows (`text-shadow`, cycle 13): blur 0 only; offsets on
+  the 1/64 grid up to 8192; inherited from `body`/`html`; controls
+  reject with UNSUPPORTED at stage STYLE (4); off-grid offsets
+  render with UNSUPPORTED at stage RASTER (9).
+* Block/static/content-box, width auto/px, height auto or px 1..2048 in
+  non-root block boxes (`img` keeps its unit-only check without range),
+  nonnegative px edges, uniform solid/none border, opaque text/solid
+  background or transparent background. No authored display:none, flex,
+  positions, percentages, calc, custom properties, gradients, shadows or
+  transforms. Horizontal and vertical scroll containers with offset 0 are
+  admitted since cycles 14-15 (overflow-x and overflow-y in
+  {visible,hidden,auto,scroll,clip}); root scroll and offset > 0 remain
+  unsupported. A subset rejection is -10/3/4 (CSS/CSS_LOSS); a
+  computed-style rejection is -10/4/3 (STYLE/UNSUPPORTED); overflow on
+  `<body>` is rejected in `verify_style` (Q3). `height` px 1..2048 is
+  admitted in non-root block boxes (checked in `verify_style`;
+  `height:0px` and `height` > 2048px reject with -10/4/3,
+  `height:8193px`+ with -10/3/4 because the subset rejects > 8192);
+  `height` in html/body/controls rejects with -10/4/3.
   Uniform circular radii have the limited additive contract below.
 
 UA v1 is private and precedes authors: zero box edges, auto width/height,
@@ -126,7 +145,8 @@ stage 6 with reason UNSUPPORTED; CSS syntax rejection remains stage 3/CSS_LOSS
 and disallowed computed node styles stage 4/UNSUPPORTED.
 
 Solid backgrounds may be opaque or transparent. Radius does not clip descendants:
-overflow remains visible. Input text retains its existing rectangular content-box
+overflow remains visible except inside an admitted scroll container
+(cycles 14-15), where the container clips to its padding box. Input text retains its existing rectangular content-box
 clip, including long values/placeholders and masked password bullets. Rounded
 clips, nested rounded clipping, shadows and gradients are not added.
 Background images are supported only in square (radius 0) boxes; see Limits

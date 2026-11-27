@@ -8,7 +8,7 @@ namespace aether::rendering::html_ltr::session_validation {
 inline void require(bool v){if(!v)throw Error{AETHER_ERROR_INTERNAL};}
 inline void core(aether_status_t s){if(s!=AETHER_OK)throw Error{s==AETHER_ERROR_OUT_OF_MEMORY?s:AETHER_ERROR_INTERNAL};}
 inline constexpr const char* ua=
- "html,body,div,h1,p {display:block;position:static;box-sizing:content-box;width:auto;height:auto;margin-top:0px;margin-right:0px;margin-bottom:0px;margin-left:0px;padding-top:0px;padding-right:0px;padding-bottom:0px;padding-left:0px;border-width:0px;border-style:none;overflow:visible;opacity:1;background-color:transparent;}"
+ "html,body,div,h1,p,img {display:block;position:static;box-sizing:content-box;width:auto;height:auto;margin-top:0px;margin-right:0px;margin-bottom:0px;margin-left:0px;padding-top:0px;padding-right:0px;padding-bottom:0px;padding-left:0px;border-width:0px;border-style:none;overflow:visible;opacity:1;background-color:transparent;}"
  "html {overflow-x:clip;overflow-y:clip;font-family:AetherLTR;font-size:16px;font-weight:400;line-height:24px;color:#202020;white-space:nowrap;text-align:start;direction:ltr;writing-mode:horizontal-tb;}";
 inline aether_color_rgba color(unsigned rgb){return {float((rgb>>16)&255)/255,float((rgb>>8)&255)/255,float(rgb&255)/255,1};}
 inline bool same(aether_color_rgba a,aether_color_rgba b){return a.r==b.r&&a.g==b.g&&a.b==b.b&&a.a==b.a;}
@@ -39,13 +39,29 @@ inline void verify_style(aether_style_map_t map,aether_node_t node,const Node& a
  auto handle=aether_style_map_get(map,node);require(handle);Flat flat;auto code=aether_computed_style_copy(handle,&flat.s);aether_computed_style_handle_destroy(handle);core(code);const auto& s=flat.s;
  const auto& e=authored.inherited;
  require(s.font_size==e.font_size&&s.font_weight==int(e.font_weight)&&s.line_height==e.line_height&&same(s.color,color(e.color_rgb))&&std::string_view(s.font_family)=="AetherLTR");
- require(s.display==AETHER_DISPLAY_BLOCK&&s.position==AETHER_POSITION_STATIC&&s.box_sizing==AETHER_BOX_SIZING_CONTENT_BOX&&s.height.unit==AETHER_CSS_UNIT_AUTO&&s.visible&&s.white_space==AETHER_WHITE_SPACE_NOWRAP&&s.text_align==AETHER_TEXT_ALIGN_START&&s.text_transform==AETHER_TEXT_TRANSFORM_NONE&&s.overflow_x==(authored.tag=="html"?AETHER_OVERFLOW_CLIP:AETHER_OVERFLOW_VISIBLE)&&s.overflow_y==(authored.tag=="html"?AETHER_OVERFLOW_CLIP:AETHER_OVERFLOW_VISIBLE));
- require(!s.has_text_gradient&&(s.background_layers.count==0||(s.background_layers.count==1&&((s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_IMAGE_URL&&s.background_layers.items[0].image_source&&*s.background_layers.items[0].image_source)||s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_LINEAR_GRADIENT)))&&!s.backdrop_filters.count&&!s.text_shadows.count&&!s.transition_properties&&!s.transition_duration&&!s.transition_delay&&s.z_index_kind==AETHER_Z_INDEX_AUTO);
+ require(s.display==AETHER_DISPLAY_BLOCK&&s.position==AETHER_POSITION_STATIC&&s.box_sizing==AETHER_BOX_SIZING_CONTENT_BOX&&((authored.tag=="img")?s.height.unit==AETHER_CSS_UNIT_PX:(s.height.unit==AETHER_CSS_UNIT_AUTO||(authored.tag!="html"&&authored.tag!="body"&&authored.tag!="input"&&authored.tag!="button"&&s.height.unit==AETHER_CSS_UNIT_PX)))&&s.visible&&s.white_space==AETHER_WHITE_SPACE_NOWRAP&&s.text_align==AETHER_TEXT_ALIGN_START&&s.text_transform==AETHER_TEXT_TRANSFORM_NONE&&((authored.tag=="html")?(s.overflow_x==AETHER_OVERFLOW_CLIP&&s.overflow_y==AETHER_OVERFLOW_CLIP):((s.overflow_x==AETHER_OVERFLOW_VISIBLE||s.overflow_x==AETHER_OVERFLOW_HIDDEN||s.overflow_x==AETHER_OVERFLOW_AUTO||s.overflow_x==AETHER_OVERFLOW_SCROLL||s.overflow_x==AETHER_OVERFLOW_CLIP)&&(s.overflow_y==AETHER_OVERFLOW_VISIBLE||s.overflow_y==AETHER_OVERFLOW_HIDDEN||s.overflow_y==AETHER_OVERFLOW_AUTO||s.overflow_y==AETHER_OVERFLOW_SCROLL||s.overflow_y==AETHER_OVERFLOW_CLIP))));
+ // Ciclo 15 (Cambio 2): overflow admitido por valores COMPUTADOS (tras
+ // normalize_overflow_axes, style_runtime_core.cpp:445-463): horizontal y
+ // vertical en {visible,hidden,auto,scroll,clip}. `height` px admitida
+ // en cajas de bloque no-raiz (el rango 1..2048 lo garantiza css(),
+ // Cambio 1); `img` sigue exigiendo PX; html/body/input/button siguen
+ // exigiendo AUTO. html sigue exigiendo CLIP en ambos ejes. `body` con
+ // cualquier eje != VISIBLE se rechaza en css() (Cambio 1 del ciclo 14,
+ // Q3), no aqui.
+ require(!s.has_text_gradient&&(s.background_layers.count==0||(s.background_layers.count==1&&((s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_IMAGE_URL&&s.background_layers.items[0].image_source&&*s.background_layers.items[0].image_source)||s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_LINEAR_GRADIENT)))&&!s.backdrop_filters.count&&!s.transition_properties&&!s.transition_duration&&!s.transition_delay&&s.z_index_kind==AETHER_Z_INDEX_AUTO);
  // Ciclo 04 (Cambio 2): box_shadows admitidas exigiendo inset == FALSE por
  // sombra (sin re-chequeo de topes: los garantiza css(), §2.5). `inset` es
  // el único caso de pérdida silenciosa en el builder; si una futura
  // modificación lo admitiera en css(), la página fallaría en voz alta aquí.
  for(int32_t i=0;i<s.box_shadows.count;++i)require(s.box_shadows.items[i].inset==AETHER_FALSE);
+ // Ciclo 13 (Cambio 2): text_shadows admitidas exigiendo
+ // inset == FALSE y spread == 0 por sombra (sin re-chequeo de
+ // topes: los garantiza css(), §2.5). inset y spread son los dos
+ // casos de perdida silenciosa en el runtime (shadow_list_parse
+ // con box=false los rechaza y la declaracion se perderia sin
+ // que nadie lo notara); si una futura modificacion los admitiera
+ // en css(), la pagina fallaria en voz alta aqui.
+ for(int32_t i=0;i<s.text_shadows.count;++i)require(s.text_shadows.items[i].inset==AETHER_FALSE&&s.text_shadows.items[i].spread_radius==0);
  // Ciclo 05 (Cambio 2): transforms admitidas exigiendo kind TRANSLATE por
  // operación (sin re-chequeo de topes: los garantiza css(), §2.5). Cualquier
  // otro kind parsea bien en el runtime pero el kernel lo rechaza.
@@ -64,6 +80,7 @@ inline void verify_style(aether_style_map_t map,aether_node_t node,const Node& a
  std::map<std::string,std::string> ds(authored.declarations.begin(),authored.declarations.end());
  const auto length=[&](const std::string& key,aether_css_length actual,bool aut=false){auto it=ds.find(key);if((it==ds.end()&&aut)||(it!=ds.end()&&it->second=="auto")){require(actual.unit==AETHER_CSS_UNIT_AUTO);return;}require(actual.unit==AETHER_CSS_UNIT_PX&&actual.value==(it==ds.end()?0:float(number(it->second))));};
  length("width",s.width,true);
+ length("height",s.height,true);
  const auto edges=[&](const char* prefix,aether_css_edges x){length(std::string(prefix)+"-top",x.top);length(std::string(prefix)+"-right",x.right);length(std::string(prefix)+"-bottom",x.bottom);length(std::string(prefix)+"-left",x.left);};
  edges("margin",s.margin);edges("padding",s.padding);
  for(auto x:{s.border_width.top,s.border_width.right,s.border_width.bottom,s.border_width.left})length("border-width",x);
@@ -80,6 +97,13 @@ inline void verify_dom(aether_doc_t doc,const Inventory& inventory,std::vector<a
     const auto attribute=[&](const char* name){auto it=node->attributes.find(name);return it==node->attributes.end()?std::string():it->second;};
     require(attribute("type")==authored.type&&attribute("value")==authored.value&&attribute("placeholder")==authored.placeholder);
     if(authored.tag=="input"){require(node->children.empty());continue;}
+   }
+   // Ciclo 12 (Cambio 3, Edición 3): <img> espeja la rama input/button.
+   // El cross-check `src` ata el DOM parseado con el inventario admitido.
+   if(authored.tag=="img"){
+    const auto attribute=[&](const char* name){auto it=node->attributes.find(name);return it==node->attributes.end()?std::string():it->second;};
+    require(attribute("src")==authored.src);
+    require(node->children.empty());
    }
    if(authored.leaf()){require(node->children.size()==(authored.text.empty()?0u:1u));if(!authored.text.empty())require(node->children[0]->type==AETHER_NODE_TEXT&&node->children[0]->text==authored.text);continue;}
    size_t child=0,trivia=0;

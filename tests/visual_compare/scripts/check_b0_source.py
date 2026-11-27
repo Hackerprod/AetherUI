@@ -95,4 +95,55 @@ for name in [bg_html,bg_image]:
 bg_entries=entries+[{'path':bg_image,'role':'image','mime':'image/png','size_bytes':(source/bg_image).stat().st_size,'sha256':digest((source/bg_image).read_bytes())}]
 manifest('resources-image.json',bg_entries)
 run('bg-image',0,html=bg_html,inventory='resources-image.json',images=[(bg_image,bg_image)])
+# Ciclo 12 (§2.11): caso img-element por la ABI v2 (create_v2). Manifest
+# SEPARADO (resources-img.json, no extender resources-image.json): el caso
+# bg-image fallaría con `unconsumed` (exit 6) si su manifest llevara una
+# imagen que su página no usa. El oráculo recibe las 2 imágenes y compara
+# byte a byte contra la captura del CLI.
+img_html='img_element.html';img_images=['rgbw2.png','red1.png']
+for name in [img_html]+img_images:
+    original=repo/'native/tests/fixtures/b0'/name
+    shutil.copyfile(original,source/name)
+    assert (source/name).read_bytes()==original.read_bytes()
+    provenance.append({'source':str(original.relative_to(repo)),'staged':name,'sha256':digest(original.read_bytes())})
+(output/'source-provenance.json').write_text(json.dumps(provenance,indent=2))
+img_entries=entries+[{'path':img,'role':'image','mime':'image/png','size_bytes':(source/img).stat().st_size,'sha256':digest((source/img).read_bytes())} for img in img_images]
+manifest('resources-img.json',img_entries)
+run('img-element',0,html=img_html,inventory='resources-img.json',images=[(img,img) for img in img_images])
+# Ciclo 13 (§2.19): caso text-shadow por la ABI v2 (create_v2). Manifest
+# SEPARADO (resources-text-shadow.json, solo las 2 fuentes, rol font): el
+# caso no usa imagenes; extender resources.json o resources-image.json con
+# una entrada no usada lo haria fallar con `unconsumed` (exit 6).
+ts_html='text_shadow.html'
+original=repo/'native/tests/fixtures/b0'/ts_html
+shutil.copyfile(original,source/ts_html)
+assert (source/ts_html).read_bytes()==original.read_bytes()
+provenance.append({'source':str(original.relative_to(repo)),'staged':ts_html,'sha256':digest(original.read_bytes())})
+(output/'source-provenance.json').write_text(json.dumps(provenance,indent=2))
+manifest('resources-text-shadow.json',entries)
+run('text-shadow',0,html=ts_html,inventory='resources-text-shadow.json')
+# Ciclo 14 (§2.20): caso scroll por la ABI v2 (create_v2). Manifest
+# SEPARADO (resources-scroll.json, solo las 2 fuentes, rol font): el
+# caso no usa imagenes; extender resources.json o resources-image.json
+# con una entrada no usada lo haria fallar con `unconsumed` (exit 6).
+scroll_html='scroll.html'
+original=repo/'native/tests/fixtures/b0'/scroll_html
+shutil.copyfile(original,source/scroll_html)
+assert (source/scroll_html).read_bytes()==original.read_bytes()
+provenance.append({'source':str(original.relative_to(repo)),'staged':scroll_html,'sha256':digest(original.read_bytes())})
+(output/'source-provenance.json').write_text(json.dumps(provenance,indent=2))
+manifest('resources-scroll.json',entries)
+run('scroll',0,html=scroll_html,inventory='resources-scroll.json')
+# Ciclo 15 (§2.20): caso scroll-vertical por la ABI v2 (create_v2). Manifest
+# SEPARADO (resources-scroll-vertical.json, solo las 2 fuentes, rol font): el
+# caso no usa imagenes; extender resources.json o resources-image.json
+# con una entrada no usada lo haria fallar con `unconsumed` (exit 6).
+scroll_vertical_html='scroll_vertical.html'
+original=repo/'native/tests/fixtures/b0'/scroll_vertical_html
+shutil.copyfile(original,source/scroll_vertical_html)
+assert (source/scroll_vertical_html).read_bytes()==original.read_bytes()
+provenance.append({'source':str(original.relative_to(repo)),'staged':scroll_vertical_html,'sha256':digest(original.read_bytes())})
+(output/'source-provenance.json').write_text(json.dumps(provenance,indent=2))
+manifest('resources-scroll-vertical.json',entries)
+run('scroll-vertical',0,html=scroll_vertical_html,inventory='resources-scroll-vertical.json')
 print('PASS original B0/B1/B2 capture, independent C11 pixel transport, resource and rejection matrix; NOT browser parity')

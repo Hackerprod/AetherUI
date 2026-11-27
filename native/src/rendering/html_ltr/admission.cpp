@@ -67,7 +67,7 @@ bool split_words(std::string_view v,std::string_view* words,std::size_t max,std:
     }
     return count>0;
 }
-bool inherited_property(std::string_view p) {return p=="font-family"||p=="font-size"||p=="font-weight"||p=="line-height"||p=="color";}
+bool inherited_property(std::string_view p) {return p=="font-family"||p=="font-size"||p=="font-weight"||p=="line-height"||p=="color"||p=="text-shadow";}
 // Ciclo 03 (Cambio 1): ¿empieza el valor por "linear-gradient("?
 // Comparación insensible a mayúsculas; el parser decide el resto.
 bool starts_gradient(std::string_view v) {
@@ -227,6 +227,65 @@ bool shadow_value(std::string_view v) {
         const std::size_t comma=v.find(',',i);
         const std::string_view component=comma==std::string_view::npos?v.substr(i):v.substr(i,comma-i);
         if(!shadow_component(component))return false;
+        if(comma==std::string_view::npos)break;
+        i=comma+1;
+    }
+    return true;
+}
+// Ciclo 13 (Cambio 1): una sombra de texto de la lista, copia token a token
+// de shadow_component con tres deltas: (a) maximo 3 longitudes (la 4a es
+// spread, prohibido; el `else` de longitud 3 desaparece); (b) la longitud 2
+// (blur) exige value == 0 (ni <0, ni en (0,1), ni >0: la rebanada es blur 0);
+// (c) `inset` se rechaza siempre (igual que box-shadow). Todo lo demas
+// identico: `currentcolor`, color por aether_color_rgba_try_parse, longitudes
+// cerradas por color, |offset| <= 8192, minimo 2 longitudes.
+bool text_shadow_component(std::string_view v) {
+    std::string_view w[6];std::size_t n=0;
+    if(!split_words(v,w,6,n))return false;
+    bool has_color=false,lengths_closed=false;
+    int length_count=0;
+    for(std::size_t k=0;k<n;++k) {
+        auto word=w[k];
+        if(iequals(word,"inset"))return false;
+        if(iequals(word,"currentcolor")) {
+            if(has_color)return false;
+            has_color=true;
+            if(length_count)lengths_closed=true;
+            continue;
+        }
+        {
+            std::string token(word);
+            aether_color_rgba c{};
+            if(aether_color_rgba_try_parse(token.c_str(),&c)) {
+                if(has_color)return false;
+                has_color=true;
+                if(length_count)lengths_closed=true;
+                continue;
+            }
+        }
+        if(lengths_closed)return false;
+        double value=0;
+        if(!signed_length(word,value))return false;
+        if(length_count==3)return false;
+        if(length_count==0||length_count==1) {
+            if(std::fabs(value)>8192)return false;
+        } else {
+            if(value!=0)return false;
+        }
+        ++length_count;
+    }
+    return length_count>=2;
+}
+// Ciclo 13 (Cambio 1): lista de sombras de texto separadas por comas, copia
+// exacta de shadow_value (division simple por coma: el escaner ya bloquea
+// los parentesis, asi que ninguna coma puede estar dentro de una funcion).
+bool text_shadow_value(std::string_view v) {
+    if(iequals(v,"none"))return true;
+    std::size_t i=0;
+    for(;;) {
+        const std::size_t comma=v.find(',',i);
+        const std::string_view component=comma==std::string_view::npos?v.substr(i):v.substr(i,comma-i);
+        if(!text_shadow_component(component))return false;
         if(comma==std::string_view::npos)break;
         i=comma+1;
     }
@@ -402,6 +461,67 @@ void css(Node& node,std::string_view input) {
             // |spread| <= 8192) se comprueban aquí (§2.5 R2).
             if(!shadow_value(value))unsupported();
         }
+        else if(prop=="text-shadow") {
+            // Ciclo 13 (Cambio 1): parser propio px-only, espejo de la
+            // estructura del parser del runtime (shadow_list_parse,
+            // shadow_values.cpp:85; parse_component :11-81, box=false).
+            // `none` -> lista vacia; una o varias sombras separadas por
+            // coma; cada sombra 2-3 longitudes + color opcional.
+            // blur debe ser == 0 (rebanada blur 0); inset y spread se
+            // rechazan siempre (perdida silenciosa en el runtime, §2.5
+            // R2); los topes del kernel (|offset| <= 8192) se comprueban
+            // aqui. Controles: la propiedad se rechaza en input/button
+            // (la ruta atomica no emite sombras y la legacy queda fuera
+            // del slice); la rejilla 1/64 la aplica el kernel (grid()).
+            if(node.tag=="input"||node.tag=="button")unsupported();
+            if(!text_shadow_value(value))unsupported();
+        }
+        else if(prop=="overflow"||prop=="overflow-x"||prop=="overflow-y") {
+            // Ciclo 14 (Cambio 1): keywords del runtime (builtin_properties.cpp:817-857
+            // longhands, :1684-1708 shorthand). Longhands: 1 palabra; shorthand: 1-2.
+            // `inherit`/`initial`/`unset`/globales se rechazan: los gates (Cambios 2
+            // y 4) pinnean valores COMPUTADOS y un global haria depender el
+            // computado del padre. La rama va DESPUES de la guarda de html (:373):
+            // `overflow` no esta en inherited_property (:70), asi que html sigue
+            // rechazando ahi (S-13/B-13). El escaner (:368) ya rechaza `(`/`)`
+            // salvo background-image/transform; los valores de overflow no llevan
+            // parentesis.
+            std::string_view w[2];std::size_t n=0;
+            if(!split_words(value,w,2,n))unsupported();
+            if(prop!="overflow"&&n!=1)unsupported();
+            for(std::size_t k=0;k<n;++k) {
+                const std::string_view word=w[k];
+                if(word!="visible"&&word!="hidden"&&word!="auto"&&word!="scroll"&&word!="clip")unsupported();
+            }
+            // Ciclo 14 (Cambio 1, Q3): overflow no-visible en <body> se rechaza
+            // AQUI, no en verify_style. El body ES la raiz del layout
+            // (layout_engine.cpp:2715, root_el = body) y build_scroll rechaza
+            // cualquier entrada de scroll cuya caja sea la raiz
+            // (display_list_builder.cpp:1400-1413: INVALID_STATE -> -2 -> core()
+            // -> INTERNAL -14). Un `overflow-x:scroll` en body emite chrome
+            // siempre (scrollbar_is_visible, scrollbar_geometry.cpp:11-16) aunque
+            // no haya desborde, asi que el -14 es alcanzable sin desborde. En
+            // css() el rechazo es limpio: UNSUPPORTED (-10) con el frame
+            // preservado. `visible` en body se admite (valor por defecto; no
+            // crea estado de scroll). La comprobacion es por palabra y va DENTRO
+            // de la rama, tras split_words: `overflow:visible visible` debe
+            // admitirse y su valor crudo ("visible visible") != "visible".
+            // Espejo del guarda de opacity en body (:381).
+            if(node.tag=="body")for(std::size_t k=0;k<n;++k)if(w[k]!="visible")unsupported();
+            // Ciclo 15 (Cambio 4): la Edicion 1b del ciclo 14 se LEVANTA.
+            // La 1b rechazaba y=scroll/hidden en css() porque el gate de
+            // verify_style (Cambio 2 del ciclo 14) los rechazaba dentro de
+            // require() -> INTERNAL -14. El ciclo 15 abre el conjunto
+            // vertical en verify_style (Cambio 2: SCROLL y HIDDEN admitidos),
+            // asi que el rechazo en css() ya no tiene razon: levantar la 1b
+            // SIN abrir la puerta 5 daria -14 (misma trampa que documento el
+            // ciclo 14); las dos van juntas. La divergencia documentada por
+            // la 1b (`overflow:scroll clip` computa (scroll,hidden) y
+            // rechazaba en verify_style con -14) se CIERRA: con el vertical
+            // abierto, ese par computa admitido y rinde rc=0 (fila S-V19/
+            // B-V19). La regla de body (Q3, arriba, :496-510) sigue intacta:
+            // overflow no-visible en body sigue rechazando en css().
+        }
         else if(prop=="transform") {
             // Ciclo 05 (Cambio 1): parser propio px-only, espejo de la
             // estructura del parser del runtime (parse_transform_list,
@@ -425,6 +545,28 @@ void css(Node& node,std::string_view input) {
         else if(prop=="line-height")node.inherited.line_height=pixels(value,8,96);
         else if(prop=="font-weight") {if(value!="400"&&value!="700")unsupported();node.inherited.font_weight=value=="400"?400:700;}
         else if(prop=="width") {if(value!="auto") (void)pixels(value,1,2048);}
+        else if(prop=="height") {
+            // Ciclo 15 (Cambio 1): rama `height` para cajas de bloque
+            // no-raiz. Espejo de la rama `width` (:564): `auto` se salta
+            // (el valor por defecto); px se acota a 1..2048 con pixels()
+            // (fuera de rango -> limit(), -11, NO -10; precedente S-I21,
+            // width:3000px en img). `height` en <input>/<button> se
+            // rechaza aqui (puerta 8, controles: su camino atomico no
+            // admite altura explicita; en B0 lo rechaza verify_style,
+            // Cambio 3). `height` en <body> (no-auto) se rechaza aqui
+            // (puerta 9, espejo de la regla Q3 de overflow en body del
+            // ciclo 14 y de opacity en body del ciclo 08: el body ES la
+            // raiz del layout y build_scroll rechaza la raiz con -14).
+            // `height` en <html> nunca llega aqui: la guarda de :373 la
+            // rechaza (no esta en inherited_property, :70). Para `img` se
+            // conserva el comportamiento exacto de la rama vieja (pixels
+            // sin salto de "auto": height:auto en img sigue rechazando,
+            // como hoy; no se toca).
+            if(node.tag=="input"||node.tag=="button")unsupported();
+            if(node.tag=="body"&&value!="auto")unsupported();
+            if(node.tag=="img")pixels(value,1,2048);
+            else if(value!="auto") (void)pixels(value,1,2048);
+        }
         else if(prop=="border-style") {if(value!="none"&&value!="solid")unsupported();}
         else if(prop=="margin-top"||prop=="margin-right"||prop=="margin-bottom"||prop=="margin-left"||prop=="padding-top"||prop=="padding-right"||prop=="padding-bottom"||prop=="padding-left"||prop=="border-width") (void)pixels(value,0,128);
         else unsupported();
@@ -480,6 +622,61 @@ class Recognizer {
         }
         destination.assign(value);
     }
+    // Ciclo 12 (Cambio 1, Edición 2): <img> void con src/style/alt.
+    // Espeja control_attributes y el espaciado genérico de opening():
+    // exactamente un espacio tras el nombre del tag; entre atributos, los
+    // espacios se saltan como en el camino genérico. '/' (autocierre) ->
+    // unsupported() (la gramática authored de superficie es estricta).
+    // Tras css(), exige width y height declarados con valores que terminen
+    // en `px`, rechazando "auto" explícitamente: css() salta la validación
+    // de "auto" (:427) pero lo registra (:431), y verify_style lo aceptaría
+    // (session_validation.h:66) — sin este chequeo, width:auto se colaría
+    // (M3, Rev 2).
+    void img_attributes(Node& node) {
+        const auto after_name=at;
+        while(at<source.size()&&source[at]==' ')++at;
+        if(at>=source.size())invalid();
+        if(at==after_name||at-after_name!=1)unsupported();
+        bool src=false,style=false,alt=false;
+        // D3: el primer atributo NO exige otro espacio (el chequeo previo
+        // ya consumió el único espacio tras el tag); los siguientes sí
+        // (≥1 espacio entre atributos, saltados como en el camino genérico).
+        // Sin esta distinción, la primera iteración caía en
+        // `at==separator` y todo <img> rechazaba con -10 en admisión.
+        bool first=true;
+        for(;;) {
+            const auto separator=at;
+            while(at<source.size()&&source[at]==' ')++at;
+            if(at==source.size())invalid();
+            if(source[at]=='>') {++at;break;}
+            if(source[at]=='/'||ws(source[at]))unsupported();
+            if(!first&&at==separator)unsupported();
+            first=false;
+            const auto attr=name();expect('=');expect('"');const auto begin=at;
+            while(at<source.size()&&source[at]!='"')++at;
+            if(at==source.size())invalid();
+            const auto val=source.substr(begin,at-begin);++at;
+            bool* seen=nullptr;
+            if(attr=="src")seen=&src;
+            else if(attr=="style")seen=&style;
+            else if(attr=="alt")seen=&alt;
+            else unsupported();
+            if(*seen)unsupported();
+            *seen=true;
+            if(attr=="src") {
+                if(val.empty())unsupported();
+                node.src.assign(val);
+            } else if(attr=="style")css(node,val);
+            // alt: opcional, ignorado (no se guarda ni se valida su contenido).
+        }
+        if(!src||!style)unsupported();
+        bool width_px=false,height_px=false;
+        for(const auto& d:node.declarations) {
+            if(d.first=="width"&&d.second.size()>=2&&d.second.substr(d.second.size()-2)=="px")width_px=true;
+            if(d.first=="height"&&d.second.size()>=2&&d.second.substr(d.second.size()-2)=="px")height_px=true;
+        }
+        if(!width_px||!height_px)unsupported();
+    }
     void control_attributes(Node& node) {
         bool type=false,value=false,placeholder=false,style=false;
         for(;;) {
@@ -513,7 +710,8 @@ class Recognizer {
     }
     void opening(Node& node) {
         expect('<');const auto tag=name();node.tag.assign(tag);
-        if(tag!="html"&&tag!="body"&&tag!="div"&&tag!="h1"&&tag!="p"&&!(profile==2&&(tag=="input"||tag=="button")))unsupported();
+        if(tag!="html"&&tag!="body"&&tag!="div"&&tag!="h1"&&tag!="p"&&tag!="img"&&!(profile==2&&(tag=="input"||tag=="button")))unsupported();
+        if(tag=="img"){img_attributes(node);return;}
         if(node.control()){control_attributes(node);return;}
         const auto after_name=at;
         while(at<source.size()&&source[at]==' ')++at;
@@ -544,11 +742,12 @@ class Recognizer {
         Node node;node.parent=parent;if(parent!=Node::no_parent)node.inherited=result.nodes[parent].inherited;
         opening(node);
         if(parent==Node::no_parent) {if(node.tag!="html")unsupported();}
-        else {const auto& p=result.nodes[parent].tag;if(p=="html"){if(node.tag!="body"||!result.nodes[parent].children.empty())unsupported();}else if(node.tag!="div"&&node.tag!="h1"&&node.tag!="p"&&!(profile==2&&node.control()))unsupported();}
+        else {const auto& p=result.nodes[parent].tag;if(p=="html"){if(node.tag!="body"||!result.nodes[parent].children.empty())unsupported();}else if(node.tag!="div"&&node.tag!="h1"&&node.tag!="p"&&node.tag!="img"&&!(profile==2&&node.control()))unsupported();}
         if(node.inherited.line_height<node.inherited.font_size)unsupported();
         const auto index=result.nodes.size();result.nodes.push_back(std::move(node));
         if(parent!=Node::no_parent)result.nodes[parent].children.push_back(index);
         if(result.nodes[index].input())return index;
+        if(result.nodes[index].tag=="img")return index;
         if(result.nodes[index].leaf()) {
             if(result.leaf_count==64)limit();
             ++result.leaf_count;

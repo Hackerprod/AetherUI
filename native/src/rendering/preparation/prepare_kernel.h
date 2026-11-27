@@ -61,6 +61,9 @@ std::optional<Error> prepare_commands(std::span<const CommandType> commands,bool
     if(native_text_required && !t->native)return error(ErrorCode::INVALID_PAYLOAD);
     if(auto e=validation.native_add(*t))return error(*e);
    }
+   // Ciclo 13 (Cambio 10): la sombra lleva su nativa por peek (D9);
+   // el hook la cobra en el presupuesto igual que al texto (D10).
+   if(auto e=validation.native_shadow(command,native_text_required))return error(*e);
    const bool pushes = std::holds_alternative<PushTransform>(command) ||
     std::holds_alternative<PushClip>(command) || std::holds_alternative<BeginChunk>(command) || std::holds_alternative<PushScroll>(command);
    if (pushes && transforms.size()+clips.size()+chunks.size()+scrolls.size() >= max_scope_depth) return error(ErrorCode::LIMIT_EXCEEDED);

@@ -494,12 +494,24 @@ static void paint_box(aether_display_list_builder_s* builder,
             }
         }
             if(builder->native_text_runs && cmds.size()!=first_text_command) {
-                // Reject effects/gradient until their resource contract exists.
-                if(cmds.size()!=first_text_command+1 || cmds.back().tag!=AETHER_PAINT_DRAW_TEXT)
+                // Ciclo 13 (Cambio 5): se admiten comandos DRAW_TEXT_SHADOW
+                // previos al DRAW_TEXT, todos de esta misma caja (mismo texto,
+                // rect y fuente). El entry de text_runs apunta al DRAW_TEXT,
+                // no al primer comando de la caja.
+                std::size_t draw_index=first_text_command;
+                while(draw_index<cmds.size() && cmds[draw_index].tag==AETHER_PAINT_DRAW_TEXT_SHADOW) {
+                    const auto& sh=cmds[draw_index].data.draw_text_shadow;
+                    if(!sh.text || std::string_view(sh.text)!=box->text || sh.rect.x!=box->content_box.x || sh.rect.y!=box->content_box.y || sh.rect.width!=box->content_box.width || sh.rect.height!=box->content_box.height ||
+                       std::string_view(sh.font_family,strnlen(sh.font_family,sizeof(sh.font_family)))!=std::string_view(style.font_family.data(),strnlen(style.font_family.data(),style.font_family.size())) ||
+                       sh.font_size!=style.font_size || sh.font_weight!=style.font_weight ||
+                       sh.text_align!=AETHER_TEXT_ALIGN_START) throw std::runtime_error("native text effects unsupported");
+                    ++draw_index;
+                }
+                if(cmds.size()!=draw_index+1 || cmds.back().tag!=AETHER_PAINT_DRAW_TEXT)
                     throw std::runtime_error("native text effects unsupported");
                 auto placement=box->native_text;
                 placement.baseline += box->content_box.y;
-                builder->native_text_runs->push_back({first_text_command,std::move(placement)});
+                builder->native_text_runs->push_back({draw_index,std::move(placement)});
             }
         if (ctx.has_transform) emit_pop_transform(cmds);
         return;
@@ -512,6 +524,41 @@ static void paint_box(aether_display_list_builder_s* builder,
         // Background fill + border stroke
         paint_background_and_border(builder, box, box->element == builder->canvas_background_source,
                                     ctx, cmds);
+
+        // Ciclo 12: <img> reutiliza DRAW_BACKGROUND_IMAGE (ver plan Q1).
+        // El tag es historico: el comando significa "pintar rect de imagen"
+        // en general, no solo fondo. Sin PushClip (el flip fraccionario del
+        // plan §0.2 C6): el kernel acepta Image fraccionaria sin clip.
+        // destination_rect = content box (CSS: el contenido del elemento
+        // reemplazado va en la content box; el fondo pinta en border_box).
+        // La regla 3 de command_source construye Image{destination_rect,
+        // source_rect, ...}: el rect pintado es destination_rect, no
+        // paint_rect (verificado en aether_command_source.cpp:94-116).
+        // El comando se construye inline (no via emit_draw_background_image):
+        // el emisor toma el source de un BackgroundLayerReadView cuyo
+        // Utf8ReadView solo se construye desde FrozenCString
+        // (style_read_view.h:87-92), y el src del img es un std::string
+        // plano del DOM. Los campos espejan el emisor (:120-140).
+        // La llamada a image_dimensions va con checked_paint_callback
+        // (patrón :679): guarda de época del TU, como en el bg-image.
+        if(visible&&!empty_border_box&&box->element&&box->element->tag_name=="img"){
+            const auto src_it=box->element->attributes.find("src");
+            const std::string src=src_it==box->element->attributes.end()?std::string():src_it->second;
+            aether_sizef natural{0,0};
+            const bool resolved=!src.empty()&&builder->image_dimensions&&checked_paint_callback(builder,[&]{return builder->image_dimensions(src.c_str(),&natural,builder->image_dimensions_data);})==AETHER_TRUE;
+            aether_paint_command_t cmd{};paint_command_guard_s guard{cmd};
+            cmd.tag=AETHER_PAINT_DRAW_BACKGROUND_IMAGE;
+            auto& d=cmd.data.draw_background_image;
+            d.source=checked_strdup(src.c_str());
+            d.paint_rect=box->border_box;
+            d.position_x={};d.position_y={};
+            d.size_kind=AETHER_BACKGROUND_SIZE_AUTO;d.size_x={};d.size_y={};
+            d.repeat_x=AETHER_BACKGROUND_NO_REPEAT;d.repeat_y=AETHER_BACKGROUND_NO_REPEAT;
+            d.opacity=ctx.effective_opacity;
+            if(resolved){d.source_rect={0,0,natural.width,natural.height};d.destination_rect=box->content_box;}
+            d.has_resolved_geometry=resolved?AETHER_TRUE:AETHER_FALSE;
+            cmds.push_back(cmd);guard.release();
+        }
     }
 
     bool clips = layout_box_clips(style);
@@ -1323,7 +1370,7 @@ aether_status_t build_scroll(aether_display_list_builder_t b,aether_layout_resul
   std::size_t text_index=0, glyph_count=0;
   for(std::size_t i=0;i<list->commands.size();++i) {
    const auto tag=list->commands[i].tag;
-   if(tag==AETHER_PAINT_DRAW_TEXT_GRADIENT || tag==AETHER_PAINT_DRAW_TEXT_SHADOW)
+   if(tag==AETHER_PAINT_DRAW_TEXT_GRADIENT)
     return AETHER_ERROR_INVALID_STATE;
    if(tag!=AETHER_PAINT_DRAW_TEXT)continue;
    if(text_index>=candidate->text_runs.size())return AETHER_ERROR_INVALID_STATE;

@@ -58,6 +58,10 @@ struct Validation {
   if(fonts.insert(run.font.get()).second){const auto n=run.font->source->bytes.size();if(n>64u*1024u*1024u-font_bytes)return prep::ErrorCode::LIMIT_EXCEEDED;font_bytes+=n;}
   return {};
  }
+ // Ciclo 13 (Cambio 10): no-op con la misma firma que el hook de la ruta
+ // legacy. Su variante no tiene sombra; el hook existe solo para que la
+ // plantilla compile en ambas instanciaciones (puerta C4).
+ std::optional<prep::ErrorCode> native_shadow(const InteractionCommand&,bool)const noexcept{return {};}
 };
 struct Scratch {
  OwnedVector<prep::Matrix> transforms;OwnedVector<std::size_t> clips;OwnedVector<std::int64_t> chunks;

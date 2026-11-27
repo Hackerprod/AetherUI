@@ -57,6 +57,20 @@ CopyResult copy_command(const aether_paint_command_t& source, std::size_t string
    std::string(p.font_family, *family_length), p.font_size, p.font_weight,
    p.text_align, p.color, p.wrap, std::nullopt}};
  }
+ case AETHER_PAINT_DRAW_TEXT_SHADOW: {
+  const auto& p = source.data.draw_text_shadow;
+  if (!p.text) return ErrorCode::INVALID_PAYLOAD;
+  const auto text_length = bounded_length(p.text, max_text_bytes + 1);
+  if (!text_length) return ErrorCode::LIMIT_EXCEEDED;
+  const auto family_length = bounded_length(p.font_family, sizeof(p.font_family));
+  if (!family_length) return ErrorCode::INVALID_PAYLOAD;
+  if (string_bytes > max_string_bytes || *text_length > max_string_bytes - string_bytes ||
+      *family_length > max_string_bytes - string_bytes - *text_length)
+   return ErrorCode::LIMIT_EXCEEDED;
+  return Command{TextShadow{std::string(p.text, *text_length), p.rect,
+   std::string(p.font_family, *family_length), p.font_size, p.font_weight,
+   p.text_align, p.shadow, p.wrap, std::nullopt}};
+ }
  case AETHER_PAINT_PUSH_CLIP: {
   const auto& p = source.data.push_clip;
   return Command{PushClip{p.rect, p.radii}};
@@ -111,7 +125,6 @@ CopyResult copy_command(const aether_paint_command_t& source, std::size_t string
  }
  case AETHER_PAINT_DRAW_TEXT_GRADIENT:
  case AETHER_PAINT_FILL_BORDER_SIDE:
- case AETHER_PAINT_DRAW_TEXT_SHADOW:
  case AETHER_PAINT_APPLY_BACKDROP_FILTER:
   return ErrorCode::UNSUPPORTED_TAG;
  case AETHER_PAINT_PUSH_SCROLL_OFFSET: {
@@ -194,6 +207,10 @@ SnapshotResult snapshot_with_border_groups(const AetherApi& api, aether_display_
   }
   std::size_t text_index=0;
   std::size_t image_index=0;
+  // Ciclo 13 (D9): contador de sombras consecutivas sin cerrar (racha
+  // abierta). Solo la cierra un DRAW_TEXT; cualquier otro comando con
+  // una racha abierta es INVALID_PAYLOAD (adyacencia estricta).
+  std::size_t shadow_run=0;
   std::unordered_set<const DecodedImage*> seen_images;
   std::uint64_t frame_image_bytes=0;
   NativeTextBudget native_budget;
@@ -243,6 +260,21 @@ SnapshotResult snapshot_with_border_groups(const AetherApi& api, aether_display_
      t->native=NativeText{placement.run,placement.baseline};
      if(auto e=native_budget.add(*t))return Error{*e,index,tag};
     }
+    // Ciclo 13 (D9): la sombra toma prestada la nativa del texto que
+    // la sigue (peek sin consumir). Adyacencia estricta: una racha de
+    // sombras solo puede cerrarla un DRAW_TEXT; cualquier otro comando
+    // con una racha abierta es INVALID_PAYLOAD.
+    auto* sh=std::get_if<TextShadow>(&command);
+    if(sh){
+     if(text_index>=text_runs.size() || text_runs[text_index].command_index<=std::size_t(i))return Error{ErrorCode::INVALID_PAYLOAD,index,tag};
+     const auto& placement=text_runs[text_index].placement;
+     sh->native=NativeText{placement.run,placement.baseline};
+     if(auto e=native_budget.add(*sh))return Error{*e,index,tag};
+     ++shadow_run;
+    } else {
+     if(shadow_run>0 && !t)return Error{ErrorCode::INVALID_PAYLOAD,index,tag};
+     shadow_run=0;
+    }
    }
    // Regla 2b (§2.2.6): espejo exacto del chequeo de texto — la siguiente
    // entrada del sidecar debe corresponder a este comando si y solo si el
@@ -269,6 +301,9 @@ SnapshotResult snapshot_with_border_groups(const AetherApi& api, aether_display_
   if (cancelled(cancellation)) return Error{ErrorCode::CANCELLED, index, tag};
   if(text_index!=text_runs.size())return Error{ErrorCode::INVALID_PAYLOAD,index,tag};
   if(image_index!=images.size())return Error{ErrorCode::INVALID_PAYLOAD,index,tag};
+  // Ciclo 13 (D9): ninguna racha de sombras puede quedar abierta al final
+  // (el ultimo comando no-texto ya habria fallado; assert explicito).
+  if(shadow_run!=0)return Error{ErrorCode::INVALID_PAYLOAD,index,tag};
   return snapshot;
  } catch (const std::bad_alloc&) {
   return Error{ErrorCode::OUT_OF_MEMORY, index, tag};

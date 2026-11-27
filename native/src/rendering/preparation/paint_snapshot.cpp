@@ -42,10 +42,10 @@ bool cancelled(Cancellation* c) noexcept { return c && c->cancelled(); }
 
 }
 int command_tag(const Command& command) noexcept {
- static_assert(std::variant_size_v<Command> == 18, "command_tag must cover every Command alternative");
- constexpr std::array<int,18> tags{AETHER_PAINT_FILL_ROUNDED_RECT,AETHER_PAINT_STROKE_ROUNDED_RECT,
+ static_assert(std::variant_size_v<Command> == 19, "command_tag must cover every Command alternative");
+ constexpr std::array<int,19> tags{AETHER_PAINT_FILL_ROUNDED_RECT,AETHER_PAINT_STROKE_ROUNDED_RECT,
  AETHER_PAINT_DRAW_TEXT,AETHER_PAINT_PUSH_CLIP,AETHER_PAINT_POP_CLIP,AETHER_PAINT_PUSH_TRANSFORM,
- AETHER_PAINT_POP_TRANSFORM,AETHER_PAINT_BEGIN_PAINT_CHUNK,AETHER_PAINT_END_PAINT_CHUNK,AETHER_PAINT_DRAW_BOX_SHADOW,AETHER_PAINT_FILL_BORDER_SIDE,-100,-101,AETHER_PAINT_PUSH_SCROLL_OFFSET,AETHER_PAINT_POP_SCROLL_OFFSET,AETHER_PAINT_DRAW_SCROLLBAR_CHROME,AETHER_PAINT_FILL_ROUNDED_RECT_GRADIENT,AETHER_PAINT_DRAW_BACKGROUND_IMAGE};
+ AETHER_PAINT_POP_TRANSFORM,AETHER_PAINT_BEGIN_PAINT_CHUNK,AETHER_PAINT_END_PAINT_CHUNK,AETHER_PAINT_DRAW_BOX_SHADOW,AETHER_PAINT_FILL_BORDER_SIDE,-100,-101,AETHER_PAINT_PUSH_SCROLL_OFFSET,AETHER_PAINT_POP_SCROLL_OFFSET,AETHER_PAINT_DRAW_SCROLLBAR_CHROME,AETHER_PAINT_FILL_ROUNDED_RECT_GRADIENT,AETHER_PAINT_DRAW_BACKGROUND_IMAGE,AETHER_PAINT_DRAW_TEXT_SHADOW};
  return command.valueless_by_exception() ? -1 : tags[command.index()];
 }
 std::optional<ErrorCode> validate_text_fields(TextFieldsView value, std::size_t& bytes,NativeTextCheck check,const void* native) noexcept {
@@ -111,6 +111,16 @@ std::optional<ErrorCode> validate_command(const Command& command, std::size_t& b
        (value.shadow.inset != AETHER_FALSE && value.shadow.inset != AETHER_TRUE)) return ErrorCode::INVALID_PAYLOAD;
   } else if constexpr (std::is_same_v<T,Text>) {
    return validate_text(value, bytes);
+  } else if constexpr (std::is_same_v<T,TextShadow>) {
+   // Ciclo 13: campos de texto (reutiliza validate_text_fields con
+   // la sobrecarga de TextShadow, color = shadow.color) + campos de
+   // sombra. Solo validez de campos (finitud, blur >= 0,
+   // inset en {FALSE,TRUE}); los topes del slice (blur == 0,
+   // spread == 0, |offset| <= 8192) los garantiza la admision y los
+   // aplica el kernel (precedente BoxShadow).
+   if(auto e=validate_text_fields(text_fields(value),bytes,[](const void* p)noexcept{return validate_native_text(*static_cast<const TextShadow*>(p));},&value))return e;
+   const auto& s=value.shadow;
+   if(!std::isfinite(s.offset_x)||!std::isfinite(s.offset_y)||!std::isfinite(s.spread_radius)||!std::isfinite(s.blur_radius)||s.blur_radius<0||(s.inset!=AETHER_FALSE&&s.inset!=AETHER_TRUE))return ErrorCode::INVALID_PAYLOAD;
   } else if constexpr (std::is_same_v<T,Image>) {
    if (!value.image) return ErrorCode::INVALID_PAYLOAD;
    if (value.image->width < 1 || value.image->height < 1) return ErrorCode::INVALID_PAYLOAD;
@@ -151,6 +161,20 @@ PrepareResult prepare(const Snapshot& snapshot, Cancellation* cancellation) noex
    int tag(const Command& c)const noexcept{return command_tag(c);}
    std::optional<ErrorCode> validate(const Command& c,std::size_t& b)const noexcept{return validate_command(c,b);}
    std::optional<ErrorCode> native_add(const Text& t){return native.add(t);}
+   // Ciclo 13 (Cambio 10): la sombra comparte la nativa del texto que
+   // la sigue (D9). El hook recibe native_text_required como parametro
+   // porque la Validation no lo ve (puerta C4). Desviacion D1 (solo
+   // codigo): sin `const` — el plan lo prescribia const, pero
+   // NativeTextBudget::add muta el presupuesto (glyphs/font_bytes) y
+   // no compila desde un metodo const; native_add es no-const por la
+   // misma razon.
+   std::optional<ErrorCode> native_shadow(const Command& c,bool required)noexcept{
+    const auto* sh=std::get_if<TextShadow>(&c);
+    if(!sh)return {};
+    if(required && !sh->native)return ErrorCode::INVALID_PAYLOAD;
+    if(auto e=native.add(*sh))return e;
+    return {};
+   }
   };
   struct State {Scratch scratch;Validation validation;};
   if(auto e=kernel::prepare_commands<Command,PreparedEvent,LinearGradientFill>(snapshot.commands,snapshot.native_text_required,events,[]{return State{};},cursor,cancellation))return *e;

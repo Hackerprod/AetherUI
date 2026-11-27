@@ -118,6 +118,35 @@ int main(int argc,char** argv){
   {const char* bad_extras[]={"background-size:banana","background-position:banana","background: url(red1.png)"};
    for(size_t k=0;k<sizeof(bad_extras)/sizeof(bad_extras[0]);++k){char* style=div_with_extra(bad_extras[k]);char* html=div_page(style);char label[64];snprintf(label,sizeof(label),"S8 bad extra %zu",k);s8_rejected(s,&with_red,html,label);free(style);free(html);}}
   {char html[4096];CHECK(snprintf(html,sizeof(html),"<html style=\"background-image:url(red1.png)\"><body><p>A</p></body></html>")>0);s8_rejected(s,&with_red,html,"S8 image on html");}}
+ /* Ciclo 12 (Cambio 6): bloque S-I — <img> en superficie (+22 checks).
+    Páginas <html><body> sin padding en body (ancladas al origen); los
+    píxeles son los MEDIDOS del §0.4 del plan (sonda 200x100, aplican sin
+    cambio en 640x320). Cada succeeds/fails es 1 check contado. */
+ {succeeds(s,"<html><body><img src=\"red1.png\" style=\"width:100px;height:40px\"></body></html>",&with_red,"S-I1 red1");c=capture(s);pixel(&c,0,0,0,0,255,255);pixel(&c,99,39,0,0,255,255);release(&c);}
+ {succeeds(s,"<html><body><img src=\"rgbw2.png\" style=\"width:100px;height:40px\"></body></html>",&with_rgbw2,"S-I2 rgbw2");c=capture(s);pixel(&c,0,0,0,0,255,255);pixel(&c,99,0,0,255,0,255);pixel(&c,0,39,255,0,0,255);pixel(&c,99,39,255,255,255,255);pixel(&c,50,20,134,130,128,255);release(&c);}
+ {succeeds(s,"<html><body><div style=\"padding-top:10px;padding-right:10px;padding-bottom:10px;padding-left:10px\"><img src=\"red1.png\" style=\"width:100px;height:40px\"></div></body></html>",&with_red,"S-I3 content box");c=capture(s);pixel(&c,0,0,0,0,0,0);pixel(&c,10,10,0,0,255,255);pixel(&c,99,39,0,0,255,255);release(&c);}
+ {succeeds(s,"<html><body><img src=\"red1.png\" style=\"width:100px;height:40px;transform:translate(50px,30px)\"></body></html>",&with_red,"S-I4 translate");c=capture(s);pixel(&c,50,30,0,0,255,255);pixel(&c,0,0,0,0,0,0);pixel(&c,149,69,0,0,255,255);pixel(&c,150,69,0,0,0,0);release(&c);}
+ {succeeds(s,"<html><body><img src=\"red1.png\" style=\"width:100px;height:40px;transform:translate(50.5px,30px)\"></body></html>",&with_red,"S-I5 fractional flip");c=capture(s);pixel(&c,50,30,0,0,128,128);pixel(&c,51,30,0,0,255,255);pixel(&c,150,69,0,0,128,128);release(&c);}
+ {succeeds(s,"<html><body><img src=\"red1.png\" style=\"width:100px;height:40px;transform:translate(50.5px,30.5px)\"></body></html>",&with_red,"S-I6 fractional flip xy");c=capture(s);pixel(&c,50,30,0,0,64,64);pixel(&c,51,30,0,0,128,128);release(&c);}
+ {succeeds(s,"<html><body><img src=\"red1.png\" style=\"width:100px;height:40px;opacity:.5\"></body></html>",&with_red,"S-I7 opacity");c=capture(s);pixel(&c,0,0,0,0,128,128);release(&c);}
+ {succeeds(s,"<html><body><div><img src=\"red1.png\" style=\"width:100px;height:40px\"></div><div><img src=\"rgbw2.png\" style=\"width:100px;height:40px\"></div></body></html>",&with_both,"S-I8 two imgs");c=capture(s);pixel(&c,0,0,0,0,255,255);pixel(&c,99,39,0,0,255,255);pixel(&c,0,40,0,0,255,255);pixel(&c,99,79,255,255,255,255);release(&c);}
+ fails(s,"<html><body><img src=\"red1.png\"></body></html>",&with_red,AETHER_ERROR_UNSUPPORTED,"S-I9 no size");
+ fails(s,"<html><body><img src=\"red1.png\" width=\"100\" height=\"40\"></body></html>",&with_red,AETHER_ERROR_UNSUPPORTED,"S-I10 html size attrs");
+ fails(s,"<html><body><img src=\"red1.png\" srcset=\"red1.png 1x\" style=\"width:100px;height:40px\"></body></html>",&with_red,AETHER_ERROR_UNSUPPORTED,"S-I11 srcset");
+ fails(s,"<html><body><img src=\"missing.png\" style=\"width:100px;height:40px\"></body></html>",&with_red,AETHER_ERROR_UNSUPPORTED,"S-I12 unregistered src");
+ {static const uint8_t svg_bytes[]="<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"></svg>";
+  static const aether_html_ltr_image_v1 svg_image={"red1.png",svg_bytes,sizeof(svg_bytes)-1};
+  aether_html_ltr_options svg_opts=o;svg_opts.images=&svg_image;svg_opts.image_count=1;
+  fails(s,"<html><body><img src=\"red1.png\" style=\"width:100px;height:40px\"></body></html>",&svg_opts,AETHER_ERROR_UNSUPPORTED,"S-I13 svg bytes");}
+ fails(s,"<html><body><p><img src=\"red1.png\" style=\"width:100px;height:40px\"></p></body></html>",&with_red,AETHER_ERROR_UNSUPPORTED,"S-I14 img in p");
+ fails(s,"<html><body><img src=\"red1.png\" style=\"width:100px;height:40px\" /></body></html>",&with_red,AETHER_ERROR_UNSUPPORTED,"S-I15 self-close");
+ fails(s,"<html><body><img src=\"red1.png\" style=\"width:100px;height:40px\"></img></body></html>",&with_red,AETHER_ERROR_INVALID_ARGUMENT,"S-I16 explicit close");
+ fails(s,"<html><body><img src=\"red1.png\" style=\"width:100px;height:40px\"><img src=\"missing.png\" style=\"width:100px;height:40px\"></body></html>",&with_red,AETHER_ERROR_UNSUPPORTED,"S-I17 second unregistered");
+ {succeeds(s,"<html><body><div style=\"transform:translate(50.5px,30px)\"><img src=\"red1.png\" style=\"width:100px;height:40px\"></div></body></html>",&with_red,"S-I18 inherited flip");c=capture(s);pixel(&c,50,30,0,0,128,128);release(&c);}
+ {succeeds(s,"<html><body><img src=\"red1.png\" alt=\"Red square\" style=\"width:100px;height:40px\"></body></html>",&with_red,"S-I19 alt ignored");c=capture(s);pixel(&c,0,0,0,0,255,255);release(&c);}
+ {succeeds(s,"<html><body><img style=\"width:100px;height:40px\" src=\"red1.png\"></body></html>",&with_red,"S-I20 style before src");c=capture(s);pixel(&c,0,0,0,0,255,255);release(&c);}
+ fails(s,"<html><body><img src=\"red1.png\" style=\"width:3000px;height:40px\"></body></html>",&with_red,AETHER_ERROR_LIMIT_EXCEEDED,"S-I21 width over cap");
+ fails(s,"<html><body><img src=\"red1.png\" style=\"width:auto;height:40px\"></body></html>",&with_red,AETHER_ERROR_UNSUPPORTED,"S-I22 width auto");
  succeeds(s,spanish,&o,"final recovery");
  free(regular);free(bold);c=capture(s);save(prefix,"final",&c);release(&c);OK(aether_surface_destroy(s));printf("PASS surface background-image checks=%u\n",checks);return 0;
 }

@@ -156,6 +156,20 @@ template<class Cmd> constexpr const prep::Image* image_command(const Cmd& cmd) {
  if constexpr (variant_contains_v<prep::Image, std::decay_t<Cmd>>) return std::get_if<prep::Image>(&cmd);
  else return nullptr;
 }
+// Ciclo 13 (Cambio 11, desviación D2): prep::TextShadow solo existe en
+// prep::Command, igual que prep::Image (precedente image_command): el
+// kernel es una plantilla instanciada también para InteractionCommand
+// (sin sombra), y un std::get_if<prep::TextShadow> incondicional no
+// compila ahí. El acceso genérico devuelve nullptr en ese caso y la
+// rama nunca se toma. El cuerpo de la rama lleva además una guarda
+// `if constexpr` (la nativa de prep::TextShadow es el ShapedRun legacy
+// y su `run.font` es text::FontInstance*, mientras que `key()` espera
+// Storage::Font*; sin la guarda el cuerpo no compilaría para
+// InteractionCommand aunque nunca se ejecutara).
+template<class Cmd> constexpr const prep::TextShadow* text_shadow_command(const Cmd& cmd) {
+ if constexpr (variant_contains_v<prep::TextShadow, std::decay_t<Cmd>>) return std::get_if<prep::TextShadow>(&cmd);
+ else return nullptr;
+}
 template<class Store> struct Guard {
  Store& store; typename Store::Token token; bool active{true};
  ~Guard() {if(active) (void)store.discard(token);}
@@ -434,6 +448,66 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
      if(std::abs(pen_x)>(std::int64_t(1)<<40)||std::abs(pen_y)>(std::int64_t(1)<<40))
       return {Status::limit_exceeded,FrameStatus::ok,index,work};
     }
+   } else if(const auto* sh=text_shadow_command(command)) {
+    // Ciclo 13 (Cambio 11): sombra blur 0 = el mismo texto pintado
+    // con el color de sombra y el pen trasladado por el offset
+    // (§1 Q1). Misma mascara, original trasladado, color de sombra.
+    // d.shadow queda en false: la rama draw.mask no lo lee y las
+    // ramas analiticas (:531, :609) no deben ver este Draw.
+    // Desviación D2: la condición usa text_shadow_command (acceso
+    // genérico, precedente image_command) y el cuerpo va tras una
+    // guarda `if constexpr`: para InteractionCommand la rama nunca
+    // se toma y el cuerpo se descarta en compilación.
+    if constexpr (!variant_contains_v<prep::TextShadow, std::decay_t<decltype(command)>>) {
+     return {Status::unsupported,FrameStatus::ok,index,work};
+    } else {
+    const auto& s=sh->shadow;
+    if(!masks || !sh->native || !sh->native->run) return {Status::unsupported,FrameStatus::ok,index,work};
+    if(curve.radius!=0 || (!std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(current)))
+     return {Status::unsupported,FrameStatus::ok,index,work};
+    if(s.inset || s.spread_radius!=0 || s.blur_radius!=0 ||
+       std::abs(s.offset_x)>8192 || std::abs(s.offset_y)>8192)
+     return {Status::unsupported,FrameStatus::ok,index,work};
+    const auto& run=*sh->native->run;
+    // grid() es el mismo ayudante local de la rama Text (rechaza fuera
+    // de rejilla 1/64 y fuera de ±65536); alli es local de la rama, asi
+    // que esta rama espejo lleva su propia copia identica.
+    const auto grid=[](double n,std::int64_t& out){
+     if(!std::isfinite(n)||std::abs(n)>65536||std::floor(n*64)!=n*64)return false;
+     out=static_cast<std::int64_t>(n*64);return true;
+    };
+    std::int64_t bx,by;
+    if(!grid(double(sh->rect.x)+displacement_x+double(s.offset_x),bx) ||
+       !grid(double(sh->native->baseline)+displacement_y+double(s.offset_y),by))
+     return {Status::unsupported,FrameStatus::ok,index,work};
+    std::int64_t pen_x=0,pen_y=0;
+    for(const auto& g:run.glyphs) {
+     if(cancelled(cancel))return {Status::cancelled,FrameStatus::ok,index,work};
+     if(++glyph_uses>text::max_frame_glyphs)return {Status::limit_exceeded,FrameStatus::ok,index,work};
+     metadata_bytes+=sizeof(Draw)*2;
+     if(metadata_bytes+mask_bytes+surface_bytes*(max_layer_depth+1)>text::max_mask_bytes)
+      return {Status::limit_exceeded,FrameStatus::ok,index,work};
+     const auto x=bx+pen_x+g.offset_x,y=by-pen_y-g.offset_y;
+     const auto floor64=[](std::int64_t n){return n/64-(n%64<0);};
+     const auto ix=floor64(x),iy=floor64(y);
+     const auto found=lookup.find(key(run.font.get(),g.id,run.font->raster_flags,unsigned(x-ix*64),unsigned(y-iy*64)));
+     if(found==lookup.end())return {Status::missing_mask,FrameStatus::ok,index,work};
+     const auto& m=found->second;
+     const auto left=ix+m->bearing_left,top=iy-m->bearing_top;
+     const Rect original{double(left),double(top),double(left+m->width),double(top+m->height)};
+     if(displaced && !bounded(original))return {Status::unsupported,FrameStatus::ok,index,work};
+     const auto r=intersect(current,original);
+     const auto count=pixel_count(r);
+     const auto cost=std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(r)?9u:1u;
+     if(count>text::max_mask_operations-mask_pixels || !charge(work,count,cost))
+      return {Status::limit_exceeded,FrameStatus::ok,index,work};
+     mask_pixels+=count;
+     if(!empty(r)){Draw d{r,{},s.color,index};d.original=original;d.mask=m;draws.push_back(std::move(d));}
+     pen_x+=g.advance_x;pen_y+=g.advance_y;
+     if(std::abs(pen_x)>(std::int64_t(1)<<40)||std::abs(pen_y)>(std::int64_t(1)<<40))
+      return {Status::limit_exceeded,FrameStatus::ok,index,work};
+    }
+    } // else de la guarda if constexpr (D2)
    } else if(const auto* img=image_command(command)) {
     if(!img->image) return {Status::unsupported,FrameStatus::ok,index,work};
     // El recorte por viewport/clip no toca el source: el muestreo mapea

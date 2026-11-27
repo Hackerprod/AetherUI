@@ -815,6 +815,78 @@ if(AETHERUI_BUILD_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
 
+    # Ciclo 11: texto + translate fraccionario en B0. Copia verbatim del
+    # bloque b0-translate (ciclo 10): el test usa B0SourceSession + render_a8,
+    # que no se exportan del .so, asi que enlaza
+    # $<TARGET_OBJECTS:aether_background_image_test_core> (el core, no las
+    # fixtures). Sin fixtures: el texto es procedural (DejaVu Sans).
+    add_executable(aether_b0_text_translate_test tests/test_b0_text_translate.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_text_translate_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_text_translate_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_text_translate_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_text_translate_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-text-translate COMMAND aether_b0_text_translate_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
+    # Ciclo 12: <img> (primera rebanada) en B0. Copia verbatim del bloque
+    # b0-text-translate (ciclo 11): el test usa B0SourceSession + render_a8,
+    # que no se exportan del .so, asi que enlaza
+    # $<TARGET_OBJECTS:aether_background_image_test_core> (el core, no las
+    # fixtures). Las imágenes red1/rgbw2 son bytes embebidos
+    # (background_image_fixtures.h); el texto es procedural (DejaVu Sans).
+    add_executable(aether_b0_img_test tests/test_b0_img.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_img_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_img_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_img_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_img_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-img COMMAND aether_b0_img_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
+    # Ciclo 13: text-shadow (blur == 0) en B0. Copia verbatim del bloque
+    # b0-text-translate (ciclo 11): el test usa B0SourceSession + render_a8,
+    # que no se exportan del .so, asi que enlaza
+    # $<TARGET_OBJECTS:aether_background_image_test_core> (el core, no las
+    # fixtures). Sin fixtures: el texto es procedural (DejaVu Sans).
+    add_executable(aether_b0_text_shadow_test tests/test_b0_text_shadow.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_text_shadow_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_text_shadow_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_text_shadow_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_text_shadow_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-text-shadow COMMAND aether_b0_text_shadow_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
+    # Ciclo 14: scroll horizontal, offset 0, en B0. Copia verbatim del
+    # bloque b0-text-shadow (ciclo 13): el test usa B0SourceSession +
+    # render_a8, que no se exportan del .so, asi que enlaza
+    # $<TARGET_OBJECTS:aether_background_image_test_core>.
+    add_executable(aether_b0_scroll_test tests/test_b0_scroll.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_scroll_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_scroll_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_scroll_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_scroll_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-scroll COMMAND aether_b0_scroll_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
+    # Ciclo 15: scroll vertical, offset 0, + `height` px, en B0. Espejo
+    # del bloque b0-scroll (ciclo 14).
+    add_executable(aether_b0_scroll_vertical_test tests/test_b0_scroll_vertical.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_scroll_vertical_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_scroll_vertical_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_scroll_vertical_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_scroll_vertical_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-scroll-vertical COMMAND aether_b0_scroll_vertical_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
     add_executable(aether_background_position_parser_test tests/test_background_position_parser.cpp
         src/style_runtime/builtin_properties.cpp src/style_runtime/transition_properties.cpp
         src/style_runtime/shadow_values.cpp src/style_runtime/css_variable_tokens.cpp
@@ -2212,6 +2284,42 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
         "${CMAKE_CURRENT_BINARY_DIR}/native-surface-translate")
+endif()
+
+if(AETHERUI_BUILD_TESTS AND UNIX)
+    # Ciclo 13 (§3.1): text-shadow (blur == 0) por la API pública de
+    # superficie (S-TS1–S-TS26, +39 checks).
+    add_executable(aether_native_surface_text_shadow_test tests/test_native_surface_text_shadow.c)
+    set_target_properties(aether_native_surface_text_shadow_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_include_directories(aether_native_surface_text_shadow_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(aether_native_surface_text_shadow_test PRIVATE AetherUI::Core Threads::Threads)
+    target_compile_options(aether_native_surface_text_shadow_test PRIVATE -Werror)
+    add_test(NAME aether.native-surface-text-shadow COMMAND aether_native_surface_text_shadow_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_BINARY_DIR}/native-surface-text-shadow")
+    # Ciclo 14: scroll horizontal, offset 0, en superficie. Copia verbatim
+    # del bloque native-surface-text-shadow (ciclo 13).
+    add_executable(aether_native_surface_scroll_test tests/test_native_surface_scroll.c)
+    set_target_properties(aether_native_surface_scroll_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_include_directories(aether_native_surface_scroll_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(aether_native_surface_scroll_test PRIVATE AetherUI::Core Threads::Threads)
+    target_compile_options(aether_native_surface_scroll_test PRIVATE -Werror)
+    add_test(NAME aether.native-surface-scroll COMMAND aether_native_surface_scroll_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_BINARY_DIR}/native-surface-scroll")
+    # Ciclo 15: scroll vertical, offset 0, + `height` px, en superficie.
+    # Espejo del bloque native-surface-scroll (ciclo 14).
+    add_executable(aether_native_surface_scroll_vertical_test tests/test_native_surface_scroll_vertical.c)
+    set_target_properties(aether_native_surface_scroll_vertical_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_include_directories(aether_native_surface_scroll_vertical_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(aether_native_surface_scroll_vertical_test PRIVATE AetherUI::Core Threads::Threads)
+    target_compile_options(aether_native_surface_scroll_vertical_test PRIVATE -Werror)
+    add_test(NAME aether.native-surface-scroll-vertical COMMAND aether_native_surface_scroll_vertical_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_BINARY_DIR}/test-native-surface-scroll-vertical")
 endif()
 
 if(AETHERUI_BUILD_TESTS AND UNIX)

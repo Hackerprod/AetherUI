@@ -21,7 +21,7 @@ struct Node {
     std::string tag;
     std::size_t parent = no_parent;
     std::string text;
-    std::string type, value, placeholder;
+    std::string type, value, placeholder, src; // Ciclo 12: src del <img>.
     std::vector<std::pair<std::string,std::string>> declarations;
     std::vector<std::size_t> children;
     std::vector<Trivia> trivia;

@@ -25,6 +25,8 @@ static void unchanged(aether_surface_t s,const Saved* old){Saved now=capture(s);
 static void release(Saved* s){free(s->pixels);s->pixels=NULL;}
 static void pixel(const Saved* s,int x,int y,unsigned b,unsigned g,unsigned r,unsigned a){size_t at=(size_t)y*(size_t)s->i.stride+(size_t)x*4;const uint8_t* p=s->pixels+at;CHECK(x>=0&&y>=0&&x<s->i.width&&y<s->i.height);if(!(p[0]==b&&p[1]==g&&p[2]==r&&p[3]==a))fprintf(stderr,"pixel %d,%d got %u,%u,%u,%u expected %u,%u,%u,%u\n",x,y,p[0],p[1],p[2],p[3],b,g,r,a);CHECK(p[0]==b&&p[1]==g&&p[2]==r&&p[3]==a);}
 static void save(const char* prefix,const char* suffix,const Saved* s){char path[4096];FILE* f;CHECK(snprintf(path,sizeof(path),"%s-%s.bgra",prefix,suffix)>0);f=fopen(path,"wb");CHECK(f);CHECK(fwrite(s->pixels,1,(size_t)s->i.byte_count,f)==(size_t)s->i.byte_count);CHECK(fclose(f)==0);}
+static int count_region(const Saved* s,int x0,int y0,int x1,int y1){int n=0;for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x){size_t at=(size_t)y*(size_t)s->i.stride+(size_t)x*4;if(s->pixels[at+3]!=0)++n;}return n;}
+static void expect_count(const Saved* s,int x0,int y0,int x1,int y1,int expected,const char* label){int n=count_region(s,x0,y0,x1,y1);if(n!=expected)fprintf(stderr,"count %s: got %d expected %d\n",label,n,expected);++checks;CHECK(n==expected);}
 static aether_status_t render(aether_surface_t s,const char* html,const aether_html_ltr_options* o){return aether_surface_render_html_ltr(s,html,strlen(html),o);}
 static void fails(aether_surface_t s,const char* html,const aether_html_ltr_options* o,aether_status_t want,const char* label){Saved before=capture(s);expected(render(s,html,o),want,label);unchanged(s,&before);release(&before);}
 static void succeeds(aether_surface_t s,const char* html,const aether_html_ltr_options* o,const char* label){uint64_t seq=sequence_or_zero(s);expected(render(s,html,o),AETHER_OK,label);CHECK(query(s).sequence==seq+1);}
@@ -153,6 +155,59 @@ int main(int argc,char** argv){
    ++checks;pixel(&b0,60,40,255,0,0,255);pixel(&b0,10,10,0,0,0,0);pixel(&b0,149,69,255,0,0,255);
    save(prefix,"g-b0",&b0);release(&b0);}
   OK(aether_b0_source_destroy(bs));
+ }
+ /* G9 — ciclo 11: texto + translate fraccionario en superficie.
+  * Páginas sin <head> (patrón de la sonda del planificador, probe_plan_text.c):
+  * la ruta de superficie usa por defecto la misma fuente AetherB0 16px /
+  * line-height 24 que el <head> de B0. Regiones: D desplazada (40,28)-(90,60),
+  * O origen (0,0)-(40,28), T total (0,0)-(640,320). Conteos y anclas MEDIDOS
+  * (§0.4 del plan). +26 checks -> 78. */
+ {
+  /* S-T1: translate(50.5px,30px) -> 138 px MEDIDO. */
+  const char* t1="<html><body><p style=\"transform:translate(50.5px,30px);\">ab</p></body></html>";
+  succeeds(s,t1,&o,"S-T1 text 50.5,30");c=capture(s);expect_count(&c,40,28,90,60,138,"S-T1 D");expect_count(&c,0,0,40,28,0,"S-T1 O");pixel(&c,57,42,32,32,32,253);save(prefix,"t1",&c);release(&c);
+  /* S-T2: translate(50.25px,30px) -> 132 px MEDIDO. */
+  const char* t2="<html><body><p style=\"transform:translate(50.25px,30px);\">ab</p></body></html>";
+  succeeds(s,t2,&o,"S-T2 text 50.25,30");c=capture(s);expect_count(&c,40,28,90,60,132,"S-T2 D");expect_count(&c,0,0,40,28,0,"S-T2 O");pixel(&c,57,42,32,32,32,254);save(prefix,"t2",&c);release(&c);
+  /* S-T3: translate(0.5px,0px) solo-X -> 138 px MEDIDO. */
+  const char* t3="<html><body><p style=\"transform:translate(0.5px,0px);\">ab</p></body></html>";
+  succeeds(s,t3,&o,"S-T3 text 0.5,0");c=capture(s);expect_count(&c,0,0,640,320,138,"S-T3 T");pixel(&c,7,12,32,32,32,253);save(prefix,"t3",&c);release(&c);
+  /* S-T4: translate(50px,30.5px) solo-Y -> 136 px MEDIDO. */
+  const char* t4="<html><body><p style=\"transform:translate(50px,30.5px);\">ab</p></body></html>";
+  succeeds(s,t4,&o,"S-T4 text 50,30.5");c=capture(s);expect_count(&c,40,28,90,60,136,"S-T4 D");expect_count(&c,0,0,40,28,0,"S-T4 O");pixel(&c,57,42,32,32,32,255);save(prefix,"t4",&c);release(&c);
+  /* S-T5: anidadas div (10.5,10) + p (20.25,10) = total (30.75,20) ->
+   * 131 px MEDIDO. Texto en x 30.75..50.75, y 25..37. */
+  const char* t5="<html><body><div style=\"transform:translate(10.5px,10px);\"><p style=\"transform:translate(20.25px,10px);\">ab</p></div></body></html>";
+  succeeds(s,t5,&o,"S-T5 nested text");c=capture(s);expect_count(&c,30,20,55,40,131,"S-T5");expect_count(&c,0,0,25,24,0,"S-T5 origin");pixel(&c,37,32,32,32,32,252);save(prefix,"t5",&c);release(&c);
+  /* S-T6: translate(-0.5px,0px) negativo -> 138 px MEDIDO (derivado de
+   * las máscaras medidas de P1, §0.4 del plan; la `b` cae en x=10..18). */
+  const char* t6="<html><body><p style=\"transform:translate(-0.5px,0px);\">ab</p></body></html>";
+  succeeds(s,t6,&o,"S-T6 text -0.5,0");c=capture(s);expect_count(&c,0,0,640,320,138,"S-T6 T");pixel(&c,6,12,32,32,32,253);save(prefix,"t6",&c);release(&c);
+  /* S-T7 (guardia): input value=ab + translate(50.5px,30px) -> el clip
+   * del control rechaza antes de la máscara (perfil 2, patrón G7b). */
+  {aether_html_ltr_options p2=o;p2.profile=AETHER_HTML_LTR_PROFILE_STATIC_CONTROLS_2;
+   const char* t7="<html><body><input type=\"text\" value=\"ab\" style=\"width:100px;transform:translate(50.5px,30px);\"></body></html>";
+   fails(s,t7,&p2,AETHER_ERROR_UNSUPPORTED,"S-T7 input");}
+  /* S-T8 (guardia): gradiente g1 + translate(50.5px,30px) -> el clip del
+   * fondo de gradiente rechaza antes del dibujo. */
+  {const char* t8="<html><body><div style=\"background-image:linear-gradient(in srgb 90deg, red, blue);background-repeat:no-repeat;width:100px;padding-top:20px;padding-bottom:20px;transform:translate(50.5px,30px);\"></div></body></html>";
+   fails(s,t8,&o,AETHER_ERROR_UNSUPPORTED,"S-T8 gradient");}
+  /* S-T9 (guardia): translate(50.1px,30px) no múltiplo de 1/64 ->
+   * grid() rechaza. */
+  {const char* t9="<html><body><p style=\"transform:translate(50.1px,30px);\">ab</p></body></html>";
+   fails(s,t9,&o,AETHER_ERROR_UNSUPPORTED,"S-T9 non-1/64");}
+  /* S-T10: dos <p> con 50.5 y 50.25 -> 270 = 138+132 MEDIDO, sin solape
+   * (p1 y 35..47, p2 y 59..71). */
+  const char* t10="<html><body><p style=\"transform:translate(50.5px,30px);\">ab</p><p style=\"transform:translate(50.25px,30px);\">ab</p></body></html>";
+  succeeds(s,t10,&o,"S-T10 two paragraphs");c=capture(s);expect_count(&c,0,0,640,320,270,"S-T10 T");expect_count(&c,0,0,40,52,0,"S-T10 origin");save(prefix,"t10",&c);release(&c);
+  /* S-T11: opacity .5 + translate(50.5px,30px) -> 138 px MEDIDO;
+   * ancla (57,42) = (16,16,16,127) MEDIDO (alfa 253 x 0.5 = 126.5 -> 127). */
+  const char* t11="<html><body><p style=\"opacity:.5;transform:translate(50.5px,30px);\">ab</p></body></html>";
+  succeeds(s,t11,&o,"S-T11 opacity text");c=capture(s);expect_count(&c,40,28,90,60,138,"S-T11 D");expect_count(&c,0,0,40,28,0,"S-T11 O");pixel(&c,57,42,16,16,16,127);save(prefix,"t11",&c);release(&c);
+  /* S-T12: box-shadow + translate(50.5px,30px) -> ancla MEDIDO, sin
+   * conteos (la sombra añade píxeles y su halo llega al origen). */
+  const char* t12="<html><body><p style=\"box-shadow:4px 4px 8px #000000;transform:translate(50.5px,30px);\">ab</p></body></html>";
+  succeeds(s,t12,&o,"S-T12 shadow text");c=capture(s);pixel(&c,57,42,32,32,32,253);save(prefix,"t12",&c);release(&c);
  }
  succeeds(s,g1_page,&o,"final recovery");
  free(regular);free(bold);c=capture(s);save(prefix,"final",&c);release(&c);OK(aether_surface_destroy(s));printf("PASS surface translate checks=%u\n",checks);return 0;

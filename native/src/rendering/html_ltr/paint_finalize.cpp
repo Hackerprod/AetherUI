@@ -71,7 +71,17 @@ void product_matches(const FinalText& final,const text::ShapedRun* key) {
 }
 void validate_controls(const NativePaintList& native,FontProvider& provider,BoxPaintPolicy policy) {
  const auto* list=NativeListAccess::list(native);if(!list)internal();
- if(!native.scroll.empty())unsupported();
+ // Ciclo 14 (Cambio 5): estado de scroll admitido solo con offsets 0.
+ // build_scroll ya garantiza 0<=offset<=rango y representabilidad float
+ // exacta (display_list_builder.cpp:1400-1413); aqui se exige ==0 porque
+ // no hay API publica que pase offsets (puerta 9) y la fase de mascara
+ // de finalize_paint (:371-378) sigue solo el transform (Q4). Un offset
+ // > 0 llegaria al kernel con una fase preparada sin el desplazamiento
+ // (perdida silenciosa de mascara); por eso se rechaza en voz alta.
+ // NativeScrollState: native_paint_list.h:13
+ // (id, x, y, range_x, range_y, chrome). La comparacion es ==0 exacto:
+ // build_scroll escribe 0.0 literal cuando no hay input (:1390-1392).
+ for(const auto& s:native.scroll)if(s.x!=0||s.y!=0)unsupported();
  if(!list->border_groups.empty())unsupported(); // nonuniform emitter, outside profile
  if(list->native_gradient_unproven)unsupported(); // Ciclo 03 (Cambio 7): los gradientes probados
  // ya no se rechazan aquí; solo el flag unproven sigue siendo un rechazo.
@@ -114,6 +124,31 @@ void validate_controls(const NativePaintList& native,FontProvider& provider,BoxP
   case AETHER_PAINT_POP_CLIP:
    if(controls.empty()||controls.back().first!=AETHER_PAINT_PUSH_CLIP)internal();
    controls.pop_back();break;
+  case AETHER_PAINT_PUSH_SCROLL_OFFSET: {
+   // Ciclo 14 (Cambio 6): espejo de PUSH_CLIP (:111-112) + la
+   // comprobacion de existencia que hace copy_command
+   // (aether_command_source.cpp:130-144: lookup por id, INVALID_PAYLOAD
+   // si falta). El offset 0 se re-chequea aqui en defensa en
+   // profundidad (el Cambio 5 ya lo garantiza para todo el estado).
+   const auto& p=command.data.push_scroll_offset;
+   bool found=false;
+   for(const auto& s:native.scroll)if(s.id==p.scroll_container_id){found=true;if(s.x!=0||s.y!=0)unsupported();}
+   if(!found)unsupported();
+   controls.emplace_back(AETHER_PAINT_PUSH_SCROLL_OFFSET,0);break;
+  }
+  case AETHER_PAINT_POP_SCROLL_OFFSET:
+   if(controls.empty()||controls.back().first!=AETHER_PAINT_PUSH_SCROLL_OFFSET)internal();
+   controls.pop_back();break;
+  case AETHER_PAINT_DRAW_SCROLLBAR_CHROME: {
+   // Ciclo 14 (Cambio 6): el chrome solo es valido si su contenedor
+   // existe en native.scroll (misma lookup que copy_command). No
+   // toca `controls`: el chrome no abre ni cierra ambito.
+   const auto& c=command.data.draw_scrollbar_chrome;
+   bool found=false;
+   for(const auto& s:native.scroll)if(s.id==c.scroll_container_id)found=true;
+   if(!found)unsupported();
+   break;
+  }
   case AETHER_PAINT_PUSH_TRANSFORM: {
    // Ciclo 05 (Cambio 3): espejo del kernel (render_kernel.h:135-136,233-242).
    // El snapshot solo comprueba finitud (paint_snapshot.cpp:131-132); los
@@ -180,6 +215,26 @@ void validate_controls(const NativePaintList& native,FontProvider& provider,BoxP
    if(p.shadow.inset == AETHER_TRUE) unsupported();       // defensa en profundidad, §2.5
    break;
   }
+  case AETHER_PAINT_DRAW_TEXT_SHADOW: {
+   // Ciclo 13 (Cambio 6): espejo de lo que el snapshot ya comprueba
+   // (paint_snapshot.cpp, TextShadow). La procedencia de los topes
+   // del kernel (blur == 0, |offset| <= 8192, spread == 0) NO se
+   // duplica aqui: los garantiza css()/subset (§2.5) y los aplica
+   // el kernel en prepare.
+   const auto& p = command.data.draw_text_shadow;
+   rect(p.rect);
+   const auto& c = p.shadow.color;
+   if(!std::isfinite(c.r) || !std::isfinite(c.g) || !std::isfinite(c.b) ||
+      !std::isfinite(c.a) || c.r < 0 || c.r > 1 || c.g < 0 || c.g > 1 ||
+      c.b < 0 || c.b > 1 || c.a < 0 || c.a > 1) unsupported();
+   if(!std::isfinite(p.shadow.offset_x) || !std::isfinite(p.shadow.offset_y)) unsupported();
+   if(!std::isfinite(p.shadow.spread_radius)) unsupported();
+   if(!std::isfinite(p.shadow.blur_radius) || p.shadow.blur_radius < 0) unsupported();
+   if(p.shadow.inset != AETHER_FALSE && p.shadow.inset != AETHER_TRUE) unsupported();
+   if(p.shadow.inset == AETHER_TRUE) unsupported();       // defensa en profundidad, §2.5
+   if(!p.text) unsupported();
+   break;
+  }
   case AETHER_PAINT_DRAW_BACKGROUND_IMAGE: {
    const auto& d = command.data.draw_background_image;
    if (!d.has_resolved_geometry) break; // Sin resolver: NO rechazar aquí.
@@ -237,6 +292,71 @@ void validate_generated_mask(const std::shared_ptr<const text::GlyphMaskA8>& mas
  const std::shared_ptr<const text::FontInstance>& font,const MaskKey& key) {
  if(!mask||mask->font!=font||mask->glyph_id!=key.glyph||mask->flags!=key.flags||mask->phase_x!=key.x||mask->phase_y!=key.y)internal();
 }
+// Ciclo 13 (Cambio 7): prepara las mascaras A8 de los glifos de
+// `run` con el producto de fuente `product`. `origin_x` es el
+// `final.rect.x` CRUDO del texto (sin redondear: el bucle lo usa
+// tal cual en quantize_endpoint); `scale` es el de :330;
+// `qy` es quantize_absolute(entry.placement.baseline) (:331);
+// `dx_q`/`dy_q` son el desplazamiento acumulado en 1/64 px (:334-335);
+// `phase_dx`/`phase_dy` son el desplazamiento de fase ADICIONAL en
+// 1/64 px (0,0 para el texto; raster_phase(offset) para la sombra,
+// §1 Q2). `glyphs` es la copia local del run: se muta aqui (solo
+// `advance_x`) y el llamador la consume en :381-382 para
+// reconstruir el run. `provider`/`mask_keys`/`masks` son los del
+// bucle; las reservas (:336-338) viven aqui dentro, no en el llamador.
+static void prepare_masks(
+ const std::shared_ptr<const text::ShapedRun>& run,
+ const FontProduct& product, double origin_x, double scale,
+ std::int32_t qy, std::int32_t dx_q, std::int32_t dy_q,
+ std::int32_t phase_dx, std::int32_t phase_dy,
+ std::vector<text::Glyph>& glyphs,
+ FontProvider& provider, std::set<MaskKey>& mask_keys,
+ std::vector<std::shared_ptr<const text::GlyphMaskA8>>& masks) {
+ reserve_items(provider,run->glyphs.size(),sizeof(text::Glyph));
+ reserve_items(provider,run->source.size(),sizeof(char));
+ provider.reserve_payload(sizeof(text::ShapedRun));
+ for(std::size_t j=0;j<glyphs.size();++j) {
+  const auto current=quantize_endpoint(origin_x,scaled_design_prefix(product.prefixes[j],scale));
+  const auto next=quantize_endpoint(origin_x,scaled_design_prefix(product.prefixes[j+1],scale));
+  glyphs[j].advance_x=endpoint_delta(current,next);
+  // Ciclo 11: la fase es la del pen DESPLAZADO (kernel render_kernel.h:
+  // 414-418), no la del pen de layout. La fase es aditiva mod 64 (ver
+  // plan §2.1): raster_phase(a+b) = (raster_phase(a)+raster_phase(b))%64,
+  // asi que la suma nunca sale del rango de checked_component aunque el
+  // pen desplazado supere 65536 (el kernel rechaza ese caso en grid()
+  // antes del lookup; guardia B-TT13). FORMA INGENUA PROHIBIDA:
+  // raster_phase(current+dx_q) lanzaria LIMIT_EXCEEDED en B6.
+  const std::uint8_t phase_x=static_cast<std::uint8_t>((raster_phase(current)+raster_phase(dx_q)+phase_dx)%64);
+  const std::uint8_t phase_y=static_cast<std::uint8_t>((raster_phase(qy)+raster_phase(dy_q)+phase_dy)%64);
+  const MaskKey key{run->font.get(),glyphs[j].id,run->font->raster_flags,phase_x,phase_y};
+  if(!mask_keys.contains(key)) {
+   if(mask_keys.empty()) HTML_LTR_STAGE(masks);
+   reserve_items(provider,1,sizeof(MaskKey)+sizeof(std::shared_ptr<const text::GlyphMaskA8>)+sizeof(text::GlyphMaskA8));
+   auto outline=provider.outline(product.binding,glyphs[j].id);
+   // The raster routine debits mask bytes before allocation. Lend it the
+   // smaller remaining allowance of BOTH budgets so A8 allocation cannot
+   // temporarily bypass the aggregate session-payload quota. Its noexcept
+   // return lets us record any debit even on OOM without a refund.
+   const auto mask_remaining=provider.mask_budget.remaining;
+   const auto payload_remaining=FontProvider::payload_limit-provider.usage().payload;
+   const auto allowance=std::min<std::uint64_t>(mask_remaining,payload_remaining);
+   tt::AggregateBudget local_mask_budget{allowance};
+   auto result=tt::rasterize_document_budgeted(outline,run->font,key.x,key.y,provider.raster_budget,local_mask_budget);
+   if(local_mask_budget.remaining>allowance)internal();
+   const auto charged=allowance-local_mask_budget.remaining;
+   provider.mask_budget.remaining=mask_remaining-charged;
+   provider.reserve_payload(static_cast<std::size_t>(charged));
+   if(auto* error=std::get_if<tt::RasterError>(&result)) {
+    if(*error==tt::RasterError::budget_exceeded)throw Error{AETHER_ERROR_LIMIT_EXCEEDED};
+    if(*error==tt::RasterError::out_of_memory)throw Error{AETHER_ERROR_OUT_OF_MEMORY};
+    internal();
+   }
+   auto mask=std::get<tt::RasterOutput>(result).mask;
+   validate_generated_mask(mask,run->font,key);
+   mask_keys.insert(key);masks.push_back(std::move(mask));
+  }
+ }
+}
 }
 std::vector<std::shared_ptr<const text::GlyphMaskA8>> finalize_paint(
  NativePaintList& native,const FinalTexts& finals,FontProvider& provider,const FinalControls& controls,uint32_t profile,const char* expected_family,BoxPaintPolicy box_policy) {
@@ -282,7 +402,104 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> finalize_paint(
  std::vector<std::shared_ptr<const text::GlyphMaskA8>> masks;
  std::set<MaskKey> mask_keys;
  std::size_t entry_index=0;
+ // Ciclo 11: fase de subpixel del desplazamiento acumulado por transform.
+ // Espejo exacto del acumulador de validate_controls (:72-137): la pila y
+ // el acumulado en double, misma aritmetica que el kernel
+ // (render_kernel.h:237-242). validate_controls ya probo |acc| <= 65536 y
+ // que cada PUSH es una traslacion pura, asi que round(acc*64) cabe en
+ // int32 (<= 4194304) y la pila nunca se vacia en un POP. El scroll NO se
+ // sigue aqui: validate_controls rechaza scroll no vacio (:74), asi que el
+ // desplazamiento del kernel es hoy solo el transform; el ciclo de scroll
+ // debe anadir el offset de scroll a esta misma fase (ver plan Q4).
+ reserve_items(provider,list->commands.size(),sizeof(std::pair<double,double>));
+ std::vector<std::pair<double,double>> transform_stack;
+ double transform_acc_x=0.0,transform_acc_y=0.0;
  for(std::size_t i=0;i<commands.size();++i) {
+  // Ciclo 11: seguir el transform acumulado. Misma aritmetica que
+  // validate_controls (:124-137): PUSH guarda el acumulado previo y suma
+  // double(m.dx)/double(m.dy); POP restaura. validate_controls ya probo la
+  // disciplina de la pila y los topes.
+  if(commands[i].tag==AETHER_PAINT_PUSH_TRANSFORM) {
+   const auto& m=commands[i].data.push_transform.matrix;
+   transform_stack.emplace_back(transform_acc_x,transform_acc_y);
+   transform_acc_x+=double(m.dx);transform_acc_y+=double(m.dy);
+   continue;
+  }
+  if(commands[i].tag==AETHER_PAINT_POP_TRANSFORM) {
+   if(transform_stack.empty())internal();
+   transform_acc_x=transform_stack.back().first;transform_acc_y=transform_stack.back().second;
+   transform_stack.pop_back();
+   continue;
+  }
+  if(commands[i].tag==AETHER_PAINT_DRAW_TEXT_SHADOW) {
+   // Ciclo 13 (Cambio 7): la sombra comparte el ShapedRun del
+   // DRAW_TEXT que la sigue, con su fase modular propia (§1 Q2).
+   // El entry del texto es entries[entry_index] (aun no consumido):
+   // se lee por peek, sin consumirlo y sin tocar `expected` (solo
+   // el DRAW_TEXT hace expected.erase). La nativa NO se adjunta
+   // aqui: el payload ABI draw_text_shadow (aether.h:902) no tiene
+   // campo native; la adjunta el snapshot por peek (D9/Cambio 9).
+   // Este bucle solo valida la identidad y prepara las mascaras.
+   if(entry_index>=entries.size())internal();
+   const auto& next_entry=entries[entry_index];
+   if(next_entry.command_index<=i)internal();
+   auto& sh=commands[i].data.draw_text_shadow;
+   auto shadow_original=next_entry.placement.run;
+   if(!shadow_original)internal();
+   if(!sh.text || std::string_view(sh.text)!=shadow_original->source ||
+      !same(sh.rect,finals.at(shadow_original.get()).rect) ||
+      std::string_view(sh.font_family,strnlen(sh.font_family,sizeof(sh.font_family)))!=expected_family ||
+      sh.font_size!=float(shadow_original->font->size_26_6)/64.f ||
+      (sh.font_weight!=400&&sh.font_weight!=700) || sh.text_align!=AETHER_TEXT_ALIGN_START)internal();
+   // La fase es la del texto desplazada por el offset, en
+   // aritmetica modular (§1 Q2). FORMA INGENUA PROHIBIDA:
+   // raster_phase(current+dx_q+offset_q) lanzaria LIMIT_EXCEEDED
+   // (misma trampa que B-TT13). Los offsets son exactos en 1/64:
+   // el kernel verifica la rejilla con grid() antes del lookup y
+   // la admision acota |offset|<=8192, asi que caben en int32.
+   // La fase adicional es raster_phase(ox_q), NO (phase_x+ox_q)%64
+   // literal: con offsets fraccionarios negativos el `%` de C++
+   // da -32 en vez de 32 (m2 de B; lo cubre S-TS26/B-TS26, W12).
+   // raster_phase ya normaliza el negativo (remainder+64,
+   // raster_coordinate.h:88-91).
+   const auto ox_q=static_cast<std::int32_t>(std::round(double(sh.shadow.offset_x)*64.0));
+   const auto oy_q=static_cast<std::int32_t>(std::round(double(sh.shadow.offset_y)*64.0));
+   // final/scale/glyphs en alcance (M3 de B): la sombra usa el
+   // MISMO run y el MISMO product que el texto, con sus valores
+   // propios de origen/escala/fase. qx NO se pasa (el ayudante no
+   // lo necesita: solo el texto lo usa en :384 para t.rect.x).
+   // La copia de glyphs de la sombra se descarta: la sombra no
+   // reconstruye ningun run (:381-382 son solo del texto).
+   const auto& final_sh=finals.at(shadow_original.get());
+   const auto& product_sh=*final_sh.product;
+   const double scale_sh=double(shadow_original->font->size_26_6)/64/product_sh.binding->face()->units_per_em();
+   auto glyphs_sh=shadow_original->glyphs;
+   prepare_masks(shadow_original, product_sh, final_sh.rect.x, scale_sh,
+       quantize_absolute(next_entry.placement.baseline),
+       static_cast<std::int32_t>(std::round(transform_acc_x*64.0)),
+       static_cast<std::int32_t>(std::round(transform_acc_y*64.0)),
+       raster_phase(ox_q), raster_phase(oy_q), glyphs_sh, provider, mask_keys, masks);
+   // Desviacion D4 (defecto del plan, Cambio 7): la rect de la sombra
+   // se reescribe con la misma geometria de staging que la del texto
+   // (:480-482). El texto reescribe rect.x en rejilla 1/64 y
+   // rect.y = baseline_cuantizada - metrics.baseline; sin la misma
+   // reescritura, validate_native_text(TextShadow) en el snapshot
+   // falla: la nativa adjunta lleva el baseline ya cuantizado
+   // (qy/64) pero la rect seguiria con la y del layout (medido:
+   // baseline 17.546875, rect.y 0, metrics.baseline 17.539062).
+   // El grid() del kernel sobre rect.x tambien exige la x en rejilla.
+   // El chequeo de identidad de arriba ya valido la rect original
+   // contra final.rect; la reescritura usa los mismos qx/qy que el
+   // bloque DRAW_TEXT calculara para el texto (mismo entry, aun no
+   // consumido, mismo valor original en ambos sitios).
+   const auto qx_sh=quantize_absolute(final_sh.rect.x);
+   const auto qy_sh=quantize_absolute(next_entry.placement.baseline);
+   sh.rect.x=float(qx_sh)/64;
+   sh.rect.y=float(qy_sh)/64-shadow_original->metrics.baseline;
+   if(sh.rect.y+shadow_original->metrics.baseline!=float(qy_sh)/64)internal();
+   rect(sh.rect);
+   continue;
+  }
   if(commands[i].tag!=AETHER_PAINT_DRAW_TEXT)continue;
   if(entry_index>=entries.size())internal();
   auto& entry=entries[entry_index++];
@@ -301,42 +518,12 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> finalize_paint(
   if(final.verify_color&&(t.color.r!=final.color.r||t.color.g!=final.color.g||t.color.b!=final.color.b||t.color.a!=final.color.a))internal();
   const double scale=double(original->font->size_26_6)/64/product.binding->face()->units_per_em();
   const auto qx=quantize_absolute(t.rect.x),qy=quantize_absolute(entry.placement.baseline);
-  reserve_items(provider,original->glyphs.size(),sizeof(text::Glyph));
-  reserve_items(provider,original->source.size(),sizeof(char));
-  provider.reserve_payload(sizeof(text::ShapedRun));
+  // Ciclo 11: desplazamiento acumulado en 1/64 px. validate_controls ya
+  // probo |acc| <= 65536, asi que round(acc*64) cabe en int32.
+  const auto dx_q=static_cast<std::int32_t>(std::round(transform_acc_x*64.0));
+  const auto dy_q=static_cast<std::int32_t>(std::round(transform_acc_y*64.0));
   auto glyphs=original->glyphs;
-  for(std::size_t j=0;j<glyphs.size();++j) {
-   const auto current=quantize_endpoint(final.rect.x,scaled_design_prefix(product.prefixes[j],scale));
-   const auto next=quantize_endpoint(final.rect.x,scaled_design_prefix(product.prefixes[j+1],scale));
-   glyphs[j].advance_x=endpoint_delta(current,next);
-   const MaskKey key{original->font.get(),glyphs[j].id,original->font->raster_flags,raster_phase(current),raster_phase(qy)};
-   if(!mask_keys.contains(key)) {
-    if(mask_keys.empty()) HTML_LTR_STAGE(masks);
-    reserve_items(provider,1,sizeof(MaskKey)+sizeof(std::shared_ptr<const text::GlyphMaskA8>)+sizeof(text::GlyphMaskA8));
-    auto outline=provider.outline(product.binding,glyphs[j].id);
-    // The raster routine debits mask bytes before allocation. Lend it the
-    // smaller remaining allowance of BOTH budgets so A8 allocation cannot
-    // temporarily bypass the aggregate session-payload quota. Its noexcept
-    // return lets us record any debit even on OOM without a refund.
-    const auto mask_remaining=provider.mask_budget.remaining;
-    const auto payload_remaining=FontProvider::payload_limit-provider.usage().payload;
-    const auto allowance=std::min<std::uint64_t>(mask_remaining,payload_remaining);
-    tt::AggregateBudget local_mask_budget{allowance};
-    auto result=tt::rasterize_document_budgeted(outline,original->font,key.x,key.y,provider.raster_budget,local_mask_budget);
-    if(local_mask_budget.remaining>allowance)internal();
-    const auto charged=allowance-local_mask_budget.remaining;
-    provider.mask_budget.remaining=mask_remaining-charged;
-    provider.reserve_payload(static_cast<std::size_t>(charged));
-    if(auto* error=std::get_if<tt::RasterError>(&result)) {
-     if(*error==tt::RasterError::budget_exceeded)throw Error{AETHER_ERROR_LIMIT_EXCEEDED};
-     if(*error==tt::RasterError::out_of_memory)throw Error{AETHER_ERROR_OUT_OF_MEMORY};
-     internal();
-    }
-    auto mask=std::get<tt::RasterOutput>(result).mask;
-    validate_generated_mask(mask,original->font,key);
-    mask_keys.insert(key);masks.push_back(std::move(mask));
-   }
-  }
+  prepare_masks(original,product,final.rect.x,scale,qy,dx_q,dy_q,0,0,glyphs,provider,mask_keys,masks);
   validate_run_transport(original->source,glyphs,original->metrics.width,original->metrics.height,original->metrics.baseline);
   entry.placement.run=std::make_shared<const text::ShapedRun>(original->font,original->source,std::move(glyphs),original->metrics);
   // Only staging paint geometry changes. Logical boxes/metrics stay untouched.
