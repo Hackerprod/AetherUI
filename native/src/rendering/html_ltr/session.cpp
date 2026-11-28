@@ -23,10 +23,11 @@ struct HtmlLtrSession::State {
  uint32_t profile;std::string html;Inventory inventory;FontProvider fonts;Viewport viewport;
  aether_doc_t doc{};aether_style_runtime_t runtime{};aether_style_revision_t revision{};aether_style_map_t map{};aether_layout_engine_t engine{};aether_layout_result_t layout{};aether_display_list_builder_t builder{};
  std::shared_ptr<const ImageRegistry> registry;
+ std::vector<aether_scroll_container_offset_t> scrolls_;
  std::vector<aether_node_t> nodes;std::map<aether_node_t,Owner> owners;std::map<const text::ShapedRun*,Occurrence> occurrences;std::unique_ptr<NativePaintList> paint;
  std::vector<std::shared_ptr<const text::GlyphMaskA8>> masks;std::optional<preparation::PreparedFrame> prepared;
  uint64_t epoch{},nonstate{},serial{};std::thread::id thread=std::this_thread::get_id();aether_status_t bridge_error=AETHER_OK;
- State(std::string h,std::vector<uint8_t> r,std::vector<uint8_t> b,Viewport v,uint32_t p):profile(p),html(std::move(h)),inventory(admit_startup(html,r.size()+b.size(),p)),fonts(std::move(r),std::move(b),p),viewport(v){fonts.reserve_payload(html.size()+1024*1024);}
+ State(std::string h,std::vector<uint8_t> r,std::vector<uint8_t> b,Viewport v,uint32_t p):profile(p),html(std::move(h)),inventory(admit_startup(html,r.size()+b.size(),p,uint32_t(v.dpi*4.0))),fonts(std::move(r),std::move(b),p),viewport(v){fonts.reserve_payload(html.size()+1024*1024);}
  ~State(){paint.reset();aether_display_list_builder_destroy(builder);aether_layout_result_destroy(layout);aether_layout_destroy(engine);aether_style_map_destroy(map);aether_style_revision_destroy(revision);aether_style_runtime_destroy(runtime);aether_doc_destroy(doc);}
  void valid()const {require(thread==std::this_thread::get_id()&&doc&&doc->identity->alive&&doc->identity->structure_epoch==epoch&&doc->identity->non_state_epoch==nonstate&&aether_style_map_structure_valid(map)&&aether_style_map_inputs_current(map));}
  struct Bridge final:HtmlLtrMeasureBridge {State* s;explicit Bridge(State* p):s(p){}
@@ -63,9 +64,17 @@ struct HtmlLtrSession::State {
  void verify_dom(){session_validation::verify_dom(doc,inventory,nodes);}
 
  void run(){
-  require(!prepared);core(aether_doc_create(&doc));core(aether_doc_parse_html(doc,html.c_str()));verify_dom();
+  require(!prepared);
+  // Ciclo 16 (M2b): el viewport solo admite dpi 1, 1.25, 1.5 o 2 (A1/A2 lo
+  // garantizan en la ruta publica; esto es defensa para la
+  // construccion directa).
+  if(viewport.dpi!=1&&viewport.dpi!=1.25&&viewport.dpi!=1.5&&viewport.dpi!=2)throw Error{AETHER_ERROR_UNSUPPORTED};
+  core(aether_doc_create(&doc));core(aether_doc_parse_html(doc,html.c_str()));verify_dom();
   HTML_LTR_STAGE(runtime);
-  aether_style_runtime_options_t options{};aether_style_environment_t env{float(viewport.width),float(viewport.height),1,16,0,0,0};core(aether_style_runtime_create(&options,&env,nullptr,nullptr,&runtime));int64_t id{};std::string stylesheet=ua;
+  // Ciclo 16 (Cambio M2): el env lleva la escala del viewport (dpi 1 o 2,
+  // M2b) y la raiz escalada (16*s) para que REM resuelva en fisico.
+  const float scale = float(viewport.dpi);
+  aether_style_runtime_options_t options{};aether_style_environment_t env{float(viewport.width),float(viewport.height),scale,16.f*scale,0,0,0};core(aether_style_runtime_create(&options,&env,nullptr,nullptr,&runtime));int64_t id{};std::string stylesheet=ua;
   // Ciclo 12 (D2): el prefijo de la UA cambió con el Cambio 3 (ahora
   // "html,body,div,h1,p,img {"); el find/replace debe usar el prefijo
   // nuevo (con el viejo, require(start==0) lanzaba -14 en perfil 2).
@@ -73,7 +82,7 @@ struct HtmlLtrSession::State {
   core(aether_style_runtime_add_stylesheet(runtime,stylesheet.c_str(),0,"private-html-ltr",&id,nullptr));
   aether_style_transaction_t tx{};core(aether_style_runtime_prepare_revision(runtime,nodes[0],&env,&tx));const auto committed=aether_style_runtime_commit_revision(runtime,tx,&revision);aether_style_transaction_destroy(tx);core(committed);core(aether_style_revision_create_map(revision,&map));
   epoch=doc->identity->structure_epoch;nonstate=doc->identity->non_state_epoch;
-  for(size_t i=0;i<nodes.size();++i){verify_style(map,nodes[i],inventory.nodes[i]);auto& e=inventory.nodes[i];if(e.leaf()||e.tag=="input"){
+  for(size_t i=0;i<nodes.size();++i){verify_style(map,nodes[i],inventory.nodes[i],uint32_t(viewport.dpi*4.0));auto& e=inventory.nodes[i];if(e.leaf()||e.tag=="input"){
    auto record=map->current->backing()->find_owner(nodes[i]);require(bool(record));std::shared_ptr<const ControlPresentation> presentation;
    std::string shown=e.text;
    if(e.tag=="input"){
@@ -90,6 +99,8 @@ struct HtmlLtrSession::State {
    owners.emplace(nodes[i],Owner{i,record,whole,presentation});
   }}
   core(aether_layout_create(nullptr,nullptr,&engine));HtmlLtrSession::install(engine,std::make_shared<Bridge>(this));
+  // Ciclo 16 (Cambio L1): el motor resuelve longitudes en fisico.
+  engine->scale_quarters = uint32_t(viewport.dpi * 4.0);
   HTML_LTR_STAGE(layout);
   auto status=aether_layout_layout(engine,doc,map,float(viewport.width),float(viewport.height),nullptr,nullptr,&layout);
   if(status!=AETHER_OK){if(bridge_error!=AETHER_OK)throw Error{bridge_error};core(status);}valid();
@@ -118,13 +129,55 @@ struct HtmlLtrSession::State {
   for(const auto& [node,owner]:owners){if(owner.control)require(controls.contains(node));require(collected[node]==(owner.control?owner.control->text:inventory.nodes[owner.ordinal].text));}
   core(aether_display_list_builder_create(nullptr,nullptr,&builder));
   if(registry)aether_display_list_builder_set_image_dimensions_callback(builder,&ImageRegistry::dimensions,const_cast<ImageRegistry*>(registry.get()));
-  core(build_native_opacity(builder,layout,map,nullptr,paint));valid();
+  std::unique_ptr<NativePaintList> paint2;
+  if(scrolls_.empty()){
+   core(build_native_opacity(builder,layout,map,nullptr,paint));valid();
+  }else{
+   // Ciclo 18 (Cambio 3): enumeracion en dos pasadas. La pasada 1
+   // (offsets 0) deja en paint->scroll el conjunto exacto de ids que
+   // build_scroll acepta (PUSH_SCROLL_OFFSET + DRAW_SCROLLBAR_CHROME);
+   // el ordinal es el indice del contenedor en orden de documento
+   // (nodes[0]=html, nodes[1]=body, session_validation.h:109-131).
+   core(build_native_opacity(builder,layout,map,nullptr,paint));valid();
+   std::vector<std::int64_t> by_ordinal;
+   {
+    std::set<std::int64_t> ids;
+    for(const auto& s:paint->scroll)ids.insert(s.id);
+    for(size_t i=1;i<nodes.size();++i){
+     auto* box=aether_layout_result_find_primary_box(layout,nodes[i]);
+     if(!box||!box->element)continue;
+     if(ids.count(box->element->style_node_id))by_ordinal.push_back(box->element->style_node_id);
+    }
+   }
+   // Validacion de ordinales (D-ERR, mecanismo exacto): ordinal >= N ->
+   // core(AETHER_ERROR_INVALID_STATE) (core() convierte a INTERNAL, -14;
+   // un throw Error{AETHER_ERROR_INVALID_STATE} directo devolveria -2);
+   // duplicado -> throw Error{AETHER_ERROR_INVALID_ARGUMENT} (-6).
+   std::vector<char> seen(by_ordinal.size(),0);
+   for(const auto& req:scrolls_){
+    if(req.container_ordinal>=by_ordinal.size())core(AETHER_ERROR_INVALID_STATE);
+    if(seen[req.container_ordinal])throw Error{AETHER_ERROR_INVALID_ARGUMENT};
+    seen[req.container_ordinal]=1;
+   }
+   // Escalado: physical = css * double(viewport.dpi). Pasada 2 con un
+   // NativeScrollInput con EXACTAMENTE una entrada por id (build_scroll
+   // exige sorted.size()==ids.size(), :1397; las no pedidas llevan 0,0).
+   NativeScrollInput input;
+   const double dpi=double(viewport.dpi);
+   for(size_t k=0;k<by_ordinal.size();++k){
+    double x=0,y=0;
+    for(const auto& req:scrolls_)if(req.container_ordinal==k){x=req.x*dpi;y=req.y*dpi;}
+    input.push_back({by_ordinal[k],x,y});
+   }
+   core(build_native_opacity(builder,layout,map,nullptr,input,paint2));valid();
+  }
+  NativePaintList& active=paint2?*paint2:*paint;
   #ifdef AETHER_HTML_LTR_TESTING
-  testing::inspect(layout,paint.get());
+  testing::inspect(layout,&active);
 #endif
   for(const auto& [node,o]:owners)if(o.control){aether::layout::BoxStyleSnapshot st(o.record->style(),o.record->measures());check_control(o.control,node,st);}
-  if(registry)registry->attach(NativeListAccess::list(*paint),*paint);
-  masks=finalize_paint(*paint,final,fonts,controls,profile);valid();HTML_LTR_STAGE(snapshot);auto snapshot=preparation::snapshot_native_opacity(*paint);
+  if(registry)registry->attach(NativeListAccess::list(active),active);
+  masks=finalize_paint(active,final,fonts,controls,profile);valid();HTML_LTR_STAGE(snapshot);auto snapshot=preparation::snapshot_native_opacity(active);
   if(auto e=std::get_if<preparation::Error>(&snapshot))throw Error{e->code==preparation::ErrorCode::UNSUPPORTED_TAG?AETHER_ERROR_UNSUPPORTED:e->code==preparation::ErrorCode::OUT_OF_MEMORY?AETHER_ERROR_OUT_OF_MEMORY:e->code==preparation::ErrorCode::LIMIT_EXCEEDED?AETHER_ERROR_LIMIT_EXCEEDED:AETHER_ERROR_INTERNAL};
   HTML_LTR_STAGE(preparation);auto frame=preparation::prepare(std::get<preparation::Snapshot>(snapshot));if(auto e=std::get_if<preparation::Error>(&frame))throw Error{e->code==preparation::ErrorCode::UNSUPPORTED_TAG?AETHER_ERROR_UNSUPPORTED:e->code==preparation::ErrorCode::OUT_OF_MEMORY?AETHER_ERROR_OUT_OF_MEMORY:e->code==preparation::ErrorCode::LIMIT_EXCEEDED?AETHER_ERROR_LIMIT_EXCEEDED:AETHER_ERROR_INTERNAL};valid();prepared.emplace(std::get<preparation::PreparedFrame>(std::move(frame)));
  }
@@ -133,6 +186,7 @@ void HtmlLtrSession::install(aether_layout_engine_s* e,std::shared_ptr<HtmlLtrMe
 HtmlLtrSession::HtmlLtrSession(std::string h,std::vector<uint8_t> r,std::vector<uint8_t> b,Viewport v,uint32_t p):state_(std::make_unique<State>(std::move(h),std::move(r),std::move(b),v,p)){}
 HtmlLtrSession::~HtmlLtrSession()=default;
 void HtmlLtrSession::set_image_registry(std::shared_ptr<const ImageRegistry> registry){state_->registry=std::move(registry);}
+void HtmlLtrSession::set_scroll_offsets(const aether_scroll_container_offset_t* scrolls, std::size_t count){state_->scrolls_.assign(scrolls,scrolls+count);}
 const preparation::PreparedFrame& HtmlLtrSession::prepare(){state_->run();return *state_->prepared;}
 const std::vector<std::shared_ptr<const text::GlyphMaskA8>>& HtmlLtrSession::masks()const noexcept{return state_->masks;}
 }

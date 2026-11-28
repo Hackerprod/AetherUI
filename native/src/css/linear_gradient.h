@@ -19,6 +19,7 @@ struct aether_linear_gradient_resolution_context_s {
     float root_font_size = 16.f;
     float viewport_width = 0.f;
     float viewport_height = 0.f;
+    uint32_t scale_quarters = 4;
 };
 
 /* Parses and normalizes the CSS linear-gradient subset represented by the ABI.

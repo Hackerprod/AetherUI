@@ -43,20 +43,20 @@ bool aether_border_radii_try_parse(const std::string& source, aether_border_radi
     return true;
 }
 
-static float resolve(aether_css_length value, float reference, float font_size, float root_font_size, float vw, float vh) {
-    const float result = aether_css_length_resolve(value, reference, font_size, root_font_size, vw, vh);
+static float resolve(aether_css_length value, float reference, float font_size, float root_font_size, float vw, float vh, uint32_t scale_quarters) {
+    const float result = aether_css_length_resolve_scaled(value, reference, font_size, root_font_size, vw, vh, scale_quarters);
     return std::isfinite(result) ? std::max(0.f, result) : 0.f;
 }
 
 aether_corner_radii aether_border_radii_resolve(const aether_border_radii& value,
-                                                aether_rectf box, float font_size, float root_font_size, float vw, float vh) {
+                                                aether_rectf box, float font_size, float root_font_size, float vw, float vh, uint32_t scale_quarters) {
     if (!std::isfinite(box.width) || !std::isfinite(box.height) || box.width < 0.f || box.height < 0.f)
         return {};
     aether_corner_radii result{
-        resolve(value.top_left.horizontal, box.width, font_size, root_font_size, vw, vh), resolve(value.top_left.vertical, box.height, font_size, root_font_size, vw, vh),
-        resolve(value.top_right.horizontal, box.width, font_size, root_font_size, vw, vh), resolve(value.top_right.vertical, box.height, font_size, root_font_size, vw, vh),
-        resolve(value.bottom_right.horizontal, box.width, font_size, root_font_size, vw, vh), resolve(value.bottom_right.vertical, box.height, font_size, root_font_size, vw, vh),
-        resolve(value.bottom_left.horizontal, box.width, font_size, root_font_size, vw, vh), resolve(value.bottom_left.vertical, box.height, font_size, root_font_size, vw, vh)};
+        resolve(value.top_left.horizontal, box.width, font_size, root_font_size, vw, vh, scale_quarters), resolve(value.top_left.vertical, box.height, font_size, root_font_size, vw, vh, scale_quarters),
+        resolve(value.top_right.horizontal, box.width, font_size, root_font_size, vw, vh, scale_quarters), resolve(value.top_right.vertical, box.height, font_size, root_font_size, vw, vh, scale_quarters),
+        resolve(value.bottom_right.horizontal, box.width, font_size, root_font_size, vw, vh, scale_quarters), resolve(value.bottom_right.vertical, box.height, font_size, root_font_size, vw, vh, scale_quarters),
+        resolve(value.bottom_left.horizontal, box.width, font_size, root_font_size, vw, vh, scale_quarters), resolve(value.bottom_left.vertical, box.height, font_size, root_font_size, vw, vh, scale_quarters)};
     // Keep the common scale in double through the final products: a finite
     // pair can overflow float, and a useful scale can be smaller than float.
     double factor = 1.0;
@@ -93,6 +93,6 @@ bool aether_corner_radii_is_zero(aether_corner_radii r) {
            r.bottom_right_x <= .5f && r.bottom_right_y <= .5f && r.bottom_left_x <= .5f && r.bottom_left_y <= .5f;
 }
 
-aether_corner_radii aether_border_radii_resolve(const aether_border_radii& value, aether_rectf box, float font_size) {
-    return aether_border_radii_resolve(value, box, font_size, font_size, 0.f, 0.f);
+aether_corner_radii aether_border_radii_resolve(const aether_border_radii& value, aether_rectf box, float font_size, uint32_t scale_quarters) {
+    return aether_border_radii_resolve(value, box, font_size, font_size, 0.f, 0.f, scale_quarters);
 }

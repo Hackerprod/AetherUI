@@ -87,6 +87,8 @@ static bool resolve_gradient_for_paint(const aether_display_list_builder_s* buil
     context.root_font_size = builder->root_font_size;
     context.viewport_width = builder->viewport.width;
     context.viewport_height = builder->viewport.height;
+    context.scale_quarters = 4; // Ciclo 16 (M11, Rev 4): las paradas planas ya son
+                                // físicas (:991); la escala de sesión las duplicaría.
     return builder->opacity_events
         ? aether_linear_gradient_resolve_native_srgb(GradientKernelReadView(source), context, resolved)
         : aether_linear_gradient_resolve(GradientKernelReadView(source), context, resolved);
@@ -460,7 +462,7 @@ static void paint_box(aether_display_list_builder_s* builder,
     } else if (ctx.has_transform) {
         ctx.transform_override = aether_transform_matrix_resolve(
             IndexedReadRange<aether_transform_operation>(view.transforms()), style.transform_origin, box->border_box,
-            style.font_size, builder->root_font_size, builder->viewport);
+            style.font_size, builder->root_font_size, builder->viewport, 4); // M11, Rev 4: ops planas físicas (:991)
     }
 
     if (ctx.has_transform) emit_push_transform(cmds, ctx.transform_override);
@@ -563,7 +565,7 @@ static void paint_box(aether_display_list_builder_s* builder,
 
     bool clips = layout_box_clips(style);
     if (clips) {
-        const auto outer = aether_border_radii_resolve(style.border_radii, box->border_box, style.font_size, builder->root_font_size, builder->viewport.width, builder->viewport.height);
+        const auto outer = aether_border_radii_resolve(style.border_radii, box->border_box, style.font_size, builder->root_font_size, builder->viewport.width, builder->viewport.height, 4); // M11, Rev 4: radios planos físicos (:991)
         const auto clip = aether_corner_radii_inset(outer,
             box->padding_box.x - box->border_box.x, box->padding_box.y - box->border_box.y,
             box->border_box.x + box->border_box.width - (box->padding_box.x + box->padding_box.width),
@@ -595,7 +597,7 @@ static void paint_box(aether_display_list_builder_s* builder,
 
     // Focus ring
     if (visible && !empty_border_box && box->element == focused_element) {
-        auto focus_radii = aether_border_radii_resolve(style.border_radii, box->border_box, style.font_size, builder->root_font_size, builder->viewport.width, builder->viewport.height);
+        auto focus_radii = aether_border_radii_resolve(style.border_radii, box->border_box, style.font_size, builder->root_font_size, builder->viewport.width, builder->viewport.height, 4); // M11, Rev 4: radios planos físicos (:991)
         float* values = &focus_radii.top_left_x;
         for (int i = 0; i < 8; ++i) values[i] += 2.f;
         aether_rectf inflated = aether_rectf_inflate(box->border_box, 2);
@@ -627,7 +629,7 @@ static void paint_box_shadows(aether_display_list_builder_s* builder,
     const auto shadows = view.box_shadows();
     if (shadows.empty()) return;
 
-    const auto radii = aether_border_radii_resolve(style.border_radii, box->border_box, style.font_size, builder->root_font_size, builder->viewport.width, builder->viewport.height);
+    const auto radii = aether_border_radii_resolve(style.border_radii, box->border_box, style.font_size, builder->root_font_size, builder->viewport.width, builder->viewport.height, 4); // M11, Rev 4: radios planos físicos (:991)
     // CSS paints the first declared shadow closest to the element. Commands
     // are painter's order, so emit the declaration list back-to-front.
     for (size_t index = shadows.size(); index-- > 0;) {
@@ -763,7 +765,7 @@ static void paint_background_and_border(aether_display_list_builder_s* builder, 
 {
     const auto view = style_for_box(builder, box);
     const auto& style = view.scalars();
-    const auto radii = aether_border_radii_resolve(style.border_radii, box->border_box, style.font_size, builder->root_font_size, builder->viewport.width, builder->viewport.height);
+    const auto radii = aether_border_radii_resolve(style.border_radii, box->border_box, style.font_size, builder->root_font_size, builder->viewport.width, builder->viewport.height, 4); // M11, Rev 4: radios planos físicos (:991)
 
     // Flat Display List v1 semantics: this snapshots exactly the commands already
     // painted before this box, never its own background, border, or descendants.
@@ -1108,6 +1110,7 @@ AETHER_API aether_status_t aether_display_list_build_with_styles(
     } scope{builder};
     builder->viewport = layout->viewport;
     builder->root_font_size = layout->root_font_size;
+    builder->scale_quarters = layout->scale_quarters;
     builder->style_pin = &style_pin;
     builder->layout = layout;
 
@@ -1158,6 +1161,7 @@ AETHER_API aether_status_t aether_display_list_build_node_with_styles(
     } scope{builder};
     builder->viewport = layout->viewport;
     builder->root_font_size = layout->root_font_size;
+    builder->scale_quarters = layout->scale_quarters;
     builder->style_pin = &style_pin;
     builder->layout = layout;
     builder->canvas_background_source = nullptr;

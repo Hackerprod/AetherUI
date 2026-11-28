@@ -18,6 +18,7 @@
 struct document_measure_context_s {
     float viewport_width = 0, viewport_height = 0;
     float initial_font_size = 16, root_font_size = 16;
+    float dpi_scale = 1;
     uint64_t generation = 0, identity = 0;
 };
 enum class measure_line_height_kind_e { normal, number, absolute_css_px };
@@ -62,10 +63,11 @@ struct measure_inputs_s {
     float self_font_size;
     float viewport_width, viewport_height;
     float initial_font_size, root_font_size;
+    float dpi_scale = 1;
 };
 inline measure_inputs_s measure_make_inputs(const measure_state_s& state, float self_font_size) {
     const auto& d = *state.document;
-    return {self_font_size, d.viewport_width, d.viewport_height, d.initial_font_size, d.root_font_size};
+    return {self_font_size, d.viewport_width, d.viewport_height, d.initial_font_size, d.root_font_size, d.dpi_scale};
 }
 inline uint32_t measure_property_dependencies(const measure_state_s& state, const std::string& property) {
     const auto found = state.property_dependencies.find(property);
@@ -251,13 +253,15 @@ inline aether_css_length measure_compute_length(aether_css_length v, const measu
     double px = v.value;
     double percent = 0;
     switch (v.unit) {
+    case AETHER_CSS_UNIT_PX: px *= state.dpi_scale; break;
     case AETHER_CSS_UNIT_EM: px *= state.self_font_size; break;
     case AETHER_CSS_UNIT_REM: px *= state.root_font_size; break;
     case AETHER_CSS_UNIT_VW: px *= state.viewport_width / 100.; break;
     case AETHER_CSS_UNIT_VH: px *= state.viewport_height / 100.; break;
     case AETHER_CSS_UNIT_LINEAR:
-        px += double(v.linear_em) * state.self_font_size + double(v.linear_rem) * state.root_font_size +
-              double(v.linear_vw) * state.viewport_width / 100. + double(v.linear_vh) * state.viewport_height / 100.;
+        px = double(v.value) * state.dpi_scale +
+             double(v.linear_em) * state.self_font_size + double(v.linear_rem) * state.root_font_size +
+             double(v.linear_vw) * state.viewport_width / 100. + double(v.linear_vh) * state.viewport_height / 100.;
         percent = v.linear_percent; break;
     default: break;
     }
@@ -328,9 +332,18 @@ inline void measure_compute_paint_lengths(aether_computed_style_t& style, const 
         }
     }
     convert(style.transform_origin.x); convert(style.transform_origin.y);
+    // Ciclo 17 (R3): el radio fisico debe ser entero (el gate B0 :236 exige
+    // floor(radius)==radius). Half-up solo a escala fraccionaria; a 1/2 es
+    // identidad. Los demas convert() de esta funcion quedan en float.
+    const float dpi_scale = measure_make_inputs(m, m.self_font_size).dpi_scale;
+    const bool fractional_scale = dpi_scale != std::floor(dpi_scale);
     for (auto* corner : {&style.border_radii.top_left, &style.border_radii.top_right,
                          &style.border_radii.bottom_right, &style.border_radii.bottom_left}) {
         convert(corner->horizontal); convert(corner->vertical);
+        if (fractional_scale) {
+            corner->horizontal.value = std::round(corner->horizontal.value);
+            corner->vertical.value = std::round(corner->vertical.value);
+        }
     }
     const auto gradient = [&](aether_linear_gradient& g) {
         for (int32_t i = 0; i < g.stop_count; ++i) if (g.stops[i].has_position) convert(g.stops[i].position);

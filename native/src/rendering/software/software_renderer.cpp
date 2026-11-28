@@ -19,6 +19,10 @@ Result render(FrameStore& store,const prep::PreparedFrame& frame,prep::Cancellat
 }
 Result render_a8(FrameStore& store,const prep::PreparedFrame& frame,
  std::span<const std::shared_ptr<const text::GlyphMaskA8>> masks,prep::Cancellation* cancel) noexcept {
- return render_kernel::render_impl(LegacyRenderStorage{},store,frame,&masks,cancel);
+ // Ciclo 17 (K2, §1.3): la ruta de produccion usa FractionalRectA8Clip.
+ // Neutra a geometria integral (byte-identica, test_interaction_owned_raster
+ // :85-86) y exacta a geometria fraccionaria (:32, :87-93). render() (ruta
+ // display-list, dpi 1) queda en IntegerA8Clip.
+ return render_kernel::render_impl<render_kernel::FractionalRectA8Clip>(LegacyRenderStorage{},store,frame,&masks,cancel);
 }
 }

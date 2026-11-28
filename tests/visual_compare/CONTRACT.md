@@ -362,7 +362,7 @@ Rendering never reopens input files. Report hashes identify those exact bytes.
 Containment, link refusal, sanitized errors and cancellation checks are retained;
 this is not race-free filesystem sandboxing. HTML is limited before/during reading
 to 65536 bytes (over-limit read is INPUT_UNREADABLE); assets total at most 16 MiB.
-Native scale is exactly 1 and viewport 1..2048 per axis. No image rescaling occurs.
+Native scale is 1, 1.25, 1.5 or 2 (scale_quarters 4, 5, 6 or 8). Viewport is CSS 1..2048 per axis; physical pixels are half-up(CSS x quarters / 4), capped at 2048 per axis for native-html-ltr and at 8192 per axis / 64 MiB per frame for native-b0-source. Font-size, line-height and border radius round half-up to integers in the flat projection and the inventory when the scale is fractional; other lengths stay float. No image rescaling occurs.
 Frame buffers, encoded PNG and library temporaries can coexist; the per-frame
 limit is not a total-process-memory promise.
 

@@ -30,7 +30,7 @@ bool overlaps(const void* a,size_t an,const void* b,size_t bn){if(!a||!b||!an||!
 // Las imágenes se registran en el ImageRegistry antes de prepare(): un decode
 // fallido se reporta en etapa INPUT (LIMIT_EXCEEDED si excede presupuesto,
 // UNSUPPORTED si no decodifica, §2.8).
-aether_status_t create_impl(int32_t width,int32_t height,const char* html,size_t length,const uint8_t* regular_font,size_t regular_font_size,const uint8_t* bold_font,size_t bold_font_size,const aether_b0_source_image_v1* images,size_t image_count,aether_b0_source_t* out,aether_b0_source_diagnostic_v1* d){
+aether_status_t create_impl(int32_t width,int32_t height,const char* html,size_t length,const uint8_t* regular_font,size_t regular_font_size,const uint8_t* bold_font,size_t bold_font_size,const aether_b0_source_image_v1* images,size_t image_count,uint32_t scale_quarters,const aether_scroll_container_offset_t* scrolls,size_t scroll_count,aether_b0_source_t* out,aether_b0_source_diagnostic_v1* d){
  if(!out)return report(d,AETHER_ERROR_NULL_ARG,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
  *out=nullptr;
  uint32_t stage=AETHER_B0_STAGE_INPUT;std::unique_ptr<aether_b0_source_s> s;
@@ -41,10 +41,10 @@ aether_status_t create_impl(int32_t width,int32_t height,const char* html,size_t
   if(width>8192||height>8192||uint64_t(width)*uint64_t(height)*4>64u*1024u*1024u||length>65536||regular_font_size>maxfonts||bold_font_size>maxfonts-regular_font_size)return report(d,AETHER_ERROR_LIMIT_EXCEEDED,stage,AETHER_B0_REASON_LIMIT);
   std::string_view source(html,length);size_t offset=0;while(offset<length)h::decode_scalar_utf8(source,offset);
   s=std::make_unique<aether_b0_source_s>();
-  auto code=frame_status(s->frames.resize({width,height,1}));if(code!=AETHER_OK)return report(d,code,stage,reason(code));
+  auto code=frame_status(s->frames.resize({width,height,double(scale_quarters)/4.0}));if(code!=AETHER_OK)return report(d,code,stage,reason(code));
   std::string owned(html,length);std::vector<uint8_t> regular(regular_font,regular_font+regular_font_size),bold(bold_font,bold_font+bold_font_size);
   stage=AETHER_B0_STAGE_TEXT;
-  s->scene=std::make_unique<h::B0SourceSession>(std::move(owned),std::move(regular),std::move(bold),r::Viewport{width,height,1});
+  s->scene=std::make_unique<h::B0SourceSession>(std::move(owned),std::move(regular),std::move(bold),r::Viewport{width,height,double(scale_quarters)/4.0});
   if(image_count){
    auto registry=std::make_shared<h::ImageRegistry>();
    for(size_t i=0;i<image_count;++i){
@@ -56,6 +56,7 @@ aether_status_t create_impl(int32_t width,int32_t height,const char* html,size_t
    }
    s->scene->set_image_registry(std::move(registry));
   }
+  if (scroll_count) s->scene->set_scroll_offsets(scrolls, scroll_count);
   s->prepared=&s->scene->prepare();
   *out=s.release();return report(d,AETHER_OK);
  }catch(const h::B0SourceError& e){return report(d,e.status,e.stage,e.reason,e.node_ordinal,e.command_index,e.source_byte_offset);}
@@ -77,7 +78,7 @@ AETHER_API aether_status_t aether_b0_source_create(int32_t width,int32_t height,
  if(!o)return report(d,AETHER_ERROR_NULL_ARG,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
  if(o->struct_size!=sizeof(*o)||o->version!=1)return report(d,AETHER_ERROR_INVALID_ARGUMENT,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
  for(auto v:o->reserved)if(v)return report(d,AETHER_ERROR_INVALID_ARGUMENT,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
- return create_impl(width,height,html,length,o->regular_font,o->regular_font_size,o->bold_font,o->bold_font_size,nullptr,0,out,d);
+ return create_impl(width,height,html,length,o->regular_font,o->regular_font_size,o->bold_font,o->bold_font_size,nullptr,0,4,nullptr,0,out,d);
 }
 AETHER_API size_t aether_b0_source_options_v2_size(void){return sizeof(aether_b0_source_options_v2);}
 AETHER_API aether_status_t aether_b0_source_create_v2(int32_t width,int32_t height,const char* html,size_t length,const aether_b0_source_options_v2* o,aether_b0_source_t* out,aether_b0_source_diagnostic_v1* d){
@@ -92,7 +93,56 @@ AETHER_API aether_status_t aether_b0_source_create_v2(int32_t width,int32_t heig
   const auto& img=o->images[i];
   if(!img.source||!*img.source||!img.bytes||!img.byte_count)return report(d,AETHER_ERROR_INVALID_ARGUMENT,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
  }
- return create_impl(width,height,html,length,o->regular_font,o->regular_font_size,o->bold_font,o->bold_font_size,o->images,o->image_count,out,d);
+ return create_impl(width,height,html,length,o->regular_font,o->regular_font_size,o->bold_font,o->bold_font_size,o->images,o->image_count,4,nullptr,0,out,d);
+}
+AETHER_API aether_status_t aether_b0_source_create_v3(int32_t width,int32_t height,const char* html,size_t length,const aether_b0_source_options_v2* o,uint32_t scale_quarters,aether_b0_source_t* out,aether_b0_source_diagnostic_v1* d){
+ if(!valid_diag(d))return AETHER_ERROR_INVALID_ARGUMENT;
+ if(!out)return report(d,AETHER_ERROR_NULL_ARG,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ *out=nullptr;
+ if(!o)return report(d,AETHER_ERROR_NULL_ARG,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ if(o->struct_size!=sizeof(*o)||o->version!=2)return report(d,AETHER_ERROR_INVALID_ARGUMENT,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ for(auto v:o->reserved)if(v)return report(d,AETHER_ERROR_INVALID_ARGUMENT,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ if(o->image_count&&!o->images)return report(d,AETHER_ERROR_INVALID_ARGUMENT,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ for(size_t i=0;i<o->image_count;++i){
+  const auto& img=o->images[i];
+  if(!img.source||!*img.source||!img.bytes||!img.byte_count)return report(d,AETHER_ERROR_INVALID_ARGUMENT,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ }
+ if(scale_quarters!=4&&scale_quarters!=5&&scale_quarters!=6&&scale_quarters!=8)return report(d,AETHER_ERROR_INVALID_ARGUMENT,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ // Half-up en int64 (m3, Rev 2): como en A1, el producto no debe
+ // desbordar int32 antes del tope; el rango se comprueba en int64
+ // (espejo del tope de create_impl, :39 y :41) y solo entonces se
+ // convierte a int32.
+ const int64_t physical_width64=(int64_t(width)*int64_t(scale_quarters)+2)/4;
+ const int64_t physical_height64=(int64_t(height)*int64_t(scale_quarters)+2)/4;
+ if(physical_width64<=0||physical_height64<=0)return report(d,AETHER_ERROR_INVALID_ARGUMENT,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ if(physical_width64>8192||physical_height64>8192||uint64_t(physical_width64)*uint64_t(physical_height64)*4>64u*1024u*1024u)return report(d,AETHER_ERROR_LIMIT_EXCEEDED,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_LIMIT);
+ return create_impl(int32_t(physical_width64),int32_t(physical_height64),html,length,o->regular_font,o->regular_font_size,o->bold_font,o->bold_font_size,o->images,o->image_count,scale_quarters,nullptr,0,out,d);
+}
+AETHER_API aether_status_t aether_b0_source_create_v4(int32_t width,int32_t height,const char* html,size_t length,const aether_b0_source_options_v2* o,uint32_t scale_quarters,const aether_scroll_container_offset_t* scrolls,size_t scroll_count,aether_b0_source_t* out,aether_b0_source_diagnostic_v1* d){
+ if(!valid_diag(d))return AETHER_ERROR_INVALID_ARGUMENT;
+ if(!out)return report(d,AETHER_ERROR_NULL_ARG,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ *out=nullptr;
+ if(!o)return report(d,AETHER_ERROR_NULL_ARG,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ if(o->struct_size!=sizeof(*o)||o->version!=2)return report(d,AETHER_ERROR_INVALID_ARGUMENT,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ for(auto v:o->reserved)if(v)return report(d,AETHER_ERROR_INVALID_ARGUMENT,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ if(o->image_count&&!o->images)return report(d,AETHER_ERROR_INVALID_ARGUMENT,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ for(size_t i=0;i<o->image_count;++i){
+  const auto& img=o->images[i];
+  if(!img.source||!*img.source||!img.bytes||!img.byte_count)return report(d,AETHER_ERROR_INVALID_ARGUMENT,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ }
+ if(scale_quarters!=4&&scale_quarters!=5&&scale_quarters!=6&&scale_quarters!=8)return report(d,AETHER_ERROR_INVALID_ARGUMENT,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ // Half-up en int64 (espejo de create_v3): el producto no debe desbordar
+ // int32 antes del tope; el rango se comprueba en int64 y solo entonces
+ // se convierte a int32.
+ const int64_t physical_width64=(int64_t(width)*int64_t(scale_quarters)+2)/4;
+ const int64_t physical_height64=(int64_t(height)*int64_t(scale_quarters)+2)/4;
+ if(physical_width64<=0||physical_height64<=0)return report(d,AETHER_ERROR_INVALID_ARGUMENT,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ if(physical_width64>8192||physical_height64>8192||uint64_t(physical_width64)*uint64_t(physical_height64)*4>64u*1024u*1024u)return report(d,AETHER_ERROR_LIMIT_EXCEEDED,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_LIMIT);
+ // Ciclo 18 (m8): primero el gate de quarters y el calculo half-up,
+ // despues la validacion de scrolls; si ambos fallan, manda el primero
+ // (quarters -> INPUT/ARGUMENT).
+ if(scroll_count>0&&!scrolls)return report(d,AETHER_ERROR_INVALID_ARGUMENT,AETHER_B0_STAGE_INPUT,AETHER_B0_REASON_ARGUMENT);
+ return create_impl(int32_t(physical_width64),int32_t(physical_height64),html,length,o->regular_font,o->regular_font_size,o->bold_font,o->bold_font_size,o->images,o->image_count,scale_quarters,scrolls,scroll_count,out,d);
 }
 AETHER_API aether_status_t aether_b0_source_render(aether_b0_source_t s,aether_b0_source_diagnostic_v1* d){
  if(!valid_diag(d))return AETHER_ERROR_INVALID_ARGUMENT;

@@ -44,8 +44,11 @@ B0CaptureResult capture_b0(const Request& q,const ValidatedInputs& inputs,const 
  try {
  if(token.cancelled())return reject(12,"CANCELLED");
  if(q.backend!="native-b0-source"||q.profile!=0)return reject(2,"NATIVE_INVALID_ARGUMENT");
- if(q.viewport.scale_quarters!=4)return reject(10,"NATIVE_UNSUPPORTED");
+ if(q.viewport.scale_quarters!=4&&q.viewport.scale_quarters!=5&&q.viewport.scale_quarters!=6&&q.viewport.scale_quarters!=8)return reject(10,"NATIVE_UNSUPPORTED");
  if(!q.viewport.width||!q.viewport.height||q.viewport.width>2048||q.viewport.height>2048||inputs.html.size()>65536)return reject(8,"NATIVE_LIMIT_EXCEEDED");
+ const int pixel_width=(q.viewport.width*q.viewport.scale_quarters+2)/4;
+ const int pixel_height=(q.viewport.height*q.viewport.scale_quarters+2)/4;
+ if(pixel_width>8192||pixel_height>8192||uint64_t(pixel_width)*uint64_t(pixel_height)*4>64u*1024u*1024u)return reject(8,"NATIVE_LIMIT_EXCEEDED");
  const ValidatedResource *regular=nullptr,*bold=nullptr;size_t total=0;
  std::vector<aether_b0_source_image_v1> images;
  for(const auto& a:inputs.assets) {
@@ -86,7 +89,7 @@ B0CaptureResult capture_b0(const Request& q,const ValidatedInputs& inputs,const 
  options.images=images.empty()?nullptr:images.data();options.image_count=images.size();
  Session session;auto d=diagnostic();
  if(token.cancelled())return reject(12,"CANCELLED");
- auto status=aether_b0_source_create_v2(q.viewport.width,q.viewport.height,inputs.html.data(),inputs.html.size(),&options,&session.value,&d);record(r,status,&d);
+ auto status=aether_b0_source_create_v3(q.viewport.width,q.viewport.height,inputs.html.data(),inputs.html.size(),&options,q.viewport.scale_quarters,&session.value,&d);record(r,status,&d);
  if(token.cancelled())return reject(12,"CANCELLED");
  if(status!=AETHER_OK)return r;
  d=diagnostic();
@@ -99,7 +102,7 @@ B0CaptureResult capture_b0(const Request& q,const ValidatedInputs& inputs,const 
  status=aether_b0_source_copy_frame(session.value,&query,nullptr,0);record(r,status);
  if(token.cancelled())return reject(12,"CANCELLED");
  if(status!=AETHER_OK)return r;
- auto valid=[&](const aether_b0_source_frame_info_v1& i){return i.struct_size==sizeof(i)&&i.version==AETHER_B0_SOURCE_VERSION&&i.reserved==0&&i.width==static_cast<int>(q.viewport.width)&&i.height==static_cast<int>(q.viewport.height)&&i.format==AETHER_PIXEL_FORMAT_BGRA8_PREMULTIPLIED&&i.stride==uint64_t(q.viewport.width)*4&&i.byte_count==uint64_t(q.viewport.width)*q.viewport.height*4&&i.byte_count<=std::numeric_limits<size_t>::max()&&i.sequence==1;};
+ auto valid=[&](const aether_b0_source_frame_info_v1& i){return i.struct_size==sizeof(i)&&i.version==AETHER_B0_SOURCE_VERSION&&i.reserved==0&&i.width==pixel_width&&i.height==pixel_height&&i.format==AETHER_PIXEL_FORMAT_BGRA8_PREMULTIPLIED&&i.stride==uint64_t(pixel_width)*4&&i.byte_count==uint64_t(pixel_width)*pixel_height*4&&i.byte_count<=std::numeric_limits<size_t>::max()&&i.sequence==1;};
  if(!valid(query))return reject(14,"NATIVE_FRAME_INVALID");
  std::vector<uint8_t> pixels(static_cast<size_t>(query.byte_count));
  aether_b0_source_frame_info_v1 copied{};copied.struct_size=sizeof(copied);copied.version=AETHER_B0_SOURCE_VERSION;
@@ -112,9 +115,9 @@ B0CaptureResult capture_b0(const Request& q,const ValidatedInputs& inputs,const 
  status=aether_b0_source_destroy(session.value);record(r,status);if(status==AETHER_OK)session.value=nullptr;
  if(token.cancelled())return reject(12,"CANCELLED");
  if(status!=AETHER_OK)return r;
- r.png=encode_native_png(q.viewport.width,q.viewport.height,pixels);
+ r.png=encode_native_png(pixel_width,pixel_height,pixels);
  if(token.cancelled())return reject(12,"CANCELLED");
- m.width=q.viewport.width;m.height=q.viewport.height;m.stride=static_cast<unsigned>(copied.stride);m.sequence=copied.sequence;
+ m.width=pixel_width;m.height=pixel_height;m.stride=static_cast<unsigned>(copied.stride);m.sequence=copied.sequence;
  r.captured=true;r.exit_code=0;r.reason_code="OK";return r;
  }catch(const std::bad_alloc&){return reject(14,"NATIVE_OUT_OF_MEMORY");}catch(...){return reject(14,"NATIVE_INTERNAL");}
 }

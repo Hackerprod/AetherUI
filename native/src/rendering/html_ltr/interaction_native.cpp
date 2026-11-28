@@ -66,7 +66,7 @@ struct InteractionNativeDocument::State {
   styles=std::move(current);epoch=doc->identity->structure_epoch;nonstate=doc->identity->non_state_epoch;
   immutable_scalars=inventory.scalar_count;
   control_ordinals.reserve(inventory.control_count);seed.reserve(inventory.control_count);
-  for(std::size_t i=0;i<nodes.size();++i){verify_style(styles->map,nodes[i],inventory.nodes[i]);const auto& n=inventory.nodes[i];if(!n.control())continue;
+  for(std::size_t i=0;i<nodes.size();++i){verify_style(styles->map,nodes[i],inventory.nodes[i],4);const auto& n=inventory.nodes[i];if(!n.control())continue;
    control_ordinals.push_back(i);
    const auto kind=n.tag=="button"?InteractionControlKind::button:n.type=="password"?InteractionControlKind::password:InteractionControlKind::text;
    seed.push_back({kind,n.input()?std::string_view(n.value):std::string_view{},n.input()?std::string_view(n.placeholder):std::string_view{}});

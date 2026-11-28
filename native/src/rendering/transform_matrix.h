@@ -12,7 +12,8 @@ aether_transform_matrix aether_transform_matrix_resolve(
     aether_rectf border_box,
     float font_size,
     float root_font_size,
-    aether_sizef viewport);
+    aether_sizef viewport,
+    uint32_t scale_quarters);
 
 aether_pointf aether_transform_matrix_map_point(aether_transform_matrix matrix, aether_pointf point);
 
@@ -20,4 +21,4 @@ aether_pointf aether_transform_matrix_map_point(aether_transform_matrix matrix, 
 aether_transform_matrix aether_transform_matrix_resolve(
     aether::rendering::IndexedReadRange<aether_transform_operation> transforms,
     aether_transform_origin origin, aether_rectf border_box, float font_size,
-    float root_font_size, aether_sizef viewport);
+    float root_font_size, aether_sizef viewport, uint32_t scale_quarters);

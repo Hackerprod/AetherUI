@@ -313,6 +313,14 @@ AETHER_API aether_bool_t aether_css_length_is_auto(aether_css_length l) {
 
 AETHER_API float aether_css_length_resolve(aether_css_length l, float reference,
     float font_size, float root_font_size, float viewport_width, float viewport_height) {
+    return aether_css_length_resolve_scaled(l, reference, font_size, root_font_size, viewport_width, viewport_height, 4);
+}
+
+/* Variante con escala: solo el componente px absoluto se multiplica
+ * (regla §1.3). La publica llama a esta con escala 1. */
+AETHER_API float aether_css_length_resolve_scaled(aether_css_length l, float reference,
+    float font_size, float root_font_size, float viewport_width, float viewport_height, uint32_t scale_quarters) {
+    const double s = double(scale_quarters) / 4.0;
     // Compute in double so multiplication before percentage division, or
     // cancellation in an affine value, cannot overflow a finite float result.
     // The legacy ABI keeps AUTO as NaN and out-of-range results as infinity;
@@ -320,14 +328,14 @@ AETHER_API float aether_css_length_resolve(aether_css_length l, float reference,
     double value = l.value;
     switch (l.unit) {
         case AETHER_CSS_UNIT_AUTO: return NAN;
-        case AETHER_CSS_UNIT_PX: break;
+        case AETHER_CSS_UNIT_PX: value *= s; break;
         case AETHER_CSS_UNIT_PERCENT: value = double(reference) * l.value / 100.; break;
         case AETHER_CSS_UNIT_EM: value = double(font_size) * l.value; break;
         case AETHER_CSS_UNIT_REM: value = double(root_font_size) * l.value; break;
         case AETHER_CSS_UNIT_VW: value = double(viewport_width) * l.value / 100.; break;
         case AETHER_CSS_UNIT_VH: value = double(viewport_height) * l.value / 100.; break;
         case AETHER_CSS_UNIT_LINEAR:
-            value += double(reference) * l.linear_percent / 100.
+            value = double(l.value) * s + double(reference) * l.linear_percent / 100.
                 + double(font_size) * l.linear_em
                 + double(root_font_size) * l.linear_rem
                 + double(viewport_width) * l.linear_vw / 100.

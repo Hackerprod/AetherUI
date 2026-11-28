@@ -1422,6 +1422,7 @@ static aether_status_t prepare_revision_impl(
         staged.document_measures->viewport_height = requested_environment.viewport_height;
         staged.document_measures->initial_font_size = requested_environment.root_font_size;
         staged.document_measures->root_font_size = requested_environment.root_font_size;
+        staged.document_measures->dpi_scale = requested_environment.dpi_scale;
         staged.document_measures->generation = runtime->generation + 1;
         staged.document_measures->identity = aether_node_identity(document);
         transaction->diagnostics = std::make_unique<stylesheet_diagnostics_s>(runtime->diag_cb, runtime->diag_user_data);

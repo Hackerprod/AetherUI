@@ -104,6 +104,7 @@ AETHER_API aether_status_t aether_layout_clone_snapshot(aether_layout_result_t s
         result->effective_context_enabled = source->effective_context_enabled;
         result->effective_fixed_container_nodes = source->effective_fixed_container_nodes;
         result->viewport = source->viewport; result->root_font_size = source->root_font_size;
+        result->scale_quarters = source->scale_quarters;
         result->viewport_overflow_x = source->viewport_overflow_x;
         result->viewport_overflow_y = source->viewport_overflow_y;
         std::unordered_map<const aether_layout_box_s*, aether_layout_box_s*> boxes;

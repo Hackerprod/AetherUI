@@ -2067,14 +2067,22 @@ void builtin_properties_register(style_property_registry_s* reg) {
                     for (int i = 0; i < 7; ++i) if (value == names[i]) font *= factors[i];
                 }
                 if (!std::isfinite(font)) throw std::overflow_error("Non-finite computed font-size");
-                c.style->font_size = std::max(0.f, font);
-                m.set_self_font_size(c.style->font_size);
+                // Ciclo 17 (R1): la proyeccion plana redondea half-up cuando
+                // la escala es fraccionaria (el gate B0 :194 exige entero y
+                // la superficie :48 compara contra el inventario entero
+                // M3f). measures quedan en float: EM y line-height number
+                // resuelven contra self_font_size exacto (§0.2, §1.2).
+                // La guarda hace el cambio identidad a dpi 1 y 2.
+                const float dpi_scale = m.read().inputs().dpi_scale;
+                c.style->font_size = std::max(0.f, dpi_scale != std::floor(dpi_scale) ? std::round(font) : font);
+                m.set_self_font_size(std::max(0.f, font));
                 auto dep = m.property_dependencies();
                 if (dep & (MEASURE_SELF_FONT | MEASURE_PERCENTAGE)) dep = (dep & ~MEASURE_SELF_FONT) | MEASURE_PARENT;
                 m.set_property_dependencies(dep);
                 return;
             }
             if (name == "line-height") {
+                bool resolved_absolute = false;
                 if (value == "normal") m.set_line_height({});
                 else {
                     aether::css::calc_value_s parsed;
@@ -2086,6 +2094,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
                             if (used.kind != measure_used_kind_e::resolved)
                                 throw std::overflow_error("Invalid computed line-height percentage");
                             m.set_line_height({measure_line_height_kind_e::absolute_css_px, std::max(0.f, used.px)});
+                            resolved_absolute = true;
                         }
                     }
                 }
@@ -2095,6 +2104,16 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 if (!std::isfinite(used_height) || used_height > std::numeric_limits<float>::max())
                     throw std::overflow_error("Non-finite computed line-height");
                 if (legacy) legacy(c.style, value); // Explicit legacy projection, never consumed by contextual layout.
+                // Ciclo 16 (M7, Rev 3): la proyección plana debe llevar el px físico cuando el valor
+                // resuelto es absoluto; si no, verify_style compara 24 contra el inventario 48 y
+                // lanza -14 (C, c-implementation-fail.md). number/normal conservan el factor.
+                // Ciclo 17 (R2): a escala fraccionaria el plano redondea half-up,
+                // misma regla que R1 (§1.6: con reglas distintas, (15,15)@1.25
+                // daria (19,18) y el gate lh<size rechaza). measures quedan en float.
+                if (resolved_absolute) {
+                    const float dpi_scale = m.read().inputs().dpi_scale;
+                    c.style->line_height = static_cast<float>(dpi_scale != std::floor(dpi_scale) ? std::round(used_height) : used_height);
+                }
                 return;
             }
             if (name == "row-gap" || name == "column-gap") {
@@ -2102,8 +2121,17 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 if (aether_css_length_try_parse(value.c_str(), &parsed)) {
                     const auto computed = measure_compute_length(parsed, m.read().inputs());
                     if (name == "row-gap") m.set_row_gap(computed); else m.set_column_gap(computed);
-                }
-                if (legacy) legacy(c.style, value);
+                    if (legacy) {
+                        legacy(c.style, value);
+                        // Ciclo 16 (M7, Rev 3; n5 B3): la proyección plana de gap es el px legado;
+                        // llevarla a físico con dpi_scale, igual que el bucle hace con los campos
+                        // con field() (:2125). A escala 1 es identidad. Ningún gate compara el gap
+                        // plano (layout_used_gap usa measures cuando existen, layout_internal.h:347).
+                        // El *= va guardado por if (legacy): el legacy es no-nulo por registro para
+                        // estas dos propiedades, pero sin él multiplicaría un valor heredado/rancio.
+                        c.style->gap *= m.read().inputs().dpi_scale;
+                    }
+                } else if (legacy) legacy(c.style, value);
                 return;
             }
             if (legacy) legacy(c.style, value);

@@ -71,17 +71,14 @@ void product_matches(const FinalText& final,const text::ShapedRun* key) {
 }
 void validate_controls(const NativePaintList& native,FontProvider& provider,BoxPaintPolicy policy) {
  const auto* list=NativeListAccess::list(native);if(!list)internal();
- // Ciclo 14 (Cambio 5): estado de scroll admitido solo con offsets 0.
- // build_scroll ya garantiza 0<=offset<=rango y representabilidad float
- // exacta (display_list_builder.cpp:1400-1413); aqui se exige ==0 porque
- // no hay API publica que pase offsets (puerta 9) y la fase de mascara
- // de finalize_paint (:371-378) sigue solo el transform (Q4). Un offset
- // > 0 llegaria al kernel con una fase preparada sin el desplazamiento
- // (perdida silenciosa de mascara); por eso se rechaza en voz alta.
- // NativeScrollState: native_paint_list.h:13
- // (id, x, y, range_x, range_y, chrome). La comparacion es ==0 exacto:
- // build_scroll escribe 0.0 literal cuando no hay input (:1390-1392).
- for(const auto& s:native.scroll)if(s.x!=0||s.y!=0)unsupported();
+ // Ciclo 18 (Cambio 5): offsets de scroll admitidos. build_scroll ya
+ // garantiza 0<=offset<=rango y representabilidad float exacta
+ // (display_list_builder.cpp:1407-1413); la fase de mascara sigue el
+ // scroll en el segundo bucle (Cambio 6, prepare_masks :311-331), asi
+ // que ya no hay perdida silenciosa de mascara. Aqui solo se exige que
+ // cada PUSH_SCROLL_OFFSET tenga su estado (existencia, como
+ // copy_command en aether_command_source.cpp:130-135 (PUSH) y :139-144
+ // (chrome)).
  if(!list->border_groups.empty())unsupported(); // nonuniform emitter, outside profile
  if(list->native_gradient_unproven)unsupported(); // Ciclo 03 (Cambio 7): los gradientes probados
  // ya no se rechazan aquí; solo el flag unproven sigue siendo un rechazo.
@@ -128,11 +125,13 @@ void validate_controls(const NativePaintList& native,FontProvider& provider,BoxP
    // Ciclo 14 (Cambio 6): espejo de PUSH_CLIP (:111-112) + la
    // comprobacion de existencia que hace copy_command
    // (aether_command_source.cpp:130-144: lookup por id, INVALID_PAYLOAD
-   // si falta). El offset 0 se re-chequea aqui en defensa en
-   // profundidad (el Cambio 5 ya lo garantiza para todo el estado).
+   // si falta). Ciclo 18 (Cambio 5): el offset ya no se re-chequea
+   // aqui (los offsets no cero son admitidos; build_scroll garantiza
+   // 0<=offset<=rango y la fase de mascara sigue el scroll en el
+   // segundo bucle).
    const auto& p=command.data.push_scroll_offset;
    bool found=false;
-   for(const auto& s:native.scroll)if(s.id==p.scroll_container_id){found=true;if(s.x!=0||s.y!=0)unsupported();}
+   for(const auto& s:native.scroll)if(s.id==p.scroll_container_id)found=true;
    if(!found)unsupported();
    controls.emplace_back(AETHER_PAINT_PUSH_SCROLL_OFFSET,0);break;
   }
@@ -402,18 +401,20 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> finalize_paint(
  std::vector<std::shared_ptr<const text::GlyphMaskA8>> masks;
  std::set<MaskKey> mask_keys;
  std::size_t entry_index=0;
- // Ciclo 11: fase de subpixel del desplazamiento acumulado por transform.
- // Espejo exacto del acumulador de validate_controls (:72-137): la pila y
- // el acumulado en double, misma aritmetica que el kernel
- // (render_kernel.h:237-242). validate_controls ya probo |acc| <= 65536 y
- // que cada PUSH es una traslacion pura, asi que round(acc*64) cabe en
- // int32 (<= 4194304) y la pila nunca se vacia en un POP. El scroll NO se
- // sigue aqui: validate_controls rechaza scroll no vacio (:74), asi que el
- // desplazamiento del kernel es hoy solo el transform; el ciclo de scroll
- // debe anadir el offset de scroll a esta misma fase (ver plan Q4).
+ // Ciclo 18 (Cambio 6, Q4): el scroll SI se sigue aqui. Acumulador de
+ // scroll espejo de prepare_kernel.h:70-73, CON EL MISMO SIGNO
+ // (scroll_x -= push->x; el kernel desplaza con transform + event.scroll,
+ // render_kernel.h:258, y event.scroll es el acumulado negado). La fase
+ // entra por phase_dx/phase_dy de prepare_masks (prepare_masks :329-330):
+ // texto raster_phase(sx_q), sombra (raster_phase(ox_q)+raster_phase(sx_q))%64.
+ // FORMA INGENUA PROHIBIDA: raster_phase(current+dx_q+sx_q) (B-TT13).
+ // |scroll_acc| <= 65536 lo garantiza prepare (prepare_kernel.h:73);
+ // round(acc*64) cabe en int32 en todo caso.
  reserve_items(provider,list->commands.size(),sizeof(std::pair<double,double>));
  std::vector<std::pair<double,double>> transform_stack;
  double transform_acc_x=0.0,transform_acc_y=0.0;
+ std::vector<std::pair<double,double>> scroll_stack;
+ double scroll_acc_x=0.0,scroll_acc_y=0.0;
  for(std::size_t i=0;i<commands.size();++i) {
   // Ciclo 11: seguir el transform acumulado. Misma aritmetica que
   // validate_controls (:124-137): PUSH guarda el acumulado previo y suma
@@ -429,6 +430,21 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> finalize_paint(
    if(transform_stack.empty())internal();
    transform_acc_x=transform_stack.back().first;transform_acc_y=transform_stack.back().second;
    transform_stack.pop_back();
+   continue;
+  }
+  if(commands[i].tag==AETHER_PAINT_PUSH_SCROLL_OFFSET) {
+   const auto& p=commands[i].data.push_scroll_offset;
+   const NativeScrollState* st=nullptr;
+   for(const auto& s:native.scroll)if(s.id==p.scroll_container_id){st=&s;break;}
+   if(!st)internal();
+   scroll_stack.emplace_back(scroll_acc_x,scroll_acc_y);
+   scroll_acc_x-=st->x;scroll_acc_y-=st->y;
+   continue;
+  }
+  if(commands[i].tag==AETHER_PAINT_POP_SCROLL_OFFSET) {
+   if(scroll_stack.empty())internal();
+   scroll_acc_x=scroll_stack.back().first;scroll_acc_y=scroll_stack.back().second;
+   scroll_stack.pop_back();
    continue;
   }
   if(commands[i].tag==AETHER_PAINT_DRAW_TEXT_SHADOW) {
@@ -464,6 +480,8 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> finalize_paint(
    // raster_coordinate.h:88-91).
    const auto ox_q=static_cast<std::int32_t>(std::round(double(sh.shadow.offset_x)*64.0));
    const auto oy_q=static_cast<std::int32_t>(std::round(double(sh.shadow.offset_y)*64.0));
+   const auto sx_q=static_cast<std::int32_t>(std::round(scroll_acc_x*64.0));
+   const auto sy_q=static_cast<std::int32_t>(std::round(scroll_acc_y*64.0));
    // final/scale/glyphs en alcance (M3 de B): la sombra usa el
    // MISMO run y el MISMO product que el texto, con sus valores
    // propios de origen/escala/fase. qx NO se pasa (el ayudante no
@@ -478,7 +496,7 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> finalize_paint(
        quantize_absolute(next_entry.placement.baseline),
        static_cast<std::int32_t>(std::round(transform_acc_x*64.0)),
        static_cast<std::int32_t>(std::round(transform_acc_y*64.0)),
-       raster_phase(ox_q), raster_phase(oy_q), glyphs_sh, provider, mask_keys, masks);
+       (raster_phase(ox_q)+raster_phase(sx_q))%64, (raster_phase(oy_q)+raster_phase(sy_q))%64, glyphs_sh, provider, mask_keys, masks);
    // Desviacion D4 (defecto del plan, Cambio 7): la rect de la sombra
    // se reescribe con la misma geometria de staging que la del texto
    // (:480-482). El texto reescribe rect.x en rejilla 1/64 y
@@ -522,8 +540,10 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> finalize_paint(
   // probo |acc| <= 65536, asi que round(acc*64) cabe en int32.
   const auto dx_q=static_cast<std::int32_t>(std::round(transform_acc_x*64.0));
   const auto dy_q=static_cast<std::int32_t>(std::round(transform_acc_y*64.0));
+  const auto sx_q=static_cast<std::int32_t>(std::round(scroll_acc_x*64.0));
+  const auto sy_q=static_cast<std::int32_t>(std::round(scroll_acc_y*64.0));
   auto glyphs=original->glyphs;
-  prepare_masks(original,product,final.rect.x,scale,qy,dx_q,dy_q,0,0,glyphs,provider,mask_keys,masks);
+  prepare_masks(original,product,final.rect.x,scale,qy,dx_q,dy_q,raster_phase(sx_q),raster_phase(sy_q),glyphs,provider,mask_keys,masks);
   validate_run_transport(original->source,glyphs,original->metrics.width,original->metrics.height,original->metrics.baseline);
   entry.placement.run=std::make_shared<const text::ShapedRun>(original->font,original->source,std::move(glyphs),original->metrics);
   // Only staging paint geometry changes. Logical boxes/metrics stay untouched.

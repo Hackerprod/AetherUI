@@ -55,8 +55,9 @@ run('profile2-repeat', 0)
 assert (output/'profile2/aether.png').read_bytes() == (output/'profile2-repeat/aether.png').read_bytes()
 run('profile1', 0, html='profile1-transparent.html', profile='1')
 run('clip', 0, viewport='120x80')
-for scale in ['1.25', '1.5', '2']:
-    run('scale-'+scale, 10, scale=scale)
+for scale in ['1.25', '1.5']:
+    run('scale-'+scale, 0, scale=scale)
+run('scale-2', 0, scale='2')
 run('viewport-limit', 8, viewport='2049x320')
 run('font-selection', 6, bold_path='fonts/missing.ttf')
 run('legacy', 11, legacy=True)

@@ -218,6 +218,9 @@ AETHER_API aether_bool_t     aether_css_length_is_auto(aether_css_length l);
 AETHER_API float             aether_css_length_resolve(aether_css_length l, float reference,
                                 float font_size, float root_font_size,
                                 float viewport_width, float viewport_height);
+AETHER_API float             aether_css_length_resolve_scaled(aether_css_length l, float reference,
+                                float font_size, float root_font_size,
+                                float viewport_width, float viewport_height, uint32_t scale_quarters);
 AETHER_API aether_bool_t     aether_css_length_try_parse(const char* input, aether_css_length* out);
 
 AETHER_API aether_bool_t     aether_color_rgba_try_parse(const char* input, aether_color_rgba* out);
@@ -725,6 +728,16 @@ typedef struct aether_scroll_offset_s {
     float y;
 } aether_scroll_offset_t;
 
+/* One scroll offset addressed by ordinal: the k-th scroll container in
+   document order (0-based), as enumerated by the session (see
+   HtmlLtrSession::set_scroll_offsets). x/y are CSS px; the session
+   scales them by the viewport DPI before validation. */
+typedef struct aether_scroll_container_offset_s {
+    uint32_t container_ordinal;
+    double x;
+    double y;
+} aether_scroll_container_offset_t;
+
 typedef struct aether_scroll_metrics_s {
     float scrollable_overflow_x;
     float scrollable_overflow_y;
@@ -928,7 +941,8 @@ typedef struct aether_display_list_s*          aether_display_list_t;
  * public lists do not retain every native metadata item (notably opacity groups).
  * Text/resources and unsupported commands fail atomically. Color alpha is supported.
  * Owner-thread only, including destroy. Caller keeps list immutable during render.
- * Arbitrary/stale handles and concurrent destroy are caller errors. DPI is fixed 1.
+ * Arbitrary/stale handles and concurrent destroy are caller errors. DPI is fixed 1,
+ * except on surfaces created by aether_surface_create_scaled, which carry DPI 1, 1.25, 1.5 or 2.
  * Dimensions: 0..8192 and width*height*4 <= 64 MiB (per-frame, not total memory).
  * A zero dimension suspends rendering. Resize preserves the old confirmed frame.
  */
@@ -942,6 +956,15 @@ typedef struct {
 } aether_surface_frame_info;
 AETHER_API size_t aether_surface_frame_info_size(void);
 AETHER_API aether_status_t aether_surface_create(int32_t width, int32_t height, aether_surface_t* out_surface);
+/* Como aether_surface_create(), pero el viewport es CSS y la escala es
+ * scale_quarters (4 = escala 1, 5 = escala 1.25, 6 = escala 1.5,
+ * 8 = escala 2, mismo vocabulario que el visual-compare). Dimensiones
+ * fisicas = half-up(CSS x quarters / 4).
+ * Cualquier otro quarters -> AETHER_ERROR_INVALID_ARGUMENT. Las
+ * dimensiones fisicas siguen la misma regla que create() (0..8192 por
+ * eje, width*height*4 <= 64 MiB). El render html-ltr exige ademas
+ * fisico <= 2048 por eje (gate D2, sin cambio). */
+AETHER_API aether_status_t aether_surface_create_scaled(int32_t css_width, int32_t css_height, uint32_t scale_quarters, aether_surface_t* out_surface);
 AETHER_API aether_status_t aether_surface_destroy(aether_surface_t surface);
 AETHER_API aether_status_t aether_surface_resize(aether_surface_t surface, int32_t width, int32_t height);
 AETHER_API aether_status_t aether_surface_render(aether_surface_t surface, aether_display_list_t list);
@@ -982,6 +1005,18 @@ AETHER_API uint32_t aether_html_ltr_profile_limitations(uint32_t profile);
 AETHER_API aether_status_t aether_surface_render_html_ltr(
     aether_surface_t surface, const char* html, size_t html_length,
     const aether_html_ltr_options* options);
+
+/* As aether_surface_render_html_ltr(), but with scroll offsets for the
+   scroll containers of the page, addressed by ordinal (see
+   aether_scroll_container_offset_t). scrolls may be NULL iff
+   scroll_count is 0. An out-of-range ordinal is INVALID_STATE; a
+   duplicate ordinal is INVALID_ARGUMENT; any other scroll rejection
+   (out of range, NaN, not exactly float-representable) is INVALID_STATE
+   from the display-list builder. */
+AETHER_API aether_status_t aether_surface_render_html_ltr_with_scroll(
+    aether_surface_t surface, const char* html, size_t html_length,
+    const aether_html_ltr_options* options,
+    const aether_scroll_container_offset_t* scrolls, size_t scroll_count);
 
 /* Set struct_size to sizeof(info), exact match required. NULL/0 destination queries.
  * BGRA8 premultiplied, top-down, stride=width*4. No borrowed storage is returned.

@@ -183,15 +183,20 @@ int main(int argc,char** argv){
    * las máscaras medidas de P1, §0.4 del plan; la `b` cae en x=10..18). */
   const char* t6="<html><body><p style=\"transform:translate(-0.5px,0px);\">ab</p></body></html>";
   succeeds(s,t6,&o,"S-T6 text -0.5,0");c=capture(s);expect_count(&c,0,0,640,320,138,"S-T6 T");pixel(&c,6,12,32,32,32,253);save(prefix,"t6",&c);release(&c);
-  /* S-T7 (guardia): input value=ab + translate(50.5px,30px) -> el clip
-   * del control rechaza antes de la máscara (perfil 2, patrón G7b). */
+  /* S-T7 (ciclo 17, Rev 2): input value=ab + translate(50.5px,30px) -> el clip
+   * del control ya no rechaza (K2, decision (a)): renderiza el texto "ab"
+   * (138 px MEDIDO, mismo ancla que S-T1; la caja del control no aporta
+   * pixeles no-transparentes en esta pagina). */
   {aether_html_ltr_options p2=o;p2.profile=AETHER_HTML_LTR_PROFILE_STATIC_CONTROLS_2;
    const char* t7="<html><body><input type=\"text\" value=\"ab\" style=\"width:100px;transform:translate(50.5px,30px);\"></body></html>";
-   fails(s,t7,&p2,AETHER_ERROR_UNSUPPORTED,"S-T7 input");}
-  /* S-T8 (guardia): gradiente g1 + translate(50.5px,30px) -> el clip del
-   * fondo de gradiente rechaza antes del dibujo. */
+   succeeds(s,t7,&p2,"S-T7 input");c=capture(s);expect_count(&c,40,28,90,60,138,"S-T7 D");expect_count(&c,0,0,40,28,0,"S-T7 O");pixel(&c,57,42,32,32,32,253);save(prefix,"t7",&c);release(&c);}
+  /* S-T8 (ciclo 17, Rev 2): gradiente g1 + translate(50.5px,30px) -> el clip
+   * del fondo ya no rechaza (K2, decision (a)): renderiza el gradiente
+   * (4040 px MEDIDO = 101x40: 99 columnas opacas + 2 al 50%).
+   * Anclas MEDIDAS (BGRA): borde izq/rojo, centro, borde der/azul, y las
+   * dos columnas al 50% de cobertura. */
   {const char* t8="<html><body><div style=\"background-image:linear-gradient(in srgb 90deg, red, blue);background-repeat:no-repeat;width:100px;padding-top:20px;padding-bottom:20px;transform:translate(50.5px,30px);\"></div></body></html>";
-   fails(s,t8,&o,AETHER_ERROR_UNSUPPORTED,"S-T8 gradient");}
+   succeeds(s,t8,&o,"S-T8 gradient");c=capture(s);expect_count(&c,0,0,640,320,4040,"S-T8 T");pixel(&c,51,50,3,0,252,255);pixel(&c,100,50,128,0,127,255);pixel(&c,149,50,252,0,3,255);pixel(&c,50,50,0,0,127,128);pixel(&c,150,50,127,0,0,128);save(prefix,"t8",&c);release(&c);}
   /* S-T9 (guardia): translate(50.1px,30px) no múltiplo de 1/64 ->
    * grid() rechaza. */
   {const char* t9="<html><body><p style=\"transform:translate(50.1px,30px);\">ab</p></body></html>";

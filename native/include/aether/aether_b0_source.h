@@ -88,6 +88,30 @@ AETHER_API aether_status_t aether_b0_source_create_v2(
     const aether_b0_source_options_v2* options,
     aether_b0_source_t* out_session,
     aether_b0_source_diagnostic_v1* diagnostic);
+/* Como create_v2(), pero con escala: width/height son CSS y
+ * scale_quarters es 4 (escala 1), 5 (escala 1.25), 6 (escala 1.5)
+ * u 8 (escala 2). Dimensiones fisicas =
+ * half-up(CSS x quarters / 4). Cualquier otro quarters ->
+ * AETHER_ERROR_INVALID_ARGUMENT (etapa INPUT, razon ARGUMENT). Los
+ * topes fisicos son los de create_impl (8192 por eje, 64 MiB); no hay
+ * tope CSS adicional. */
+AETHER_API aether_status_t aether_b0_source_create_v3(
+    int32_t width, int32_t height, const char* html, size_t html_length,
+    const aether_b0_source_options_v2* options,
+    uint32_t scale_quarters,
+    aether_b0_source_t* out_session,
+    aether_b0_source_diagnostic_v1* diagnostic);
+/* Como create_v3(), pero con offsets de scroll: width/height son CSS,
+   scale_quarters como en create_v3, y scrolls/scroll_count son los
+   offsets por ordinal (ver aether_scroll_container_offset_t). scrolls
+   puede ser NULL solo si scroll_count es 0. Un ordinal fuera de rango
+   es INVALID_STATE; un ordinal duplicado es INVALID_ARGUMENT. */
+AETHER_API aether_status_t aether_b0_source_create_v4(
+    int32_t width, int32_t height, const char* html, size_t html_length,
+    const aether_b0_source_options_v2* options, uint32_t scale_quarters,
+    const aether_scroll_container_offset_t* scrolls, size_t scroll_count,
+    aether_b0_source_t* out_session,
+    aether_b0_source_diagnostic_v1* diagnostic);
 AETHER_API aether_status_t aether_b0_source_render(
     aether_b0_source_t session,
     aether_b0_source_diagnostic_v1* diagnostic);

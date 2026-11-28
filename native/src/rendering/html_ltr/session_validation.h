@@ -14,14 +14,26 @@ inline aether_color_rgba color(unsigned rgb){return {float((rgb>>16)&255)/255,fl
 inline bool same(aether_color_rgba a,aether_color_rgba b){return a.r==b.r&&a.g==b.g&&a.b==b.b&&a.a==b.a;}
 inline unsigned number(const std::string& s){unsigned n=0;for(char c:s){if(c<'0'||c>'9')break;n=n*10+unsigned(c-'0');}return n;}
 inline unsigned rgb(const std::string& s){unsigned n=0;for(size_t i=1;i<s.size();++i){char c=s[i];n=n*16+unsigned(c<='9'?c-'0':(c|32)-'a'+10);}return n;}
-inline Inventory admit_startup(std::string_view html,size_t font_bytes,uint32_t profile){
+inline Inventory admit_startup(std::string_view html,size_t font_bytes,uint32_t profile,uint32_t scale_quarters){
  if(font_bytes>16u*1024u*1024u||html.size()>65536)throw Error{AETHER_ERROR_LIMIT_EXCEEDED};
  // Reserve a conservative 1 MiB inventory/session allowance before recognition.
  // Together with copied inputs this is below the 32 MiB logical session quota;
  // FontProvider receives the same reservation before any subsequent H work.
  if(font_bytes+html.size()+1024u*1024u>32u*1024u*1024u)throw Error{AETHER_ERROR_LIMIT_EXCEEDED};
  HTML_LTR_STAGE(inventory);
- return admit(html,profile);
+ auto inventory=admit(html,profile);
+ // Ciclo 16 (Cambio M3): admit() valida CSS puro (font-size 8..48,
+ // line-height 8..96, lh>=fs); aqui se escala el inventario a fisico
+ // para que verify_style y measure() comparen escalado contra escalado.
+ // B0 no usa admit_startup.
+ // Ciclo 17 (M3f): half-up entero (v*q+2)/4, la misma formula del
+ // viewport; identica a std::round(v*q/4) para enteros positivos.
+ // La division entera anterior (factor=quarters/4) truncaba a 1 para 5/6.
+ for(auto& node:inventory.nodes){
+   node.inherited.font_size=(node.inherited.font_size*scale_quarters+2)/4;
+   node.inherited.line_height=(node.inherited.line_height*scale_quarters+2)/4;
+ }
+ return inventory;
 }
 inline bool trivia_same(std::string_view authored,std::string_view parsed) {
  // The HTML parser normalizes CRLF and bare CR to LF. Trivia has no visible
@@ -35,7 +47,7 @@ inline bool trivia_same(std::string_view authored,std::string_view parsed) {
  return j==parsed.size();
 }
 struct Flat {aether_computed_style_t s{};~Flat(){aether_computed_style_free(&s);}};
-inline void verify_style(aether_style_map_t map,aether_node_t node,const Node& authored){
+inline void verify_style(aether_style_map_t map,aether_node_t node,const Node& authored,uint32_t scale_quarters){
  auto handle=aether_style_map_get(map,node);require(handle);Flat flat;auto code=aether_computed_style_copy(handle,&flat.s);aether_computed_style_handle_destroy(handle);core(code);const auto& s=flat.s;
  const auto& e=authored.inherited;
  require(s.font_size==e.font_size&&s.font_weight==int(e.font_weight)&&s.line_height==e.line_height&&same(s.color,color(e.color_rgb))&&std::string_view(s.font_family)=="AetherLTR");
@@ -78,7 +90,11 @@ inline void verify_style(aether_style_map_t map,aether_node_t node,const Node& a
  const auto zero_radius=[](aether_corner_radius r){return r.horizontal.value==0&&r.vertical.value==0;};
  require(zero_radius(s.border_radii.top_left)&&zero_radius(s.border_radii.top_right)&&zero_radius(s.border_radii.bottom_left)&&zero_radius(s.border_radii.bottom_right));
  std::map<std::string,std::string> ds(authored.declarations.begin(),authored.declarations.end());
- const auto length=[&](const std::string& key,aether_css_length actual,bool aut=false){auto it=ds.find(key);if((it==ds.end()&&aut)||(it!=ds.end()&&it->second=="auto")){require(actual.unit==AETHER_CSS_UNIT_AUTO);return;}require(actual.unit==AETHER_CSS_UNIT_PX&&actual.value==(it==ds.end()?0:float(number(it->second))));};
+ // Ciclo 16 (M9, Rev 4): el plano es físico (:2125/:991/M7) y lo declarado es CSS;
+ // comparar sin escalar da -14 a escala 2 (Defecto 1: 200 != 100). El factor es
+ // exacto en enteros (lo declarado es px entero o auto; pixels(), admission.cpp:38-45).
+ const float factor=float(scale_quarters)/4.f;
+ const auto length=[&](const std::string& key,aether_css_length actual,bool aut=false){auto it=ds.find(key);if((it==ds.end()&&aut)||(it!=ds.end()&&it->second=="auto")){require(actual.unit==AETHER_CSS_UNIT_AUTO);return;}require(actual.unit==AETHER_CSS_UNIT_PX&&actual.value==(it==ds.end()?0:float(number(it->second)))*factor);};
  length("width",s.width,true);
  length("height",s.height,true);
  const auto edges=[&](const char* prefix,aether_css_edges x){length(std::string(prefix)+"-top",x.top);length(std::string(prefix)+"-right",x.right);length(std::string(prefix)+"-bottom",x.bottom);length(std::string(prefix)+"-left",x.left);};

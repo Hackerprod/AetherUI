@@ -189,7 +189,7 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
  const auto started=std::chrono::steady_clock::now();
  Viewport v;
  if(auto s=store.current_viewport(v);s!=FrameStatus::ok) return failed(s);
- if(v.dpi!=1) return {Status::unsupported};
+ if(v.dpi!=1 && v.dpi!=1.25 && v.dpi!=1.5 && v.dpi!=2) return {Status::unsupported};
  if(!v.width || !v.height) return failed(FrameStatus::suspended);
  // FrameStore owns validation of viewport and its 64 MiB per-surface limit.
  std::uint64_t work=std::uint64_t(v.width)*std::uint64_t(v.height);

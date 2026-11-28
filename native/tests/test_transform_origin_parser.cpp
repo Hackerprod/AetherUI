@@ -187,7 +187,7 @@ int main() {
         aether_transform_origin origin{};
         if (!aether_transform_origin_try_parse(value,&origin)) continue;
         const aether_pointf pivot{origin.x.value*2.f,50};
-        auto matrix = aether_transform_matrix_resolve(rotation,origin,{0,0,200,100},16,16,{800,600});
+        auto matrix = aether_transform_matrix_resolve(rotation,origin,{0,0,200,100},16,16,{800,600},4);
         auto fixed = aether_transform_matrix_map_point(matrix,pivot);
         check(same(fixed.x,pivot.x) && same(fixed.y,pivot.y),std::string("fixed pivot ")+value);
         const aether_pointf p{17,23};

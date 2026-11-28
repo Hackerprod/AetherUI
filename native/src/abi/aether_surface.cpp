@@ -69,14 +69,9 @@ aether_status_t rendering_status(r::software::Result v) noexcept {
 }
 }
 #define SURFACE_CATCH catch (const std::bad_alloc&) { return AETHER_ERROR_OUT_OF_MEMORY; } catch (...) { return AETHER_ERROR_INTERNAL; }
-extern "C" {
-AETHER_API size_t aether_html_ltr_options_size(void) { return sizeof(aether_html_ltr_options); }
-AETHER_API uint32_t aether_html_ltr_profile_limitations(uint32_t profile) {
-    return profile == AETHER_HTML_LTR_PROFILE_1 ? 3u :
-        profile == AETHER_HTML_LTR_PROFILE_STATIC_CONTROLS_2 ? 15u : UINT32_MAX;
-}
-AETHER_API aether_status_t aether_surface_render_html_ltr(aether_surface_t surface,
-        const char* html, size_t length, const aether_html_ltr_options* options) {
+static aether_status_t render_html_ltr_impl(aether_surface_t surface,
+        const char* html, size_t length, const aether_html_ltr_options* options,
+        const aether_scroll_container_offset_t* scrolls, size_t scroll_count) {
     try {
         if (!surface) return AETHER_ERROR_NULL_ARG;
         r::Viewport viewport;
@@ -101,8 +96,10 @@ AETHER_API aether_status_t aether_surface_render_html_ltr(aether_surface_t surfa
         for (auto reserved : options->reserved) if (reserved) return AETHER_ERROR_INVALID_ARGUMENT;
         if (!viewport.width || !viewport.height) return AETHER_ERROR_SUSPENDED;
         if (!length) return AETHER_ERROR_INVALID_ARGUMENT;
+        if (scroll_count > 0 && !scrolls) return AETHER_ERROR_INVALID_ARGUMENT;
         constexpr size_t font_limit = 16u * 1024u * 1024u;
-        if (viewport.width > 2048 || viewport.height > 2048 || viewport.dpi != 1 ||
+        if (viewport.width > 2048 || viewport.height > 2048 || (viewport.dpi != 1 && viewport.dpi != 1.25 &&
+            viewport.dpi != 1.5 && viewport.dpi != 2) ||
             length > 65536 || options->regular_font_size > font_limit ||
             options->bold_font_size > font_limit - options->regular_font_size)
             return AETHER_ERROR_LIMIT_EXCEEDED;
@@ -125,6 +122,7 @@ AETHER_API aether_status_t aether_surface_render_html_ltr(aether_surface_t surfa
         }
         r::html_ltr::HtmlLtrSession session(std::move(owned_html), std::move(regular), std::move(bold), viewport, options->profile);
         if (registry) session.set_image_registry(std::move(registry));
+        if (scroll_count > 0) session.set_scroll_offsets(scrolls, scroll_count);
         const auto& prepared = session.prepare();
         HTML_LTR_STAGE(candidate);
         const auto rendered = r::software::render_a8(surface->store, prepared, session.masks(), nullptr);
@@ -135,6 +133,21 @@ AETHER_API aether_status_t aether_surface_render_html_ltr(aether_surface_t surfa
       catch (const r::html_ltr::BoundaryError& e) { return e.status; }
       catch (const std::bad_alloc&) { return AETHER_ERROR_OUT_OF_MEMORY; }
       catch (...) { return AETHER_ERROR_INTERNAL; }
+}
+extern "C" {
+AETHER_API size_t aether_html_ltr_options_size(void) { return sizeof(aether_html_ltr_options); }
+AETHER_API uint32_t aether_html_ltr_profile_limitations(uint32_t profile) {
+    return profile == AETHER_HTML_LTR_PROFILE_1 ? 3u :
+        profile == AETHER_HTML_LTR_PROFILE_STATIC_CONTROLS_2 ? 15u : UINT32_MAX;
+}
+AETHER_API aether_status_t aether_surface_render_html_ltr(aether_surface_t surface,
+        const char* html, size_t length, const aether_html_ltr_options* options) {
+    return render_html_ltr_impl(surface, html, length, options, nullptr, 0);
+}
+AETHER_API aether_status_t aether_surface_render_html_ltr_with_scroll(aether_surface_t surface,
+        const char* html, size_t length, const aether_html_ltr_options* options,
+        const aether_scroll_container_offset_t* scrolls, size_t scroll_count) {
+    return render_html_ltr_impl(surface, html, length, options, scrolls, scroll_count);
 }
 AETHER_API size_t aether_surface_frame_info_size(void) { return sizeof(aether_surface_frame_info); }
 AETHER_API aether_status_t aether_surface_create(int32_t width, int32_t height, aether_surface_t* out) {
@@ -150,6 +163,29 @@ AETHER_API aether_status_t aether_surface_create(int32_t width, int32_t height, 
         auto status = frame_status(value->store.resize({width, height, 1}));
         if (status != AETHER_OK) return status;
         *out = value.release();
+        return AETHER_OK;
+    } SURFACE_CATCH
+}
+AETHER_API aether_status_t aether_surface_create_scaled(int32_t css_width, int32_t css_height, uint32_t scale_quarters, aether_surface_t* out_surface) {
+    if (!out_surface) return AETHER_ERROR_NULL_ARG;
+    *out_surface = nullptr;
+    try {
+        if (scale_quarters != 4 && scale_quarters != 5 && scale_quarters != 6 && scale_quarters != 8) return AETHER_ERROR_INVALID_ARGUMENT;
+        // Half-up en int64 (m3, Rev 2): css_width * quarters desborda
+        // int32 si css_width > ~268M; el rango se comprueba en int64
+        // antes de convertir a int32, así que ningún valor escapa.
+        const int64_t width64 = (int64_t(css_width) * int64_t(scale_quarters) + 2) / 4;
+        const int64_t height64 = (int64_t(css_height) * int64_t(scale_quarters) + 2) / 4;
+        if (width64 < 0 || height64 < 0 || width64 > 8192 || height64 > 8192 ||
+            width64 * height64 * 4 > 64LL * 1024 * 1024)
+            return AETHER_ERROR_INVALID_ARGUMENT;
+        const int32_t width = int32_t(width64);
+        const int32_t height = int32_t(height64);
+        SURFACE_STAGE(create);
+        auto value = std::make_unique<aether_surface_s>();
+        auto status = frame_status(value->store.resize({width, height, double(scale_quarters) / 4.0}));
+        if (status != AETHER_OK) return status;
+        *out_surface = value.release();
         return AETHER_OK;
     } SURFACE_CATCH
 }

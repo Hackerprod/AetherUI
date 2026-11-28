@@ -252,9 +252,9 @@ bool aether_linear_gradient_resolve(aether::rendering::GradientKernelReadView so
     for (size_t index = 0; index < stops.size(); ++index) stops[index] = source.stops[index];
     for (auto& stop : stops) {
         if (!stop.has_position) continue;
-        const float length = aether_css_length_resolve(stop.position, line_length,
+        const float length = aether_css_length_resolve_scaled(stop.position, line_length,
             context.font_size, context.root_font_size,
-            context.viewport_width, context.viewport_height);
+            context.viewport_width, context.viewport_height, context.scale_quarters);
         if (!std::isfinite(length)) return false;
         stop.offset = std::clamp(length / line_length, 0.f, 1.f);
     }
@@ -292,8 +292,8 @@ bool aether_linear_gradient_resolve_native_srgb(aether::rendering::GradientKerne
     for (size_t i=0; i<source.stops.size(); ++i) {
         const auto& stop=source.stops[i];
         if (!stop.has_position) continue;
-        const float length=aether_css_length_resolve(stop.position,float(line),context.font_size,
-            context.root_font_size,context.viewport_width,context.viewport_height);
+        const float length=aether_css_length_resolve_scaled(stop.position,float(line),context.font_size,
+            context.root_font_size,context.viewport_width,context.viewport_height,context.scale_quarters);
         if (!std::isfinite(length) || length<0 || length>line) return false;
     }
     return aether_linear_gradient_resolve(source, context, out);

@@ -53,17 +53,32 @@ static opaque_control_size_s measure_opaque_single_line_control(
 
 static float resolve_length(aether_css_length l, float reference,
                              float font_size, float root_font_size,
-                             float vp_w, float vp_h) {
-    return aether_css_length_resolve(l, reference, font_size, root_font_size, vp_w, vp_h);
+                             float vp_w, float vp_h, uint32_t scale_quarters) {
+    // Ciclo 16 (M8, Rev 4): quarters=4 es identidad — la pública es
+    // literalmente resolve_scaled(...,4) (css_length.cpp) — así que se
+    // resuelve por la pública y se preserva el contrato histórico que
+    // pinnea test_layout_checked_edges (4 llamadas a
+    // aether_css_length_resolve por check). L1 (Rev 2) enrutó por
+    // resolve_scaled y rompió ese conteo (0 llamadas); la suite no se
+    // corrió en los intentos 1-2 y no se vio hasta la suite del
+    // intento 3 (aether.layout-checked-edges, Subprocess aborted).
+    if (scale_quarters == 4)
+        return aether_css_length_resolve(l, reference, font_size, root_font_size, vp_w, vp_h);
+    return aether_css_length_resolve_scaled(l, reference, font_size, root_font_size, vp_w, vp_h, scale_quarters);
 }
 
 float resolve(const aether_layout_engine_s* e,
               aether_css_length value, float reference,
               const BoxStyleSnapshot& style) {
+    // Ciclo 16 (M8, Rev 4): los inputs ya son físicos (plano :2125/:991,
+    // measures M1); resolver con la escala del motor los duplicaría
+    // (Defecto 2: 100px -> 200 plano -> 400 layout). quarters=4 es
+    // identidad para PX; % y LINEAR usan bases físicas sin tocar.
     const float used = resolve_length(value, reference, style.font_size,
                           e ? e->root_font_size : 16.f,
                           e ? e->viewport_width : 0.f,
-                          e ? e->viewport_height : 0.f);
+                          e ? e->viewport_height : 0.f,
+                          4);
     if (value.unit != AETHER_CSS_UNIT_AUTO && !std::isfinite(used))
         throw std::overflow_error("Non-finite used CSS length");
     return used;
@@ -94,6 +109,13 @@ aether_thicknessf resolve_padding_edges(const aether_layout_engine_s* e,
                                         aether_css_edges edges, float reference,
                                         const BoxStyleSnapshot& style,
                                         padding_resolution_phase_e phase) {
+    // Ciclo 16 (n1 B4): el bypass contextual resuelve con resolve_contextual_math
+    // sin dpi_scale: los literales px de un calc() quedarían en CSS a escala 2
+    // (solo em/rem/vw/vh escalan por bases físicas). Hoy inalcanzable en ambas
+    // rutas (superficie: admission.cpp:571 exige pixels(value,0,128); B0:
+    // b0_declaration_supported :705-707 exige number(0,8192,true,false)); si un
+    // ciclo posterior admite calc() en padding, este bypass infra-escalará en
+    // silencio y deberá escalar el componente px aquí.
     const auto& owner = style.measures_owner();
     const auto side = [&](const char* property, aether_css_length scalar) {
         if (owner) {
@@ -2461,6 +2483,8 @@ static float select_intrinsic_flex_item_width(
     const float decoration = checked_intrinsic_width(
         aether_thicknessf_horizontal(padding) + aether_thicknessf_horizontal(border));
     const auto border_size = [&](aether_css_length length, const char* property = nullptr) {
+        // Ciclo 16 (n1 B4): el bypass contextual (resolve_contextual_math, abajo)
+        // no aplica dpi_scale a los literales px — ver resolve_padding_edges.
         if (property && keyword(property) != aether::css::intrinsic_size_keyword::none)
             return measure_keyword_border_width(engine, styles, child, child_style, property, maximum, false, result, phase);
         float used;
@@ -2668,6 +2692,7 @@ AETHER_API aether_status_t aether_layout_layout(
     auto* result = new(std::nothrow) aether_layout_result_s();
     if (!result) return AETHER_ERROR_OUT_OF_MEMORY;
     result->viewport = {viewport_width, viewport_height};
+    result->scale_quarters = engine->scale_quarters;
     result->abandoned = true;
     struct measure_scope_s { aether_layout_engine_s* e; ~measure_scope_s() { NativeTextAccess::clear(e); e->measure_styles = nullptr; e->measure_document.reset(); } } measure_scope{engine};
     try {

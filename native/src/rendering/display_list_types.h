@@ -38,6 +38,7 @@ struct aether_display_list_builder_s {
     void*                   image_dimensions_data = nullptr;
     aether_sizef            viewport{};
     float                   root_font_size = 16.f;
+    uint32_t                scale_quarters = 4;
     const aether::layout::StyleOperationPin* style_pin = nullptr;
     // When body supplies the CSS canvas background, its ordinary box must not
     // paint that same background a second time.

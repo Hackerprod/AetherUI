@@ -47,12 +47,14 @@ def run(name, expected, html=fixtures[1], viewport='480x640', scale='1', invento
     if expected==0:
         assert report['input']['sha256']==digest((source/html).read_bytes())
         w,h=map(int,viewport.split('x'))
+        q={'1':4,'1.25':5,'1.5':6,'2':8}[scale]
+        pw,ph=(w*q+2)//4,(h*q+2)//4
         rgba=output/(name+'.rgba')
-        oracle_args=[str(oracle),str(source/html),str(source/regular),str(source/bold),str(w),str(h),str(rgba)]
+        oracle_args=[str(oracle),str(source/html),str(source/regular),str(source/bold),str(w),str(h),str(rgba),str(q)]
         for key,path in images: oracle_args+=[key,str(source/path)]
         subprocess.run(oracle_args,check=True)
         image=Image.open(dest/'aether.png');image.load()
-        assert image.mode=='RGBA' and image.size==(w,h)
+        assert image.mode=='RGBA' and image.size==(pw,ph)
         assert image.tobytes()==rgba.read_bytes(),'independent C11 ABI transport mismatch'
         assert len(image.getcolors(w*h) or [])>10,'empty or unexpectedly flat capture'
     print(name,p.returncode,report['overall']['status'])
@@ -64,7 +66,8 @@ for i,fixture in enumerate(fixtures):
 run('b2-width240',0,fixtures[2],'240x640')
 run('b2-repeat',0,fixtures[2])
 assert (output/'b2-full/aether.png').read_bytes()==(output/'b2-repeat/aether.png').read_bytes()
-for scale in ['1.25','1.5','2']: run('scale-'+scale,10,scale=scale)
+for scale in ['1.25','1.5']: run('scale-'+scale,0,scale=scale)
+run('scale-2',0,scale='2')
 run('viewport-limit',8,viewport='2049x640')
 run('missing-font-selection',6,bold_path='fonts/absent.ttf')
 (source/'large.html').write_bytes(b'x'*65537);run('html-limit',4,html='large.html')

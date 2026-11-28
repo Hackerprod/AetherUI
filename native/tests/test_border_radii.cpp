@@ -90,7 +90,7 @@ static void normalization_range() {
             "normalization vectors require IEEE floats");
     require(std::fegetround() == FE_TONEAREST, "subnormal oracle requires existing nearest rounding");
     for (const auto& c : cases) {
-        const auto result = aether_border_radii_resolve(typed(c.input), {0,0,c.width,c.height}, 16);
+        const auto result = aether_border_radii_resolve(typed(c.input), {0,0,c.width,c.height}, 16, 4);
         exact(result, c.expected, c.name);
         const auto a = axes(result);
         for (size_t i = 0; i < a.size(); ++i)
@@ -102,14 +102,14 @@ static void normalization_range() {
                 "normalized pairs fit to final float rounding");
     }
     const float max = std::numeric_limits<float>::max();
-    exact(aether_border_radii_resolve(typed({max,max,max,max,max,max,max,max}), {0,0,100,50},16),
+    exact(aether_border_radii_resolve(typed({max,max,max,max,max,max,max,max}), {0,0,100,50},16, 4),
           {25,25,25,25,25,25,25,25}, "maximum finite PX");
     const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
     for (float invalid : {-1.f,nan,inf,-inf}) {
-        exact(aether_border_radii_resolve(typed({4,4,8,8,12,12,16,16}),{0,0,invalid,64},16),{},"invalid width");
-        exact(aether_border_radii_resolve(typed({4,4,8,8,12,12,16,16}),{0,0,64,invalid},16),{},"invalid height");
+        exact(aether_border_radii_resolve(typed({4,4,8,8,12,12,16,16}),{0,0,invalid,64},16, 4),{},"invalid width");
+        exact(aether_border_radii_resolve(typed({4,4,8,8,12,12,16,16}),{0,0,64,invalid},16, 4),{},"invalid height");
     }
-    exact(aether_border_radii_resolve(typed({4,4,8,8,12,12,16,16}),{nan,inf,64,64},16),
+    exact(aether_border_radii_resolve(typed({4,4,8,8,12,12,16,16}),{nan,inf,64,64},16, 4),
           {4,4,8,8,12,12,16,16},"position does not constrain radii");
     for (size_t slot = 0; slot < 8; ++slot) {
         for (aether_css_length invalid : {aether_css_length{-1,AETHER_CSS_UNIT_PX},
@@ -121,16 +121,16 @@ static void normalization_range() {
                 &r.bottom_right.horizontal,&r.bottom_right.vertical,&r.bottom_left.horizontal,&r.bottom_left.vertical};
             *fields[slot] = invalid;
             Axes expected{4,8,12,16,20,24,28,32}; expected[slot] = 0;
-            exact(aether_border_radii_resolve(r,{0,0,100,100},16),expected,"only invalid resolved axis becomes zero");
+            exact(aether_border_radii_resolve(r,{0,0,100,100},16, 4),expected,"only invalid resolved axis becomes zero");
         }
     }
     aether_border_radii r{};
     require(aether_border_radii_try_parse("50% / 50%",&r),"percentage parse");
-    exact(aether_border_radii_resolve(r,{0,0,100,50},16),{50,25,50,25,50,25,50,25},"percentage axis reference");
+    exact(aether_border_radii_resolve(r,{0,0,100,50},16, 4),{50,25,50,25,50,25,50,25},"percentage axis reference");
     require(aether_border_radii_try_parse("2em / 1rem",&r),"raw contextual parse");
-    exact(aether_border_radii_resolve(r,{0,0,100,50},10,12,300,200),{20,12,20,12,20,12,20,12},"raw contextual axes");
+    exact(aether_border_radii_resolve(r,{0,0,100,50},10,12,300,200, 4),{20,12,20,12,20,12,20,12},"raw contextual axes");
     require(aether_border_radii_try_parse("3e38px",&r),"finite huge parse");
-    const auto outer = aether_border_radii_resolve(r,{0,0,100,50},16);
+    const auto outer = aether_border_radii_resolve(r,{0,0,100,50},16, 4);
     exact(aether_corner_radii_inset(outer,3,5,7,11),{22,20,18,20,18,14,22,14},"normalize before inset");
     exact(aether_corner_radii_inset(outer,30,5,7,40),{0,20,18,20,18,0,0,0},"inset clamps individual axes");
     exact(aether_corner_radii_inset(outer,0,0,0,0),{25,25,25,25,25,25,25,25},"zero inset");
@@ -143,12 +143,12 @@ int main() {
     aether_border_radii radii{};
     require(aether_border_radii_try_parse("20px 30px 40px 50px / 10px 15px 20px 25px", &radii),
         "elliptical per-corner border-radius did not parse");
-    auto resolved = aether_border_radii_resolve(radii, {0, 0, 100, 80}, 16);
+    auto resolved = aether_border_radii_resolve(radii, {0, 0, 100, 80}, 16, 4);
     require(std::fabs(resolved.top_left_x - 20) < .01f && std::fabs(resolved.top_left_y - 10) < .01f &&
             std::fabs(resolved.bottom_left_x - 50) < .01f && std::fabs(resolved.bottom_left_y - 25) < .01f,
         "per-corner radii lost independent axes");
     require(aether_border_radii_try_parse("80px 80px", &radii), "two-value border-radius did not parse");
-    resolved = aether_border_radii_resolve(radii, {0, 0, 100, 50}, 16);
+    resolved = aether_border_radii_resolve(radii, {0, 0, 100, 50}, 16, 4);
     require(std::fabs(resolved.top_left_x - 25) < .01f && std::fabs(resolved.top_left_y - 25) < .01f,
         "overlapping corner radii were not reduced by the common scale factor");
 
@@ -160,7 +160,7 @@ int main() {
     style.border_styles = {AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_SOLID};
     style.border_colors = {{1,0,0,1}, {0,1,0,1}, {0,0,1,1}, {1,1,0,1}};
     require(aether_border_radii_try_parse("24px 12px 18px 30px / 10px 20px 8px 16px", &style.border_radii), "painter radii did not parse");
-    const auto outer = aether_border_radii_resolve(style.border_radii, {0,0,200,100}, 16);
+    const auto outer = aether_border_radii_resolve(style.border_radii, {0,0,200,100}, 16, 4);
     std::vector<aether_paint_command_t> commands;
     aether_paint_border(style, {0,0,200,100}, outer, commands);
     require(commands.size() == 4, "asymmetric border must emit one ring-side command per side");

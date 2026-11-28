@@ -4,9 +4,11 @@
 // Píxeles BGRA, byte-exacto (1 LSB es defecto, no tolerancia). Uso:
 // test [DejaVuSans.ttf] [DejaVuSans-Bold.ttf]. Viewport: 200x100; texto
 // "ab" 16px DejaVu Sans #202020. Cuerpo transparente (Q4). Conteos y anclas
-// MEDIDOS con la sonda de padding fraccionario (§0.4 del plan), salvo
-// B-TT11 (PREDICTO). Las guardias usan render_session_attempt y no leen
-// píxeles (el frame persiste tras un render fallido).
+// MEDIDOS con la sonda de padding fraccionario (§0.4 del plan). Ciclo 17
+// Rev 2 (T4): B-TT10/B-TT11 ya no son guardias de rechazo (K2, decision
+// (a)): renderizan y leen pixeles como B-TT1. Las guardias puras que
+// quedan son B-TT12/B-TT13 (usan render_session_attempt y no leen
+// pixeles; el frame persiste tras un render fallido).
 #ifdef NDEBUG
 #error Assertions required
 #endif
@@ -206,20 +208,35 @@ int main(int argc, char** argv) {
         expect_count(out.pixels, 0, 0, 200, 100, 270);
         expect_count(out.pixels, 0, 0, 40, 52, 0);
     }
-    // B-TT10 (guardia): input value=ab + translate(50.5px,30px) -> el clip
-    // del control rechaza antes de la máscara (B8 medido: -10/9/3).
+    // B-TT10 (ciclo 17, Rev 2): input value=ab + translate(50.5px,30px) -> el
+    // clip del control ya no rechaza (K2, decision (a)): renderiza el texto
+    // "ab" (138 px MEDIDO, mismo ancla que B-TT1; la caja del control no
+    // aporta pixeles no-transparentes en esta pagina).
     {
         B0SourceSession session(input_page(), regular, bold, Viewport{200, 100, 1});
         auto out = render_session_attempt(session);
-        assert(out.status == s::Status::unsupported);
+        assert(out.status == s::Status::ok);
+        assert(out.sequence == 1);
+        expect_count(out.pixels, 40, 28, 90, 60, 138);
+        expect_count(out.pixels, 0, 0, 40, 28, 0);
+        expect_pixel(out.pixels, 57, 42, 32, 32, 32, 253);
     }
-    // B-TT11 (guardia, PREDICTO): gradiente g1 + translate(50.5px,30px) ->
-    // el clip del fondo de gradiente rechaza antes del dibujo (H2 medido
-    // en superficie; si B0 prepara el gradiente distinto, es desviación).
+    // B-TT11 (ciclo 17, Rev 2): gradiente g1 + translate(50.5px,30px) -> el
+    // clip del fondo ya no rechaza (K2, decision (a)): renderiza el gradiente
+    // (4040 px MEDIDO = 101x40; anclas MEDIDAS, byte-exacto como B-T12).
+    // La nota PREDICTO de Rev 1 queda cerrada: B0 prepara el gradiente
+    // igual que superficie (mismos 4040 px y mismos anclas, byte a byte).
     {
         B0SourceSession session(gradient_page(), regular, bold, Viewport{200, 100, 1});
         auto out = render_session_attempt(session);
-        assert(out.status == s::Status::unsupported);
+        assert(out.status == s::Status::ok);
+        assert(out.sequence == 1);
+        expect_count(out.pixels, 0, 0, 200, 100, 4040);
+        expect_pixel(out.pixels, 51, 50, 3, 0, 252, 255);
+        expect_pixel(out.pixels, 100, 50, 128, 0, 127, 255);
+        expect_pixel(out.pixels, 149, 50, 252, 0, 3, 255);
+        expect_pixel(out.pixels, 50, 50, 0, 0, 127, 128);
+        expect_pixel(out.pixels, 150, 50, 127, 0, 0, 128);
     }
     // B-TT12 (guardia): translate(50.1px,30px) no múltiplo de 1/64 ->
     // grid() rechaza (B4 medido: -10/9/3).

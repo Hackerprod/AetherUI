@@ -20,9 +20,9 @@ int main() {
     }
     aether_border_radii specified{};
     REQUIRE(aether_border_radii_try_parse("1vw",&specified));
-    equal(aether_border_radii_resolve(specified,{0,0,100,100},10,32,800,600).top_left_x,8);
+    equal(aether_border_radii_resolve(specified,{0,0,100,100},10,32,800,600, 4).top_left_x,8);
     REQUIRE(aether_border_radii_try_parse("1rem",&specified));
-    equal(aether_border_radii_resolve(specified,{0,0,100,100},10,32,800,600).top_left_x,32);
+    equal(aether_border_radii_resolve(specified,{0,0,100,100},10,32,800,600, 4).top_left_x,32);
     auto style=aether_computed_style_default();
     style.border_styles={AETHER_BORDER_STYLE_SOLID,AETHER_BORDER_STYLE_SOLID,AETHER_BORDER_STYLE_SOLID,AETHER_BORDER_STYLE_SOLID};
     const aether_color_rgba color{1,0,0,1}; style.border_colors={color,color,color,color};

@@ -357,6 +357,7 @@ struct aether_layout_result_s {
     std::unordered_map<aether_node_s*, std::vector<aether_node_s*>> anonymous_flex_items;
     float root_font_size = 16.f;
     aether_sizef viewport{};
+    uint32_t scale_quarters = 4;
     // CSS Overflow 3.3: the viewport's used overflow, propagated from the root
     // (or its first body child). The root box's scroll metrics use these while
     // the root's own style keeps its used value for paint and chrome.
@@ -535,6 +536,7 @@ public:
     float                   root_font_size = 16.f;
     float                   viewport_width = 0.f;
     float                   viewport_height = 0.f;
+    uint32_t                scale_quarters = 4;
 };
 
 bool aether_overflow_is_scroll_container(int32_t overflow);

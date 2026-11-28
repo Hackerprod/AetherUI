@@ -72,7 +72,7 @@ int main() {
     require(aether_transform_list_try_parse("translate(10px) rotate(90deg)", &matrix_operations),
             "matrix-composition fixture parse failed");
     const aether_transform_origin zero_origin{aether_css_length_zero(), aether_css_length_zero()};
-    auto matrix = aether_transform_matrix_resolve(matrix_operations, zero_origin, {0, 0, 200, 100}, 16, 16, {800, 600});
+    auto matrix = aether_transform_matrix_resolve(matrix_operations, zero_origin, {0, 0, 200, 100}, 16, 16, {800, 600}, 4);
     auto point = aether_transform_matrix_map_point(matrix, {1, 0});
     require(same(point.x, 10.f) && same(point.y, 1.f),
             "CSS transform lists must apply rightmost operations first");
@@ -80,7 +80,7 @@ int main() {
     require(aether_transform_list_try_parse("translate(25%, 50%) rotate(90deg)", &matrix_operations),
             "percentage translation matrix fixture parse failed");
     const aether_transform_origin center_origin{percentage(50.f), percentage(50.f)};
-    matrix = aether_transform_matrix_resolve(matrix_operations, center_origin, {10, 20, 200, 100}, 16, 16, {800, 600});
+    matrix = aether_transform_matrix_resolve(matrix_operations, center_origin, {10, 20, 200, 100}, 16, 16, {800, 600}, 4);
     point = aether_transform_matrix_map_point(matrix, {110, 70});
     require(same(point.x, 160.f) && same(point.y, 120.f),
             "transform-origin and percentage translation must resolve against the border box at paint time");

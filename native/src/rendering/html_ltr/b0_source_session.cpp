@@ -30,6 +30,7 @@ struct B0SourceSession::State {
  std::map<aether_node_t,std::string> visible;std::vector<aether_node_t> styles;
  aether_doc_t doc{};aether_style_runtime_t runtime{};aether_style_revision_t revision{};aether_style_map_t map{};aether_layout_engine_t engine{};aether_layout_result_t layout{};aether_display_list_builder_t builder{};
  std::vector<aether_node_t> nodes;std::map<aether_node_t,Owner> owners;std::map<const text::ShapedRun*,Occurrence> occurrences;std::unique_ptr<NativePaintList> paint;std::shared_ptr<const ImageRegistry> registry;
+ std::vector<aether_scroll_container_offset_t> scrolls_;
  std::vector<std::shared_ptr<const text::GlyphMaskA8>> masks;std::optional<preparation::PreparedFrame> prepared;
  uint64_t epoch{},nonstate{},serial{};std::thread::id thread=std::this_thread::get_id();aether_status_t bridge_error=AETHER_OK;
  State(std::string h,std::vector<uint8_t> r,std::vector<uint8_t> b,Viewport v):html(std::move(h)),fonts(std::move(r),std::move(b),2),viewport(v){fonts.reserve_payload(html.size()+1024*1024);if(!fonts.has_bold())throw Error{AETHER_ERROR_INVALID_ARGUMENT};}
@@ -185,9 +186,14 @@ struct B0SourceSession::State {
   const auto& measures=record->measures();
   if(measures&&(!measures->contextual_lengths().empty()||!measures->intrinsic_keywords().empty()||measures->scalars().flex_order!=0||measures->scalars().direction_rtl||measures->scalars().writing_mode!=0))fail();
   Flat flat;core(aether::style::export_owned_flat(record->style_view(),&flat.s));const auto& s=flat.s;
+  // Ciclo 16 (M10, Rev 4): los valores planos son físicos (:2125/:991/M7) y los
+  // topes de este gate son rangos CSS; sin escalarlos, un valor CSS válido
+  // rechaza a escala 2 (misma familia que el Defecto 1 en superficie).
+  // factor 1 o 2, exacto: lo declarado es px entero (puerta 1, :588-708).
+  const float factor=float(viewport.dpi);
   const auto supported=[&](bool v){if(!v)fail();};
-  supported(std::string_view(s.font_family)=="AetherB0"&&std::isfinite(s.font_size)&&s.font_size>=8&&s.font_size<=48&&std::floor(s.font_size)==s.font_size&&(s.font_weight==400||s.font_weight==700)&&std::isfinite(s.line_height)&&s.line_height>=s.font_size&&s.line_height<=96&&std::floor(s.line_height)==s.line_height);
-  supported(s.display==(metadata(node)?AETHER_DISPLAY_NONE:br(node)?AETHER_DISPLAY_LINE_BREAK:inline_node(node)?AETHER_DISPLAY_INLINE:AETHER_DISPLAY_BLOCK)&&s.position==AETHER_POSITION_STATIC&&s.box_sizing==AETHER_BOX_SIZING_CONTENT_BOX&&(image(node)?(s.width.unit==AETHER_CSS_UNIT_PX&&s.height.unit==AETHER_CSS_UNIT_PX):(s.height.unit==AETHER_CSS_UNIT_AUTO||(!control(node)&&node->tag_name!="html"&&node->tag_name!="body"&&s.height.unit==AETHER_CSS_UNIT_PX&&s.height.value>=1&&s.height.value<=2048)))&&s.visible&&(s.white_space==AETHER_WHITE_SPACE_NOWRAP||(!control(node)&&s.white_space==AETHER_WHITE_SPACE_NORMAL))&&(s.text_align==AETHER_TEXT_ALIGN_START||(!control(node)&&s.text_align==AETHER_TEXT_ALIGN_CENTER))&&s.text_transform==AETHER_TEXT_TRANSFORM_NONE&&((node->tag_name=="html")?(s.overflow_x==AETHER_OVERFLOW_CLIP&&s.overflow_y==AETHER_OVERFLOW_CLIP):((s.overflow_x==AETHER_OVERFLOW_VISIBLE||s.overflow_x==AETHER_OVERFLOW_HIDDEN||s.overflow_x==AETHER_OVERFLOW_AUTO||s.overflow_x==AETHER_OVERFLOW_SCROLL||s.overflow_x==AETHER_OVERFLOW_CLIP)&&(s.overflow_y==AETHER_OVERFLOW_VISIBLE||s.overflow_y==AETHER_OVERFLOW_HIDDEN||s.overflow_y==AETHER_OVERFLOW_AUTO||s.overflow_y==AETHER_OVERFLOW_SCROLL||s.overflow_y==AETHER_OVERFLOW_CLIP))));
+  supported(std::string_view(s.font_family)=="AetherB0"&&std::isfinite(s.font_size)&&s.font_size>=8*factor&&s.font_size<=48*factor&&std::floor(s.font_size)==s.font_size&&(s.font_weight==400||s.font_weight==700)&&std::isfinite(s.line_height)&&s.line_height>=s.font_size&&s.line_height<=96*factor&&std::floor(s.line_height)==s.line_height);
+  supported(s.display==(metadata(node)?AETHER_DISPLAY_NONE:br(node)?AETHER_DISPLAY_LINE_BREAK:inline_node(node)?AETHER_DISPLAY_INLINE:AETHER_DISPLAY_BLOCK)&&s.position==AETHER_POSITION_STATIC&&s.box_sizing==AETHER_BOX_SIZING_CONTENT_BOX&&(image(node)?(s.width.unit==AETHER_CSS_UNIT_PX&&s.height.unit==AETHER_CSS_UNIT_PX):(s.height.unit==AETHER_CSS_UNIT_AUTO||(!control(node)&&node->tag_name!="html"&&node->tag_name!="body"&&s.height.unit==AETHER_CSS_UNIT_PX&&s.height.value>=1*factor&&s.height.value<=2048*factor)))&&s.visible&&(s.white_space==AETHER_WHITE_SPACE_NOWRAP||(!control(node)&&s.white_space==AETHER_WHITE_SPACE_NORMAL))&&(s.text_align==AETHER_TEXT_ALIGN_START||(!control(node)&&s.text_align==AETHER_TEXT_ALIGN_CENTER))&&s.text_transform==AETHER_TEXT_TRANSFORM_NONE&&((node->tag_name=="html")?(s.overflow_x==AETHER_OVERFLOW_CLIP&&s.overflow_y==AETHER_OVERFLOW_CLIP):((s.overflow_x==AETHER_OVERFLOW_VISIBLE||s.overflow_x==AETHER_OVERFLOW_HIDDEN||s.overflow_x==AETHER_OVERFLOW_AUTO||s.overflow_x==AETHER_OVERFLOW_SCROLL||s.overflow_x==AETHER_OVERFLOW_CLIP)&&(s.overflow_y==AETHER_OVERFLOW_VISIBLE||s.overflow_y==AETHER_OVERFLOW_HIDDEN||s.overflow_y==AETHER_OVERFLOW_AUTO||s.overflow_y==AETHER_OVERFLOW_SCROLL||s.overflow_y==AETHER_OVERFLOW_CLIP))));
  // Ciclo 14 (Cambio 4, Q3): overflow no-visible en <body> se rechaza aqui
  // (el subset es tag-blind, como text-shadow en controles, ciclo 13
  // Cambio 4). Sin esta regla el observable seria create -14/7/7
@@ -228,7 +234,7 @@ struct B0SourceSession::State {
   const float radius=s.border_radii.top_left.horizontal.value;
   for(const auto corner:{s.border_radii.top_left,s.border_radii.top_right,s.border_radii.bottom_left,s.border_radii.bottom_right})
    for(const auto component:{corner.horizontal,corner.vertical})
-    supported(component.unit==AETHER_CSS_UNIT_PX&&std::isfinite(component.value)&&component.value==radius&&radius>=0&&radius<=32&&std::floor(radius)==radius);
+    supported(component.unit==AETHER_CSS_UNIT_PX&&std::isfinite(component.value)&&component.value==radius&&radius>=0&&radius<=32*factor&&std::floor(radius)==radius);
   if(radius>0)supported(!metadata(node)&&!inline_node(node)&&!br(node)&&node->tag_name!="html"&&node->tag_name!="body");
   // B0 e2e solo admite imágenes en cajas de radio 0 (§2.7.2, m2): el radio se
   // evalúa aquí, tras el bucle de radios, no en la línea de background_layers.
@@ -257,8 +263,8 @@ struct B0SourceSession::State {
   for(int32_t i=0;i<s.box_shadows.count;++i){
    const auto& item=s.box_shadows.items[i];
    supported(item.inset==AETHER_FALSE);
-   supported(item.blur_radius==0||(item.blur_radius>=1&&item.blur_radius<=64));
-   supported(std::fabs(item.offset_x)<=8192&&std::fabs(item.offset_y)<=8192&&std::fabs(item.spread_radius)<=8192);
+   supported(item.blur_radius==0||(item.blur_radius>=1*factor&&item.blur_radius<=64*factor));
+   supported(std::fabs(item.offset_x)<=8192*factor&&std::fabs(item.offset_y)<=8192*factor&&std::fabs(item.spread_radius)<=8192*factor);
   }
   // Ciclo 13 (Cambio 4): caps de defensa en profundidad sobre los
   // valores resueltos (la puerta 1 ya los garantiza; si disparasen,
@@ -269,7 +275,7 @@ struct B0SourceSession::State {
    const auto& item=s.text_shadows.items[i];
    supported(item.inset==AETHER_FALSE);
    supported(item.blur_radius==0);
-   supported(std::fabs(item.offset_x)<=8192&&std::fabs(item.offset_y)<=8192);
+   supported(std::fabs(item.offset_x)<=8192*factor&&std::fabs(item.offset_y)<=8192*factor);
    supported(item.spread_radius==0);
   }
   // Ciclo 13 (Cambio 4): text-shadow en controles (input/button) se
@@ -291,8 +297,8 @@ struct B0SourceSession::State {
   for(int32_t i=0;i<s.transforms.count;++i){
    const auto& op=s.transforms.items[i];
    supported(op.kind==AETHER_TRANSFORM_TRANSLATE);
-   supported(op.x.unit==AETHER_CSS_UNIT_PX&&std::isfinite(op.x.value)&&std::fabs(op.x.value)<=65536);
-   supported(op.y.unit==AETHER_CSS_UNIT_PX&&std::isfinite(op.y.value)&&std::fabs(op.y.value)<=65536);
+   supported(op.x.unit==AETHER_CSS_UNIT_PX&&std::isfinite(op.x.value)&&std::fabs(op.x.value)<=65536*factor);
+   supported(op.y.unit==AETHER_CSS_UNIT_PX&&std::isfinite(op.y.value)&&std::fabs(op.y.value)<=65536*factor);
   }
   // Ciclo 10 (Cambio 2, Q3): transform en <html> se rechaza aqui,
   // espejo de la superficie (css() la rechaza por inherited_property,
@@ -304,7 +310,7 @@ struct B0SourceSession::State {
   // transforms. En verify_style el rechazo es limpio:
   // STYLE/UNSUPPORTED (-10/4/3).
   if(node->tag_name=="html")supported(!s.transforms.count);
-  const auto length=[&](aether_css_length x,bool aut=false,float max=8192){supported((aut&&x.unit==AETHER_CSS_UNIT_AUTO)||(x.unit==AETHER_CSS_UNIT_PX&&std::isfinite(x.value)&&x.value>=0&&x.value<=max));};
+  const auto length=[&](aether_css_length x,bool aut=false,float max=8192){supported((aut&&x.unit==AETHER_CSS_UNIT_AUTO)||(x.unit==AETHER_CSS_UNIT_PX&&std::isfinite(x.value)&&x.value>=0&&x.value<=max*factor));};
   length(s.width,true);
   for(auto x:{s.margin.top,s.margin.right,s.margin.bottom,s.margin.left,s.padding.top,s.padding.right,s.padding.bottom,s.padding.left})length(x);
   for(auto x:{s.border_width.top,s.border_width.right,s.border_width.bottom,s.border_width.left})length(x,false,128);
@@ -329,9 +335,17 @@ struct B0SourceSession::State {
 
 
  void run(){
-  require(!prepared);stage=AETHER_B0_STAGE_DOM;core(aether_doc_create(&doc));core(aether_doc_parse_html(doc,html.c_str()));verify_dom();
+  require(!prepared);
+  // Ciclo 16 (M2b): el viewport solo admite dpi 1, 1.25, 1.5 o 2 (A1/A2 lo
+  // garantizan en la ruta publica; esto es defensa para la
+  // construccion directa).
+  if(viewport.dpi!=1&&viewport.dpi!=1.25&&viewport.dpi!=1.5&&viewport.dpi!=2)fail();
+  stage=AETHER_B0_STAGE_DOM;core(aether_doc_create(&doc));core(aether_doc_parse_html(doc,html.c_str()));verify_dom();
   stage=AETHER_B0_STAGE_CSS;diagnostic_node=AETHER_B0_NO_INDEX;
-  aether_style_runtime_options_t options{};aether_style_environment_t env{float(viewport.width),float(viewport.height),1,16,0,0,0};core(aether_style_runtime_create(&options,&env,nullptr,nullptr,&runtime));int64_t id{};
+  // Ciclo 16 (Cambio M2): el env lleva la escala del viewport (dpi 1 o 2,
+  // M2b) y la raiz escalada (16*s) para que REM resuelva en fisico.
+  const float scale = float(viewport.dpi);
+  aether_style_runtime_options_t options{};aether_style_environment_t env{float(viewport.width),float(viewport.height),scale,16.f*scale,0,0,0};core(aether_style_runtime_create(&options,&env,nullptr,nullptr,&runtime));int64_t id{};
   core(aether_style_runtime_add_stylesheet(runtime,b0_ua,0,"private-b0-source-v1",&id,nullptr));
   for(size_t i=0;i<styles.size();++i)core(aether::style::add_dom_stylesheet(runtime,doc,styles[i],i,&id));
   if(!aether::style::b0_source_stylesheets_accepted(runtime))fail(AETHER_B0_REASON_CSS_LOSS);
@@ -353,6 +367,8 @@ struct B0SourceSession::State {
    provenance=std::make_unique<B2Provenance>(doc,map,fonts.regular_source(),fonts.bold_source());
   }
   core(aether_layout_create(nullptr,nullptr,&engine));B0SourceSession::install(engine,std::make_shared<Bridge>(this));
+  // Ciclo 16 (Cambio L1): el motor resuelve longitudes en fisico.
+  engine->scale_quarters = uint32_t(viewport.dpi * 4.0);
   if(provenance){
    size_t controls_visible=0;for(auto* n:nodes)if(control(n)){
     const auto& value=n->tag_name=="button"?visible.at(n):(attribute(n,"value").empty()?attribute(n,"placeholder"):attribute(n,"value"));
@@ -422,7 +438,7 @@ struct B0SourceSession::State {
    const auto b=box->border_box;
    if(!std::isfinite(b.width)||!std::isfinite(b.height))throw Error{AETHER_ERROR_INTERNAL};
    if(b.width<=0||b.height<=0)fail();
-   const auto radii=aether_border_radii_resolve(st.border_radii,b,st.font_size);
+   const auto radii=aether_border_radii_resolve(st.border_radii,b,st.font_size, 4); // M11, Rev 4: radios del snapshot físicos (:991)
    const float radius=radii.top_left_x;
    if(!std::isfinite(radius))throw Error{AETHER_ERROR_INTERNAL};
    if(radius<=0||2*double(radius)>std::min(b.width,b.height))fail();
@@ -435,13 +451,57 @@ struct B0SourceSession::State {
   stage=AETHER_B0_STAGE_TRANSPORT;
   core(aether_display_list_builder_create(nullptr,nullptr,&builder));
   if(registry)aether_display_list_builder_set_image_dimensions_callback(builder,&ImageRegistry::dimensions,const_cast<ImageRegistry*>(registry.get()));
-  core(build_native_opacity(builder,layout,map,nullptr,paint));valid();
+  std::unique_ptr<NativePaintList> paint2;
+  if(scrolls_.empty()){
+   core(build_native_opacity(builder,layout,map,nullptr,paint));valid();
+  }else{
+   // Ciclo 18 (Cambio 4): enumeracion en dos pasadas, espejo del
+   // Cambio 3. Los nodes propios de B0 (b0_source_session.cpp:179)
+   // dan el orden de documento; nodes[0]=html, nodes[1]=head (DFS
+   // pre-orden con pila, :121, :165-168, :179). El barrido por vector
+   // sigue dando el orden de documento (head no tiene contenedores de
+   // scroll), asi que la enumeracion por ordinal no se ve afectada.
+   core(build_native_opacity(builder,layout,map,nullptr,paint));valid();
+   std::vector<std::int64_t> by_ordinal;
+   {
+    std::set<std::int64_t> ids;
+    for(const auto& s:paint->scroll)ids.insert(s.id);
+    for(size_t i=1;i<nodes.size();++i){
+     auto* box=aether_layout_result_find_primary_box(layout,nodes[i]);
+     if(!box||!box->element)continue;
+     if(ids.count(box->element->style_node_id))by_ordinal.push_back(box->element->style_node_id);
+    }
+   }
+   // Mecanismo de error exacto (D-ERR, M2): ordinal fuera de rango ->
+   // fail(INVARIANT, INTERNAL) -> (-14, 7, 7); duplicado ->
+   // fail(INVARIANT, INVALID_ARGUMENT) -> (-6, 7, 7). El stage es
+   // TRANSPORT (fijado arriba, leido por diagnostic_stage()).
+   std::vector<char> seen(by_ordinal.size(),0);
+   for(const auto& req:scrolls_){
+    if(req.container_ordinal>=by_ordinal.size())fail(AETHER_B0_REASON_INVARIANT,AETHER_ERROR_INTERNAL);
+    if(seen[req.container_ordinal])fail(AETHER_B0_REASON_INVARIANT,AETHER_ERROR_INVALID_ARGUMENT);
+    seen[req.container_ordinal]=1;
+   }
+   // Escalado: physical = css * double(viewport.dpi) (dpi =
+   // scale_quarters/4.0, puesto por create_impl). Pasada 2 con un
+   // NativeScrollInput con EXACTAMENTE una entrada por id; las no
+   // pedidas llevan 0,0.
+   NativeScrollInput input;
+   const double dpi=double(viewport.dpi);
+   for(size_t k=0;k<by_ordinal.size();++k){
+    double x=0,y=0;
+    for(const auto& req:scrolls_)if(req.container_ordinal==k){x=req.x*dpi;y=req.y*dpi;}
+    input.push_back({by_ordinal[k],x,y});
+   }
+   core(build_native_opacity(builder,layout,map,nullptr,input,paint2));valid();
+  }
+  NativePaintList& active=paint2?*paint2:*paint;
   #ifdef AETHER_HTML_LTR_TESTING
-  testing::inspect(layout,paint.get());
+  testing::inspect(layout,&active);
 #endif
   for(const auto& [node,o]:owners)if(o.control){aether::layout::BoxStyleSnapshot st(o.record->style(),o.record->measures());check_control(o.control,node,st);}
-  if(registry)registry->attach(NativeListAccess::list(*paint),*paint);
-  masks=finalize_paint(*paint,final,fonts,controls,profile,"AetherB0",BoxPaintPolicy::source_rounded);valid();HTML_LTR_STAGE(snapshot);auto snapshot=preparation::snapshot_native_opacity(*paint);
+  if(registry)registry->attach(NativeListAccess::list(active),active);
+  masks=finalize_paint(active,final,fonts,controls,profile,"AetherB0",BoxPaintPolicy::source_rounded);valid();HTML_LTR_STAGE(snapshot);auto snapshot=preparation::snapshot_native_opacity(active);
   if(auto e=std::get_if<preparation::Error>(&snapshot)) {
    if(e->code==preparation::ErrorCode::UNSUPPORTED_TAG) {
     stage=AETHER_B0_STAGE_PREPARATION;
@@ -456,6 +516,7 @@ struct B0SourceSession::State {
 void B0SourceSession::install(aether_layout_engine_s* e,std::shared_ptr<HtmlLtrMeasureBridge> b){require(e&&!e->layout_in_progress&&!e->html_ltr_bridge_&&!e->text_selection_&&!e->synthetic_text_policy_&&!e->text_measurer&&!e->contextual_text_measurer);e->html_ltr_bridge_=std::move(b);}
 B0SourceSession::B0SourceSession(std::string h,std::vector<uint8_t> r,std::vector<uint8_t> b,Viewport v):state_(std::make_unique<State>(std::move(h),std::move(r),std::move(b),v)){}
 void B0SourceSession::set_image_registry(std::shared_ptr<const ImageRegistry> registry){state_->registry=std::move(registry);}
+void B0SourceSession::set_scroll_offsets(const aether_scroll_container_offset_t* scrolls, std::size_t count){state_->scrolls_.assign(scrolls,scrolls+count);}
 B0SourceSession::~B0SourceSession()=default;
 const preparation::PreparedFrame& B0SourceSession::prepare(){try{state_->run();return *state_->prepared;}catch(const aether::layout::b2::LimitExceeded&){throw B0SourceError{AETHER_ERROR_LIMIT_EXCEEDED,state_->stage,AETHER_B0_REASON_LIMIT,state_->diagnostic_node};}catch(const aether::layout::b2::InvalidLedger&){throw B0SourceError{AETHER_ERROR_INTERNAL,state_->stage,AETHER_B0_REASON_INVARIANT,state_->diagnostic_node};}catch(const Error& e){throw B0SourceError{e.status,state_->stage,e.status==AETHER_ERROR_LIMIT_EXCEEDED?AETHER_B0_REASON_LIMIT:e.status==AETHER_ERROR_OUT_OF_MEMORY?AETHER_B0_REASON_ALLOCATION:e.status==AETHER_ERROR_UNSUPPORTED?AETHER_B0_REASON_UNSUPPORTED:AETHER_B0_REASON_INVARIANT,state_->diagnostic_node,state_->diagnostic_command_index};}}
 const std::vector<std::shared_ptr<const text::GlyphMaskA8>>& B0SourceSession::masks()const noexcept{return state_->masks;}

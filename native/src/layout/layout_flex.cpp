@@ -300,6 +300,9 @@ static float resolve_flex_main_border_size(const aether_layout_engine_s* engine,
     if (!flex_length_is_definite(length, main_size_is_definite, measures, property)) return NAN;
     const float reference = horizontal ? content.width : content.height;
     float value;
+    // Ciclo 16 (n1 B4): el bypass contextual (resolve_contextual_math, abajo) no
+    // aplica dpi_scale a los literales px — ver resolve_padding_edges. flex-basis
+    // ni siquiera está listado en las puertas de admisión de ambas rutas.
     if (const auto tree = measures ? measures->contextual_tree(property) : aether::css::math_tree{}) {
         double used = 0.;
         if (!aether::css::resolve_contextual_math(tree, reference, used) ||

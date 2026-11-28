@@ -95,7 +95,7 @@ bool valid_report(const Report& r) {
   if(!r.errors.empty()||std::any_of(r.stages.begin(),r.stages.begin()+5,[](const Stage& x){return x.status!="passed";}))return false;
   if(!r.native||r.png_bytes.empty())return false;
   const auto& n=*r.native;const auto& v=r.request.viewport;
-  if(n.public_status!=0||!n.abi_version||n.runtime_version.empty()||!n.sequence||n.width!=v.width||n.height!=v.height||n.stride!=n.width*4||v.scale_quarters!=4||n.width>2048||n.height>2048||n.limitations!=(n.profile==1?3u:15u))return false;
+  if(n.public_status!=0||!n.abi_version||n.runtime_version.empty()||!n.sequence||n.width!=v.pixel_width||n.height!=v.pixel_height||n.stride!=n.width*4||(v.scale_quarters!=4&&v.scale_quarters!=5&&v.scale_quarters!=6&&v.scale_quarters!=8)||n.width>2048||n.height>2048||n.limitations!=(n.profile==1?3u:15u))return false;
  }
  if(r.b0) {
   const auto& n=*r.b0;
@@ -109,7 +109,7 @@ bool valid_report(const Report& r) {
  if(b0&&r.stages[5].status=="passed") {
   if(!r.b0||r.png_bytes.empty()||!r.errors.empty()||std::any_of(r.stages.begin(),r.stages.begin()+5,[](const Stage& x){return x.status!="passed";}))return false;
   const auto& n=*r.b0;const auto& v=r.request.viewport;
-  if(!valid_b0_png(r.png_bytes,n.width,n.height)||n.public_status!=0||n.sequence!=1||n.width!=v.width||n.height!=v.height||n.stride!=n.width*4||v.scale_quarters!=4||n.width>2048||n.height>2048||(n.capabilities&7)!=7)return false;
+  if(!valid_b0_png(r.png_bytes,n.width,n.height)||n.public_status!=0||n.sequence!=1||n.width!=v.pixel_width||n.height!=v.pixel_height||n.stride!=n.width*4||(v.scale_quarters!=4&&v.scale_quarters!=5&&v.scale_quarters!=6&&v.scale_quarters!=8)||n.width>8192||n.height>8192||(n.capabilities&7)!=7)return false;
  }
  if(!r.png_bytes.empty() && (!native||r.stages[5].status!="passed"))return false;
  const auto& v=r.request.viewport;

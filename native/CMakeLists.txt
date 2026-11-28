@@ -875,6 +875,45 @@ if(AETHERUI_BUILD_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
 
+    # Ciclo 16 (§3.2): escala entera 2 en B0. Espejo del bloque b0-scroll
+    # (ciclo 14): el test usa B0SourceSession + render_a8, que no se
+    # exportan del .so, asi que enlaza $<TARGET_OBJECTS:aether_background_image_test_core>.
+    add_executable(aether_b0_scale_test tests/test_b0_scale.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_scale_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_scale_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_scale_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_scale_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-scale COMMAND aether_b0_scale_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
+    # Ciclo 17 (T0, §0.2): cablear el test de equivalencia fraccionaria,
+    # huerfano hasta ahora. Espejo del bloque b0-scale: usa
+    # B0SourceSession/render_a8/internos, que no se exportan del .so,
+    # asi que enlaza $<TARGET_OBJECTS:aether_background_image_test_core>.
+    # El test toma UN argumento (la fuente regular).
+    add_executable(aether_interaction_owned_raster_test tests/test_interaction_owned_raster.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_interaction_owned_raster_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_interaction_owned_raster_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_interaction_owned_raster_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_interaction_owned_raster_test PRIVATE Threads::Threads)
+    add_test(NAME aether.interaction-owned-raster COMMAND aether_interaction_owned_raster_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf")
+
+    # Ciclo 17 (§3.2): escalas fraccionarias 1.25/1.5 en B0. Espejo del
+    # bloque b0-scale (ciclo 16).
+    add_executable(aether_b0_scale_frac_test tests/test_b0_scale_frac.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_scale_frac_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_scale_frac_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_scale_frac_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_scale_frac_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-scale-frac COMMAND aether_b0_scale_frac_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
     # Ciclo 15: scroll vertical, offset 0, + `height` px, en B0. Espejo
     # del bloque b0-scroll (ciclo 14).
     add_executable(aether_b0_scroll_vertical_test tests/test_b0_scroll_vertical.cpp
@@ -2320,6 +2359,26 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
         "${CMAKE_CURRENT_BINARY_DIR}/test-native-surface-scroll-vertical")
+    # Ciclo 16 (§3.1): escala entera 2 por la API pública de superficie.
+    add_executable(aether_native_surface_scale_test tests/test_native_surface_scale.c)
+    set_target_properties(aether_native_surface_scale_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_include_directories(aether_native_surface_scale_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(aether_native_surface_scale_test PRIVATE AetherUI::Core Threads::Threads)
+    target_compile_options(aether_native_surface_scale_test PRIVATE -Werror)
+    add_test(NAME aether.native-surface-scale COMMAND aether_native_surface_scale_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_BINARY_DIR}/native-surface-scale")
+    # Ciclo 17 (§3.1): escalas fraccionarias 1.25/1.5 por la API publica de superficie.
+    add_executable(aether_native_surface_scale_frac_test tests/test_native_surface_scale_frac.c)
+    set_target_properties(aether_native_surface_scale_frac_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_include_directories(aether_native_surface_scale_frac_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(aether_native_surface_scale_frac_test PRIVATE AetherUI::Core Threads::Threads)
+    target_compile_options(aether_native_surface_scale_frac_test PRIVATE -Werror)
+    add_test(NAME aether.native-surface-scale-frac COMMAND aether_native_surface_scale_frac_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_BINARY_DIR}/native-surface-scale-frac")
 endif()
 
 if(AETHERUI_BUILD_TESTS AND UNIX)

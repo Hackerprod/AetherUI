@@ -21,19 +21,19 @@ aether_transform_matrix compose(aether_transform_matrix first, aether_transform_
 }
 
 float resolve_length(aether_css_length value, float reference, float font_size, float root_font_size,
-                     aether_sizef viewport) {
-    return aether_css_length_resolve(value, reference, font_size, root_font_size,
-                                     viewport.width, viewport.height);
+                     aether_sizef viewport, uint32_t scale_quarters) {
+    return aether_css_length_resolve_scaled(value, reference, font_size, root_font_size,
+                                     viewport.width, viewport.height, scale_quarters);
 }
 
 aether_transform_matrix operation_matrix(const aether_transform_operation& operation,
                                           aether_rectf border_box, float font_size,
-                                          float root_font_size, aether_sizef viewport) {
+                                          float root_font_size, aether_sizef viewport, uint32_t scale_quarters) {
     switch (operation.kind) {
         case AETHER_TRANSFORM_TRANSLATE:
             return {1.f, 0.f, 0.f, 1.f,
-                    resolve_length(operation.x, border_box.width, font_size, root_font_size, viewport),
-                    resolve_length(operation.y, border_box.height, font_size, root_font_size, viewport)};
+                    resolve_length(operation.x, border_box.width, font_size, root_font_size, viewport, scale_quarters),
+                    resolve_length(operation.y, border_box.height, font_size, root_font_size, viewport, scale_quarters)};
         case AETHER_TRANSFORM_SCALE:
             return {operation.scalar_x, 0.f, 0.f, operation.scalar_y, 0.f, 0.f};
         case AETHER_TRANSFORM_ROTATE: {
@@ -61,18 +61,19 @@ aether_transform_matrix aether_transform_matrix_resolve(
     aether_rectf border_box,
     float font_size,
     float root_font_size,
-    aether_sizef viewport) {
+    aether_sizef viewport,
+    uint32_t scale_quarters) {
     aether_transform_matrix list_matrix = identity();
     if (!transforms.empty()) {
         // CSS applies the rightmost function first. With row vectors that is
         // the product of the operations visited in reverse declaration order.
         for (size_t index = transforms.size(); index-- > 0;) {
             list_matrix = compose(list_matrix,
-                operation_matrix(transforms[index], border_box, font_size, root_font_size, viewport));
+                operation_matrix(transforms[index], border_box, font_size, root_font_size, viewport, scale_quarters));
         }
     }
-    const float origin_x = border_box.x + resolve_length(origin.x, border_box.width, font_size, root_font_size, viewport);
-    const float origin_y = border_box.y + resolve_length(origin.y, border_box.height, font_size, root_font_size, viewport);
+    const float origin_x = border_box.x + resolve_length(origin.x, border_box.width, font_size, root_font_size, viewport, scale_quarters);
+    const float origin_y = border_box.y + resolve_length(origin.y, border_box.height, font_size, root_font_size, viewport, scale_quarters);
     return compose(compose({1.f, 0.f, 0.f, 1.f, -origin_x, -origin_y}, list_matrix),
                    {1.f, 0.f, 0.f, 1.f, origin_x, origin_y});
 }
@@ -86,11 +87,11 @@ aether_pointf aether_transform_matrix_map_point(aether_transform_matrix matrix, 
 
 aether_transform_matrix aether_transform_matrix_resolve(
     const aether_transform_list& transforms, aether_transform_origin origin,
-    aether_rectf border_box, float font_size, float root_font_size, aether_sizef viewport) {
+    aether_rectf border_box, float font_size, float root_font_size, aether_sizef viewport, uint32_t scale_quarters) {
     std::span<const aether_transform_operation> input;
     if (transforms.items && transforms.count > 0)
         input = {transforms.items, static_cast<size_t>(transforms.count)};
     return aether_transform_matrix_resolve(
         aether::rendering::IndexedReadRange<aether_transform_operation>(input),
-        origin, border_box, font_size, root_font_size, viewport);
+        origin, border_box, font_size, root_font_size, viewport, scale_quarters);
 }

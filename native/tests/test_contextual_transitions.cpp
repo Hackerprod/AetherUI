@@ -395,7 +395,7 @@ int main(){
         oracle = [old, operations, p](float width, float height) {
             aether_transform_list list{const_cast<aether_transform_operation*>(operations.data()), 2};
             auto matrix = aether_transform_matrix_resolve(list, {px(0), px(0)},
-                {0, 0, width, height}, 0, 0, {0, 0});
+                {0, 0, width, height}, 0, 0, {0, 0}, 4);
             MatrixValues result{matrix.m11, matrix.m12, matrix.m21, matrix.m22, matrix.dx, matrix.dy};
             const auto previous = old(width, height);
             for (size_t j = 0; j < result.size(); ++j)

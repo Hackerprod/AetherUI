@@ -36,15 +36,15 @@ int main() {
     const aether_transform_origin origin{{25, AETHER_CSS_UNIT_PERCENT}, {7, AETHER_CSS_UNIT_PX}};
     const aether_rectf box{11, 17, 250, 70};
     const aether_sizef viewport{700, 500};
-    auto flat_matrix = aether_transform_matrix_resolve(aether_transform_list{operations, 4}, origin, box, 13, 17, viewport);
-    matrix_equal(flat_matrix, aether_transform_matrix_resolve(IndexedReadRange<aether_transform_operation>(frozen_ops.view()), origin, box, 13, 17, viewport));
+    auto flat_matrix = aether_transform_matrix_resolve(aether_transform_list{operations, 4}, origin, box, 13, 17, viewport, 4);
+    matrix_equal(flat_matrix, aether_transform_matrix_resolve(IndexedReadRange<aether_transform_operation>(frozen_ops.view()), origin, box, 13, 17, viewport, 4));
     operations[0].x.value = 999;
-    matrix_equal(flat_matrix, aether_transform_matrix_resolve(IndexedReadRange<aether_transform_operation>(frozen_ops.view()), origin, box, 13, 17, viewport));
-    const auto empty = aether_transform_matrix_resolve(IndexedReadRange<aether_transform_operation>{}, origin, box, 13, 17, viewport);
+    matrix_equal(flat_matrix, aether_transform_matrix_resolve(IndexedReadRange<aether_transform_operation>(frozen_ops.view()), origin, box, 13, 17, viewport, 4));
+    const auto empty = aether_transform_matrix_resolve(IndexedReadRange<aether_transform_operation>{}, origin, box, 13, 17, viewport, 4);
     for (int count : {-1, 0, 2}) {
-        matrix_equal(empty, aether_transform_matrix_resolve(aether_transform_list{nullptr, count}, origin, box, 13, 17, viewport));
+        matrix_equal(empty, aether_transform_matrix_resolve(aether_transform_list{nullptr, count}, origin, box, 13, 17, viewport, 4));
     }
-    matrix_equal(empty, aether_transform_matrix_resolve(aether_transform_list{operations, -1}, origin, box, 13, 17, viewport));
+    matrix_equal(empty, aether_transform_matrix_resolve(aether_transform_list{operations, -1}, origin, box, 13, 17, viewport, 4));
 
     aether_gradient_stop input[4]{};
     for (int i = 0; i < 4; ++i) { input[i].color = {float(i) / 4, .2f, .8f, 1}; input[i].offset = float(i) / 3; }

@@ -111,7 +111,7 @@ aether_transform_matrix resolve_matrix(const aether_computed_style_t& style) {
     return aether_transform_matrix_resolve(
         style.transforms, style.transform_origin, kPlaceholderBox,
         style.font_size > 0.f ? style.font_size : 16.f,
-        kPlaceholderRootFontSize, kPlaceholderViewport);
+        kPlaceholderRootFontSize, kPlaceholderViewport, 4);
 }
 
 // Preserve the historical float product/truncation for duration. The wide
