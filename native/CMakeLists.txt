@@ -875,6 +875,18 @@ if(AETHERUI_BUILD_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
 
+    # Ciclo 18 (§2): scroll con offset > 0 por la API publica B0 (create_v4).
+    # Espejo del bloque b0-scroll (ciclo 14).
+    add_executable(aether_b0_scroll_offset_test tests/test_b0_scroll_offset.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_scroll_offset_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_scroll_offset_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_scroll_offset_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_scroll_offset_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-scroll-offset COMMAND aether_b0_scroll_offset_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
     # Ciclo 16 (§3.2): escala entera 2 en B0. Espejo del bloque b0-scroll
     # (ciclo 14): el test usa B0SourceSession + render_a8, que no se
     # exportan del .so, asi que enlaza $<TARGET_OBJECTS:aether_background_image_test_core>.
@@ -2359,6 +2371,17 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
         "${CMAKE_CURRENT_BINARY_DIR}/test-native-surface-scroll-vertical")
+    # Ciclo 18 (§2): scroll con offset > 0 por la API publica de superficie.
+    # Espejo del bloque native-surface-scroll (ciclo 14).
+    add_executable(aether_native_surface_scroll_offset_test tests/test_native_surface_scroll_offset.c)
+    set_target_properties(aether_native_surface_scroll_offset_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_include_directories(aether_native_surface_scroll_offset_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(aether_native_surface_scroll_offset_test PRIVATE AetherUI::Core Threads::Threads)
+    target_compile_options(aether_native_surface_scroll_offset_test PRIVATE -Werror)
+    add_test(NAME aether.native-surface-scroll-offset COMMAND aether_native_surface_scroll_offset_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_BINARY_DIR}/test-native-surface-scroll-offset")
     # Ciclo 16 (§3.1): escala entera 2 por la API pública de superficie.
     add_executable(aether_native_surface_scale_test tests/test_native_surface_scale.c)
     set_target_properties(aether_native_surface_scale_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
