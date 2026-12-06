@@ -1465,6 +1465,10 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_css_variable_strings_test PRIVATE AetherUI::Core)
     add_test(NAME aether.css-variable-strings COMMAND aether_css_variable_strings_test)
 
+    add_executable(aether_generated_content_escapes_test tests/test_generated_content_escapes.cpp)
+    target_link_libraries(aether_generated_content_escapes_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.generated-content-escapes COMMAND aether_generated_content_escapes_test)
+
     # Token equivalence and deterministic work-limit tests stay private.
     add_executable(aether_css_variable_boundaries_test tests/test_css_variable_boundaries.cpp
         src/style_runtime/css_variable_tokens.cpp src/style_runtime/variable_resolver.cpp)

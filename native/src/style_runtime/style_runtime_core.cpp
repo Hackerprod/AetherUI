@@ -466,24 +466,39 @@ static bool try_parse_generated_content(const std::string& source, std::string& 
     std::string value = str_trim(source);
     if (value.empty() || str_iequals(value, "none") || str_iequals(value, "normal")) return false;
 
-    output.clear();
-    size_t index = 0;
-    bool found_string = false;
-    while (index < value.size()) {
-        while (index < value.size() && std::isspace(static_cast<unsigned char>(value[index]))) ++index;
-        if (index >= value.size()) break;
-        const char quote = value[index];
-        if (quote != '\'' && quote != '"') return false;
-        ++index;
-        found_string = true;
-        while (index < value.size() && value[index] != quote) {
-            if (value[index] == '\\' && index + 1 < value.size()) ++index;
-            output += value[index++];
+    // Walk the value token by token; every string token is decoded on its own
+    // with the CSS escape decoder (decode_string accepts exactly one string
+    // spanning its whole input). A `/ <string>+` alt-text tail is accepted and
+    // ignored. Any other token (attr(), counter(), quotes keywords...) rejects.
+    using kind = css_variable_token_kind;
+    using category = css_variable_serialization;
+    std::string result;
+    css_variable_lexer lexer(value.data(), value.size());
+    bool found_string = false, in_alt = false, pending_alt_string = false;
+    for (;;) {
+        const auto token = lexer.next();
+        if (token.kind == kind::end) break;
+        if (token.kind == kind::whitespace || token.kind == kind::comment) continue;
+        if (token.kind == kind::error) return false;
+        if (token.kind == kind::other && token.serialization == category::string) {
+            std::string decoded;
+            css_variable_lexer string_lexer(value.data() + token.begin, token.end - token.begin);
+            if (!string_lexer.decode_string(decoded)) return false;
+            if (!in_alt) { result += decoded; found_string = true; }
+            else pending_alt_string = false;
+            continue;
         }
-        if (index >= value.size()) return false;
-        ++index;
+        if (token.kind == kind::other && token.serialization == category::delimiter &&
+            token.delimiter == '/' && found_string && !in_alt) {
+            in_alt = true;
+            pending_alt_string = true;
+            continue;
+        }
+        return false;
     }
-    return found_string;
+    if (!found_string || pending_alt_string) return false;
+    output = std::move(result);
+    return true;
 }
 
 static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_node_s* node,
