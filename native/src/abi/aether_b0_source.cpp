@@ -41,10 +41,10 @@ aether_status_t create_impl(int32_t width,int32_t height,const char* html,size_t
   if(width>8192||height>8192||uint64_t(width)*uint64_t(height)*4>64u*1024u*1024u||length>65536||regular_font_size>maxfonts||bold_font_size>maxfonts-regular_font_size)return report(d,AETHER_ERROR_LIMIT_EXCEEDED,stage,AETHER_B0_REASON_LIMIT);
   std::string_view source(html,length);size_t offset=0;while(offset<length)h::decode_scalar_utf8(source,offset);
   s=std::make_unique<aether_b0_source_s>();
-  auto code=frame_status(s->frames.resize({width,height,double(scale_quarters)/4.0}));if(code!=AETHER_OK)return report(d,code,stage,reason(code));
+  auto code=frame_status(s->frames.resize({width,height,float(double(scale_quarters)/4.0)}));if(code!=AETHER_OK)return report(d,code,stage,reason(code));
   std::string owned(html,length);std::vector<uint8_t> regular(regular_font,regular_font+regular_font_size),bold(bold_font,bold_font+bold_font_size);
   stage=AETHER_B0_STAGE_TEXT;
-  s->scene=std::make_unique<h::B0SourceSession>(std::move(owned),std::move(regular),std::move(bold),r::Viewport{width,height,double(scale_quarters)/4.0});
+  s->scene=std::make_unique<h::B0SourceSession>(std::move(owned),std::move(regular),std::move(bold),r::Viewport{width,height,float(double(scale_quarters)/4.0)});
   if(image_count){
    auto registry=std::make_shared<h::ImageRegistry>();
    for(size_t i=0;i<image_count;++i){

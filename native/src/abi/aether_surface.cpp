@@ -183,7 +183,7 @@ AETHER_API aether_status_t aether_surface_create_scaled(int32_t css_width, int32
         const int32_t height = int32_t(height64);
         SURFACE_STAGE(create);
         auto value = std::make_unique<aether_surface_s>();
-        auto status = frame_status(value->store.resize({width, height, double(scale_quarters) / 4.0}));
+        auto status = frame_status(value->store.resize({width, height, float(double(scale_quarters) / 4.0)}));
         if (status != AETHER_OK) return status;
         *out_surface = value.release();
         return AETHER_OK;
