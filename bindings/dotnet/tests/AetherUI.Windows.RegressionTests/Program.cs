@@ -270,16 +270,20 @@ static void VerifyScrollTileCompositionMatchesFullFrame()
             $"Expected repeat scroll tile equivalence frame to reuse cache only: hits={tiledBackend.LastScrollTileCacheHits}, misses={tiledBackend.LastScrollTileCacheMisses}, rasterized={tiledBackend.LastScrollTileRasterizedCommands}.");
     }
 
-    VerifyScrollTileCompositionMatchesPageCatalogHost();
+    // Original fixture (no explicit line-height). Since LH-01 its geometry lands a 1/255 gradient rounding step between the
+    // tile compositor and the full-frame path: a renderer defect, not a fixture problem. Strict xfail: it must keep failing
+    // for exactly that reason, and an unexpected pass (XPASS) fails the run so the xfail gets removed once the renderer is fixed.
+    VerifyScrollTileCompositionMatchesPageCatalogHost(BuildPageCatalogLikeMarkup(null), expectPixelMismatch: true);
+    // Additional variant with an explicit line-height whose geometry does not hit the rounding step: keeps the rest of the
+    // assertions (real root scroll offset, scroll-only metrics, pixel equality) meaningful.
+    VerifyScrollTileCompositionMatchesPageCatalogHost(BuildPageCatalogLikeMarkup("1.75"), expectPixelMismatch: false);
 }
 
-static void VerifyScrollTileCompositionMatchesPageCatalogHost()
+static void VerifyScrollTileCompositionMatchesPageCatalogHost(string markup, bool expectPixelMismatch)
 {
     const int width = 760;
     const int height = 620;
     var clear = new ColorRgba(0x0b / 255f, 0x11 / 255f, 0x20 / 255f, 1f);
-    var markup = BuildPageCatalogLikeMarkup();
-
     using var fullWindow = HiddenWindow.Create(width, height);
     using var fullBackend = new Direct2DRenderBackend(fullWindow.Handle, width, height, 1f, DriverType.Warp);
     using var fullRenderer = new NonIncrementalRenderBackend(fullBackend);
@@ -317,6 +321,22 @@ static void VerifyScrollTileCompositionMatchesPageCatalogHost()
         throw new InvalidOperationException("The page-catalog scroll fixture did not produce a real root scroll offset.");
     }
 
+    if (expectPixelMismatch)
+    {
+        // Strict xfail (renderer P1 gap: tile compositor vs full-frame, 1/255 gradient step).
+        try
+        {
+            AssertPixelsEqual(tiledPixels, fullPixels, "page-catalog scroll tile composition");
+        }
+        catch (InvalidOperationException)
+        {
+            return;
+        }
+
+        throw new InvalidOperationException(
+            "XPASS: the page-catalog tile-vs-full-frame xfail now passes; remove the xfail and keep the original assertion.");
+    }
+
     AssertPixelsEqual(tiledPixels, fullPixels, "page-catalog scroll tile composition");
     if (tiledHost.Metrics.StyleResolutions != 0 || tiledHost.Metrics.LayoutBuilds != 0 ||
         tiledHost.Metrics.DisplayListBuilds != 0 || tiledHost.Metrics.ScrollCompositions != 1)
@@ -326,7 +346,7 @@ static void VerifyScrollTileCompositionMatchesPageCatalogHost()
     }
 }
 
-static string BuildPageCatalogLikeMarkup()
+static string BuildPageCatalogLikeMarkup(string? lineHeight)
 {
     var cards = string.Concat(Enumerable.Range(0, 36).Select(i =>
         $"""
@@ -335,6 +355,7 @@ static string BuildPageCatalogLikeMarkup()
           <button class="open">Open</button>
         </article>
         """));
+    var lineHeightDeclaration = lineHeight is null ? string.Empty : $"line-height: {lineHeight};";
     return $$"""
         <style>
         html, body {
@@ -344,10 +365,7 @@ static string BuildPageCatalogLikeMarkup()
             background: #0b1120;
             color: #e5edf9;
             font-family: "Segoe UI", Arial, sans-serif;
-            /* LH-01: explicit line-height; the page's own geometry (UA 1.25 or normal) now yields exact integer lines and, like most
-               geometries, lands a 1/255 gradient rounding step between the tile compositor and the full-frame path (pre-existing renderer
-               sensitivity, see work/LH-01/report.md); this value keeps the one-pixel-exact comparison meaningful. */
-            line-height: 1.75;
+            {{lineHeightDeclaration}}
         }
 
         .workspace {
