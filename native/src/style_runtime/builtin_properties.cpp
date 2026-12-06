@@ -43,7 +43,7 @@ static bool bi_css_length(const std::string& text, aether_css_length& length,
     aether::css::calc_value_s result;
     double original_number = 0.0;
     const bool calc = (text.size() >= 5 && str_iequals(text.substr(0, 5), "calc("));
-    if (!(calc ? aether::css::try_parse_calc(text, result) :
+    if (!(calc ? aether::css::try_parse_calc(text, result, true) :
                  aether::css::try_parse_numeric_literal(text, result, &original_number))) return false;
     if (nonnegative && !calc && original_number < 0.0) return false;
     if (result.kind == aether::css::calc_value_kind_e::number) {
@@ -405,7 +405,7 @@ static bool bi_parse_border_width(const std::string& value, aether_css_length& o
     if (str_iequals(value, "thin")) { out = aether_css_length_zero(); out.value = 1.f; out.unit = AETHER_CSS_UNIT_PX; return true; }
     if (str_iequals(value, "medium")) { out = aether_css_length_zero(); out.value = 3.f; out.unit = AETHER_CSS_UNIT_PX; return true; }
     if (str_iequals(value, "thick")) { out = aether_css_length_zero(); out.value = 5.f; out.unit = AETHER_CSS_UNIT_PX; return true; }
-    return aether_css_length_try_parse(value.c_str(), &out) != AETHER_FALSE;
+    return aether::css::try_parse_length(value.c_str(), &out, true);
 }
 
 static bool bi_try_border_style(const char* src, std::string& out) {
@@ -744,7 +744,7 @@ static void apply_length_field(aether_css_length* field, const std::string& valu
         *field = aether_css_length_auto();
     } else {
         aether_css_length l;
-        if (aether_css_length_try_parse(value.c_str(), &l)) *field = l;
+        if (aether::css::try_parse_length(value.c_str(), &l, true)) *field = l;
     }
 }
 
@@ -918,7 +918,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
             return [side](aether_computed_style_t* st, const std::string& v) {
                 aether_css_length l;
                 if (v == "auto" || v.empty()) l = aether_css_length_auto();
-                else aether_css_length_try_parse(v.c_str(), &l);
+                else aether::css::try_parse_length(v.c_str(), &l, true);
                 switch (side) {
                     case 0: st->margin.top = l; break;
                     case 1: st->margin.right = l; break;
@@ -939,7 +939,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
         auto pa = [](int side) -> property_apply_fn {
             return [side](aether_computed_style_t* st, const std::string& v) {
                 aether_css_length l;
-                aether_css_length_try_parse(v.c_str(), &l);
+                aether::css::try_parse_length(v.c_str(), &l, true);
                 switch (side) {
                     case 0: st->padding.top = l; break;
                     case 1: st->padding.right = l; break;
@@ -960,7 +960,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
         auto ia = [](int side) -> property_apply_fn {
             return [side](aether_computed_style_t* st, const std::string& v) {
                 aether_css_length length;
-                aether_css_length_try_parse(v.c_str(), &length);
+                aether::css::try_parse_length(v.c_str(), &length, true);
                 switch (side) {
                     case 0: st->inset.top = length; break;
                     case 1: st->inset.right = length; break;
@@ -1048,7 +1048,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 return;
             }
             aether_css_length length{};
-            if (aether_css_length_try_parse(v.c_str(), &length) != AETHER_TRUE) return;
+            if (!aether::css::try_parse_length(v.c_str(), &length, true)) return;
             st->flex_basis = {
                 length.unit == AETHER_CSS_UNIT_AUTO ? AETHER_FLEX_BASIS_AUTO : AETHER_FLEX_BASIS_LENGTH,
                 length
@@ -1131,7 +1131,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
     reg->register_property("row-gap", false, STYLE_IMPACT_LAYOUT, "0",
         bi_try_gap_length,
         [](aether_computed_style_t* st, const std::string& v) {
-            aether_css_length l; aether_css_length_try_parse(v.c_str(), &l);
+            aether_css_length l; aether::css::try_parse_length(v.c_str(), &l, true);
             st->gap = aether_css_length_resolve(l, 0.0f, 16.0f, 16.0f, 1920.0f, 1080.0f);
         });
 
@@ -1139,7 +1139,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
     reg->register_property("column-gap", false, STYLE_IMPACT_LAYOUT, "0",
         bi_try_gap_length,
         [](aether_computed_style_t* st, const std::string& v) {
-            aether_css_length l; aether_css_length_try_parse(v.c_str(), &l);
+            aether_css_length l; aether::css::try_parse_length(v.c_str(), &l, true);
             st->gap = aether_css_length_resolve(l, 0.0f, 16.0f, 16.0f, 1920.0f, 1080.0f);
         });
 
@@ -1242,7 +1242,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
         "16px", bi_try_font_size,
         [](aether_computed_style_t* st, const std::string& v) {
             aether_css_length l;
-            if (aether_css_length_try_parse(v.c_str(), &l))
+            if (aether::css::try_parse_length(v.c_str(), &l, true))
                 st->font_size = aether_css_length_resolve(l, 0.0f, 16.0f, 16.0f, 1920.0f, 1080.0f);
         });
 
@@ -2089,7 +2089,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 const auto units = m.read().inputs_with_self_font(m.read().parent_font_size());
                 aether_css_length parsed;
                 float font = units.initial_font_size;
-                if (aether_css_length_try_parse(value.c_str(), &parsed)) {
+                if (aether::css::try_parse_length(value.c_str(), &parsed, true)) {
                     const auto computed = measure_compute_length(parsed, units);
                     const auto used = measure_resolve_used_length(computed, m.read().parent_font_size(), true);
                     if (used.kind != measure_used_kind_e::resolved)
@@ -2154,7 +2154,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
             }
             if (name == "row-gap" || name == "column-gap") {
                 aether_css_length parsed;
-                if (aether_css_length_try_parse(value.c_str(), &parsed)) {
+                if (aether::css::try_parse_length(value.c_str(), &parsed, true)) {
                     const auto computed = measure_compute_length(parsed, m.read().inputs());
                     if (name == "row-gap") m.set_row_gap(computed); else m.set_column_gap(computed);
                     if (legacy) {

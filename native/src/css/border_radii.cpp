@@ -1,6 +1,7 @@
 #include "../style_runtime/css_component_values.h"
 #include "border_radii.h"
 #include "css_types.h"
+#include "css_length_internal.h"
 
 #include <algorithm>
 #include <cctype>
@@ -21,7 +22,7 @@ static bool parse_component(const std::vector<std::string>& values, aether_css_l
     if (values.empty() || values.size() > 4) return false;
     aether_css_length parsed[4];
     for (size_t i = 0; i < values.size(); ++i)
-        if (!aether_css_length_try_parse(values[i].c_str(), &parsed[i])) return false;
+        if (!aether::css::try_parse_length(values[i].c_str(), &parsed[i], true)) return false;
     output[0] = parsed[0];
     output[1] = values.size() == 1 ? parsed[0] : parsed[1];
     output[2] = values.size() <= 2 ? parsed[0] : parsed[2];

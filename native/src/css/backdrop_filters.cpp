@@ -36,7 +36,7 @@ bool parse_blur(const std::string& function, aether_backdrop_filter* out) {
                 if (token.kind == css_variable_token_kind::error ||
                     token.serialization == css_variable_serialization::percentage) return false;
             }
-            if (!aether::css::try_parse_calc(argument, parsed) ||
+            if (!aether::css::try_parse_calc(argument, parsed, true) ||
                 parsed.kind != aether::css::calc_value_kind_e::length) return false;
             length = parsed.length;
         } else {

@@ -51,7 +51,7 @@ static shadow_value_error parse_component(const std::string& source,
         // Color and inset may surround, but never split, the length group.
         if (lengths_closed) return shadow_value_error::invalid;
         aether_css_length length;
-        if (!aether_css_length_try_parse(token.c_str(), &length) ||
+        if (!aether::css::try_parse_length(token.c_str(), &length, true) ||
             length.unit == AETHER_CSS_UNIT_AUTO || length.unit == AETHER_CSS_UNIT_PERCENT ||
             length_count == 4) return shadow_value_error::invalid;
         if (!allow_spread && length_count == 3) return shadow_value_error::spread_not_allowed;

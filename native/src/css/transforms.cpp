@@ -118,11 +118,11 @@ bool normalize_length_spelling(const std::string& source, std::string& output) {
     return true;
 }
 
-bool parse_length(const std::string& source, aether_css_length* out) {
+bool parse_length(const std::string& source, aether_css_length* out, bool allow_nested_calc = false) {
     std::string normalized;
     if (!normalize_length_spelling(source, normalized)) return false;
     aether::css::calc_value_s parsed;
-    if (aether::css::try_parse_calc(normalized, parsed)) {
+    if (aether::css::try_parse_calc(normalized, parsed, allow_nested_calc)) {
         if (parsed.kind != aether::css::calc_value_kind_e::length) return false;
     } else {
         if (!aether::css::try_parse_numeric_literal(normalized, parsed)) return false;
@@ -163,10 +163,10 @@ bool parse_transform_function(const std::string& name, const std::vector<std::st
         result.kind = AETHER_TRANSFORM_TRANSLATE;
         result.x = aether_css_length_zero();
         result.y = aether_css_length_zero();
-        if (x_only) return parse_length(args[0], &result.x) && ((*out = result), true);
-        if (y_only) return parse_length(args[0], &result.y) && ((*out = result), true);
-        if (!parse_length(args[0], &result.x)) return false;
-        if (args.size() == 2 && !parse_length(args[1], &result.y)) return false;
+        if (x_only) return parse_length(args[0], &result.x, true) && ((*out = result), true);
+        if (y_only) return parse_length(args[0], &result.y, true) && ((*out = result), true);
+        if (!parse_length(args[0], &result.x, true)) return false;
+        if (args.size() == 2 && !parse_length(args[1], &result.y, true)) return false;
     } else if (function == "scale" || function == "scalex" || function == "scaley") {
         const bool x_only = function == "scalex";
         const bool y_only = function == "scaley";

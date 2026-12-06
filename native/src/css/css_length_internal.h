@@ -44,6 +44,12 @@ struct calc_value_s {
 bool try_parse_numeric_literal(std::string_view source, calc_value_s& output, double* original_number = nullptr);
 
 // Evaluates a complete calc expression without coercing its resulting kind.
-bool try_parse_calc(std::string_view source, calc_value_s& output);
+// allow_nested_calc (opt-in, default off) accepts "calc(" as a parenthesised
+// group inside the expression, as Tailwind's divide-*/space-* utilities emit.
+bool try_parse_calc(std::string_view source, calc_value_s& output, bool allow_nested_calc = false);
+
+// Same grammar and results as aether_css_length_try_parse, with optional nested
+// calc(). Not part of the public ABI.
+AETHER_API bool try_parse_length(const char* input, aether_css_length* out, bool allow_nested_calc);
 
 } // namespace aether::css
