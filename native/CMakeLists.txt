@@ -165,6 +165,31 @@ if(AETHERUI_BUILD_TESTS)
         set_tests_properties(aether.validator-artifact-metrics PROPERTIES TIMEOUT 30 LABELS "validator")
     endif()
 
+    # VIS-01: Aether (.NET binding, Direct2D/WARP) vs headless Chrome. The DLL under test is always the one built by
+    # this tree ($<TARGET_FILE:aether_core>), never an installed or searched copy. Exit 77 = a prerequisite is missing
+    # (Chrome, .NET SDK 10, numpy/Pillow); set AETHER_VISUAL_REQUIRE=1 to turn a skip into a failure.
+    # The interpreter needs numpy and Pillow; the generic Python3 search can pick an interpreter without them (then the test skips, 77).
+    set(AETHER_VISUAL_PYTHON "" CACHE FILEPATH "Python 3.13+ with numpy and Pillow for aether.visual-* (default: python3.13/python on PATH, else the Python3 interpreter)")
+    if(NOT AETHER_VISUAL_PYTHON)
+        find_program(AETHER_VISUAL_PYTHON_PATH NAMES python3.13 python)
+        if(AETHER_VISUAL_PYTHON_PATH)
+            set(AETHER_VISUAL_PYTHON "${AETHER_VISUAL_PYTHON_PATH}")
+        elseif(Python3_Interpreter_FOUND)
+            set(AETHER_VISUAL_PYTHON "${Python3_EXECUTABLE}")
+        endif()
+    endif()
+    if(WIN32 AND AETHER_VISUAL_PYTHON)
+        set(AETHER_VISUAL_RUNNER "${CMAKE_CURRENT_SOURCE_DIR}/../tests/visual/run_visual.py")
+        add_test(NAME aether.visual-fixtures
+            COMMAND "${AETHER_VISUAL_PYTHON}" -I "${AETHER_VISUAL_RUNNER}" --ci
+                --native-dll "$<TARGET_FILE:aether_core>" --work-dir "${CMAKE_BINARY_DIR}/visual")
+        add_test(NAME aether.visual-selftest
+            COMMAND "${AETHER_VISUAL_PYTHON}" -I "${AETHER_VISUAL_RUNNER}" --self-test --ci
+                --native-dll "$<TARGET_FILE:aether_core>" --work-dir "${CMAKE_BINARY_DIR}/visual")
+        set_tests_properties(aether.visual-fixtures aether.visual-selftest PROPERTIES
+            TIMEOUT 900 RUN_SERIAL TRUE SKIP_RETURN_CODE 77 LABELS "visual")
+    endif()
+
     add_executable(aether_smoke_test tests/test_smoke.cpp)
     target_link_libraries(aether_smoke_test PRIVATE AetherUI::Core)
     add_test(NAME aether.smoke COMMAND aether_smoke_test)

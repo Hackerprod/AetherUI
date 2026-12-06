@@ -1,0 +1,9 @@
+{
+  "viewports": [[400, 400]],
+  "fonts": [],
+  "xfail": [
+    {"id": "hit:280,40", "reason": "RenderLayer gap, not P0-03: LayoutResult.HitTest (binding) tests the untransformed layout box, so a point inside the layout box of #c1 (translate(-50%) moved it 50 px left) hits #c1; Chrome hits the painted, transformed box (#b1 there). Flips when hit testing applies transforms."},
+    {"id": "pixels:*:#r2", "reason": "Painter gap, not P0-03: inset box-shadow is parsed and carried in the computed style (ring-inset gives 'inset 0 0 0 5px') but not painted (BoxShadow doc: 'Inset shadows are parsed but not yet painted'); Chrome draws the 5 px ring inside #r2, the engine draws nothing."},
+    {"id": "pixels:*:#b2", "reason": "Painter gap, not P0-03: Direct2DBoxShadowPainter inflates the corner radii by the spread (Inflate(command.Radii, spread)), so the spread-only ring of #r1 (radius 0) gets rounded outer corners; CSS keeps square corners when border-radius is 0 (Chrome). Only the 4 corner pixels of the ring differ."}
+  ]
+}

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-01 viewport units and min()/max()/clamp() sizing</title><style>
+/* Viewports 360x640, 768x800, 1280x720, DPR 1 (800 high keeps dvh/svh results on whole pixels: fractional edges are exercised by VIS-01/flex_rem). No text: every box is crisp, opaque, integer-edged where the unit math allows;
+   fractional edges that remain (30vmin, 40vmax) are expected AA columns, covered by the edge allowance. */
+html,body{margin:0;background:#ffffff;color:#202020}
+html{font-size:16px}
+.b{display:block;margin-bottom:4px}
+#dvh{width:50dvw;height:10dvh;background:#ef4444}
+#svh{width:30vmin;height:5svh;background:#f97316}
+#lvh{width:20vmax;height:5lvh;background:#eab308}
+#vmin{width:25vmin;height:25vmin;background:#84cc16}
+#min{width:min(80vw,200px);height:20px;background:#22c55e}
+#max{width:max(30vw,100px);height:20px;background:#14b8a6}
+#clamp{width:clamp(100px,40vw,300px);height:20px;background:#06b6d4}
+#calc{width:calc(100dvh - 10rem);height:20px;background:#3b82f6}
+#hclamp{width:60px;height:clamp(10px,3vh,40px);background:#6366f1}
+#mm{margin-left:5vmin;width:40vmax;height:20px;background:#a855f7}
+#cap{width:20px;height:900px;max-height:min(70vh,440px);background:#ec4899}
+</style></head><body>
+<div class="b" id="dvh"></div>
+<div class="b" id="svh"></div>
+<div class="b" id="lvh"></div>
+<div class="b" id="vmin"></div>
+<div class="b" id="min"></div>
+<div class="b" id="max"></div>
+<div class="b" id="clamp"></div>
+<div class="b" id="calc"></div>
+<div class="b" id="hclamp"></div>
+<div class="b" id="mm"></div>
+<div class="b" id="cap"></div>
+</body></html>

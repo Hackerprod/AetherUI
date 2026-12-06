@@ -1,0 +1,31 @@
+{
+  "viewports": [
+    [
+      200,
+      120
+    ]
+  ],
+  "fonts": [],
+  "xfail": [
+    {
+      "id": "box:body",
+      "reason": "Engine gap (CSS 2.1 8.3.1 margin collapsing through a parent): the 10 px top margin of the first child #x is dropped instead of collapsing through body (Chrome body y=10, #x y=10; engine body y=0, #x y=0). Later siblings (#y, #z) and the collapsed sibling margins match."
+    },
+    {
+      "id": "box:#x",
+      "reason": "Engine gap (CSS 2.1 8.3.1 margin collapsing through a parent): the 10 px top margin of the first child #x is dropped instead of collapsing through body (Chrome body y=10, #x y=10; engine body y=0, #x y=0). Later siblings (#y, #z) and the collapsed sibling margins match."
+    },
+    {
+      "id": "pixels:flat:html",
+      "reason": "Engine gap (CSS 2.1 8.3.1 margin collapsing through a parent): the 10 px top margin of the first child #x is dropped instead of collapsing through body (Chrome body y=10, #x y=10; engine body y=0, #x y=0). Later siblings (#y, #z) and the collapsed sibling margins match."
+    },
+    {
+      "id": "pixels:flat:#x",
+      "reason": "Engine gap (CSS 2.1 8.3.1 margin collapsing through a parent): the 10 px top margin of the first child #x is dropped instead of collapsing through body (Chrome body y=10, #x y=10; engine body y=0, #x y=0). Later siblings (#y, #z) and the collapsed sibling margins match."
+    },
+    {
+      "id": "pixels:edge-safety",
+      "reason": "Engine gap (CSS 2.1 8.3.1 margin collapsing through a parent): the 10 px top margin of the first child #x is dropped instead of collapsing through body (Chrome body y=10, #x y=10; engine body y=0, #x y=0). Later siblings (#y, #z) and the collapsed sibling margins match. (consequence on a 200x120 viewport)"
+    }
+  ]
+}

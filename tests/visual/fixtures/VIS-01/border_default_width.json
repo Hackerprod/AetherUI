@@ -1,0 +1,31 @@
+{
+  "viewports": [
+    [
+      200,
+      100
+    ]
+  ],
+  "fonts": [],
+  "xfail": [
+    {
+      "id": "box:body",
+      "reason": "Engine gap (CSS Backgrounds 3, border-width initial value medium = 3px): when border-style is solid and only border-top-width is declared, the engine leaves the other sides at 0 (box 60x21 against Chrome 66x24). Real Tailwind pages carry the preflight '*{border-width:0}' and are unaffected; this fixture documents the raw behaviour."
+    },
+    {
+      "id": "box:#x",
+      "reason": "Engine gap (CSS Backgrounds 3, border-width initial value medium = 3px): when border-style is solid and only border-top-width is declared, the engine leaves the other sides at 0 (box 60x21 against Chrome 66x24). Real Tailwind pages carry the preflight '*{border-width:0}' and are unaffected; this fixture documents the raw behaviour."
+    },
+    {
+      "id": "pixels:flat:#x",
+      "reason": "Engine gap (CSS Backgrounds 3, border-width initial value medium = 3px): when border-style is solid and only border-top-width is declared, the engine leaves the other sides at 0 (box 60x21 against Chrome 66x24). Real Tailwind pages carry the preflight '*{border-width:0}' and are unaffected; this fixture documents the raw behaviour."
+    },
+    {
+      "id": "pixels:edge-away:#x",
+      "reason": "Engine gap (CSS Backgrounds 3, border-width initial value medium = 3px): when border-style is solid and only border-top-width is declared, the engine leaves the other sides at 0 (box 60x21 against Chrome 66x24). Real Tailwind pages carry the preflight '*{border-width:0}' and are unaffected; this fixture documents the raw behaviour."
+    },
+    {
+      "id": "pixels:edge-safety",
+      "reason": "Engine gap (CSS Backgrounds 3, border-width initial value medium = 3px): when border-style is solid and only border-top-width is declared, the engine leaves the other sides at 0 (box 60x21 against Chrome 66x24). Real Tailwind pages carry the preflight '*{border-width:0}' and are unaffected; this fixture documents the raw behaviour. (consequence: the border pixels exceed the 0.5% edge allowance of this tiny viewport)"
+    }
+  ]
+}

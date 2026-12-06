@@ -1,13 +1,14 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>P0-03 Tailwind --tw-* var chains</title>
 <style>
-/* Viewport 400x400, DPR 1. Source only: registered with the VIS-01 harness later.
+/* Viewport 400x400, DPR 1 (registered with the VIS-01 harness, tw_chains.json).
    No text and no blur: every band is deterministic, crisp, opaque geometry. */
-html,body{margin:0;background:#fff}
+html,body{margin:0;background:#fff;color:#202020}
 *,::before,::after{
+ border-width:0;border-style:solid;border-color:#e5e7eb; /* Tailwind preflight: without it CSS gives unspecified border widths the initial value medium (3px) */
  --tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;
  --tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgba(59,130,246,1);
  --tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;

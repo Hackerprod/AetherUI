@@ -32,3 +32,4 @@ AGENTS.md
 
 # Local design/planning docs — not for commit
 CANVAS_IMPLEMENTATION.md
+__pycache__/

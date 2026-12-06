@@ -1,0 +1,117 @@
+# Visual and geometry comparison harness (VIS-01)
+
+Renders one HTML file with the engine through the .NET binding (Direct2D, WARP, offscreen) and with headless Chrome at the same exact
+viewport, then compares geometry, computed style, hit testing, text lines and pixels. Work item notes: `work/VIS-01/`.
+
+## Run
+
+```
+python -I tests/visual/run_visual.py                       # every fixture
+python -I tests/visual/run_visual.py --item P0-02          # one roadmap item
+python -I tests/visual/run_visual.py --item P0-03 --fixture tw_chains
+python -I tests/visual/run_visual.py --native-dll D:\path\aether_core.dll
+python -I tests/visual/run_visual.py --self-test           # harness self-tests (see below)
+python -I tests/visual/run_visual.py --item P0-02 --update-expected   # explicit only: rewrites expected/ from the fresh Chrome run
+python -I tests/visual/run_visual.py --use-expected        # no Chrome: Aether half against the checked-in Chrome PNG/geometry
+```
+
+Prerequisites: Windows, Python 3.13 with numpy and Pillow (under `-I` the per-user site is added back for exactly that one directory),
+.NET SDK 10 (the version pinned by `global.json`), Chrome (`CHROME_PATH`, `--chrome`, or the standard install paths), the Visual C++
+runtime for `aether_core.dll`. Build outputs go to `--work-dir` (default `<repo>/artifacts/visual`); reports to `<work-dir>/out/report.json` and
+per case `<work-dir>/out/<ITEM>/<fixture>@WxH.{chrome,aether,diff,cmp}.png` (`cmp` = Chrome | engine | diff; red = gate violation,
+amber = allowed edge/text difference, grey = unchanged).
+
+ctest (Windows only, label `visual`, `RUN_SERIAL`, `TIMEOUT 900`, skip code 77): `aether.visual-fixtures` and `aether.visual-selftest`.
+Both pass `$<TARGET_FILE:aether_core>`, so the DLL under test is the one built by the same build tree.
+
+## Exit codes
+
+| code | meaning |
+|---|---|
+| 0 | all cases pass (listed strict-xfails count as pass) |
+| 1 | a comparison failed, or a strict-xfail started passing (XPASS) |
+| 2 | setup/harness error: ABI mismatch, DLL load failure, tool build failure, missing declared font, Chrome timeout twice, viewport not exact |
+| 3 | the render did not settle (capture tool exit 3) |
+| 77 | skipped: not Windows, no Chrome, no .NET SDK 10, no numpy/Pillow. `AETHER_VISUAL_REQUIRE=1` turns every skip into exit 2 |
+
+An ABI mismatch is never a skip.
+
+## Native DLL selection
+
+The DLL is chosen explicitly: `--native-dll`, else `AETHER_NATIVE_DLL`, else the installed `artifacts/native/win-x64/bin/aether_core.dll`
+(`--ci` makes `--native-dll` mandatory). The runner loads it with ctypes and compares `aether_abi_version()` with
+`NativeAbiContract.ExpectedMajor/Minor/Patch` (binding) and `AETHER_ABI_VERSION_*` (`native/include/aether/aether.h`); it then builds
+`bindings/dotnet/tools/AetherUI.Validator.VisCapture` with `-p:AetherNativeLibraryPath=<dll> -o <work>/bin --no-incremental`, force-copies the DLL
+next to the tool, verifies the sha256 and asks the tool (`--print-abi`) which module path it actually loaded. The report records path,
+sha256, mtime and ABI; a divergent installed copy is a warning.
+
+The capture tool's exit codes: 0 ok, 2 bad arguments, 3 render did not settle, 4 internal error, 5 ABI mismatch or native load failure.
+It prints one JSON line on stdout.
+
+## What is compared
+
+Chrome side: `--headless=new --disable-gpu --no-first-run --disable-extensions --allow-file-access-from-files --force-device-scale-factor=1
+--disable-lcd-text --hide-scrollbars --user-data-dir=<unique> --window-size=(W+120,H+200)`. The fixture is loaded in an `<iframe>` of exactly
+WxH CSS px, so media queries and `vw/vh/dvh` resolve against that size on any monitor scaling. stdout/stderr are redirected to files, every
+launch has a 120 s hard timeout with one retry, only that process tree and processes carrying the run's unique profile prefix are killed
+(never by image name), profiles are deleted.
+
+| gate | rule (defaults in `tolerances.default.json`) |
+|---|---|
+| element set | 1:1 by key (`#id`, else DOM path `body>div[2]>span[0]` over element children, identical on both sides). Starts at `body`, skips `head/script/style` and `display:none` subtrees. Missing or extra element fails. |
+| boxes | border box (layout box, transforms disabled in Chrome) within 0.5 px, or 1.0 px when the element contains text |
+| computed style | `display position overflow-x overflow-y` exact, `opacity` and alpha +-0.01, `color` / `background-color` +-1/255 per channel |
+| hit test | 25 integer points (5x5 grid); points within 1 px of any box edge are skipped (engine hit test is edge-inclusive, Chrome is half-open). Engine `LayoutResult.HitTest` vs Chrome `elementFromPoint` |
+| text lines | per owner element: line count, words per line, line centre y and x within 1 px, width within max(1 px, 0.5 %) |
+| flat pixels | pixels whose 3x3 neighbourhood in the Chrome image spreads <= 8 and that are not near text: `|delta| <= 1/255`, 0 outliers; engine alpha must be 255 everywhere |
+| edge pixels | a pixel differing by > 8 outside text must be within 1 px of a Chrome box edge (fractional-edge anti-aliasing); safety net 0.5 % of the viewport |
+| text pixels | no per-pixel gate. Per line the ink bbox is within 1 px in x / 2 px in y, and the total ink ratio engine/Chrome is in [0.88, 1.12] |
+
+There is no global percent-differing gate. Measured behaviour: flat colours are exact, fractional box edges are one anti-aliased pixel row,
+engine text ink is about 4 to 8 % heavier than Chrome's.
+
+## Fixtures
+
+`fixtures/<ITEM>/<name>.html` plus `<name>.json`:
+
+```json
+{
+  "viewports": [[360, 640], [768, 800]],
+  "fonts": ["Arial"],
+  "tolerance": {"_why": "mandatory comment for every override", "pixels": {"edge_safety_ratio": 0.01}},
+  "xfail": [
+    {"id": "box:#a", "viewports": ["360x640"], "reason": "mandatory, names the engine gap"}
+  ]
+}
+```
+
+Strict xfail: every deviation must be covered by an entry (`*` is the only wildcard; `[` and `]` are literal) and every applicable entry must
+match at least one deviation, otherwise the run fails (the entry is stale: remove it). Finding ids: `elements:missing|extra:<key>`, `box:<key>`,
+`style:<key>:<prop>`, `hit:<x>,<y>`, `text:<owner>:lines|missing|extra`, `text:<owner>:<n>:words|x|y|w`, `size`, `pixels:alpha`, `pixels:flat:<key>`,
+`pixels:edge-away:<key>`, `pixels:edge-safety`, `pixels:text-bbox:<owner>:<n>`, `pixels:text-ink`. Never loosen a tolerance to hide an engine gap.
+
+Fixture rules (from the validation):
+
+1. `<html lang="en">`, `<meta charset>`, opaque white `html`/`body` background, `margin:0` unless margins are the point.
+2. Set `color` explicitly on `html,body` (the engine UA stylesheet gives `body` the colour `#202124`, Chrome inherits). Do not rely on UA defaults.
+3. Fonts: explicit `font-family: Arial` (or `Segoe UI`) on `html`; no generic families (`sans-serif`, `system-ui`, `monospace`) and no fallback lists, the
+   engine and Chrome resolve them to different faces. Weights 400 and 700 only, integer px font sizes. The runner checks every family listed
+   in `"fonts"` in Chrome (installed, and probe width pinned in `tolerances.default.json`) and fails with exit 2 otherwise. No `@font-face`: the engine has none.
+4. `line-height`: unitless only (px values are mishandled until P1-11).
+5. Keep every wrapping decision at least 5 % of the container width away from a break; avoid text-dependent box sizes except in text fixtures; give text
+   containers fixed `width/height` where possible.
+6. Prefer integer coordinates unless the fractional case is the point (`VIS-01/flex_rem`). Content taller than the viewport is fine (`--hide-scrollbars`).
+7. Tailwind-like pages: include the preflight `*{border-width:0;border-style:solid}` if the page relies on it (the engine does not apply the CSS initial
+   `medium` border width, see `VIS-01/border_default_width`).
+
+## Expected files
+
+`expected/<ITEM>/<name>@WxH.chrome.{png,geo.json}` are produced by `--update-expected` with the Chrome version in `chrome_version.txt`. By default a fresh Chrome
+capture is used and compared with the checked-in files (drift is a warning only). `--use-expected` runs without Chrome. `.png` files are binary,
+the geometry JSON is LF/UTF-8 without BOM.
+
+## Self-test (`--self-test`)
+
+Unit checks of the gates, then four end-to-end runs (identical page passes; Chrome page with a block shifted 3 px fails on `#a`; 2/255 colour error fails on
+`#a`; 1/255 passes), strict-xfail through the full pipeline, an ABI-mismatch simulation (a copy of the DLL whose `aether_abi_version()` is patched one minor
+lower must exit 2, never 77) and the skip policy (nonexistent `CHROME_PATH`: 77, with `AETHER_VISUAL_REQUIRE=1`: 2).

@@ -1,0 +1,321 @@
+"""VIS-01 comparison: geometry, computed style, hit test, text lines, pixels, strict-xfail.
+
+Every deviation becomes a Finding with a stable id, so a fixture json can list it as a strict xfail:
+  elements:missing:<key>  elements:extra:<key>  box:<key>  style:<key>:<prop>  hit:<x>,<y>
+  text:<owner>:missing|extra|lines  text:<owner>:<n>:words|x|y|w
+  size  pixels:alpha  pixels:flat:<key>  pixels:edge-away:<key>  pixels:edge-safety  pixels:text-bbox:<owner>:<n>  pixels:text-ink
+"""
+from __future__ import annotations
+
+import copy
+import re
+import json
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+STYLE_PROPS = ("display", "position", "overflowX", "overflowY", "opacity", "color", "backgroundColor")
+
+
+@dataclass
+class Finding:
+    id: str
+    detail: str
+
+
+@dataclass
+class Result:
+    findings: list[Finding] = field(default_factory=list)
+    stats: dict = field(default_factory=dict)
+
+
+def merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in over.items():
+        if k.startswith("_"):
+            continue
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def load_tolerances(default_path: Path, fixture: dict) -> dict:
+    return merge(json.loads(default_path.read_text("utf-8")), fixture.get("tolerance", {}))
+
+
+# ------------------------------------------------------------------------------------------------ geometry / style / hit
+
+def compare_geometry(chrome: dict, aether: dict, tol: dict) -> Result:
+    res = Result()
+    g = tol["geometry"]
+    c_el = {e["key"]: e for e in chrome["elements"]}
+    a_el = {e["key"]: e for e in aether["elements"]}
+    for k in c_el:
+        if k not in a_el:
+            res.findings.append(Finding(f"elements:missing:{k}", "Chrome has a box, the engine has none"))
+    for k in a_el:
+        if k not in c_el:
+            res.findings.append(Finding(f"elements:extra:{k}", "the engine has a box, Chrome has none (display:none/contents/head)"))
+    worst = 0.0
+    for k, c in c_el.items():
+        a = a_el.get(k)
+        if a is None:
+            continue
+        limit = g["box_text"] if c.get("hasText") else g["box_fixed"]
+        d = [a["x"] - c["x"], a["y"] - c["y"], a["w"] - c["w"], a["h"] - c["h"]]
+        worst = max(worst, max(abs(v) for v in d))
+        if max(abs(v) for v in d) > limit:
+            res.findings.append(Finding(f"box:{k}", "chrome x,y,w,h=%s engine=%s delta=%s limit=%.2f" % (
+                _r([c["x"], c["y"], c["w"], c["h"]]), _r([a["x"], a["y"], a["w"], a["h"]]), _r(d), limit)))
+        cs, as_ = c["style"], a["style"]
+        for prop in STYLE_PROPS:
+            bad = _style_differs(prop, cs[prop], as_[prop], tol["color"], g)
+            if bad:
+                res.findings.append(Finding(f"style:{k}:{prop}", f"chrome={cs[prop]} engine={as_[prop]}"))
+    c_hit = {(h["x"], h["y"]): h["key"] for h in chrome["hits"]}
+    edges = []  # (x0, y0, x1, y1) of every Chrome box, layout and painted
+    for e in chrome["elements"]:
+        edges.append((e["x"], e["y"], e["x"] + e["w"], e["y"] + e["h"]))
+        edges.append((e["px"], e["py"], e["px"] + e["pw"], e["py"] + e["ph"]))
+
+    def ambiguous(x, y):
+        return any(((abs(x - x0) <= 1 or abs(x - x1) <= 1) and y0 - 1 <= y <= y1 + 1) or
+                   ((abs(y - y0) <= 1 or abs(y - y1) <= 1) and x0 - 1 <= x <= x1 + 1) for x0, y0, x1, y1 in edges)
+    checked = 0
+    for h in aether["hits"]:
+        want = c_hit.get((h["x"], h["y"]))
+        if want is None or ambiguous(h["x"], h["y"]):
+            continue
+        checked += 1
+        if want != h["key"]:
+            res.findings.append(Finding(f"hit:{int(h['x'])},{int(h['y'])}", f"chrome={want} engine={h['key']}"))
+    res.stats.update(elements=len(c_el), max_box_delta=round(worst, 4), hits_checked=checked)
+    return res
+
+
+def _r(values):
+    return [round(v, 3) for v in values]
+
+
+def _style_differs(prop: str, c, a, ctol: dict, g: dict) -> bool:
+    if prop in ("color", "backgroundColor"):
+        if c[3] <= 0.004 and a[3] <= 0.004:
+            return False
+        return any(abs(c[i] - a[i]) > ctol["channel"] for i in range(3)) or abs(c[3] - a[3]) > ctol["alpha"]
+    if prop == "opacity":
+        return abs(c - a) > ctol["alpha"]
+    return c != a
+
+
+# ------------------------------------------------------------------------------------------------ text lines
+
+def group_lines(words: list[dict]) -> dict[str, list[dict]]:
+    """owner -> lines. A line is {text, x, y(center), w, top, bottom}. Whitespace-only boxes are dropped."""
+    owners: dict[str, list[dict]] = {}
+    for wd in words:
+        if not str(wd["text"]).strip():
+            continue
+        owners.setdefault(wd["owner"], []).append(wd)
+    out: dict[str, list[dict]] = {}
+    for owner, ws in owners.items():
+        lines: list[dict] = []
+        for wd in ws:
+            cy = wd["y"] + wd["h"] / 2
+            line = lines[-1] if lines else None
+            if line is None or abs(cy - line["cy"]) > max(2.0, 0.5 * wd["h"]):
+                line = {"words": [], "cy": cy, "x0": wd["x"], "x1": wd["x"] + wd["w"], "top": wd["y"], "bottom": wd["y"] + wd["h"]}
+                lines.append(line)
+            line["words"].append(str(wd["text"]).strip())
+            line["x0"] = min(line["x0"], wd["x"])
+            line["x1"] = max(line["x1"], wd["x"] + wd["w"])
+            line["top"] = min(line["top"], wd["y"])
+            line["bottom"] = max(line["bottom"], wd["y"] + wd["h"])
+        for ln in lines:
+            ln["text"] = " ".join(ln["words"])
+            ln["w"] = ln["x1"] - ln["x0"]
+        out[owner] = lines
+    return out
+
+
+def compare_text(chrome: dict, aether: dict, tol: dict) -> Result:
+    res = Result()
+    g = tol["geometry"]
+    cl, al = group_lines(chrome["text"]), group_lines(aether["text"])
+    for owner in cl:
+        if owner not in al:
+            res.findings.append(Finding(f"text:{owner}:missing", "Chrome has text lines, the engine has none"))
+    for owner in al:
+        if owner not in cl:
+            res.findings.append(Finding(f"text:{owner}:extra", "the engine has text lines, Chrome has none"))
+    for owner, clines in cl.items():
+        alines = al.get(owner)
+        if alines is None:
+            continue
+        if len(clines) != len(alines):
+            res.findings.append(Finding(f"text:{owner}:lines", f"line count chrome={len(clines)} engine={len(alines)}"))
+            continue
+        for i, (c, a) in enumerate(zip(clines, alines)):
+            if c["text"] != a["text"]:
+                res.findings.append(Finding(f"text:{owner}:{i}:words", f"chrome='{c['text']}' engine='{a['text']}'"))
+                continue
+            if abs(a["cy"] - c["cy"]) > g["line_xy"]:
+                res.findings.append(Finding(f"text:{owner}:{i}:y", f"line centre y chrome={c['cy']:.2f} engine={a['cy']:.2f}"))
+            if abs(a["x0"] - c["x0"]) > g["line_xy"]:
+                res.findings.append(Finding(f"text:{owner}:{i}:x", f"line x chrome={c['x0']:.2f} engine={a['x0']:.2f}"))
+            lim = max(g["line_width_abs"], g["line_width_rel"] * c["w"])
+            if abs(a["w"] - c["w"]) > lim:
+                res.findings.append(Finding(f"text:{owner}:{i}:w", f"line width chrome={c['w']:.2f} engine={a['w']:.2f} limit={lim:.2f}"))
+    res.stats["text_lines"] = sum(len(v) for v in cl.values())
+    return res
+
+
+# ------------------------------------------------------------------------------------------------ pixels
+
+def _spread_mask(c: np.ndarray, thr: int) -> np.ndarray:
+    h, w = c.shape[:2]
+    p = np.pad(c, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    stack = [p[dy:dy + h, dx:dx + w] for dy in range(3) for dx in range(3)]
+    return (np.maximum.reduce(stack) - np.minimum.reduce(stack)).max(axis=2) > thr
+
+
+def _rect_slice(x0, y0, x1, y1, w, h):
+    return (slice(max(0, int(math.floor(y0))), min(h, int(math.ceil(y1)))), slice(max(0, int(math.floor(x0))), min(w, int(math.ceil(x1)))))
+
+
+def compare_pixels(chrome_rgb: np.ndarray, aether_rgba: np.ndarray, chrome_geo: dict, tol: dict) -> tuple[Result, np.ndarray]:
+    """Returns (result, diff_rgb_image)."""
+    res = Result()
+    pt = tol["pixels"]
+    h, w = chrome_rgb.shape[:2]
+    if aether_rgba.shape[:2] != (h, w):
+        res.findings.append(Finding("size", f"chrome {chrome_rgb.shape[1]}x{chrome_rgb.shape[0]} engine {aether_rgba.shape[1]}x{aether_rgba.shape[0]}"))
+        return res, np.zeros((h, w, 3), np.uint8)
+    c = chrome_rgb.astype(np.int16)
+    a = aether_rgba[:, :, :3].astype(np.int16)
+    delta = np.abs(a - c).max(axis=2)
+
+    if (aether_rgba[:, :, 3] != 255).any():
+        res.findings.append(Finding("pixels:alpha", f"{int((aether_rgba[:, :, 3] != 255).sum())} engine pixels are not opaque"))
+
+    # element label map (deepest, document order = last wins) for attribution
+    els = [{**e, "x": e["px"], "y": e["py"], "w": e["pw"], "h": e["ph"]} for e in chrome_geo["elements"]]  # painted bounds
+    labels = np.full((h, w), -1, np.int32)
+    for i, e in enumerate(els):
+        sl = _rect_slice(e["x"], e["y"], e["x"] + e["w"], e["y"] + e["h"], w, h)
+        labels[sl] = i
+
+    # text regions from Chrome per-word rects
+    lines = group_lines(chrome_geo["text"])
+    text_mask = np.zeros((h, w), bool)
+    ink_window = np.zeros((h, w), bool)
+    regions = []
+    ex, iw_ = pt["text_mask_expand"], pt["text_ink_window"]
+    for owner, ls in lines.items():
+        for i, ln in enumerate(ls):
+            text_mask[_rect_slice(ln["x0"] - ex, ln["top"] - ex, ln["x1"] + ex, ln["bottom"] + ex, w, h)] = True
+            regions.append((owner, i, _rect_slice(ln["x0"] - iw_, ln["top"] - iw_, ln["x1"] + iw_, ln["bottom"] + iw_, w, h)))
+
+    edge = _spread_mask(c, pt["edge_spread"])
+    flat = ~edge & ~text_mask
+
+    near = np.zeros((h, w), bool)
+    m = pt["edge_margin"]
+    for e in els:
+        if e["w"] <= 0 or e["h"] <= 0:
+            continue
+        x0, y0, x1, y1 = e["x"], e["y"], e["x"] + e["w"], e["y"] + e["h"]
+        for ex_ in (x0, x1):  # vertical edge lines: pixel columns within `m` px of the line
+            near[max(0, int(math.floor(y0 - m))):min(h, int(math.ceil(y1 + m))),
+                 max(0, int(math.floor(ex_ - 1 - m))):min(w, int(math.floor(ex_ + m)) + 1)] = True
+        for ey in (y0, y1):
+            near[max(0, int(math.floor(ey - 1 - m))):min(h, int(math.floor(ey + m)) + 1),
+                 max(0, int(math.floor(x0 - m))):min(w, int(math.ceil(x1 + m)))] = True
+
+    flat_bad = flat & (delta > pt["flat_delta"])
+    edge_diff = ~flat & ~text_mask & (delta > pt["edge_diff_threshold"])
+    edge_away = edge_diff & ~near
+
+    def attribute(mask: np.ndarray, prefix: str, what: str):
+        if not mask.any():
+            return
+        ids, counts = np.unique(labels[mask], return_counts=True)
+        for idx, cnt in zip(ids, counts):
+            key = els[idx]["key"] if idx >= 0 else "html"
+            ys, xs = np.nonzero(mask & (labels == idx))
+            res.findings.append(Finding(f"{prefix}:{key}", f"{cnt} {what} px, bbox x{xs.min()}..{xs.max()} y{ys.min()}..{ys.max()}, max delta {int(delta[mask & (labels == idx)].max())}"))
+
+    if int(flat_bad.sum()) > pt["flat_outliers"]:
+        attribute(flat_bad, "pixels:flat", f"flat pixels with |delta|>{pt['flat_delta']}")
+    attribute(edge_away, "pixels:edge-away", "edge pixels (>%d) away from any box edge" % pt["edge_diff_threshold"])
+    safety = pt["edge_safety_ratio"] * w * h
+    if int(edge_diff.sum()) > safety:
+        res.findings.append(Finding("pixels:edge-safety", f"{int(edge_diff.sum())} edge pixels differ by >{pt['edge_diff_threshold']} (limit {safety:.0f} = {pt['edge_safety_ratio'] * 100:.2f}% of the viewport)"))
+
+    # text ink statistics
+    ink_c_total = ink_a_total = 0.0
+    for owner, i, sl in regions:
+        rc, ra = c[sl], a[sl]
+        if rc.size == 0:
+            continue
+        flatc = rc.reshape(-1, 3)
+        vals, cnt = np.unique(flatc, axis=0, return_counts=True)
+        bg = vals[cnt.argmax()]
+        dc = np.abs(rc - bg).astype(np.float64).mean(axis=2)
+        da = np.abs(ra - bg).astype(np.float64).mean(axis=2)
+        ink_c_total += float(dc.sum())
+        ink_a_total += float(da.sum())
+        bc, ba = _ink_bbox(np.abs(rc - bg).max(axis=2) > 32), _ink_bbox(np.abs(ra - bg).max(axis=2) > 32)
+        if bc and (ba is None or any(abs(ba[j] - bc[j]) > (pt["text_bbox_x"] if j in (0, 2) else pt["text_bbox_y"]) for j in range(4))):
+            res.findings.append(Finding(f"pixels:text-bbox:{owner}:{i}", f"ink bbox (x0,y0,x1,y1) chrome={bc} engine={ba}"))
+    ratio = (ink_a_total / ink_c_total) if ink_c_total > 0 else None
+    if ratio is not None and not (pt["text_ink_ratio"][0] <= ratio <= pt["text_ink_ratio"][1]):
+        res.findings.append(Finding("pixels:text-ink", f"ink ratio engine/chrome {ratio:.3f} outside {pt['text_ink_ratio']}"))
+
+    res.stats.update(
+        diff_any=int((delta > 0).sum()), diff_gt1=int((delta > 1).sum()), diff_gt8=int((delta > 8).sum()), max_delta=int(delta.max()),
+        flat_pixels=int(flat.sum()), flat_outliers=int(flat_bad.sum()), edge_diff_gt8=int(edge_diff.sum()), edge_away_gt8=int(edge_away.sum()),
+        text_pixels=int(text_mask.sum()), text_diff_gt8=int(((delta > 8) & text_mask).sum()),
+        text_ink_ratio=None if ratio is None else round(ratio, 4))
+
+    diff = (np.clip(chrome_rgb.astype(np.int32) // 4 + 190, 0, 255)).astype(np.uint8)
+    diff[edge_diff] = (255, 200, 0)
+    diff[(delta > 8) & text_mask] = (255, 200, 0)
+    diff[flat_bad | edge_away] = (255, 0, 0)
+    return res, diff
+
+
+def _ink_bbox(mask: np.ndarray):
+    ys, xs = np.nonzero(mask)
+    if len(xs) == 0:
+        return None
+    return (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max()))
+
+
+# ------------------------------------------------------------------------------------------------ strict xfail
+
+def apply_xfail(findings: list[Finding], entries: list[dict], viewport: str):
+    """Returns (unexpected findings, expected-failure findings with reason, xpass entries).
+    Every finding must be covered by an entry; every applicable entry must cover at least one finding (strict)."""
+    def matches(pattern: str, fid: str) -> bool:
+        # only '*' is a wildcard; '[' ']' appear in DOM-path keys and must match literally
+        return re.fullmatch(".*".join(re.escape(part) for part in pattern.split("*")), fid, re.S) is not None
+
+    applicable = [e for e in entries if not e.get("viewports") or viewport in e["viewports"]]
+    for e in applicable:
+        if not e.get("reason", "").strip():
+            raise ValueError(f"xfail entry {e.get('id')} has no reason")
+    matched: set[int] = set()
+    unexpected, expected = [], []
+    for f in findings:
+        hit = next((i for i, e in enumerate(applicable) if matches(e["id"], f.id)), None)
+        if hit is None:
+            unexpected.append(f)
+        else:
+            matched.add(hit)
+            expected.append((f, applicable[hit]["reason"]))
+    xpass = [e for i, e in enumerate(applicable) if i not in matched]
+    return unexpected, expected, xpass

@@ -1,0 +1,167 @@
+"""VIS-01 harness self-tests: python -I tests/visual/run_visual.py --self-test --native-dll <dll>
+
+Proves the gates bite (a 3 px shift and a 2/255 colour error fail on the right element, 1/255 passes), the strict xfail,
+the ABI preflight (a DLL of another version exits 2, never 77) and the skip policy (77 without AETHER_VISUAL_REQUIRE, 2 with it).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import vis_env
+from vis_env import REPO, SetupError
+
+HERE = Path(__file__).resolve().parent
+SELF = HERE / "selftest"
+RUNNER = HERE / "run_visual.py"
+
+results: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    results.append((name, bool(ok), detail))
+    print(f"{'ok  ' if ok else 'FAIL'}  {name}" + (f"  ({detail})" if detail and not ok else ""))
+
+
+def unit_tests() -> None:
+    import numpy as np
+    import vis_compare as vc
+    tol = vc.load_tolerances(HERE / "tolerances.default.json", {})
+
+    def geo(x, color=(255, 0, 0, 1)):
+        el = {"key": "#a", "tag": "div", "x": x, "y": 20, "w": 100, "h": 60, "px": x, "py": 20, "pw": 100, "ph": 60, "hasText": False,
+              "style": {"display": "block", "position": "absolute", "overflowX": "visible", "overflowY": "visible", "opacity": 1,
+                        "color": [0, 0, 0, 1], "backgroundColor": list(color)}}
+        return {"elements": [el], "text": [], "hits": []}
+
+    check("unit: identical geometry has no findings", not vc.compare_geometry(geo(20), geo(20), tol).findings)
+    ids = [f.id for f in vc.compare_geometry(geo(20), geo(23), tol).findings]
+    check("unit: 3 px shift fails box:#a", ids == ["box:#a"], str(ids))
+    check("unit: 0.4 px passes the fixed-size gate", not vc.compare_geometry(geo(20), geo(20.4), tol).findings)
+    ids = [f.id for f in vc.compare_geometry(geo(20), geo(20, (253, 0, 0, 1)), tol).findings]
+    check("unit: 2/255 colour fails style:#a:backgroundColor", ids == ["style:#a:backgroundColor"], str(ids))
+    check("unit: 1/255 colour passes", not vc.compare_geometry(geo(20), geo(20, (254, 0, 0, 1)), tol).findings)
+
+    def img(x, color):
+        im = np.full((100, 300, 3), 255, np.uint8)
+        im[20:80, x:x + 100] = color
+        return im
+
+    def rgba(im):
+        return np.concatenate([im, np.full(im.shape[:2] + (1,), 255, np.uint8)], axis=2)
+    base = img(20, (255, 0, 0))
+    r, _ = vc.compare_pixels(base, rgba(img(23, (255, 0, 0))), geo(20), tol)
+    check("unit: 3 px shifted pixels fail", any(f.id.startswith("pixels:") for f in r.findings), str([f.id for f in r.findings]))
+    r, _ = vc.compare_pixels(base, rgba(img(20, (253, 0, 0))), geo(20), tol)
+    check("unit: 2/255 flat pixels fail pixels:flat:#a", [f.id for f in r.findings] == ["pixels:flat:#a"], str([f.id for f in r.findings]))
+    r, _ = vc.compare_pixels(base, rgba(img(20, (254, 0, 0))), geo(20), tol)
+    check("unit: 1/255 flat pixels pass", not r.findings, str([f.id for f in r.findings]))
+    r, _ = vc.compare_pixels(base, rgba(base), geo(20), tol)
+    check("unit: identical pixels pass", not r.findings)
+    a = rgba(base)
+    a[0, 0, 3] = 200
+    r, _ = vc.compare_pixels(base, a, geo(20), tol)
+    check("unit: translucent engine output fails pixels:alpha", any(f.id == "pixels:alpha" for f in r.findings))
+
+    f1, f2 = vc.Finding("box:body>div[2]", "x"), vc.Finding("style:#a:color", "y")
+    unexp, exp, xp = vc.apply_xfail([f1, f2], [{"id": "box:body>div[2]", "reason": "r"}], "1x1")
+    check("unit: xfail covers only the listed finding ('[' is literal)", [f.id for f in unexp] == ["style:#a:color"] and len(exp) == 1 and not xp)
+    unexp, exp, xp = vc.apply_xfail([], [{"id": "box:#a", "reason": "r"}], "1x1")
+    check("unit: strict xfail reports XPASS when nothing fails", len(xp) == 1 and not unexp)
+    unexp, exp, xp = vc.apply_xfail([], [{"id": "box:#a", "reason": "r", "viewports": ["9x9"]}], "1x1")
+    check("unit: xfail scoped to another viewport does not apply", not xp)
+    try:
+        vc.apply_xfail([], [{"id": "box:#a", "reason": " "}], "1x1")
+        check("unit: xfail without a reason is rejected", False)
+    except ValueError:
+        check("unit: xfail without a reason is rejected", True)
+
+
+def e2e_tests(env) -> None:
+    import run_visual as rv
+    ctx = rv.Context(env["work"], env["exe"], env["chrome"], False, False)
+    spec = {"viewports": [[300, 120]], "fonts": []}
+    base = SELF / "base.html"
+
+    def case(label, chrome_page):
+        return rv.run_case(ctx, "selftest", label, base, spec, 300, 120, chrome_html=SELF / f"{chrome_page}.html", xfail_override=[])
+    r = case("control", "base")
+    check("e2e: engine vs identical page passes", r["status"] == "PASS" and not r["unexpected"], str(r["unexpected"]))
+    r = case("shift3", "shift3")
+    ids = [u["id"] for u in r["unexpected"]]
+    check("e2e: 3 px shift FAILs on #a (box and pixels)", r["status"] == "FAIL" and "box:#a" in ids and any(i.startswith("pixels:") for i in ids), str(ids))
+    r = case("color2", "color2")
+    ids = [u["id"] for u in r["unexpected"]]
+    check("e2e: 2/255 colour FAILs (computed colour and flat pixels)",
+          r["status"] == "FAIL" and "style:#a:backgroundColor" in ids and "pixels:flat:#a" in ids, str(ids))
+    r = case("color1", "color1")
+    check("e2e: 1/255 colour passes", r["status"] == "PASS", str([u["id"] for u in r["unexpected"]]))
+    # strict xfail through the full pipeline
+    r = rv.run_case(ctx, "selftest", "xfail", base, spec, 300, 120, chrome_html=SELF / "shift3.html",
+                    xfail_override=[{"id": "box:#a", "reason": "selftest"}, {"id": "pixels:*", "reason": "selftest"}])
+    check("e2e: listed deviations become xfail (PASS)", r["status"] == "PASS" and len(r["xfail"]) >= 2, str(r["unexpected"]))
+    r = rv.run_case(ctx, "selftest", "xpass", base, spec, 300, 120, chrome_html=SELF / "base.html",
+                    xfail_override=[{"id": "box:#a", "reason": "selftest"}])
+    check("e2e: xfail that starts passing FAILs as XPASS", r["status"] == "FAIL" and len(r["xpass"]) == 1)
+
+
+def run_runner(args: list[str], env_extra: dict, drop: tuple[str, ...], log: Path) -> tuple[int, str]:
+    env = {k: v for k, v in os.environ.items() if k not in drop}
+    env.update(env_extra)
+    with open(log, "wb") as out:
+        rc = subprocess.run([sys.executable, "-I", str(RUNNER)] + args, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                            env=env, timeout=900).returncode
+    return rc, log.read_text("utf-8", "replace")
+
+
+def make_fake_dll(src: Path, dst: Path) -> bool:
+    """Copy of the DLL whose aether_abi_version() returns minor-1: patch `mov eax, 0x00MM0000; ret`."""
+    data = bytearray(src.read_bytes())
+    m = re.search(rb"\xB8\x00\x00([\x01-\xff])\x00\xC3", bytes(data))
+    if not m or len(list(re.finditer(rb"\xB8\x00\x00([\x01-\xff])\x00\xC3", bytes(data)))) != 1:
+        return False
+    data[m.start() + 3] -= 1
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(bytes(data))
+    return True
+
+
+def policy_tests(env) -> None:
+    work = env["work"] / "selftest"
+    work.mkdir(parents=True, exist_ok=True)
+    fake = work / "fake" / "aether_core.dll"
+    if make_fake_dll(env["dll"], fake):
+        rc, text = run_runner(["--ci", "--native-dll", str(fake), "--item", "VIS-01", "--fixture", "boxes_text", "--work-dir", str(work / "fakework")],
+                              {}, ("AETHER_VISUAL_REQUIRE",), work / "abi.log")
+        check("policy: DLL of another ABI version exits 2 (not 77)", rc == 2 and "ABI mismatch" in text, f"rc={rc} {text[-300:]}")
+    else:
+        check("policy: DLL of another ABI version exits 2 (not 77)", False, "could not patch aether_abi_version in the DLL under test")
+    missing = str(work / "no-such-chrome.exe")
+    rc, text = run_runner(["--ci", "--native-dll", str(env["dll"]), "--item", "VIS-01", "--work-dir", str(work / "w2")],
+                          {"CHROME_PATH": missing}, ("AETHER_VISUAL_REQUIRE",), work / "skip.log")
+    check("policy: no Chrome and no AETHER_VISUAL_REQUIRE exits 77", rc == 77, f"rc={rc} {text[-200:]}")
+    rc, text = run_runner(["--ci", "--native-dll", str(env["dll"]), "--item", "VIS-01", "--work-dir", str(work / "w2")],
+                          {"CHROME_PATH": missing, "AETHER_VISUAL_REQUIRE": "1"}, (), work / "require.log")
+    check("policy: no Chrome with AETHER_VISUAL_REQUIRE=1 exits 2", rc == 2 and "AETHER_VISUAL_REQUIRE" in text, f"rc={rc} {text[-200:]}")
+
+
+def run(args) -> int:
+    vis_env.import_imaging()
+    if sys.platform != "win32":
+        vis_env.skip_or_fail("not Windows")
+    unit_tests()
+    import run_visual as rv
+    env = rv.prepare(args, need_cases=False)
+    try:
+        e2e_tests(env)
+    finally:
+        if env["chrome"] is not None:
+            env["chrome"].sweep()
+    policy_tests(env)
+    bad = [r for r in results if not r[1]]
+    print(f"\nself-test: {len(results) - len(bad)}/{len(results)} checks passed")
+    return 1 if bad else 0

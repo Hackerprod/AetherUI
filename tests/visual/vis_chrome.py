@@ -1,0 +1,211 @@
+"""VIS-01 Chrome side: exact-viewport iframe wrapper, screenshot, DOM geometry dump.
+
+Rules (validated, see work/VIS-01/validation.md):
+  * the viewport is an <iframe> of exactly WxH CSS px in a window of (W+120, H+200); media queries and vw/vh resolve against the iframe;
+  * --hide-scrollbars and --disable-lcd-text are mandatory (determinism), --force-device-scale-factor=1;
+  * stdout/stderr go to files (an orphan crashpad child holding a pipe hangs subprocess.run on Windows), hard timeout, one retry;
+  * only the launched process tree is killed, plus a sweep of processes whose command line carries this run's unique profile prefix.
+    Never taskkill /IM chrome.exe.
+"""
+from __future__ import annotations
+
+import html as htmllib
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+from vis_env import SetupError, kill_tree
+
+LAUNCH_TIMEOUT = 120
+GRID = 5
+
+WRAPPER = r"""<!doctype html><html><head><meta charset="utf-8"></head>
+<body style="margin:0;background:#fff"><iframe id="f" src="__SRC__" style="border:0;width:__W__px;height:__H__px;display:block"></iframe>
+<script>
+(function(){
+const fr=document.getElementById('f');
+const SKIP=new Set(['SCRIPT','STYLE','LINK','META','TITLE','TEMPLATE','HEAD','NOSCRIPT','BASE']);
+function color(s){
+  const n=(s.match(/-?[\d.]+(?:e-?\d+)?/g)||[]).map(Number);
+  if(/^color\(/.test(s)){return [n[0]*255,n[1]*255,n[2]*255,n.length>3?n[3]:1];}
+  return [n[0],n[1],n[2],n.length>3?n[3]:1];
+}
+function dump(){
+  const d=fr.contentDocument,win=d.defaultView,out={ok:true,iw:win.innerWidth,ih:win.innerHeight,dpr:win.devicePixelRatio,elements:[],text:[],hits:[],fonts:{}};
+  const keys=new Map();const refs=[];
+  function hasText(e){const w=d.createTreeWalker(e,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode()){if(/\S/.test(n.textContent))return true;}return false;}
+  function walk(e,path){
+    if(SKIP.has(e.tagName))return;
+    const cs=win.getComputedStyle(e);
+    if(cs.display==='none')return;
+    const key=e.id?('#'+e.id):path;
+    keys.set(e,key);
+    if(cs.display!=='contents'){
+      const r=e.getBoundingClientRect();
+      refs.push(e);
+      out.elements.push({key:key,tag:e.tagName.toLowerCase(),px:r.x,py:r.y,pw:r.width,ph:r.height,hasText:hasText(e),
+        style:{display:cs.display,position:cs.position,overflowX:cs.overflowX,overflowY:cs.overflowY,opacity:parseFloat(cs.opacity),
+               color:color(cs.color),backgroundColor:color(cs.backgroundColor)}});
+    }
+    let i=0;
+    for(const c of e.children){walk(c,path+'>'+c.tagName.toLowerCase()+'['+i+']');i++;}
+  }
+  walk(d.body,'body');
+  // x,y,w,h = layout box (transforms disabled, what the engine's LayoutBox reports); px,py,pw,ph = painted bounds (transforms applied)
+  const st=d.createElement('style');st.textContent='*,*::before,*::after{transform:none!important;translate:none!important;rotate:none!important;scale:none!important}';
+  d.head.appendChild(st);
+  refs.forEach((e,i)=>{const r=e.getBoundingClientRect();const o=out.elements[i];o.x=r.x;o.y=r.y;o.w=r.width;o.h=r.height;});
+  st.remove();
+  for(const [e,key] of keys){
+    for(const n of e.childNodes){
+      if(n.nodeType!==3||!/\S/.test(n.textContent))continue;
+      const re=/\S+/g;let m;
+      while((m=re.exec(n.textContent))){
+        const rg=d.createRange();rg.setStart(n,m.index);rg.setEnd(n,m.index+m[0].length);
+        const r=rg.getBoundingClientRect();
+        out.text.push({owner:key,text:m[0],x:r.x,y:r.y,w:r.width,h:r.height});
+      }
+    }
+  }
+  const W=win.innerWidth,H=win.innerHeight;
+  for(let iy=0;iy<__GRID__;iy++)for(let ix=0;ix<__GRID__;ix++){
+    const x=Math.floor(W*(ix*2+1)/(__GRID__*2)),y=Math.floor(H*(iy*2+1)/(__GRID__*2));
+    const el=d.elementFromPoint(x,y);
+    out.hits.push({x:x,y:y,key:(el&&keys.has(el))?keys.get(el):'html'});
+  }
+  return out;
+}
+function emit(o){const p=document.createElement('pre');p.id='geo';p.textContent=JSON.stringify(o);document.body.appendChild(p);}
+function go(){
+  try{const d=fr.contentDocument;(d.fonts&&d.fonts.ready?d.fonts.ready:Promise.resolve()).then(()=>{try{emit(dump())}catch(e){emit({ok:false,error:String(e)})}});}
+  catch(e){emit({ok:false,error:String(e)});}
+}
+let done=false;function once(){if(done)return;done=true;go();}
+// the initial about:blank document is also 'complete': only the real load of the fixture counts
+fr.addEventListener('load',()=>{if(fr.contentWindow.location.href!=='about:blank')once();});
+if(fr.contentWindow.location.href!=='about:blank'&&fr.contentDocument.readyState==='complete')once();
+})();
+</script></body></html>
+"""
+
+FONT_PROBE = r"""<!doctype html><html><head><meta charset="utf-8"></head><body>
+<script>
+const fams=__FAMILIES__;const text='The quick brown fox jumps over the lazy dog 0123456789';
+function w(css){const s=document.createElement('span');s.style.cssText='position:absolute;white-space:nowrap;font:'+css;s.textContent=text;document.body.appendChild(s);const r=s.getBoundingClientRect().width;s.remove();return r;}
+const out={};
+for(const f of fams){
+  const a=w('16px "'+f+'",monospace'),b=w('16px "'+f+'",serif');
+  out[f]={installed:Math.abs(a-b)<0.01&&document.fonts.check('16px "'+f+'"'),width:w('16px "'+f+'",monospace')};
+}
+const p=document.createElement('pre');p.id='geo';p.textContent=JSON.stringify({ok:true,fonts:out});document.body.appendChild(p);
+</script></body></html>
+"""
+
+
+class Chrome:
+    def __init__(self, exe: Path, work: Path):
+        self.exe = exe
+        self.work = work
+        self.run_id = uuid.uuid4().hex[:10]
+        self.prefix = f"aethervis_{self.run_id}_"
+        self.counter = 0
+        self.profiles: list[Path] = []
+
+    # ------------------------------------------------------------------------------------------ process handling
+    def _flags(self, profile: Path, w: int, h: int) -> list[str]:
+        return [str(self.exe), "--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions",
+                "--allow-file-access-from-files", "--force-device-scale-factor=1", "--disable-lcd-text", "--hide-scrollbars",
+                f"--user-data-dir={profile}", f"--window-size={w + 120},{h + 200}"]
+
+    def _launch(self, args: list[str], out_file: Path | None, w: int, h: int, tag: str) -> None:
+        """One Chrome launch with a hard timeout and one retry. out_file receives stdout (dump-dom) when given."""
+        last = ""
+        for attempt in (1, 2):
+            self.counter += 1
+            profile = Path(tempfile.gettempdir()) / f"{self.prefix}{self.counter}"
+            self.profiles.append(profile)
+            log = self.work / "logs" / f"chrome-{tag}-{attempt}.err.txt"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            stdout_path = out_file if out_file else self.work / "logs" / f"chrome-{tag}-{attempt}.out.txt"
+            with open(stdout_path, "wb") as so, open(log, "wb") as se:
+                p = subprocess.Popen(self._flags(profile, w, h) + args, stdout=so, stderr=se, stdin=subprocess.DEVNULL)
+                try:
+                    rc = p.wait(timeout=LAUNCH_TIMEOUT)
+                    last = f"exit {rc}"
+                    ok = True
+                except subprocess.TimeoutExpired:
+                    rc = None
+                    ok = False
+                    last = f"timeout after {LAUNCH_TIMEOUT}s"
+                    kill_tree(p.pid)  # this tree only; never by image name and never after a normal exit (PID reuse)
+            self.sweep()
+            if ok:
+                return
+        raise SetupError(f"Chrome launch failed twice ({tag}): {last}")
+
+    def sweep(self) -> None:
+        """Kill leftover processes of THIS run (command line contains the unique profile prefix) and remove the profiles."""
+        # the pattern is assembled inside PowerShell so this process's own command line does not match it
+        head, tail = self.prefix.split("_", 1)
+        script = (f"$pat='*{head}'+'_{tail}*'; Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like $pat -and $_.ProcessId -ne $PID }} | "
+                  "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
+        try:
+            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=60, check=False)
+        except subprocess.TimeoutExpired:
+            pass
+        for prof in self.profiles:
+            for _ in range(5):
+                shutil.rmtree(prof, ignore_errors=True)
+                if not prof.exists():
+                    break
+                time.sleep(0.3)
+        self.profiles = [p for p in self.profiles if p.exists()]
+
+    # ------------------------------------------------------------------------------------------ captures
+    @staticmethod
+    def _extract(dom_file: Path) -> dict:
+        text = dom_file.read_text("utf-8", "replace")
+        m = re.search(r'<pre id="geo">(.*?)</pre>', text, re.S)
+        if not m:
+            raise SetupError(f"Chrome DOM dump has no geometry block ({dom_file}); first bytes: {text[:200]!r}")
+        return json.loads(htmllib.unescape(m.group(1)))
+
+    def probe_fonts(self, families: list[str]) -> dict:
+        page = self.work / "wrappers" / "font-probe.html"
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text(FONT_PROBE.replace("__FAMILIES__", json.dumps(sorted(families))), encoding="utf-8")
+        dom = self.work / "wrappers" / "font-probe.dom.txt"
+        self._launch(["--virtual-time-budget=3000", "--dump-dom", page.as_uri()], dom, 400, 300, "fontprobe")
+        return self._extract(dom)["fonts"]
+
+    def capture(self, html: Path, w: int, h: int, tag: str, out_png: Path) -> dict:
+        """Returns the geometry dict; writes the screenshot cropped to exactly WxH at out_png."""
+        from PIL import Image
+        wrapper = self.work / "wrappers" / f"{tag}.html"
+        wrapper.parent.mkdir(parents=True, exist_ok=True)
+        wrapper.write_text(WRAPPER.replace("__SRC__", html.resolve().as_uri()).replace("__W__", str(w)).replace("__H__", str(h))
+                           .replace("__GRID__", str(GRID)), encoding="utf-8")
+        shot = self.work / "wrappers" / f"{tag}.full.png"
+        shot.unlink(missing_ok=True)
+        self._launch([f"--screenshot={shot}", wrapper.as_uri()], None, w, h, tag + "-shot")
+        if not shot.is_file():
+            raise SetupError(f"Chrome produced no screenshot for {tag}")
+        im = Image.open(shot)
+        if im.size[0] < w or im.size[1] < h:
+            raise SetupError(f"Chrome screenshot {im.size} smaller than the viewport {w}x{h} ({tag})")
+        out_png.parent.mkdir(parents=True, exist_ok=True)
+        im.convert("RGB").crop((0, 0, w, h)).save(out_png)
+        dom = self.work / "wrappers" / f"{tag}.dom.txt"
+        self._launch(["--virtual-time-budget=3000", "--dump-dom", wrapper.as_uri()], dom, w, h, tag + "-geo")
+        geo = self._extract(dom)
+        if not geo.get("ok"):
+            raise SetupError(f"Chrome geometry script failed for {tag}: {geo.get('error')}")
+        if (geo["iw"], geo["ih"]) != (w, h) or geo["dpr"] != 1:
+            raise SetupError(f"Chrome iframe viewport is {geo['iw']}x{geo['ih']} dpr {geo['dpr']}, expected {w}x{h} dpr 1 ({tag})")
+        return geo

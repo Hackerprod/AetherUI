@@ -1,0 +1,7 @@
+{
+  "viewports": [[360, 640], [768, 1024], [1280, 720]],
+  "fonts": ["Arial"],
+  "xfail": [
+    {"id": "text:body>div[1]:0:w", "reason": "Engine text boxes are measured word by word (DirectWrite, sum of word boxes) and 'Hello World' is 83.79 px wide against 82.41 px in Chrome (+1.38 px, limit 1.0). Known word-measurer gap noted in the VIS-01 validation; flips when the engine measures runs like Chrome."}
+  ]
+}

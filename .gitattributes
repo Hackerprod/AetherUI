@@ -9,3 +9,6 @@
 
 # Preserve the byte-exact uploaded validation fixture across checkouts.
 bindings/dotnet/tools/AetherUI.Validator/Pages/flexbox_runtime_validation.html -text whitespace=cr-at-eol
+
+# VIS-01 expected Chrome captures: byte-exact
+tests/visual/expected/**/*.json -text

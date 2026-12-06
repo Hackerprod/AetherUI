@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+/* Documents a known engine behaviour: the top margin of the first child collapses through a body without padding/border (CSS 2.1 8.3.1). */
+html,body{margin:0;background:#ffffff;color:#202020}
+#x{margin-top:10px;width:60px;height:20px;background-color:#00aa00}
+#y{margin-top:16px;margin-bottom:8px;width:60px;height:20px;background-color:#2266cc}
+#z{margin-top:12px;width:60px;height:20px;background-color:#cc2222}
+</style></head><body><div id="x"></div><div id="y"></div><div id="z"></div></body></html>

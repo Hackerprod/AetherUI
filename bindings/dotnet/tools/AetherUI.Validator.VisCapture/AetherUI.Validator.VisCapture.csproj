@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- VIS-01: headless capture of one HTML file through the .NET binding (Direct2D/WARP) plus engine geometry.
+       Own assembly name; AetherUI.Windows grants it InternalsVisibleTo for the diagnostic capture hooks. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>AetherUI.Validator.VisCapture</AssemblyName>
+    <RootNamespace>AetherUI.Validator.VisCapture</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/AetherUI.Windows/AetherUI.Windows.csproj" />
+    <Compile Include="../AetherUI.Validator/RawHtmlFileComponent.cs" Link="RawHtmlFileComponent.cs" />
+  </ItemGroup>
+</Project>

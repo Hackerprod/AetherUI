@@ -1,0 +1,32 @@
+{
+  "_comment": "Defaults for every fixture. A fixture json may override single keys under \"tolerance\"; every override needs a \"_why\" sibling key. Never loosen to hide an engine gap, use a strict xfail with a reason instead.",
+  "geometry": {
+    "box_fixed": 0.5,
+    "box_text": 1.0,
+    "line_xy": 1.0,
+    "line_width_abs": 1.0,
+    "line_width_rel": 0.005
+  },
+  "color": {
+    "channel": 1.0,
+    "alpha": 0.01
+  },
+  "pixels": {
+    "flat_delta": 1,
+    "flat_outliers": 0,
+    "edge_spread": 8,
+    "edge_diff_threshold": 8,
+    "edge_margin": 1,
+    "edge_safety_ratio": 0.005,
+    "text_mask_expand": 2,
+    "text_ink_window": 4,
+    "text_bbox_x": 1,
+    "text_bbox_y": 2,
+    "text_ink_ratio": [0.88, 1.12]
+  },
+  "font_probes": {
+    "_comment": "Preflight: width in Chrome of the probe string 'The quick brown fox jumps over the lazy dog 0123456789' at 16px must match the pinned width; otherwise the family is missing or substituted (setup error, exit 2).",
+    "Arial": {"width": 410.03, "tol": 0.5},
+    "Segoe UI": {"width": 407.81, "tol": 0.5}
+  }
+}

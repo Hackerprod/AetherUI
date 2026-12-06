@@ -1,0 +1,250 @@
+{
+ "dpr": 1,
+ "elements": [
+  {
+   "h": 134,
+   "hasText": true,
+   "key": "body",
+   "ph": 134,
+   "pw": 752,
+   "px": 8,
+   "py": 8,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "body",
+   "w": 752,
+   "x": 8,
+   "y": 8
+  },
+  {
+   "h": 60,
+   "hasText": false,
+   "key": "body>div[0]",
+   "ph": 60,
+   "pw": 100,
+   "px": 28,
+   "py": 28,
+   "style": {
+    "backgroundColor": [
+     255,
+     0,
+     0,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 100,
+   "x": 28,
+   "y": 28
+  },
+  {
+   "h": 44,
+   "hasText": true,
+   "key": "body>div[1]",
+   "ph": 44,
+   "pw": 212,
+   "px": 28,
+   "py": 98,
+   "style": {
+    "backgroundColor": [
+     0,
+     170,
+     0,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 212,
+   "x": 28,
+   "y": 98
+  }
+ ],
+ "fonts": {},
+ "hits": [
+  {
+   "key": "body>div[1]",
+   "x": 76,
+   "y": 102
+  },
+  {
+   "key": "body>div[1]",
+   "x": 230,
+   "y": 102
+  },
+  {
+   "key": "body",
+   "x": 384,
+   "y": 102
+  },
+  {
+   "key": "body",
+   "x": 537,
+   "y": 102
+  },
+  {
+   "key": "body",
+   "x": 691,
+   "y": 102
+  },
+  {
+   "key": "html",
+   "x": 76,
+   "y": 307
+  },
+  {
+   "key": "html",
+   "x": 230,
+   "y": 307
+  },
+  {
+   "key": "html",
+   "x": 384,
+   "y": 307
+  },
+  {
+   "key": "html",
+   "x": 537,
+   "y": 307
+  },
+  {
+   "key": "html",
+   "x": 691,
+   "y": 307
+  },
+  {
+   "key": "html",
+   "x": 76,
+   "y": 512
+  },
+  {
+   "key": "html",
+   "x": 230,
+   "y": 512
+  },
+  {
+   "key": "html",
+   "x": 384,
+   "y": 512
+  },
+  {
+   "key": "html",
+   "x": 537,
+   "y": 512
+  },
+  {
+   "key": "html",
+   "x": 691,
+   "y": 512
+  },
+  {
+   "key": "html",
+   "x": 76,
+   "y": 716
+  },
+  {
+   "key": "html",
+   "x": 230,
+   "y": 716
+  },
+  {
+   "key": "html",
+   "x": 384,
+   "y": 716
+  },
+  {
+   "key": "html",
+   "x": 537,
+   "y": 716
+  },
+  {
+   "key": "html",
+   "x": 691,
+   "y": 716
+  },
+  {
+   "key": "html",
+   "x": 76,
+   "y": 921
+  },
+  {
+   "key": "html",
+   "x": 230,
+   "y": 921
+  },
+  {
+   "key": "html",
+   "x": 384,
+   "y": 921
+  },
+  {
+   "key": "html",
+   "x": 537,
+   "y": 921
+  },
+  {
+   "key": "html",
+   "x": 691,
+   "y": 921
+  }
+ ],
+ "ih": 1024,
+ "iw": 768,
+ "ok": true,
+ "text": [
+  {
+   "h": 17,
+   "owner": "body>div[1]",
+   "text": "Hello",
+   "w": 36.46875,
+   "x": 38,
+   "y": 103
+  },
+  {
+   "h": 17,
+   "owner": "body>div[1]",
+   "text": "World",
+   "w": 41.5,
+   "x": 78.90625,
+   "y": 103
+  }
+ ]
+}

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-02 modern colour syntax</title><style>
+/* 360x240, DPR 1. 18 cells of 60x60 over a #336699 stripe. No text. Designed in work/P0-02/proposal.md section 6. */
+html,body{margin:0;background:#ffffff;color:#202020}
+.stripe{position:relative;height:60px;background:#336699}            /* 51,102,153 behind every translucent box */
+.row{display:flex;height:60px}
+.cell{display:block;flex:0 0 60px;height:60px}
+:root{--op:.5;--tw-bg-opacity:1}
+/* row 1: rgb() modern syntax over the stripe */
+.a1{background-color:rgb(255 0 0)}
+.a2{background-color:rgb(255 0 0 / 50%)}
+.a3{background-color:rgb(255 0 0/.25)}
+.a4{background-color:rgb(255 0 0/var(--op,1))}                      /* alpha from var at computed time */
+.a5{background-color:rgb(10% 20% 30% / 75%)}
+.a6{background-color:rgb(255 0 0 / var(--tw-bg-opacity,1))}
+/* row 2: hsl / hsla comma and space */
+.b1{background-color:hsl(120 100% 50%)}
+.b2{background-color:hsla(0,0%,100%,.6)}                            /* white 60% */
+.b3{background-color:hsl(0 0% 4% / .6)}
+.b4{background-color:hsl(0.5turn 100% 50% / 50%)}
+.b5{background-color:hsla(0,0%,4%,.6)}
+.b6{background-color:hsl(-120 100% 50% / .5)}
+/* row 3: stray syntax, border, shadow, gradient, hex, transparent */
+.c1{background-color:#f00a}                                         /* #rgba */
+.c2{background-color:#ff000080}                                     /* #rrggbbaa */
+.c3{background:transparent;border:6px solid rgb(0 0 0 / 50%)}
+.c4{background-color:#fff;box-shadow:inset 0 0 0 0 transparent,0 0 0 6px hsla(0,0%,0%,.5)}
+.c5{background-image:linear-gradient(to right,rgb(255 0 0/.0),rgb(255 0 0 / 100%))}
+.c6{background-color:rgb(0 0 255);background-color:rgb(1 2 3 /)}    /* invalid second decl is dropped: stays blue */
+</style></head><body>
+<div class="stripe"><div class="row"><i class="cell a1"></i><i class="cell a2"></i><i class="cell a3"></i><i class="cell a4"></i><i class="cell a5"></i><i class="cell a6"></i></div></div>
+<div class="stripe"><div class="row"><i class="cell b1"></i><i class="cell b2"></i><i class="cell b3"></i><i class="cell b4"></i><i class="cell b5"></i><i class="cell b6"></i></div></div>
+<div class="stripe"><div class="row"><i class="cell c1"></i><i class="cell c2"></i><i class="cell c3"></i><i class="cell c4"></i><i class="cell c5"></i><i class="cell c6"></i></div></div>
+</body></html>
