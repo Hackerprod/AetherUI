@@ -20,7 +20,7 @@ internal static class CalcDimensionalTests
         // Focused guards derived from the existing contextual policy.
         Check("width:calc(10px - 10px)", 0, 7);
         Check("line-height:calc(10px + 0)", 73, 7);
-        Check("line-height:calc(2)", 73, 7);
+        Check("line-height:calc(2)", 73, 2);
         Check("--lh:calc(1 - 1);line-height:var(--lh)", 73, 0);
     }
 

@@ -245,7 +245,8 @@ inline uint32_t measure_source_dependencies(std::string source) {
     // Scan unit tokens so rem does not accidentally imply self font.
     for (size_t p = 0; (p = source.find("em", p)) != std::string::npos; p += 2)
         if (!p || source[p - 1] != 'r') flags |= MEASURE_SELF_FONT;
-    if (source.find("vw") != std::string::npos || source.find("vh") != std::string::npos) flags |= MEASURE_VIEWPORT;
+    if (source.find("vw") != std::string::npos || source.find("vh") != std::string::npos ||
+        source.find("vmin") != std::string::npos || source.find("vmax") != std::string::npos) flags |= MEASURE_VIEWPORT;
     return flags;
 }
 inline aether_css_length measure_compute_length(aether_css_length v, const measure_inputs_s& state) {
@@ -258,6 +259,8 @@ inline aether_css_length measure_compute_length(aether_css_length v, const measu
     case AETHER_CSS_UNIT_REM: px *= state.root_font_size; break;
     case AETHER_CSS_UNIT_VW: px *= state.viewport_width / 100.; break;
     case AETHER_CSS_UNIT_VH: px *= state.viewport_height / 100.; break;
+    case AETHER_CSS_UNIT_VMIN: px *= std::min<double>(state.viewport_width, state.viewport_height) / 100.; break;
+    case AETHER_CSS_UNIT_VMAX: px *= std::max<double>(state.viewport_width, state.viewport_height) / 100.; break;
     case AETHER_CSS_UNIT_LINEAR:
         px = double(v.value) * state.dpi_scale +
              double(v.linear_em) * state.self_font_size + double(v.linear_rem) * state.root_font_size +

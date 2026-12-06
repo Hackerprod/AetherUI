@@ -30,6 +30,7 @@ internal static class Program
         ("Nth-child parses finite An+B expressions and matches safely", NthExpressionTests.Run),
         ("CSS variables respect string tokens and bounded expansion", CssVariableStringTests.Run),
         ("Calc retains dimensional types in length and line-height contexts", CalcDimensionalTests.Run),
+        ("Viewport units vmin/vmax/dvh map and resolve in the managed binding", ViewportUnitTests.Run),
         ("Relative percentages use the initial containing block height", RelativePercentageTests.Run),
         ("Prepared fixed context follows static and transition boundaries", FixedViewportContextBoundaries),
         ("Visibility retains layout and rebuilds contextual paint", VisibilityRetainsLayoutAndContext),
@@ -58,6 +59,11 @@ internal static class Program
         ("StyleRuntime integration: negative margin + diagnostics", StyleRuntimeHandlesNegativeMarginAndReportsGaps),
         ("Gradient text via -webkit-background-clip", GradientTextClipAppliesToTextRun),
         ("Native ABI contract rejects incompatible runtime metadata", NativeAbiContractRejectsIncompatibleMetadata),
+        ("Native ABI drift: header version matches managed contract", NativeAbiDriftTests.VersionMatchesHeader),
+        ("Native ABI drift: capability bits are known and available", NativeAbiDriftTests.CapabilityBitsAreKnown),
+        ("Native ABI drift: every managed entry point is exported and declared", NativeAbiDriftTests.EntryPointsAreExportedAndDeclared),
+        ("Native ABI drift: layout sizes and enums match the header", NativeAbiDriftTests.LayoutAndEnumsMatchHeader),
+        ("RegistrationApp first frame lays out via the native engine", RegistrationFirstFrameTests.Run),
         ("Native style runtime replaces DOM on markup rebuild", NativeStyleRuntimeRebuildReplacesDom),
         ("Native style runtime paints body shorthand gradients", NativeStyleRuntimePaintsBodyShorthandGradient),
         ("Native style runtime emits body solid background", NativeStyleRuntimeEmitsBodySolidBackground),
@@ -1391,7 +1397,7 @@ internal static class Program
         {
             NativeAbiContract.Validate(NativeAbiContract.ExpectedVersion, 0x1FUL,
                 (nuint)NativePaintCommandLayout.MinimumBufferSize);
-            throw new Exception("Old 0.34 runtime must reject before input symbol lookup.");
+            throw new Exception("Older runtime must reject before input symbol lookup.");
         }
         catch (InvalidOperationException error)
         {

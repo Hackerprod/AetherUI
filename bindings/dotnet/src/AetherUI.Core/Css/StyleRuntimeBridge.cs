@@ -123,6 +123,8 @@ public static class StyleRuntimeBridge
         5 => new CssLength(length.Value, CssUnit.ViewportWidth),
         6 => new CssLength(length.Value, CssUnit.ViewportHeight),
         7 => CssLength.Linear(length.Value, length.Percent, length.Em, length.Rem, length.Vw, length.Vh),
+        8 => new CssLength(length.Value, CssUnit.ViewportMin),
+        9 => new CssLength(length.Value, CssUnit.ViewportMax),
         _ => CssLength.Auto,
     };
 

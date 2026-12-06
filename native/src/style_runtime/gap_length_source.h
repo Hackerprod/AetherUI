@@ -1,5 +1,6 @@
 #pragma once
 #include "css_variable_tokens.h"
+#include "../css/css_length_internal.h"
 #include <string>
 
 // Decode identifiers, not arbitrary CSS text. Preserve whitespace/comments and
@@ -32,8 +33,8 @@ inline bool gap_length_source(const std::string& source, std::string& output) {
             for (char& c : unit) if (c >= 'A' && c <= 'Z') c += 32;
             // Match the existing length parser's units. Never let an escaped
             // unknown unit become an exponent (1\65 3px must not become 1e3px).
-            if (unit != "px" && unit != "em" && unit != "rem" &&
-                unit != "vw" && unit != "vh") return false;
+            aether_css_unit_t known_unit;
+            if (!aether::css::css_unit_from_ident(unit, known_unit)) return false;
             result.append(source, t.begin, t.numeric_end - t.begin);
             result += unit;
         } else {

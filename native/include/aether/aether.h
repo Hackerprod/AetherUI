@@ -27,7 +27,7 @@ extern "C" {
  * ABI 1.0, a major-version change denotes an incompatible ABI.
  */
 #define AETHER_ABI_VERSION_MAJOR 0u
-#define AETHER_ABI_VERSION_MINOR 38u
+#define AETHER_ABI_VERSION_MINOR 39u
 #define AETHER_ABI_VERSION_PATCH 0u
 
 #define AETHER_ABI_VERSION_MAKE(major, minor, patch) \
@@ -159,7 +159,15 @@ typedef enum {
     AETHER_CSS_UNIT_REM,
     AETHER_CSS_UNIT_VW,
     AETHER_CSS_UNIT_VH,
-    AETHER_CSS_UNIT_LINEAR
+    AETHER_CSS_UNIT_LINEAR,
+    /* Appended in ABI 0.39: min(vw, vh) / max(vw, vh) percentages of the
+       viewport (CSS "vmin"/"vmax"). The dynamic/small/large viewport units
+       dvh/svh/lvh (and dvw/svw/lvw) are accepted by the parsers and map to
+       VH/VW because the engine has a single static viewport. VMIN/VMAX cannot
+       be folded into the LINEAR form, so calc() with them is not representable
+       by aether_css_length_try_parse. */
+    AETHER_CSS_UNIT_VMIN,
+    AETHER_CSS_UNIT_VMAX
 } aether_css_unit_t;
 
 typedef struct {

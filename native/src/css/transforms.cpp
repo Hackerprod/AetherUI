@@ -104,7 +104,8 @@ bool normalize_length_spelling(const std::string& source, std::string& output) {
         std::string unit;
         if (!decode_identifier(source.substr(token.numeric_end, token.end - token.numeric_end), unit)) return false;
         unit = aether::ascii_lowercase(unit);
-        if (unit != "px" && unit != "em" && unit != "rem" && unit != "vw" && unit != "vh") return false;
+        aether_css_unit_t known_unit;
+        if (!aether::css::css_unit_from_ident(unit, known_unit)) return false;
         // Only known units are canonicalized. Decoding an arbitrary unit could
         // change token boundaries (e.g. an escaped e2px into a numeric exponent).
         // Preserve all other bytes, including calc whitespace and comments. An

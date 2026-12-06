@@ -101,6 +101,23 @@ static bool bi_contextual_length(const std::string& value, aether::css::math_tre
     if (!cursor.next(component) || component.token.kind != css_variable_token_kind::function) return false;
     return aether::css::parse_contextual_math(value, tree);
 }
+// Sizing properties (width/height/min-/max-/margin/inset longhands) accept
+// min()/max()/clamp() and calc() that the linear calc form cannot hold
+// (vmin/vmax), but only without percentages: there is no deferred tree for
+// them, so the expression is computed to a px length at cascade time.
+static bool bi_is_sizing_math_property(const std::string& name) {
+    static const char* const names[] = {"width", "height", "min-width", "min-height", "max-width",
+        "max-height", "margin-top", "margin-right", "margin-bottom", "margin-left",
+        "top", "right", "bottom", "left"};
+    for (const char* candidate : names) if (name == candidate) return true;
+    return false;
+}
+static bool bi_sizing_math_needs_tree(const std::string& source, aether::css::math_tree& tree) {
+    const std::string value = str_trim(source);
+    aether_css_length flat;
+    if (bi_css_length(value, flat, false)) return false;
+    return bi_contextual_length(value, tree) && !aether::css::math_has_percentage(tree);
+}
 static bool bi_try_contextual_nonnegative(const char* source, std::string& output) {
     if (bi_try_non_negative_length(source, output)) return true;
     const std::string value = str_trim(source ? source : "");
@@ -2046,9 +2063,28 @@ void builtin_properties_register(style_property_registry_s* reg) {
         const auto legacy = definition.apply;
         definition.css_wide = bi_origin_css_wide;
         definition.apply_with_context = [name, field, legacy](property_apply_context_s& c, const std::string& value) {
-            if (!c.measures) { if (legacy) legacy(c.style, value); return; }
+            aether::css::math_tree sizing_tree;
+            const bool sizing_math = bi_is_sizing_math_property(name) && bi_sizing_math_needs_tree(value, sizing_tree);
+            if (!c.measures) {
+                if (sizing_math) throw std::invalid_argument("CSS comparison math requires contextual style");
+                if (legacy) legacy(c.style, value);
+                return;
+            }
             auto& m = *c.measures;
             m.set_property_dependencies(measure_source_dependencies(value));
+            if (sizing_math) {
+                const auto inputs = m.read().inputs();
+                const auto computed = aether::css::compute_contextual_math(sizing_tree, inputs.self_font_size,
+                    inputs.root_font_size, inputs.viewport_width, inputs.viewport_height, inputs.dpi_scale);
+                double used = 0;
+                if (!aether::css::resolve_contextual_math(computed, 0, used))
+                    throw std::overflow_error("Non-finite computed CSS math");
+                // Stored unclamped like calc(); layout owns negative used values.
+                auto length = aether_css_length_zero();
+                length.value = static_cast<float>(used);
+                if (auto* target = field(*c.style)) *target = length;
+                return;
+            }
             if (name == "font-size") {
                 const auto units = m.read().inputs_with_self_font(m.read().parent_font_size());
                 aether_css_length parsed;
@@ -2224,6 +2260,35 @@ void builtin_properties_register(style_property_registry_s* reg) {
         definition.inherit_context = [name, inherit](property_apply_context_s& c, ComputedStyleReadView p, const MeasuresReadView* pm) {
             if (inherit) inherit(c, p, pm);
             c.measures->set_tree(name, pm ? pm->contextual_tree(name) : aether::css::math_tree{});
+        };
+    }
+
+    // Percentage-free comparison math on sizing longhands: admitted at parse
+    // time, computed by the contextual route above. Flat callers cannot hold it
+    // and fail without mutation (same contract as padding/flex-basis).
+    for (auto& definition : reg->definitions) {
+        const auto name = definition.name;
+        if (!bi_is_sizing_math_property(name)) continue;
+        const auto parse = definition.parse;
+        definition.parse = [parse](const char* source, std::string& out) {
+            if (parse && parse(source, out)) return true;
+            const std::string value = str_trim(source ? source : "");
+            aether::css::math_tree tree;
+            if (!bi_contextual_length(value, tree) || aether::css::math_has_percentage(tree)) return false;
+            out = value; return true;
+        };
+        const auto legacy = definition.apply;
+        definition.apply_checked = [legacy](aether_computed_style_t* st, const std::string& value) {
+            aether::css::math_tree tree;
+            if (bi_sizing_math_needs_tree(value, tree))
+                return property_apply_result_s::failure("AETHER-CSS-CONTEXT-REQUIRED", "CSS comparison math requires an owning contextual style.");
+            if (legacy) legacy(st, value);
+            return property_apply_result_s{};
+        };
+        definition.apply = [legacy](aether_computed_style_t* st, const std::string& value) {
+            aether::css::math_tree tree;
+            if (bi_sizing_math_needs_tree(value, tree)) throw std::invalid_argument("CSS comparison math requires contextual style");
+            if (legacy) legacy(st, value);
         };
     }
 

@@ -1040,6 +1040,10 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_media_percentage_lengths_test PRIVATE AetherUI::Core)
     add_test(NAME aether.media-percentage-lengths COMMAND aether_media_percentage_lengths_test)
 
+    add_executable(aether_viewport_units_test tests/test_viewport_units.cpp)
+    target_link_libraries(aether_viewport_units_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.viewport-units COMMAND aether_viewport_units_test)
+
     add_executable(aether_media_typed_values_test tests/test_media_typed_values.cpp)
     target_link_libraries(aether_media_typed_values_test PRIVATE AetherUI::Core)
     add_test(NAME aether.media-typed-values COMMAND aether_media_typed_values_test)

@@ -1,5 +1,6 @@
 #pragma once
 // Private, immutable CSS comparison-math subset. No public length ABI changes.
+#include "css_length_internal.h"
 #include "css_numeric_conversion_internal.h"
 #include <algorithm>
 #include <cmath>
@@ -14,7 +15,7 @@
 namespace aether::css {
 enum class math_kind { number, length };
 enum class math_op { literal, add, subtract, multiply, divide, minimum, maximum, clamp };
-enum class math_unit { number, px, percent, em, rem, vw, vh };
+enum class math_unit { number, px, percent, em, rem, vw, vh, vmin, vmax };
 struct math_node;
 using math_tree = std::shared_ptr<const math_node>;
 struct math_node {
@@ -127,13 +128,19 @@ class parser {
         else if(p<s.size()&&(alpha(s[p])||s[p]=='\\'||s[p]=='_')) {if(!ident(unit))return {};}
         if(!unit.empty()) {
             n.kind=math_kind::length;
-            if(unit=="px")n.unit=math_unit::px;
-            else if(unit=="%") {n.unit=math_unit::percent;n.percentage=true;}
-            else if(unit=="em")n.unit=math_unit::em;
-            else if(unit=="rem")n.unit=math_unit::rem;
-            else if(unit=="vw")n.unit=math_unit::vw;
-            else if(unit=="vh")n.unit=math_unit::vh;
-            else return {};
+            aether_css_unit_t known;
+            if(unit=="%") {n.unit=math_unit::percent;n.percentage=true;}
+            else if(!css_unit_from_ident(unit,known))return {};
+            else switch(known) {
+                case AETHER_CSS_UNIT_PX:n.unit=math_unit::px;break;
+                case AETHER_CSS_UNIT_EM:n.unit=math_unit::em;break;
+                case AETHER_CSS_UNIT_REM:n.unit=math_unit::rem;break;
+                case AETHER_CSS_UNIT_VW:n.unit=math_unit::vw;break;
+                case AETHER_CSS_UNIT_VH:n.unit=math_unit::vh;break;
+                case AETHER_CSS_UNIT_VMIN:n.unit=math_unit::vmin;break;
+                case AETHER_CSS_UNIT_VMAX:n.unit=math_unit::vmax;break;
+                default:return {};
+            }
         } return make(std::move(n));
     }
     math_tree primary(size_t depth) {
@@ -189,16 +196,16 @@ public:
         return t;
     }
 };
-inline math_tree compute(const math_tree& t,double font,double root,double vw,double vh,size_t depth,size_t& budget) {
+inline math_tree compute(const math_tree& t,double font,double root,double vw,double vh,double px_scale,size_t depth,size_t& budget) {
     if(!t||depth>max_depth||!budget--)throw std::overflow_error("CSS math budget exceeded");
     math_node n=*t;
     if(n.op==math_op::literal) {
         double scale=1;
-        switch(n.unit) {case math_unit::em:scale=font;break;case math_unit::rem:scale=root;break;case math_unit::vw:scale=vw/100.;break;case math_unit::vh:scale=vh/100.;break;default:break;}
+        switch(n.unit) {case math_unit::em:scale=font;break;case math_unit::rem:scale=root;break;case math_unit::vw:scale=vw/100.;break;case math_unit::vh:scale=vh/100.;break;case math_unit::vmin:scale=std::min(vw,vh)/100.;break;case math_unit::vmax:scale=std::max(vw,vh)/100.;break;case math_unit::px:scale=px_scale;break;default:break;}
         n.value*=scale;
         if(n.unit!=math_unit::number&&n.unit!=math_unit::percent)n.unit=math_unit::px;
         if(!std::isfinite(n.value)||std::abs(n.value)>std::numeric_limits<float>::max())throw std::overflow_error("Non-finite computed CSS math");
-    } else for(auto& child:n.children)child=compute(child,font,root,vw,vh,depth+1,budget);
+    } else for(auto& child:n.children)child=compute(child,font,root,vw,vh,px_scale,depth+1,budget);
     auto result=std::make_shared<const math_node>(std::move(n));
     if (!result->percentage) {size_t b=max_nodes;double value;if(!eval(result,0,value,0,b)||std::abs(value)>std::numeric_limits<float>::max())throw std::overflow_error("Non-finite computed CSS math expression");}
     return result;
@@ -207,15 +214,17 @@ inline math_tree compute(const math_tree& t,double font,double root,double vw,do
 inline bool parse_contextual_math(std::string_view source,math_tree& output) {
     auto candidate=contextual_math_detail::parser(source).parse();if(!candidate)return false;output=std::move(candidate);return true;
 }
-inline math_tree compute_contextual_math(const math_tree& tree,float font,float root,float vw,float vh) {
+// px_scale multiplies absolute px literals only (the device scale), like
+// measure_compute_length; em/rem/vw/vh inputs are already physical.
+inline math_tree compute_contextual_math(const math_tree& tree,float font,float root,float vw,float vh,double px_scale=1.0) {
     size_t budget=contextual_math_detail::max_nodes;
-    return contextual_math_detail::compute(tree,font,root,vw,vh,0,budget);
+    return contextual_math_detail::compute(tree,font,root,vw,vh,px_scale,0,budget);
 }
 // Dependency flags describe the specified tree. Compute removes relative units.
 enum math_dependency : uint32_t { math_percent=1, math_self_font=2, math_root_font=4, math_viewport=8 };
 inline uint32_t math_dependencies(const math_tree& t) noexcept {
     if(!t)return 0;
-    uint32_t flags=t->unit==math_unit::percent?math_percent:t->unit==math_unit::em?math_self_font:t->unit==math_unit::rem?math_root_font:(t->unit==math_unit::vw||t->unit==math_unit::vh)?math_viewport:uint32_t(0);
+    uint32_t flags=t->unit==math_unit::percent?math_percent:t->unit==math_unit::em?math_self_font:t->unit==math_unit::rem?math_root_font:(t->unit==math_unit::vw||t->unit==math_unit::vh||t->unit==math_unit::vmin||t->unit==math_unit::vmax)?math_viewport:uint32_t(0);
     for(const auto& c:t->children)flags|=math_dependencies(c);
     return flags;
 }

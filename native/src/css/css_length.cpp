@@ -81,13 +81,8 @@ static bool parse_numeric_token(std::string_view source, size_t& position, calc_
     if (unit.empty()) value.number = number;
     else {
         value.kind = calc_value_kind_e::length;
-        if (ascii_iequals(unit, "px")) value.length.unit = AETHER_CSS_UNIT_PX;
-        else if (unit == "%") value.length.unit = AETHER_CSS_UNIT_PERCENT;
-        else if (ascii_iequals(unit, "em")) value.length.unit = AETHER_CSS_UNIT_EM;
-        else if (ascii_iequals(unit, "rem")) value.length.unit = AETHER_CSS_UNIT_REM;
-        else if (ascii_iequals(unit, "vw")) value.length.unit = AETHER_CSS_UNIT_VW;
-        else if (ascii_iequals(unit, "vh")) value.length.unit = AETHER_CSS_UNIT_VH;
-        else return false;
+        if (unit == "%") value.length.unit = AETHER_CSS_UNIT_PERCENT;
+        else if (!aether::css::css_unit_from_ident(unit, value.length.unit)) return false;
         if (!store_length_component(number, value.length.value)) return false;
     }
     position = end;
@@ -232,6 +227,9 @@ private:
         }
 
         if (!parse_numeric_token(source_, position_, output, locale_)) return false;
+        // vmin/vmax are min/max of two viewport axes: not a linear combination.
+        if (output.kind == calc_value_kind_e::length &&
+            (output.length.unit == AETHER_CSS_UNIT_VMIN || output.length.unit == AETHER_CSS_UNIT_VMAX)) return false;
         if (output.kind == calc_value_kind_e::length) output = calc_length(output.length);
         return true;
     }
@@ -334,6 +332,8 @@ AETHER_API float aether_css_length_resolve_scaled(aether_css_length l, float ref
         case AETHER_CSS_UNIT_REM: value = double(root_font_size) * l.value; break;
         case AETHER_CSS_UNIT_VW: value = double(viewport_width) * l.value / 100.; break;
         case AETHER_CSS_UNIT_VH: value = double(viewport_height) * l.value / 100.; break;
+        case AETHER_CSS_UNIT_VMIN: value = double(std::fmin(viewport_width, viewport_height)) * l.value / 100.; break;
+        case AETHER_CSS_UNIT_VMAX: value = double(std::fmax(viewport_width, viewport_height)) * l.value / 100.; break;
         case AETHER_CSS_UNIT_LINEAR:
             value = double(l.value) * s + double(reference) * l.linear_percent / 100.
                 + double(font_size) * l.linear_em

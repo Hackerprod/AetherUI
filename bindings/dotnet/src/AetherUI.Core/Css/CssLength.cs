@@ -16,6 +16,12 @@ public enum CssUnit : byte
     /// fields hold the remaining terms. All terms apply simultaneously in <see cref="Resolve"/>.
     /// </summary>
     Linear,
+
+    /// <summary>1% of the smaller viewport axis (<c>vmin</c>, also <c>dvmin/svmin/lvmin</c>). Native unit 8.</summary>
+    ViewportMin,
+
+    /// <summary>1% of the larger viewport axis (<c>vmax</c>, also <c>dvmax/svmax/lvmax</c>). Native unit 9.</summary>
+    ViewportMax,
 }
 
 public readonly record struct CssLength(
@@ -44,6 +50,8 @@ public readonly record struct CssLength(
         CssUnit.Rem => rootFontSize * Value,
         CssUnit.ViewportWidth => viewportWidth * Value / 100f,
         CssUnit.ViewportHeight => viewportHeight * Value / 100f,
+        CssUnit.ViewportMin => MathF.Min(viewportWidth, viewportHeight) * Value / 100f,
+        CssUnit.ViewportMax => MathF.Max(viewportWidth, viewportHeight) * Value / 100f,
         CssUnit.Linear => Value
             + (reference * LinearPercent / 100f)
             + (fontSize * LinearEm)

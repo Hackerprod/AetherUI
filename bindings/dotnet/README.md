@@ -240,8 +240,15 @@ regression suite is not evidence that .NET integration or rendering tests ran.
 
 `AetherUI.Core.Native.Interop` validates `aether_abi_version()` and the capability bits the managed
 pipeline requires (including input-hit-test bit 5 and layout-transition-context bit 6, required mask `0x7F`) before any native handle is created — a mismatch fails at startup, not partway
-through a render. ABI 0.34 and structure sizes remain unchanged; an older 0.34
-runtime reporting `0x1F` fails the capability check before the new symbol is called.
+through a render. The binding expects exactly ABI 0.39.0 (`NativeAbiContract.ExpectedMajor/Minor/Patch`)
+and required mask `0x7F`; the 0.35-0.39 additions (surface, html-ltr, interaction, b0 source
+APIs, capability bits 7/8) are additive and not bound by .NET. An older runtime reporting
+`0x1F` fails the version/capability check before the new symbol is called.
+
+Native ABI bump checklist: bump the native header, run `AetherUI.Tests` (the
+`NativeAbiDriftTests` group compares the header with the managed constants, capability bits,
+exports and enum values), update `ExpectedMinor`/`ExpectedVersionText` (and `KnownCapabilities`
+if a bit was added), then re-run the .NET suites.
 Scrollbar presses use the native input-part query with current styles and offsets.
 A selected thumb/track consumes through release, even at a limit or when its native
 owner cannot be projected; corner retains normal DOM routing without capturing.

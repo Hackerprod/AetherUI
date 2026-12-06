@@ -1,0 +1,163 @@
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using AetherUI.Core.Native;
+using AetherUI.Css;
+
+namespace AetherUI.Tests;
+
+/// <summary>
+/// Drift protection: compares the managed ABI contract against the native headers that ship in
+/// the repository and against the loaded runtime. A native bump that is not mirrored by the
+/// managed binding fails here with an explicit instruction instead of at application startup.
+/// </summary>
+internal static class NativeAbiDriftTests
+{
+    // Exported by aether_core but declared only in the private header native/src/animations/transition_runtime.h.
+    // ABI-hygiene finding for the native owner; the managed binding already imports them.
+    private static readonly string[] ExportedButNotInPublicHeaders =
+    [
+        "aether_transition_runtime_create",
+        "aether_transition_runtime_destroy",
+        "aether_transition_runtime_has_active",
+        "aether_transition_runtime_observe",
+        "aether_transition_runtime_opacity_override",
+        "aether_transition_runtime_tick",
+        "aether_transition_runtime_transform_override",
+        "aether_display_list_builder_set_transition_runtime",
+    ];
+
+    internal static void VersionMatchesHeader()
+    {
+        var header = ReadAetherHeader();
+        uint Define(string name)
+        {
+            var m = Regex.Match(header, @"#\s*define\s+AETHER_ABI_VERSION_" + name + @"\s+(\d+)u?");
+            Require(m.Success, $"AETHER_ABI_VERSION_{name} not found in aether.h (header format changed?)");
+            return uint.Parse(m.Groups[1].Value);
+        }
+        var (major, minor, patch) = (Define("MAJOR"), Define("MINOR"), Define("PATCH"));
+        Require(major == NativeAbiContract.ExpectedMajor && minor == NativeAbiContract.ExpectedMinor && patch == NativeAbiContract.ExpectedPatch,
+            $"aether.h is {major}.{minor}.{patch} but NativeAbiContract expects {NativeAbiContract.ExpectedMajor}.{NativeAbiContract.ExpectedMinor}.{NativeAbiContract.ExpectedPatch}. " +
+            "Review the header diff, update NativeAbiContract (Expected*, ExpectedVersionText, layout, KnownCapabilities) and rerun.");
+        Require(NativeAbiContract.ExpectedVersionText == $"{major}.{minor}.{patch}", "ExpectedVersionText is out of sync with the numeric version.");
+        var runtime = NativeMethods.AbiVersion();
+        Require(runtime == NativeAbiContract.ExpectedVersion,
+            $"Loaded aether_core reports 0x{runtime:X8}, managed contract expects 0x{NativeAbiContract.ExpectedVersion:X8}. Rebuild/reinstall the native runtime.");
+    }
+
+    internal static void CapabilityBitsAreKnown()
+    {
+        var header = ReadAetherHeader();
+        var matches = Regex.Matches(header, @"#\s*define\s+AETHER_CAPABILITY_\w+\s+\(\s*UINT64_C\(\s*1\s*\)\s*<<\s*(\d+)\s*\)");
+        Require(matches.Count > 0, "No AETHER_CAPABILITY_* defines parsed from aether.h (header format changed?)");
+        ulong all = 0;
+        foreach (Match m in matches)
+            all |= 1UL << int.Parse(m.Groups[1].Value);
+        Require((NativeAbiContract.RequiredCapabilities & ~all) == 0, "RequiredCapabilities contains bits the header does not define.");
+        Require(all == NativeAbiContract.KnownCapabilities,
+            $"Header capability bits are 0x{all:X} but NativeAbiContract.KnownCapabilities is 0x{NativeAbiContract.KnownCapabilities:X}. " +
+            "A native capability was added/removed: decide whether the managed binding requires it, then update KnownCapabilities/RequiredCapabilities.");
+        var runtime = NativeMethods.AbiCapabilities();
+        Require((runtime & NativeAbiContract.RequiredCapabilities) == NativeAbiContract.RequiredCapabilities,
+            $"Loaded runtime capabilities 0x{runtime:X} do not contain required 0x{NativeAbiContract.RequiredCapabilities:X}.");
+    }
+
+    internal static void EntryPointsAreExportedAndDeclared()
+    {
+        var root = FindRepositoryRoot();
+        var source = File.ReadAllText(Path.Combine(root, "bindings", "dotnet", "src", "AetherUI.Core.Native.Interop", "NativeMethods.cs"));
+        var names = Regex.Matches(source, "EntryPoint\\s*=\\s*\"([A-Za-z0-9_]+)\"")
+            .Select(m => m.Groups[1].Value).Distinct(StringComparer.Ordinal).ToArray();
+        Require(names.Length > 100, $"Only {names.Length} EntryPoints parsed from NativeMethods.cs (expected ~105).");
+
+        _ = NativeMethods.AbiVersion(); // ensure aether_core is resolvable/loaded
+        Require(NativeLibrary.TryLoad("aether_core", typeof(NativeMethods).Assembly, null, out var handle), "aether_core could not be loaded.");
+        var missingExports = names.Where(n => !NativeLibrary.TryGetExport(handle, n, out _)).ToArray();
+        Require(missingExports.Length == 0, "Managed P/Invokes missing from aether_core exports: " + string.Join(", ", missingExports));
+
+        var headerText = string.Join('\n', Directory.GetFiles(HeaderDirectory(), "*.h").Select(File.ReadAllText));
+        var undeclared = names
+            .Where(n => !Regex.IsMatch(headerText, @"AETHER_API[^;{]*\b" + Regex.Escape(n) + @"\s*\("))
+            .ToArray();
+        var unexpected = undeclared.Except(ExportedButNotInPublicHeaders, StringComparer.Ordinal).ToArray();
+        Require(unexpected.Length == 0, "Managed entry points not declared in public headers (removed/renamed natively?): " + string.Join(", ", unexpected));
+        var stale = ExportedButNotInPublicHeaders.Except(undeclared, StringComparer.Ordinal).ToArray();
+        Require(stale.Length == 0, "Allow-list entries now declared in public headers, remove them: " + string.Join(", ", stale));
+    }
+
+    internal static void LayoutAndEnumsMatchHeader()
+    {
+        var root = FindRepositoryRoot();
+        var header = StripComments(ReadAetherHeader());
+
+        Require((nuint)NativePaintCommandLayout.MinimumBufferSize <= NativeMethods.PaintCommandSize(),
+            "Native paint command is smaller than the managed minimum readable size.");
+        Require(NativeMethods.ComputedStyleSize() == (nuint)StyleRuntimeInterop.ComputedStyleSize,
+            "Native computed-style size differs from the managed buffer size.");
+
+        var units = ParseEnum(header, "aether_css_unit_t");
+        var managedUnits = Enum.GetNames<CssUnit>();
+        Require(units.Count == managedUnits.Length, $"aether_css_unit_t has {units.Count} values, managed CssUnit has {managedUnits.Length}.");
+        for (var i = 0; i < units.Count; i++)
+        {
+            Require((int)Enum.Parse<CssUnit>(managedUnits[i]) == i, $"CssUnit.{managedUnits[i]} is not {i}.");
+            var native = units[i].Replace("AETHER_CSS_UNIT_", "", StringComparison.Ordinal).Replace("_", "", StringComparison.Ordinal);
+            var expectedName = managedUnits[i].Replace("Pixels", "Px", StringComparison.Ordinal)
+                .Replace("ViewportWidth", "Vw", StringComparison.Ordinal).Replace("ViewportHeight", "Vh", StringComparison.Ordinal)
+                .Replace("ViewportMin", "Vmin", StringComparison.Ordinal).Replace("ViewportMax", "Vmax", StringComparison.Ordinal);
+            Require(string.Equals(native, expectedName, StringComparison.OrdinalIgnoreCase),
+                $"Unit #{i}: header {units[i]} vs managed CssUnit.{managedUnits[i]}.");
+        }
+
+        var tags = ParseEnum(header, "aether_paint_command_tag_t");
+        var decoder = File.ReadAllText(Path.Combine(root, "bindings", "dotnet", "src", "AetherUI.Core", "Rendering", "RenderingInterop.cs"));
+        var handled = Regex.Matches(decoder, @"(?m)^\s*(?:case\s+)?(\d+)\s*(?:=>|:)").Select(m => int.Parse(m.Groups[1].Value)).ToHashSet();
+        for (var i = 0; i < tags.Count; i++)
+            Require(handled.Contains(i), $"Paint tag {i} ({tags[i]}) is not handled by the managed decoder.");
+        Require(tags.Count == 19 && tags[0] == "AETHER_PAINT_FILL_ROUNDED_RECT" && tags[^1] == "AETHER_PAINT_END_PAINT_CHUNK",
+            $"Paint command tags changed ({tags.Count} values, last {tags[^1]}); review the managed decoder and this test.");
+    }
+
+    // ---- helpers -----------------------------------------------------------------------------
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private static string StripComments(string text) =>
+        Regex.Replace(Regex.Replace(text, @"/\*.*?\*/", "", RegexOptions.Singleline), @"//[^\n]*", "");
+
+    private static List<string> ParseEnum(string strippedHeader, string typeName)
+    {
+        var m = Regex.Match(strippedHeader, @"typedef\s+enum\s*\{([^}]*)\}\s*" + Regex.Escape(typeName) + @"\s*;");
+        Require(m.Success, $"enum {typeName} not found in aether.h (header format changed?)");
+        var names = new List<string>();
+        foreach (var part in m.Groups[1].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            Require(!part.Contains('=') || names.Count == 0, $"{typeName}: explicit enumerator values after the first are not supported by this test: {part}");
+            names.Add(part.Split('=')[0].Trim());
+        }
+        return names;
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "native", "include", "aether", "aether.h")))
+                return dir.FullName;
+        throw new InvalidOperationException("Repository root (native/include/aether/aether.h) not found above " + AppContext.BaseDirectory);
+    }
+
+    private static string HeaderDirectory()
+    {
+        var root = FindRepositoryRoot();
+        var primary = Path.Combine(root, "native", "include", "aether");
+        if (File.Exists(Path.Combine(primary, "aether.h"))) return primary;
+        var installed = Path.Combine(root, "artifacts", "native", "win-x64", "include", "aether");
+        Require(File.Exists(Path.Combine(installed, "aether.h")), "aether.h not found in native/include or artifacts/native/win-x64/include.");
+        return installed;
+    }
+
+    private static string ReadAetherHeader() => File.ReadAllText(Path.Combine(HeaderDirectory(), "aether.h"));
+}
