@@ -97,7 +97,10 @@ Fixture rules (from the validation):
 3. Fonts: explicit `font-family: Arial` (or `Segoe UI`) on `html`; no generic families (`sans-serif`, `system-ui`, `monospace`) and no fallback lists, the
    engine and Chrome resolve them to different faces. Weights 400 and 700 only, integer px font sizes. The runner checks every family listed
    in `"fonts"` in Chrome (installed, and probe width pinned in `tolerances.default.json`) and fails with exit 2 otherwise. No `@font-face`: the engine has none.
-4. `line-height`: unitless only (px values are mishandled until P1-11).
+4. `line-height`: unitless, px, rem, em and `%` values are all honoured by the engine host since LH-01 (used value per element, `normal` = the font's natural spacing,
+   lengths and percentages inherit as computed px); see `fixtures/LH-01`. Still declare it, like `font-family`, on `body` as well as `html`: the engine UA sheet has a
+   `body` rule (`font-family: "Segoe UI"; line-height: 1.25`) that shadows an `html` declaration (known gap LH-03), Chrome does not have it. The `font` shorthand
+   slice is still P1-11.
 5. Keep every wrapping decision at least 5 % of the container width away from a break; avoid text-dependent box sizes except in text fixtures; give text
    containers fixed `width/height` where possible.
 6. Prefer integer coordinates unless the fractional case is the point (`VIS-01/flex_rem`). Content taller than the viewport is fine (`--hide-scrollbars`).

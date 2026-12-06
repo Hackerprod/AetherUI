@@ -52,6 +52,8 @@ VerifyVitalisNestedFlexReflowAtValidatorWidth();
 Console.WriteLine("OK: DirectWrite Vitalis nested-flex reflow invariants passed");
 VerifyViewportResizeCoalescing();
 Console.WriteLine("OK: viewport resize coalescing passed");
+VerifyChromeLineMetricsThroughBackend();
+Console.WriteLine("OK: DirectWrite host answers Chrome line metrics (LH-01) passed");
     VerifyIncrementalRenderMatchesFullFrame();
     VerifyIncrementalRenderMatchesFullFrameInsideScrolledContent();
     VerifyIncrementalPaintChangeStartsAtFirstChangedCommand();
@@ -342,6 +344,10 @@ static string BuildPageCatalogLikeMarkup()
             background: #0b1120;
             color: #e5edf9;
             font-family: "Segoe UI", Arial, sans-serif;
+            /* LH-01: explicit line-height; the page's own geometry (UA 1.25 or normal) now yields exact integer lines and, like most
+               geometries, lands a 1/255 gradient rounding step between the tile compositor and the full-frame path (pre-existing renderer
+               sensitivity, see work/LH-01/report.md); this value keeps the one-pixel-exact comparison meaningful. */
+            line-height: 1.75;
         }
 
         .workspace {
@@ -493,6 +499,59 @@ static string? FindKanbanFixture()
         if (File.Exists(candidate)) return candidate;
     }
     return null;
+}
+
+static void VerifyChromeLineMetricsThroughBackend()
+{
+    // LH-01: used line-height is the pitch, `normal` is the rounded A+D+G of the face, the baseline is
+    // A + floor((pitch - (A + D)) / 2). Numbers measured in Chrome 159 (Arial, DPR 1); Inter / Font Awesome
+    // rows live in AetherUI.Tests (pure) until the host can load fonts from memory (P0-08/09 phase 3).
+    using var window = HiddenWindow.Create();
+    using var backend = new Direct2DRenderBackend(window.Handle, 96, 64, 1);
+    ITextMeasurerLineHeight host = backend;
+    var style = new ComputedStyle { FontFamily = "Arial", FontSize = 100 };
+    void Check(string text, float size, float used, float height, float baseline)
+    {
+        style.FontSize = size;
+        var m = host.MeasureText(text, style, used);
+        if (MathF.Abs(m.Height - height) > .01f || MathF.Abs(m.Baseline - baseline) > .01f)
+        {
+            throw new InvalidOperationException($"Arial {size}px used={used} '{text}': expected {height}/{baseline}, got {m.Height}/{m.Baseline}.");
+        }
+
+        if (text.Length > 0 && m.Width <= 0)
+        {
+            throw new InvalidOperationException("Non-empty text must have a width.");
+        }
+    }
+
+    Check("Hello", 100, 100, 100, 85);
+    Check("Hello", 100, -1, 115, 92);
+    Check("Hello", 100, 24, 24, 47);
+    Check("Hello", 100, 125, 125, 97);
+    Check("Hello", 100, 150, 150, 110);
+    Check("Hello", 16, 24, 24, 17);
+    Check("Hello", 16, -1, 18, 14);
+    Check("Hello", 16, 16, 16, 13);
+    Check("Hello", 40, -1, 45, 36);
+    Check("Hello", 40, 24, 24, 26);
+    Check("", 16, -1, 18, 14);        // the `normal` strut: (0, natural, baseline)
+    Check("", 100, 24, 24, 47);
+    // The legacy overload (caret path) ignores style.LineHeight: no Max(fs * flat, natural), no px-as-multiplier.
+    style.FontSize = 16;
+    style.LineHeight = 24f;           // the flat projection of `line-height: 24px` used to give 384
+    var legacy = ((ITextMeasurer)backend).MeasureText("Hello", style);
+    if (MathF.Abs(legacy.Height - 18f) > .01f)
+    {
+        throw new InvalidOperationException($"Legacy MeasureText must not use the flat line-height: {legacy.Height}.");
+    }
+
+    // The measurer lays text out on one line (the engine measures word by word and breaks lines itself).
+    var oneLine = host.MeasureText("Hello Hello Hello", style, 24f, 60f);
+    if (MathF.Abs(oneLine.Height - 24f) > .01f)
+    {
+        throw new InvalidOperationException($"Unexpected single-line height {oneLine.Height}.");
+    }
 }
 
 static void VerifyViewportResizeCoalescing()

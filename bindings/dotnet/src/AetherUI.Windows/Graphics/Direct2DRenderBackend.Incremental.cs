@@ -363,7 +363,9 @@ public sealed partial class Direct2DRenderBackend
                     break;
                 case DrawTextCommand text:
                     if (shouldPaint &&
-                        CommandIntersectsDirtyRects(text.Rectangle, dirtyRects, currentScrollOffset))
+                        CommandIntersectsDirtyRects(
+                            text.Rectangle.Inflate(2, TextPaintExtent.Vertical(text.FontSize, text.Wrap)),
+                            dirtyRects, currentScrollOffset))
                     {
                         DrawText(target, text);
                         paintedCommands++;
@@ -372,7 +374,9 @@ public sealed partial class Direct2DRenderBackend
                     break;
                 case DrawTextGradientCommand textGradient:
                     if (shouldPaint &&
-                        CommandIntersectsDirtyRects(textGradient.Rectangle, dirtyRects, currentScrollOffset))
+                        CommandIntersectsDirtyRects(
+                            textGradient.Rectangle.Inflate(2, TextPaintExtent.Vertical(textGradient.FontSize, false)),
+                            dirtyRects, currentScrollOffset))
                     {
                         DrawTextGradient(target, textGradient);
                         paintedCommands++;

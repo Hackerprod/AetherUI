@@ -62,6 +62,28 @@ internal static class NativeAbiDriftTests
             $"Loaded runtime capabilities 0x{runtime:X} do not contain required 0x{NativeAbiContract.RequiredCapabilities:X}.");
     }
 
+    /// <summary>LH-01: capability bit 9 and the AETHER_TEXT_MEASURE_* option bits mirror the header and the runtime.</summary>
+    internal static void TextMeasureOptionMirrorsHeader()
+    {
+        var root = FindRepositoryRoot();
+        var aether = ReadAetherHeader();
+        var m = Regex.Match(aether, @"#\s*define\s+AETHER_CAPABILITY_TEXT_MEASURE_OPTIONS\s+\(\s*UINT64_C\(\s*1\s*\)\s*<<\s*(\d+)\s*\)");
+        Require(m.Success && int.Parse(m.Groups[1].Value) == 9,
+            "AETHER_CAPABILITY_TEXT_MEASURE_OPTIONS must be capability bit 9 in aether.h (ABI 0.41).");
+        Require((NativeAbiContract.KnownCapabilities & (1UL << 9)) != 0, "KnownCapabilities does not include the text-measure-options bit.");
+        Require((NativeMethods.AbiCapabilities() & (1UL << 9)) != 0, "Loaded runtime does not advertise the text-measure-options capability.");
+        // The managed host opts in only when its measurer implements ITextMeasurerLineHeight, so the bit is not required.
+        Require((NativeAbiContract.RequiredCapabilities & (1UL << 9)) == 0, "RequiredCapabilities must not require the opt-in bit.");
+
+        var layoutHeader = File.ReadAllText(Path.Combine(HeaderDirectory(), "aether_contextual_layout.h"));
+        var option = Regex.Match(layoutHeader, @"#\s*define\s+AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE\s+UINT32_C\((\d+)\)");
+        Require(option.Success && uint.Parse(option.Groups[1].Value) == NativeLayoutInterop.TextMeasureNormalLineHeightNegative,
+            "NativeLayoutInterop.TextMeasureNormalLineHeightNegative does not mirror AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE.");
+        Require(Regex.IsMatch(layoutHeader, @"AETHER_API\s+void\s+aether_layout_set_text_measure_options\s*\("),
+            "aether_layout_set_text_measure_options is not declared in aether_contextual_layout.h.");
+        _ = root;
+    }
+
     internal static void EntryPointsAreExportedAndDeclared()
     {
         var root = FindRepositoryRoot();

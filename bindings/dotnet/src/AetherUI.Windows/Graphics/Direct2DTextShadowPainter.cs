@@ -34,9 +34,13 @@ internal static class Direct2DTextShadowPainter
 
         var sigma = ToStandardDeviation(command.Shadow.BlurRadius);
         var padding = MathF.Ceiling(3f * sigma + 1f);
+        // Single-line text is not clipped to its line box (Chrome): the mask reserves one font size above and
+        // below the rectangle for glyphs of a line-height smaller than the font's content area.
+        var overflow = VerticalOverflow(command);
+        var verticalPadding = padding + overflow;
         var dpi = 96f * dpiScale;
         var width = Math.Max(1, (int)MathF.Ceiling((rectangle.Width + padding * 2f) * dpiScale));
-        var height = Math.Max(1, (int)MathF.Ceiling((rectangle.Height + padding * 2f) * dpiScale));
+        var height = Math.Max(1, (int)MathF.Ceiling((rectangle.Height + verticalPadding * 2f) * dpiScale));
         var bitmap = target.CreateBitmap(
             new SizeI(width, height),
             IntPtr.Zero,
@@ -47,8 +51,12 @@ internal static class Direct2DTextShadowPainter
                 dpi,
                 BitmapOptions.Target));
 
-        return new GlyphMask(bitmap, padding, sigma, checked((long)width * height * 4));
+        return new GlyphMask(bitmap, padding, sigma, checked((long)width * height * 4), verticalPadding);
     }
+
+    /// <summary>Vertical glyph overflow reserved around a non-wrapped shadow rectangle (CSS px).</summary>
+    internal static float VerticalOverflow(DrawTextShadowCommand command) =>
+        command.Wrap ? 0f : MathF.Ceiling(float.IsFinite(command.FontSize) && command.FontSize > 0 ? command.FontSize : 16f);
 
     /// <summary>
     /// Draws into a mask target during an already-active Direct2D draw segment. Segment lifetime
@@ -72,6 +80,7 @@ internal static class Direct2DTextShadowPainter
 
         var rectangle = command.Rectangle;
         var padding = mask.Padding;
+        var verticalPadding = mask.VerticalPadding;
         target.Transform = Matrix3x2.Identity;
         target.Clear(new Color4(0, 0, 0, 0));
 
@@ -80,11 +89,23 @@ internal static class Direct2DTextShadowPainter
         using (var layout = writeFactory.CreateTextLayout(command.Text, format, rectangle.Width, rectangle.Height))
         using (var brush = target.CreateSolidColorBrush(new Color4(1, 1, 1, 1)))
         {
-            var clip = new RawRectF(padding, padding, padding + rectangle.Width, padding + rectangle.Height);
+            var overflow = verticalPadding - padding;
+            var face = DirectWriteFaceMetrics.TryResolve(writeFactory, null, command.FontFamily, command.FontWeight);
+            if (face is { } resolved && resolved.TryGetUniformSpacing(
+                    command.Text, command.Wrap, ValidSize(command.FontSize), rectangle.Height, out var lineHeight, out var baseline))
+            {
+                layout.SetLineSpacing(LineSpacingMethod.Uniform, lineHeight, baseline);
+            }
+            else
+            {
+                overflow = 0f;
+            }
+
+            var clip = new RawRectF(padding, verticalPadding - overflow, padding + rectangle.Width, verticalPadding + rectangle.Height + overflow);
             target.PushAxisAlignedClip(clip, AntialiasMode.PerPrimitive);
             try
             {
-                layout.Draw(IntPtr.Zero, new AlphaGlyphTextRenderer(writeFactory, target, brush, dpiScale), padding, padding);
+                layout.Draw(IntPtr.Zero, new AlphaGlyphTextRenderer(writeFactory, target, brush, dpiScale), padding, verticalPadding);
             }
             finally
             {
@@ -108,7 +129,7 @@ internal static class Direct2DTextShadowPainter
         using var effectImage = effect.QueryInterface<ID2D1Image>();
         target.DrawImage(
             effectImage,
-            new Vector2(rectangle.X - mask.Padding + shadow.OffsetX, rectangle.Y - mask.Padding + shadow.OffsetY),
+            new Vector2(rectangle.X - mask.Padding + shadow.OffsetX, rectangle.Y - mask.VerticalPadding + shadow.OffsetY),
             null,
             InterpolationMode.Linear,
             CompositeMode.SourceOver);
@@ -135,6 +156,8 @@ internal static class Direct2DTextShadowPainter
         return format;
     }
 
+    private static float ValidSize(float size) => float.IsFinite(size) && size > 0 ? size : 16f;
+
     private static float ToStandardDeviation(float cssBlurRadius)
     {
         // CSS does not expose a Gaussian sigma. Keep the established engine mapping used for
@@ -146,16 +169,19 @@ internal static class Direct2DTextShadowPainter
     {
         internal static GlyphMask Empty { get; } = new(null, 0, 0, 0);
 
-        internal GlyphMask(ID2D1Bitmap1? bitmap, float padding, float standardDeviation, long byteSize)
+        internal GlyphMask(ID2D1Bitmap1? bitmap, float padding, float standardDeviation, long byteSize, float? verticalPadding = null)
         {
             Bitmap = bitmap;
             Padding = padding;
+            VerticalPadding = verticalPadding ?? padding;
             StandardDeviation = standardDeviation;
             ByteSize = byteSize;
         }
 
         internal ID2D1Bitmap1? Bitmap { get; }
         internal float Padding { get; }
+        /// <summary>Padding above and below the rectangle: <see cref="Padding"/> plus the glyph overflow allowance.</summary>
+        internal float VerticalPadding { get; }
         internal float StandardDeviation { get; }
         internal long ByteSize { get; }
         internal bool IsEmpty => Bitmap is null;

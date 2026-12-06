@@ -27,7 +27,7 @@ extern "C" {
  * ABI 1.0, a major-version change denotes an incompatible ABI.
  */
 #define AETHER_ABI_VERSION_MAJOR 0u
-#define AETHER_ABI_VERSION_MINOR 40u
+#define AETHER_ABI_VERSION_MINOR 41u
 #define AETHER_ABI_VERSION_PATCH 0u
 
 #define AETHER_ABI_VERSION_MAKE(major, minor, patch) \
@@ -47,6 +47,8 @@ typedef uint64_t aether_capabilities_t;
    cascade API; it does not advertise legacy or experimental CSS entrypoints. */
 #define AETHER_CAPABILITY_NATIVE_SURFACE (UINT64_C(1) << 7)
 #define AETHER_CAPABILITY_NATIVE_HTML_LTR (UINT64_C(1) << 8)
+/* aether_layout_set_text_measure_options (aether_contextual_layout.h), ABI 0.41. */
+#define AETHER_CAPABILITY_TEXT_MEASURE_OPTIONS (UINT64_C(1) << 9)
 #define AETHER_CAPABILITY_DOM           (UINT64_C(1) << 0)
 #define AETHER_CAPABILITY_STYLE_RUNTIME (UINT64_C(1) << 1)
 #define AETHER_CAPABILITY_LAYOUT        (UINT64_C(1) << 2)

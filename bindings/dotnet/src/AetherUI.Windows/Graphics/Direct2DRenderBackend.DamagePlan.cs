@@ -506,10 +506,10 @@ public sealed partial class Direct2DRenderBackend
                 bounds = border.OuterRectangle.Inflate(2);
                 return true;
             case DrawTextCommand text:
-                bounds = text.Rectangle.Inflate(2);
+                bounds = text.Rectangle.Inflate(2, TextPaintExtent.Vertical(text.FontSize, text.Wrap));
                 return true;
             case DrawTextGradientCommand text:
-                bounds = text.Rectangle.Inflate(2);
+                bounds = text.Rectangle.Inflate(2, TextPaintExtent.Vertical(text.FontSize, false));
                 return true;
             case DrawBackgroundImageCommand image:
                 bounds = image.HasResolvedGeometry ? image.DestinationRectangle : image.PaintRectangle;

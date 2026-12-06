@@ -1,0 +1,25 @@
+{
+  "viewports": [
+    [
+      420,
+      2260
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "hit:42,678",
+      "reason": "Chrome hit-tests glyphs that overflow their line box (text is not clipped to it and its ink area belongs to the text's line); the engine hit test is box based, so a point inside the overflow of #i4 hits the neighbouring slot. Hit-test gap, not a layout difference (every box/height gate of this fixture passes)."
+    },
+    {
+      "id": "hit:126,678",
+      "reason": "Chrome hit-tests glyphs that overflow their line box (text is not clipped to it and its ink area belongs to the text's line); the engine hit test is box based, so a point inside the overflow of #i4 hits the neighbouring slot. Hit-test gap, not a layout difference (every box/height gate of this fixture passes)."
+    },
+    {
+      "id": "hit:210,678",
+      "reason": "Chrome hit-tests glyphs that overflow their line box (text is not clipped to it and its ink area belongs to the text's line); the engine hit test is box based, so a point inside the overflow of #i4 hits the neighbouring slot. Hit-test gap, not a layout difference (every box/height gate of this fixture passes)."
+    }
+  ]
+}

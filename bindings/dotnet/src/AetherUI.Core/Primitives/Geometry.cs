@@ -30,6 +30,12 @@ public readonly record struct RectF(float X, float Y, float Width, float Height)
         Width + (value * 2),
         Height + (value * 2));
 
+    public RectF Inflate(float dx, float dy) => new(
+        X - dx,
+        Y - dy,
+        Width + (dx * 2),
+        Height + (dy * 2));
+
     public RectF Offset(float dx, float dy) => new(X + dx, Y + dy, Width, Height);
 
     public static RectF FromEdges(float left, float top, float right, float bottom) =>

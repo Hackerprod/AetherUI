@@ -1,0 +1,21 @@
+{
+  "viewports": [
+    [
+      420,
+      892
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "style:#y*:display",
+      "reason": "Flex items are blockified in Chrome (computed display block); the engine reports the declared inline for a text-only <span> flex item. Unrelated to line-height; the box heights of these items match Chrome."
+    },
+    {
+      "id": "text:#a*:missing",
+      "reason": "The text of an anonymous flex item is owned by an anonymous box in the engine, the harness finds no text owner for the flex container (#a16_*, #a40_*). The container heights, which are what LH-01 changes, match Chrome."
+    }
+  ]
+}

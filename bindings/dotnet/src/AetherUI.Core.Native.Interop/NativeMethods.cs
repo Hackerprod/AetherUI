@@ -191,6 +191,12 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(Lib, EntryPoint = "aether_layout_create")]
     internal static partial int LayoutCreate(IntPtr measurer, IntPtr data, out IntPtr engine);
 
+    [LibraryImport(Lib, EntryPoint = "aether_layout_set_contextual_text_measurer")]
+    internal static partial void LayoutSetContextualTextMeasurer(IntPtr engine, IntPtr callback, IntPtr data);
+
+    [LibraryImport(Lib, EntryPoint = "aether_layout_set_text_measure_options")]
+    internal static partial void LayoutSetTextMeasureOptions(IntPtr engine, uint options);
+
     [LibraryImport(Lib, EntryPoint = "aether_layout_destroy")]
     internal static partial void LayoutDestroy(IntPtr engine);
 

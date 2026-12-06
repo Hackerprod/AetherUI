@@ -28,6 +28,9 @@ int main(void) {
     aether_style_environment_t environment={800,600,1,16,0,0,0};
     REQUIRE(aether_contextual_style_version()==1);
     REQUIRE(aether_contextual_transition_version()==1);
+    REQUIRE((aether_abi_capabilities()&AETHER_CAPABILITY_TEXT_MEASURE_OPTIONS)==AETHER_CAPABILITY_TEXT_MEASURE_OPTIONS);
+    REQUIRE(AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE==1u);
+    aether_layout_set_text_measure_options(NULL,AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE);
     REQUIRE(aether_doc_create(&doc)==AETHER_OK);
     REQUIRE(aether_doc_parse_html(doc,"<html><body><div id='x' style='row-gap:30px;column-gap:10px;font-size:20px;line-height:2em'></div></body></html>")==AETHER_OK);
     aether_node_t node=aether_doc_get_element_by_id(doc,"x");

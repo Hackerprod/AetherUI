@@ -529,6 +529,7 @@ public:
     std::unordered_set<aether_node_s*> prepared_active_nodes;
     aether_text_measurer_contextual_fn contextual_text_measurer = nullptr;
     void* contextual_text_measurer_data = nullptr;
+    uint32_t text_measure_options = 0;
     aether_text_measurer_fn text_measurer = nullptr;
     void*                   text_measurer_data = nullptr;
     aether_scroll_offset_fn scroll_offset_fn = nullptr;
@@ -587,7 +588,8 @@ inline aether_text_metrics_t engine_measure_text(
     aether_text_metrics_t metrics{};
     if (e->contextual_text_measurer) {
         const auto measures = e->measure_styles ? e->measure_styles->lookup_measures(node) : std::nullopt;
-        const float used = aether::style::measure_used_line_height(measures ? &*measures : nullptr, style->scalars());
+        float used = aether::style::measure_used_line_height(measures ? &*measures : nullptr, style->scalars());
+        if ((e->text_measure_options & AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE) && measures && measures->line_height().kind == measure_line_height_kind_e::normal) used = -1.f;
         if (!std::isfinite(used)) throw std::overflow_error("Non-finite callback line height");
         const auto callback = e->contextual_text_measurer; void* data = e->contextual_text_measurer_data;
         metrics = callback(text, copy.get(), used, max_width, data);

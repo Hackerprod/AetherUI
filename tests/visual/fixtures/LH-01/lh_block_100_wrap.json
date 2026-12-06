@@ -1,0 +1,33 @@
+{
+  "viewports": [
+    [
+      420,
+      3240
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "hit:42,2268",
+      "reason": "Chrome hit-tests glyphs that overflow their line box (text is not clipped to it and its ink area belongs to the text's line); the engine hit test is box based, so a point inside the overflow of #w5 hits the neighbouring slot. Hit-test gap, not a layout difference (every box/height gate of this fixture passes)."
+    },
+    {
+      "id": "hit:126,2268",
+      "reason": "Chrome hit-tests glyphs that overflow their line box (text is not clipped to it and its ink area belongs to the text's line); the engine hit test is box based, so a point inside the overflow of #w5 hits the neighbouring slot. Hit-test gap, not a layout difference (every box/height gate of this fixture passes)."
+    },
+    {
+      "id": "hit:210,2268",
+      "reason": "Chrome hit-tests glyphs that overflow their line box (text is not clipped to it and its ink area belongs to the text's line); the engine hit test is box based, so a point inside the overflow of #w5 hits the neighbouring slot. Hit-test gap, not a layout difference (every box/height gate of this fixture passes)."
+    },
+    {
+      "id": "text:#w4:lines",
+      "reason": "Chrome reports the 3 wrapped lines of 100px text in 24px (#w4) and 1.5rem (#w5) lines as 1 line because the line rects (content area 112px tall, pitch 24px) overlap vertically and the harness groups overlapping rects; the engine reports 3 lines, and every box height (72) matches Chrome."
+    },
+    {
+      "id": "text:#w5:lines",
+      "reason": "Chrome reports the 3 wrapped lines of 100px text in 24px (#w4) and 1.5rem (#w5) lines as 1 line because the line rects (content area 112px tall, pitch 24px) overlap vertically and the harness groups overlapping rects; the engine reports 3 lines, and every box height (72) matches Chrome."
+    }
+  ]
+}

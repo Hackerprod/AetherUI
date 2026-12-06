@@ -241,6 +241,18 @@ public sealed class DisplayList
     }
 }
 
+/// <summary>
+/// Single-line text is not clipped to its line box (Chrome paints 100px glyphs in 24px lines outside the box):
+/// the renderer lets glyphs overflow vertically by up to one font size, so every dirty-region and chunk-bounds
+/// computation must inflate a text rectangle by this amount.
+/// </summary>
+public static class TextPaintExtent
+{
+    /// <summary>Vertical paint allowance of a text command in CSS px (the historical 2px for wrapped text).</summary>
+    public static float Vertical(float fontSize, bool wrap) =>
+        wrap ? 2f : MathF.Max(2f, float.IsFinite(fontSize) ? MathF.Ceiling(fontSize) : 2f);
+}
+
 internal static class PaintCommandBounds
 {
     internal static bool TryGet(PaintCommand command, out RectF bounds)
@@ -268,16 +280,20 @@ internal static class PaintCommandBounds
                 bounds = border.OuterRectangle.Inflate(2);
                 return true;
             case DrawTextCommand text:
-                bounds = text.Rectangle.Inflate(2);
+                // Single-line text is not clipped to its line box: glyphs may overflow it by up to one font size.
+                bounds = text.Rectangle.Inflate(2, TextPaintExtent.Vertical(text.FontSize, text.Wrap));
                 return true;
             case DrawTextGradientCommand text:
-                bounds = text.Rectangle.Inflate(2);
+                bounds = text.Rectangle.Inflate(2, TextPaintExtent.Vertical(text.FontSize, false));
                 return true;
             case DrawTextShadowCommand textShadow:
+            {
+                var blur = MathF.Max(0, textShadow.Shadow.BlurRadius) * 2 + 4;
                 bounds = textShadow.Rectangle
                     .Offset(textShadow.Shadow.OffsetX, textShadow.Shadow.OffsetY)
-                    .Inflate(MathF.Max(0, textShadow.Shadow.BlurRadius) * 2 + 4);
+                    .Inflate(blur, blur + (textShadow.Wrap ? 0f : TextPaintExtent.Vertical(textShadow.FontSize, false)));
                 return true;
+            }
             case DrawBackgroundImageCommand image:
                 bounds = image.HasResolvedGeometry ? image.DestinationRectangle : image.PaintRectangle;
                 return true;

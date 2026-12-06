@@ -1,4 +1,5 @@
 #pragma once
+#include <limits>
 
 #include <aether/aether.h>
 #include <algorithm>
@@ -23,7 +24,7 @@ struct inline_line_summary {
     size_t justify_begin = 0, justify_end = 0;
 };
 class inline_line_resolver {
-    float available_, minimum_, physical_ = 0.f, height_, ascent_ = 0.f, descent_ = 0.f;
+    float available_, minimum_, physical_ = 0.f, height_, ascent_ = 0.f, descent_ = -std::numeric_limits<float>::infinity();
     std::pmr::vector<inline_line_metrics> fragments_;
 public:
     inline_line_resolver(float available, float minimum,std::pmr::memory_resource* resource=std::pmr::get_default_resource())
@@ -41,7 +42,7 @@ public:
         height_ = std::max(height_, fragment.height);
         if (fragment.text) {
             ascent_ = std::max(ascent_, fragment.baseline);
-            descent_ = std::max(descent_, std::max(0.f, fragment.height - fragment.baseline));
+            descent_ = std::max(descent_, fragment.height - fragment.baseline);
         }
     }
     inline_line_summary close(inline_line_end end) const {
@@ -83,6 +84,6 @@ public:
         return out;
     }
     void reset() {
-        fragments_.clear(); physical_ = 0.f; height_ = minimum_; ascent_ = descent_ = 0.f;
+        fragments_.clear(); physical_ = 0.f; height_ = minimum_; ascent_ = 0.f; descent_ = -std::numeric_limits<float>::infinity();
     }
 };

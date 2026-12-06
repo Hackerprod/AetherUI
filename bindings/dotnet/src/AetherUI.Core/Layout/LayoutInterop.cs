@@ -14,7 +14,7 @@ internal sealed class LayoutInterop : IDisposable
     public LayoutInterop(ITextMeasurer textMeasurer)
     {
         _textMeasurer = textMeasurer ?? throw new ArgumentNullException(nameof(textMeasurer));
-        _native = new NativeLayoutInterop(Measure);
+        _native = textMeasurer is ITextMeasurerLineHeight ? new NativeLayoutInterop(Measure, MeasureContextual) : new NativeLayoutInterop(Measure);
     }
 
     public bool PrepareTransitionContext(TransitionRuntimeInterop? runtime, NativeStyleMap currentStyles,
@@ -122,6 +122,14 @@ internal sealed class LayoutInterop : IDisposable
         }
 
         return box;
+    }
+
+    private NativeTextMetrics MeasureContextual(string text, NativeComputedStyle style, float usedLineHeight, float maxWidth)
+    {
+        var managedStyle = StyleRuntimeBridge.ToComputedStyle(style, new ElementNode("span"));
+        var metrics = ((ITextMeasurerLineHeight)_textMeasurer).MeasureText(text, managedStyle, usedLineHeight,
+            maxWidth > 0 ? maxWidth : float.PositiveInfinity);
+        return new NativeTextMetrics(metrics.Width, metrics.Height, metrics.Baseline);
     }
 
     private NativeTextMetrics Measure(string text, NativeComputedStyle style, float maxWidth)

@@ -1535,7 +1535,7 @@ static float layout_resolved_inline_items(
     percentage_height_s containing_height, const BoxStyleSnapshot& parent_style,
     aether_layout_result_s* result, bool source_units = false)
 {
-    const float minimum = std::max(layout_used_line_height(engine, parent_box->element, parent_style), 1.f);
+    const float minimum = std::max(layout_line_strut(engine, parent_box->element, parent_style), 1.f);
     auto atomic = [&](size_t index, float y) {
         const auto& item = items[index];
         const size_t paint_start = result->paint_order.size();
@@ -1660,9 +1660,9 @@ float layout_inline_items(
             start_x, start_y, available_width, available_height, containing_height, parent_style, result);
     float cursor_x = start_x;
     float cursor_y = start_y;
-    const float minimum_line_height = std::max(layout_used_line_height(engine, parent_box->element, parent_style), 1.f);
+    const float minimum_line_height = std::max(layout_line_strut(engine, parent_box->element, parent_style), 1.f);
     float line_height = minimum_line_height;
-    float prefix_ascent = 0.f, prefix_descent = 0.f;
+    float prefix_ascent = 0.f, prefix_descent = -std::numeric_limits<float>::infinity();
     int line_start_index = static_cast<int>(parent_box->children.size());
     std::vector<line_range> line_widths;
 
@@ -1673,13 +1673,13 @@ float layout_inline_items(
             // CSS inline layout aligns glyph runs to a shared baseline. Top-aligning every run
             // makes smaller inline text float upward beside larger text.
             float ascent = 0.f;
-            float descent = 0.f;
+            float descent = -std::numeric_limits<float>::infinity();
             for (int index = line_start_index; index < end; ++index) {
                 auto* child = parent_box->children[index];
                 if (child->kind != LAYOUT_BOX_TEXT) continue;
                 const auto metrics = layout_fragment_metrics(engine, *child);
                 ascent = std::max(ascent, metrics.baseline);
-                descent = std::max(descent, std::max(0.f, metrics.height - metrics.baseline));
+                descent = std::max(descent, metrics.height - metrics.baseline);
             }
             line_height = std::max(line_height, ascent + descent);
             if (ascent > 0.f) {
@@ -1695,7 +1695,7 @@ float layout_inline_items(
         }
         cursor_x = start_x;
         line_height = minimum_line_height;
-        prefix_ascent = prefix_descent = 0.f;
+        prefix_ascent = 0.f; prefix_descent = -std::numeric_limits<float>::infinity();
         line_start_index = end;
     };
 
@@ -1772,7 +1772,7 @@ float layout_inline_items(
             cursor_x += metrics.width;
             line_height = std::max(line_height, metrics.height);
             prefix_ascent = std::max(prefix_ascent, metrics.baseline);
-            prefix_descent = std::max(prefix_descent, std::max(0.f, metrics.height - metrics.baseline));
+            prefix_descent = std::max(prefix_descent, metrics.height - metrics.baseline);
             previous_collapsible_space = collapsible;
         }
     }
@@ -2207,7 +2207,7 @@ static float measure_inline_items_height(
     aether_layout_result_s* result, aether_node_s* owner)
 {
     const bool source_units = uses_source_unit_resolver(engine, items, parent_style);
-    const float line_minimum = std::max(1.f, layout_used_line_height(engine, owner, parent_style));
+    const float line_minimum = std::max(1.f, layout_line_strut(engine, owner, parent_style));
     if (source_units) {
         auto emit = [](const auto&, const inline_line_summary&, float, inline_line_end,B2InlineResult*) {};
         return resolve_source_inline_lines(engine, items, parent_style.white_space,
@@ -2230,7 +2230,7 @@ static float measure_inline_items_height(
         return resolve_hanging_inline_lines(engine, items, available_width, line_minimum, atomic, emit);
     }
     float line_height = line_minimum;
-    float line_ascent = 0.f, line_descent = 0.f;
+    float line_ascent = 0.f, line_descent = -std::numeric_limits<float>::infinity();
     float cursor_x = 0.f;
     float total_height = 0.f;
     bool has_line_content = false;
@@ -2241,7 +2241,7 @@ static float measure_inline_items_height(
             total_height += std::max(line_height, line_ascent + line_descent);
         cursor_x = 0.f;
         line_height = line_minimum;
-        line_ascent = line_descent = 0.f;
+        line_ascent = 0.f; line_descent = -std::numeric_limits<float>::infinity();
         has_line_content = false;
     };
     auto append_fragment = [&](float width, float height, bool whitespace,
@@ -2296,7 +2296,7 @@ static float measure_inline_items_height(
                 // Accumulate only accepted text on its post-wrap line, using the
                 // same baseline envelope as final layout without remeasurement.
                 line_ascent = std::max(line_ascent, metrics.baseline);
-                line_descent = std::max(line_descent, std::max(0.f, metrics.height - metrics.baseline));
+                line_descent = std::max(line_descent, metrics.height - metrics.baseline);
             }
             if (has_line_content) previous_collapsible_space = collapsible;
         }
@@ -2815,6 +2815,10 @@ AETHER_API aether_status_t aether_layout_layout(
     }
 }
 
+AETHER_API void aether_layout_set_text_measure_options(aether_layout_engine_t engine, uint32_t options) {
+    if (!engine || engine->layout_in_progress) return;
+    engine->text_measure_options = options & AETHER_TEXT_MEASURE_OPTIONS_KNOWN;
+}
 AETHER_API void aether_layout_set_contextual_text_measurer(aether_layout_engine_t engine,
     aether_text_measurer_contextual_fn callback, void* data) {
     if (!engine) return;

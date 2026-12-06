@@ -30,12 +30,18 @@ public sealed class NativeLayoutInterop : IDisposable
     private delegate NativeTextMetrics MeasureDelegate(IntPtr text, IntPtr style, float maxWidth, IntPtr userData);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate NativeTextMetrics ContextualMeasureDelegate(
+        IntPtr text, IntPtr style, float usedLineHeight, float maxWidth, IntPtr userData);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate NativeScrollOffset ScrollDelegate(IntPtr element, IntPtr userData);
 
     private readonly Func<string, NativeComputedStyle, float, NativeTextMetrics> _measure;
     private readonly MeasureDelegate _measureDelegate;
     private readonly ScrollDelegate _scrollDelegate;
     private readonly GCHandle _self;
+    private readonly ContextualMeasureDelegate? _contextualDelegate;
+    private readonly Func<string, NativeComputedStyle, float, float, NativeTextMetrics>? _contextual;
     private Func<IntPtr, NativeScrollOffset>? _scroll;
     private IntPtr _engine;
 
@@ -48,6 +54,38 @@ public sealed class NativeLayoutInterop : IDisposable
         _self = GCHandle.Alloc(this);
         Throw(NativeMethods.LayoutCreate(Marshal.GetFunctionPointerForDelegate(_measureDelegate),
             GCHandle.ToIntPtr(_self), out _engine));
+    }
+
+    /// <summary>
+    /// Opts into the contextual measurer (native ABI 0.41): the host receives the used line-height in CSS px,
+    /// or a negative value for <c>line-height: normal</c>, and the engine's inline strut for a `normal` parent
+    /// is measured by the host too. The legacy <paramref name="measure"/> stays registered for engine creation.
+    /// </summary>
+    public NativeLayoutInterop(Func<string, NativeComputedStyle, float, NativeTextMetrics> measure,
+        Func<string, NativeComputedStyle, float, float, NativeTextMetrics> contextual) : this(measure)
+    {
+        _contextual = contextual ?? throw new ArgumentNullException(nameof(contextual));
+        _contextualDelegate = ContextualMeasure;
+        NativeMethods.LayoutSetContextualTextMeasurer(_engine,
+            Marshal.GetFunctionPointerForDelegate(_contextualDelegate), GCHandle.ToIntPtr(_self));
+        NativeMethods.LayoutSetTextMeasureOptions(_engine, TextMeasureNormalLineHeightNegative);
+    }
+
+    /// <summary>Mirror of AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE (aether_contextual_layout.h).</summary>
+    internal const uint TextMeasureNormalLineHeightNegative = 1u;
+
+    private static NativeTextMetrics ContextualMeasure(IntPtr text, IntPtr style, float used, float maxWidth, IntPtr userData)
+    {
+        try
+        {
+            var self = (NativeLayoutInterop)GCHandle.FromIntPtr(userData).Target!;
+            return self._contextual!(Marshal.PtrToStringUTF8(text) ?? string.Empty,
+                StyleRuntimeInterop.ReadStylePointer(style), used, maxWidth);
+        }
+        catch
+        {
+            return default;
+        }
     }
 
     /// <summary>Prepares owned context scratch for the next layout. Call again after a DOM change.</summary>

@@ -156,34 +156,14 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
         }
     }
 
-    public UiTextMetrics MeasureText(string text, ComputedStyle style, float maxWidth = float.PositiveInfinity)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        ArgumentNullException.ThrowIfNull(text);
-        ArgumentNullException.ThrowIfNull(style);
-
-        if (text.Length == 0)
-        {
-            return new UiTextMetrics(0, style.FontSize * style.LineHeight, style.FontSize * .8f);
-        }
-
-        var width = float.IsFinite(maxWidth) && maxWidth > 0 ? maxWidth : 1_000_000f;
-        var height = MathF.Max(style.FontSize * style.LineHeight * 4, 256f);
-        var format = GetTextFormat(style.FontFamily, style.FontSize, style.FontWeight, UiTextAlign.Start, wrap: false, verticalCenter: false);
-        using var layout = _writeFactory.CreateTextLayout(text, format, width, height);
-        var metrics = layout.Metrics;
-        var lines = new LineMetrics[1];
-        layout.GetLineMetrics(lines, out var lineCount);
-        var measuredWidth = MathF.Max(0, metrics.WidthIncludingTrailingWhitespace);
-        var measuredHeight = MathF.Max(style.FontSize * style.LineHeight, metrics.Height);
-        // The native layout engine positions mixed-size inline runs from this baseline. It must
-        // come from the same DirectWrite layout that DrawText uses; a font-size multiplier only
-        // happens to work for some families and leaves units/superscripts visibly displaced.
-        var baseline = lineCount > 0 && float.IsFinite(lines[0].Baseline)
-            ? lines[0].Baseline
-            : style.FontSize * .8f;
-        return new UiTextMetrics(measuredWidth, measuredHeight, baseline);
-    }
+    /// <summary>
+    /// Legacy flat-style measurement (caret and hit-test paths that only consume the width). It no longer
+    /// reads <c>style.LineHeight</c>, the flat projection that mistakes px/rem/% for a multiplier: the
+    /// height is the font's natural line (<c>line-height: normal</c>). Layout goes through
+    /// <see cref="MeasureText(string, ComputedStyle, float, float)"/>, which receives the used value.
+    /// </summary>
+    public UiTextMetrics MeasureText(string text, ComputedStyle style, float maxWidth = float.PositiveInfinity) =>
+        MeasureText(text, style, -1f, maxWidth);
 
     public void Resize(int pixelWidth, int pixelHeight, float dpiScale)
     {
@@ -559,7 +539,17 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
             verticalCenter: false);
         var rectangle = ToRect(command.Rectangle);
         using var layout = _writeFactory.CreateTextLayout(command.Text, format, rectangle.Width, rectangle.Height);
-        target.PushAxisAlignedClip(rectangle, AntialiasMode.PerPrimitive);
+        var clip = rectangle;
+        if (ApplyLineSpacing(layout, command.Text, command.Wrap, command.FontFamily, command.FontSize,
+                command.FontWeight, command.Rectangle.Height))
+        {
+            // Chrome does not clip text to its line box (100px glyphs in 24px lines paint outside it):
+            // keep the horizontal clip, let the glyphs overflow vertically by up to one font size.
+            var overflow = (int)MathF.Ceiling(MathF.Max(1f, command.FontSize));
+            clip = new Rect(rectangle.Left, rectangle.Top - overflow, rectangle.Width, rectangle.Height + (2 * overflow));
+        }
+
+        target.PushAxisAlignedClip(clip, AntialiasMode.PerPrimitive);
         try
         {
             layout.Draw(IntPtr.Zero,
@@ -613,7 +603,25 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
             new LinearGradientBrushProperties { StartPoint = start, EndPoint = end },
             stopCollection);
 
-        target.DrawText(command.Text, format, ToRect(rect), brush, DrawTextOptions.Clip);
+        var textRect = ToRect(rect);
+        using var layout = _writeFactory.CreateTextLayout(command.Text, format, textRect.Width, textRect.Height);
+        var clip = textRect;
+        if (ApplyLineSpacing(layout, command.Text, wrap: false, command.FontFamily, command.FontSize,
+                command.FontWeight, command.Rectangle.Height))
+        {
+            var overflow = (int)MathF.Ceiling(MathF.Max(1f, command.FontSize));
+            clip = new Rect(textRect.Left, textRect.Top - overflow, textRect.Width, textRect.Height + (2 * overflow));
+        }
+
+        target.PushAxisAlignedClip(clip, AntialiasMode.PerPrimitive);
+        try
+        {
+            target.DrawTextLayout(new Vector2(textRect.Left, textRect.Top), layout, brush, DrawTextOptions.None);
+        }
+        finally
+        {
+            target.PopAxisAlignedClip();
+        }
     }
 
     private IDWriteTextFormat GetTextFormat(
@@ -1193,6 +1201,7 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
         }
 
         _textFormats.Clear();
+        _faceMetrics.Clear();
         _writeFactory.Dispose();
         _d2dFactory.Dispose();
         _disposed = true;

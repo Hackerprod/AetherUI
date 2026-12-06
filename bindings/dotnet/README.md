@@ -240,15 +240,30 @@ regression suite is not evidence that .NET integration or rendering tests ran.
 
 `AetherUI.Core.Native.Interop` validates `aether_abi_version()` and the capability bits the managed
 pipeline requires (including input-hit-test bit 5 and layout-transition-context bit 6, required mask `0x7F`) before any native handle is created — a mismatch fails at startup, not partway
-through a render. The binding expects exactly ABI 0.40.0 (`NativeAbiContract.ExpectedMajor/Minor/Patch`)
-and required mask `0x7F`; the 0.35-0.40 additions (surface, html-ltr, interaction, b0 source
-APIs, capability bits 7/8) are additive and not bound by .NET. An older runtime reporting
+through a render. The binding expects exactly ABI 0.41.0 (`NativeAbiContract.ExpectedMajor/Minor/Patch`)
+and required mask `0x7F`; the 0.35-0.41 additions (surface, html-ltr, interaction, b0 source
+APIs, capability bits 7/8; bit 9 text-measure options is opt-in at runtime: the Windows host registers it only when its measurer implements `ITextMeasurerLineHeight`) are additive and not bound by .NET. An older runtime reporting
 `0x1F` fails the version/capability check before the new symbol is called.
 
 Native ABI bump checklist: bump the native header, run `AetherUI.Tests` (the
 `NativeAbiDriftTests` group compares the header with the managed constants, capability bits,
 exports and enum values), update `ExpectedMinor`/`ExpectedVersionText` (and `KnownCapabilities`
 if a bit was added), then re-run the .NET suites.
+### Text measurement and `line-height` (LH-01, ABI 0.41)
+
+A host whose `ITextMeasurer` also implements `ITextMeasurerLineHeight` (the Windows Direct2D backend does) is registered through
+`aether_layout_set_contextual_text_measurer` plus `aether_layout_set_text_measure_options(AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE)`
+(capability bit 9). It receives the engine's used line-height in CSS px (resolved against the element's own font size; lengths and
+percentages inherit as computed px, numbers as numbers) or a negative value for `normal`, and answers Chrome's per-line pitch and baseline
+(`ChromeLineMetrics`: A/D/G rounded independently, baseline `A + floor((pitch - (A + D)) / 2)`, from `IDWriteFontFace.Metrics`). Text is
+drawn with DirectWrite uniform line spacing on that baseline and is no longer clipped vertically to its line box (renderer bounds inflate
+by one font size, `TextPaintExtent`). Other measurers (`ApproximateTextMeasurer`, Linux/Pango) keep the legacy flat-style contract
+(`Max(fontSize * flatLineHeight, natural)`), which still mistakes px/rem/% for a multiplier on those hosts.
+
+Known gaps: Linux/Pango not converted; form controls keep their `max(1.1 fs, 1.2 fs)` minimum height (19.2 against Chrome's 18 for a 16px `normal`
+input); the UA `body` rule shadows an author `html { line-height; font-family }` (LH-03); atomic inline boxes are top-aligned instead of
+baseline-aligned and the strut is a minimum height, not an ascent/descent pair (LH-02).
+
 Scrollbar presses use the native input-part query with current styles and offsets.
 A selected thumb/track consumes through release, even at a limit or when its native
 owner cannot be projected; corner retains normal DOM routing without capturing.
