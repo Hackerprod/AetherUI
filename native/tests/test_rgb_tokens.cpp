@@ -61,10 +61,14 @@ int main() {
         expect(rgb(channels), false);
     }
     for (const char* input : {"", "rgb()", "rgb(1,2)", "rgb(1,2,3,4)", "rgba(1,2,3)",
-             "rgba(1,2,3,4,5)", "rgb(1 2 3)", "rgb(1 2 3 / .5)", "rgb(1,2,3,)",
+             "rgba(1,2,3,4,5)", "rgb(1,2,3,)",
              "rgb(,1,2)", "rgb(1,,2)", "rgb(1,2,3))", "rgb(1,2,3) junk", "rgb/**/(1,2,3)",
              "rgb(1,2,3/*)", "rgba(1,2,3,.5/*)", "rgb(1,2,[3)", "rgb(1,2,3) ",
              "rgb(1,2,\v3)", "rgb(1,2,\xc2\xa0" "3)"}) expect(input, false);
+
+    // P0-02: CSS Color 4 modern syntax (moved out of the invalid list above).
+    expect("rgb(1 2 3)", true, {1 / 255.f, 2 / 255.f, 3 / 255.f, 1});
+    expect("rgb(1 2 3 / .5)", true, {1 / 255.f, 2 / 255.f, 3 / 255.f, .5f});
 
     // Direct float conversion, not double conversion followed by clamping.
     // Tiny alpha values expose subnormal preservation without RGB /255 rounding.

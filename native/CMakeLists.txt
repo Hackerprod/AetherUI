@@ -237,6 +237,14 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_rgb_tokens_test PRIVATE AetherUI::Core)
     add_test(NAME aether.rgb-tokens COMMAND aether_rgb_tokens_test)
 
+    add_executable(aether_color_modern_test tests/test_color_modern.cpp)
+    target_link_libraries(aether_color_modern_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.color-modern COMMAND aether_color_modern_test)
+
+    add_executable(aether_color_modern_runtime_test tests/test_color_modern_runtime.cpp)
+    target_link_libraries(aether_color_modern_runtime_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.color-modern-runtime COMMAND aether_color_modern_runtime_test)
+
     add_executable(aether_css_numeric_conversion_test tests/test_css_numeric_conversion.cpp
         src/css/css_length.cpp)
     target_compile_definitions(aether_css_numeric_conversion_test PRIVATE AETHER_CSS_NUMERIC_ONLY)

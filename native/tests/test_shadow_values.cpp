@@ -143,7 +143,7 @@ void invalid_grammar() {
         "1px 2px -3px", "1px 2px red blue", "1px 2px currentColor red",
         "1px 2px currentColor currentColor", "inset inset 1px 2px", "1px 2px 3px 4px 5px",
         "auto 2px", "1% 2px", "1px 2px 3%", "NaNpx 2px", "infinity 2px",
-        "1px 2px rgb(0 128 255 / 50%)", "1px 2px rgb(1, 2)", "1px 2px rgb(1 2 3 /)", "1px 2px rgb(1, 2, 3",
+        "1px 2px rgb(1, 2)", "1px 2px rgb(1 2 3 /)", "1px 2px rgb(1, 2, 3",
         "1px 2px rgb(1, 2, 3))", "1px 2px unknown", "1px 2px;", "1px 2px !important",
         "1px 2px, 3px", "1px 2px red, 3px 4px rgb(1 2 / 3)"
     };
@@ -201,6 +201,13 @@ void valid_grammar() {
               "omitted lengths and inset defaults");
         check(near(output.items[3].color.g, 128.f/255) && near(output.items[3].color.b, 1) && near(output.items[3].color.a, .5f),
               "independent percentage alpha");
+        // P0-02: CSS Color 4 space/slash syntax is a valid shadow colour (was in the invalid list).
+        check(shadow_list_parse("1px 2px rgb(0 128 255 / 50%)", box, output) == shadow_value_error::none,
+              "modern space/slash RGB shadow colour");
+        require(output.items.size() == 1, "modern RGB shadow parsed");
+        check(near(output.items[0].color.r, 0) && near(output.items[0].color.g, 128.f/255) &&
+              near(output.items[0].color.b, 1) && near(output.items[0].color.a, .5f) &&
+              !output.uses_current_color[0], "modern RGB shadow colour/alpha");
         check(shadow_list_parse("0 0 transparent", box, output) == shadow_value_error::none, "unitless zeros/transparent");
         require(output.items.size() == 1, "transparent parsed");
         check(!output.uses_current_color[0] && output.items[0].color.a == 0, "transparent is explicit color");

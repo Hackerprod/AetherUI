@@ -102,6 +102,173 @@ static aether_bool_t try_parse_rgb(const char* s, aether_bool_t has_alpha, aethe
     return AETHER_TRUE;
 }
 
+// ---- CSS Color 4 modern syntax (P0-02) --------------------------------------
+// rgb()/rgba() without a top-level comma, and hsl()/hsla() in both the legacy
+// (comma) and modern (space, optional "/ alpha") forms. try_parse_rgb above is
+// the legacy comma parser and is intentionally untouched.
+namespace {
+enum class slot_kind { number, percentage, none, angle };
+struct color_slot {
+    slot_kind kind = slot_kind::none;
+    float number = 0;        // number or percentage value (percent digits, not /100)
+    double angle_degrees = 0; // angle slots only (hue)
+};
+
+bool is_ascii_none(const std::string& source, const css_component_value& c) {
+    return c.token.kind == css_variable_token_kind::ident && source.compare(c.begin, c.end - c.begin, "none") == 0;
+}
+
+// Convert one component. hue: accepts numbers, angles and none; otherwise
+// numbers, percentages and none (alpha/channels). `allow_none` is false for
+// the legacy comma form.
+bool convert_slot(const std::string& source, const css_component_value& c, bool hue, bool allow_none,
+                  aether::css::c_numeric_locale& locale, color_slot& slot) {
+    const auto category = c.token.serialization;
+    if (c.token.kind == css_variable_token_kind::function) return false;
+    if (is_ascii_none(source, c)) {
+        if (!allow_none) return false;
+        slot = color_slot{};
+        return true;
+    }
+    if (category == css_variable_serialization::number) {
+        slot.kind = slot_kind::number;
+        if (hue) { // hue is kept in double so huge finite values cannot overflow to NaN later
+            const auto wide = locale.parse_double(source.substr(c.begin, c.end - c.begin));
+            if (!wide.valid) return false;
+            slot.angle_degrees = wide.value;
+            return true;
+        }
+        const auto converted = locale.parse_float(source.substr(c.begin, c.end - c.begin));
+        if (!converted.valid) return false;
+        slot.number = converted.value;
+        return true;
+    }
+    if (category == css_variable_serialization::percentage) {
+        if (hue) return false;
+        std::string number = source.substr(c.begin, c.end - c.begin);
+        number.pop_back();
+        if (number.size() >= 32) return false; // same spelling limit as the legacy parser
+        const auto converted = locale.parse_float(number);
+        if (!converted.valid) return false;
+        slot.kind = slot_kind::percentage;
+        slot.number = converted.value;
+        return true;
+    }
+    if (category == css_variable_serialization::dimension && hue) {
+        if (c.token.numeric_end <= c.begin || c.token.numeric_end >= c.end) return false;
+        const std::string unit = source.substr(c.token.numeric_end, c.end - c.token.numeric_end); // already lowercase
+        double factor;
+        if (unit == "deg") factor = 1.0;
+        else if (unit == "grad") factor = 0.9;
+        else if (unit == "rad") factor = 180.0 / 3.14159265358979323846;
+        else if (unit == "turn") factor = 360.0;
+        else return false;
+        const auto wide = locale.parse_double(source.substr(c.begin, c.token.numeric_end - c.begin));
+        if (!wide.valid) return false;
+        const double degrees = wide.value * factor;
+        if (!std::isfinite(degrees)) return false;
+        slot.kind = slot_kind::angle;
+        slot.angle_degrees = degrees;
+        return true;
+    }
+    return false;
+}
+
+float clamp01(float v) { return fminf(fmaxf(v, 0.0f), 1.0f); }
+
+float hsl_channel(float n, float h, float s, float l) {
+    const float k = fmodf(n + h / 30.0f, 12.0f);
+    const float a = s * fminf(l, 1.0f - l);
+    return l - a * fmaxf(-1.0f, fminf(fminf(k - 3.0f, 9.0f - k), 1.0f));
+}
+
+// body: text between the parentheses. Never writes *out unless fully valid.
+bool try_parse_color_function(const std::string& body, bool is_hsl, bool allow_legacy_commas,
+                              aether_color_rgba* out) {
+    css_component_cursor cursor(body);
+    css_component_value component;
+    std::vector<css_component_value> parts; // values only, commas/slash removed
+    bool comma = false, slash = false;
+    size_t slash_after = 0; // number of value slots before the slash
+    bool expect_value = true; // legacy: alternate value/comma
+    while (cursor.next(component)) {
+        if (css_component_is_delimiter(component, ',')) {
+            if (!allow_legacy_commas || slash || expect_value) return false;
+            comma = true; expect_value = true;
+            continue;
+        }
+        if (css_component_is_delimiter(component, '/')) {
+            if (slash || comma) return false;
+            slash = true; slash_after = parts.size();
+            continue;
+        }
+        if (comma && !expect_value) return false; // legacy needs commas between values
+        expect_value = false;
+        parts.push_back(component);
+    }
+    if (!cursor.valid()) return false;
+    if (comma && expect_value) return false; // trailing comma
+    size_t channel_count = parts.size();
+    if (slash) {
+        if (slash_after != 3 || parts.size() != 4) return false;
+        channel_count = 3;
+    } else if (parts.size() != 3 && !(parts.size() == 4 && (comma ? is_hsl : false))) {
+        return false;
+    }
+    if (comma && !is_hsl) return false; // rgb comma form belongs to try_parse_rgb
+
+    aether::css::c_numeric_locale locale;
+    color_slot slots[4];
+    for (size_t i = 0; i < parts.size(); ++i) {
+        const bool hue = is_hsl && i == 0;
+        if (!convert_slot(body, parts[i], hue, !comma, locale, slots[i])) return false;
+    }
+    float alpha = 1.0f;
+    if (parts.size() == 4) {
+        const auto& a = slots[3];
+        if (a.kind == slot_kind::none) alpha = 0.0f;
+        else if (a.kind == slot_kind::percentage) alpha = clamp01(a.number / 100.0f);
+        else if (a.kind == slot_kind::number) alpha = clamp01(a.number);
+        else return false;
+    }
+    (void)channel_count;
+    float r, g, b;
+    if (!is_hsl) {
+        float v[3];
+        for (int i = 0; i < 3; ++i) {
+            const auto& s = slots[i];
+            if (s.kind == slot_kind::none) v[i] = 0.0f;
+            else if (s.kind == slot_kind::percentage) v[i] = clamp01(s.number / 100.0f);
+            else if (s.kind == slot_kind::number) v[i] = clamp01(s.number / 255.0f);
+            else return false;
+        }
+        r = v[0]; g = v[1]; b = v[2];
+    } else {
+        double hue_degrees = 0.0;
+        if (slots[0].kind == slot_kind::number || slots[0].kind == slot_kind::angle) hue_degrees = slots[0].angle_degrees;
+        else if (slots[0].kind != slot_kind::none) return false;
+        hue_degrees = std::fmod(hue_degrees, 360.0);
+        if (hue_degrees < 0) hue_degrees += 360.0;
+        if (hue_degrees >= 360.0) hue_degrees = 0.0;
+        float sl[2];
+        for (int i = 0; i < 2; ++i) {
+            const auto& s = slots[i + 1];
+            if (s.kind == slot_kind::none) sl[i] = 0.0f;
+            else if (s.kind == slot_kind::percentage) sl[i] = clamp01(s.number / 100.0f);
+            else if (s.kind == slot_kind::number && !comma) sl[i] = clamp01(s.number / 100.0f);
+            else return false;
+        }
+        const float h = static_cast<float>(hue_degrees);
+        r = clamp01(hsl_channel(0.0f, h, sl[0], sl[1]));
+        g = clamp01(hsl_channel(8.0f, h, sl[0], sl[1]));
+        b = clamp01(hsl_channel(4.0f, h, sl[0], sl[1]));
+    }
+    if (!std::isfinite(r) || !std::isfinite(g) || !std::isfinite(b) || !std::isfinite(alpha)) return false;
+    out->r = r; out->g = g; out->b = b; out->a = alpha;
+    return true;
+}
+}
+
 static aether_color_rgba from_bytes(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
     aether_color_rgba c;
     c.r = r / 255.0f;
@@ -300,10 +467,29 @@ AETHER_API aether_bool_t aether_color_rgba_try_parse(const char* input, aether_c
     }
 
     if (strncmp(lower, "rgba(", 5) == 0 && lower[len - 1] == ')') {
-        return try_parse_rgb(lower + 5, AETHER_TRUE, out);
+        const std::string body(lower + 5, len - 6);
+        if (css_find_component_delimiter(body, ',') >= 0) return try_parse_rgb(lower + 5, AETHER_TRUE, out);
+        aether_color_rgba parsed{};
+        if (!try_parse_color_function(body, false, false, &parsed)) return AETHER_FALSE;
+        *out = parsed;
+        return AETHER_TRUE;
     }
     if (strncmp(lower, "rgb(", 4) == 0 && lower[len - 1] == ')') {
-        return try_parse_rgb(lower + 4, AETHER_FALSE, out);
+        const std::string body(lower + 4, len - 5);
+        if (css_find_component_delimiter(body, ',') >= 0) return try_parse_rgb(lower + 4, AETHER_FALSE, out);
+        aether_color_rgba parsed{};
+        if (!try_parse_color_function(body, false, false, &parsed)) return AETHER_FALSE;
+        *out = parsed;
+        return AETHER_TRUE;
+    }
+    const bool hsla = strncmp(lower, "hsla(", 5) == 0;
+    if ((hsla || strncmp(lower, "hsl(", 4) == 0) && lower[len - 1] == ')') {
+        const size_t prefix = hsla ? 5 : 4;
+        const std::string body(lower + prefix, len - prefix - 1);
+        aether_color_rgba parsed{};
+        if (!try_parse_color_function(body, true, true, &parsed)) return AETHER_FALSE;
+        *out = parsed;
+        return AETHER_TRUE;
     }
 
     return AETHER_FALSE;
