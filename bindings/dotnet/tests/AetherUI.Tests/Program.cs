@@ -63,6 +63,7 @@ internal static class Program
         ("Native ABI drift: capability bits are known and available", NativeAbiDriftTests.CapabilityBitsAreKnown),
         ("Native ABI drift: every managed entry point is exported and declared", NativeAbiDriftTests.EntryPointsAreExportedAndDeclared),
         ("Native ABI drift: layout sizes and enums match the header", NativeAbiDriftTests.LayoutAndEnumsMatchHeader),
+        ("Native ABI drift: DisplayKind mirrors aether_display_kind_t", NativeAbiDriftTests.DisplayKindMatchesHeader),
         ("RegistrationApp first frame lays out via the native engine", RegistrationFirstFrameTests.Run),
         ("Native style runtime replaces DOM on markup rebuild", NativeStyleRuntimeRebuildReplacesDom),
         ("Native style runtime paints body shorthand gradients", NativeStyleRuntimePaintsBodyShorthandGradient),

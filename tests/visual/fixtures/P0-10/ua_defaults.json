@@ -1,0 +1,25 @@
+{
+  "viewports": [
+    [
+      400,
+      560
+    ],
+    [
+      640,
+      560
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "elements:missing:#thead",
+      "reason": "Engine gap, not P0-10: table row groups (thead/tbody/tfoot) are transparent in table layout phase 1 and get no layout box (layout_table.cpp); Chrome has a box. Their computed display (table-header-group/table-row-group) is checked by the native test."
+    },
+    {
+      "id": "elements:missing:#tbody",
+      "reason": "Engine gap, not P0-10: table row groups (thead/tbody/tfoot) are transparent in table layout phase 1 and get no layout box (layout_table.cpp); Chrome has a box. Their computed display (table-header-group/table-row-group) is checked by the native test."
+    }
+  ]
+}

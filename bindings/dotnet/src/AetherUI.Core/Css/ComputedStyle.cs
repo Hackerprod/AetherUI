@@ -14,6 +14,11 @@ public enum DisplayKind : byte
     TableRow,
     TableCell,
     Contents,
+    ListItem,
+    TableRowGroup,
+    TableHeaderGroup,
+    TableFooterGroup,
+    TableCaption,
 }
 
 public enum PositionKind : byte

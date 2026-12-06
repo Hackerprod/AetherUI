@@ -16,7 +16,21 @@ class BoxStyleSnapshot : public StyleScalars {
 public:
     BoxStyleSnapshot() = default;
     explicit BoxStyleSnapshot(FrozenStyleRef style, FrozenMeasuresRef measures = {})
-        : StyleScalars(style->view().scalars()), style_(std::move(style)), measures_(std::move(measures)) {}
+        : StyleScalars(style->view().scalars()), style_(std::move(style)), measures_(std::move(measures)) {
+        // Layout-only normalisation (P0-10): the frozen style and the ABI keep the true
+        // keyword; layout treats list-item, table-caption and the table row groups as block
+        // (row groups are transparent in table layout, markers/captions are not laid out yet).
+        switch (display) {
+        case AETHER_DISPLAY_LIST_ITEM:
+        case AETHER_DISPLAY_TABLE_ROW_GROUP:
+        case AETHER_DISPLAY_TABLE_HEADER_GROUP:
+        case AETHER_DISPLAY_TABLE_FOOTER_GROUP:
+        case AETHER_DISPLAY_TABLE_CAPTION:
+            display = AETHER_DISPLAY_BLOCK;
+            break;
+        default: break;
+        }
+    }
     const FrozenMeasuresRef& measures_owner() const noexcept { return measures_; }
     ComputedStyleReadView view() const noexcept { return style_->view().with_scalars(*this); }
     const StyleScalars& scalars() const noexcept { return *this; }

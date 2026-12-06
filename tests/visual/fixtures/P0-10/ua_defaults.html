@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>P0-10 UA default HTML semantics</title>
+<style>
+/* Registered with the VIS-01 harness (ua_defaults.json). Everything outside P0-10 is neutralised:
+   Arial everywhere (no monospace / 13px quirk), no list markers (list-style is not supported by the engine),
+   inline-block b/strong/code with no whitespace between inline atoms (engine inline-block whitespace handling is not P0-10),
+   details is open (toggling is P1-14), table spacing collapsed (border-spacing is not supported). The UA defaults
+   under test are NOT restated here: margins, padding, display and weights come from the user-agent sheet. */
+html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial}
+body{font-size:16px;line-height:1.25;width:400px}
+pre,code,kbd,samp{font-family:Arial}
+ul,ol,summary{list-style:none}
+table{border-collapse:collapse;width:204px}
+b,strong,code{display:inline-block}
+.show{display:block}
+.imp{display:block !important}
+</style>
+</head>
+<body>
+<div id="top">top</div>
+<aside id="aside">Aside</aside>
+<ul id="ul"><li id="li1">One</li><li id="li2">Two</li></ul>
+<ol id="ol"><li id="oli">Item</li></ol>
+<dl id="dl"><dt id="dt">Term</dt><dd id="dd">Definition</dd></dl>
+<pre id="pre">a  b
+  c</pre>
+<p id="p1"><code id="code">code</code></p>
+<p id="p2"><b id="b">bold</b></p>
+<p id="p3"><strong id="strong">strong</strong></p>
+<details id="det" open><summary id="sum">Summary</summary><div id="body">Body</div></details>
+<hr id="hr">
+<table id="tbl"><thead id="thead"><tr id="r1"><th id="h1" style="width:100px">Head</th><th id="h2" style="width:100px">Head</th></tr></thead><tbody id="tbody"><tr id="r2"><td id="c1" style="width:100px">cell</td><td id="c2" style="width:100px">cell</td></tr></tbody></table>
+<input id="ih" type="hidden" value="x">
+<div id="hid1" hidden>H1</div>
+<div id="hid2" hidden class="show">H2 shown by author class</div>
+<div id="hid3" hidden style="display:block">H3 shown by inline</div>
+<div id="hid4" hidden class="imp">H4</div>
+<span id="hid5" hidden>H5</span>
+<div id="end">end</div>
+</body>
+</html>

@@ -118,6 +118,23 @@ internal static class NativeAbiDriftTests
             $"Paint command tags changed ({tags.Count} values, last {tags[^1]}); review the managed decoder and this test.");
     }
 
+    internal static void DisplayKindMatchesHeader()
+    {
+        var header = StripComments(ReadAetherHeader());
+        var native = ParseEnum(header, "aether_display_kind_t");
+        var managed = Enum.GetNames<DisplayKind>();
+        Require(native.Count == managed.Length, $"aether_display_kind_t has {native.Count} values, managed DisplayKind has {managed.Length}.");
+        for (var i = 0; i < native.Count; i++)
+        {
+            Require((int)Enum.Parse<DisplayKind>(managed[i]) == i, $"DisplayKind.{managed[i]} is not {i}.");
+            var expected = native[i].Replace("AETHER_DISPLAY_", "", StringComparison.Ordinal).Replace("_", "", StringComparison.Ordinal);
+            Require(string.Equals(expected, managed[i], StringComparison.OrdinalIgnoreCase),
+                $"Display #{i}: header {native[i]} vs managed DisplayKind.{managed[i]}.");
+        }
+        Require(Enum.GetValues<DisplayKind>().Max() == (DisplayKind)14 && managed[10] == "ListItem" && managed[14] == "TableCaption",
+            "DisplayKind 10..14 must be ListItem, TableRowGroup, TableHeaderGroup, TableFooterGroup, TableCaption.");
+    }
+
     // ---- helpers -----------------------------------------------------------------------------
 
     private static void Require(bool condition, string message)

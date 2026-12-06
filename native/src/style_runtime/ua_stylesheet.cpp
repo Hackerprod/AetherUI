@@ -30,5 +30,34 @@ input:invalid { border-color: #dc2626; }
 button { padding: 2px 6px 3px 6px; border: 2px outset #9aa0a6; background-color: #efefef; color: #202124; cursor: default; text-align: center; }
 button:hover { background-color: #e2e4e6; }
 button:active { background-color: #d4d7da; }
-button:disabled { opacity: .55; cursor: default; })css";
+button:disabled { opacity: .55; cursor: default; }
+/* P0-10: HTML default semantics (Chromium html.css, physical-side forms; the
+   engine has no logical properties). Computed values follow Chrome except for the
+   divergences recorded in work/P0-10/report.md (13px monospace quirk, th alignment
+   under an explicit inherited text-align, bolder/lighter, list markers). */
+aside, details, summary, dl, dt, dd, ul, ol, menu, pre, hr, address, figcaption, blockquote, figure { display: block; }
+li { display: list-item; }
+details > summary:first-of-type { display: list-item; }
+thead { display: table-header-group; }
+tbody { display: table-row-group; }
+tfoot { display: table-footer-group; }
+caption { display: table-caption; text-align: center; }
+area, base, basefont, datalist, noembed, noframes, param, rp, template { display: none; }
+input[type="hidden" i] { display: none !important; }
+ul, ol, menu { margin: 1em 0; padding-left: 40px; }
+:is(dl, ol, ul, menu) :is(dl, ol, ul, menu) { margin-top: 0; margin-bottom: 0; }
+dl { margin: 1em 0; }
+dd { margin-left: 40px; }
+blockquote, figure { margin: 1em 40px; }
+pre { margin: 1em 0; font-family: monospace; white-space: pre; }
+code, kbd, samp { font-family: monospace; }
+hr { margin: .5em auto; border: 1px inset #808080; color: #808080; overflow: hidden; }
+h5 { font-size: .83em; font-weight: 700; margin: 1.67em 0; }
+h6 { font-size: .67em; font-weight: 700; margin: 2.33em 0; }
+td, th { padding: 1px; }
+th { font-weight: 700; text-align: center; }
+b, strong { font-weight: 700; }
+i, em { font-style: italic; }
+small, sub, sup { font-size: smaller; }
+[hidden]:where(:not([hidden="until-found" i])) { display: none; })css";
 }

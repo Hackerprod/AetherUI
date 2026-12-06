@@ -27,7 +27,7 @@ extern "C" {
  * ABI 1.0, a major-version change denotes an incompatible ABI.
  */
 #define AETHER_ABI_VERSION_MAJOR 0u
-#define AETHER_ABI_VERSION_MINOR 39u
+#define AETHER_ABI_VERSION_MINOR 40u
 #define AETHER_ABI_VERSION_PATCH 0u
 
 #define AETHER_ABI_VERSION_MAKE(major, minor, patch) \
@@ -378,7 +378,14 @@ typedef enum {
     AETHER_DISPLAY_TABLE_ROW,
     AETHER_DISPLAY_TABLE_CELL,
     // Appended for ABI stability. Bounded HTML flex-wrapper profile.
-    AETHER_DISPLAY_CONTENTS
+    AETHER_DISPLAY_CONTENTS,
+    // Appended in ABI 0.40: computed values only. Layout treats all five as block
+    // (row groups are transparent to table layout; markers/captions are not laid out yet).
+    AETHER_DISPLAY_LIST_ITEM,           // 10
+    AETHER_DISPLAY_TABLE_ROW_GROUP,     // 11
+    AETHER_DISPLAY_TABLE_HEADER_GROUP,  // 12
+    AETHER_DISPLAY_TABLE_FOOTER_GROUP,  // 13
+    AETHER_DISPLAY_TABLE_CAPTION        // 14
 } aether_display_kind_t;
 
 typedef enum {

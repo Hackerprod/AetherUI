@@ -758,11 +758,15 @@ void builtin_properties_register(style_property_registry_s* reg) {
     // display
     {
         static const char* kw[] = { "none", "block", "inline", "inline-block", "flex", "line-break",
-                                    "table", "table-row", "table-cell", "contents" };
+                                    "table", "table-row", "table-cell", "contents",
+                                    "list-item", "table-row-group", "table-header-group",
+                                    "table-footer-group", "table-caption" };
         static const int32_t vals[] = {
             AETHER_DISPLAY_NONE, AETHER_DISPLAY_BLOCK, AETHER_DISPLAY_INLINE,
             AETHER_DISPLAY_INLINE_BLOCK, AETHER_DISPLAY_FLEX, AETHER_DISPLAY_LINE_BREAK,
-            AETHER_DISPLAY_TABLE, AETHER_DISPLAY_TABLE_ROW, AETHER_DISPLAY_TABLE_CELL, AETHER_DISPLAY_CONTENTS
+            AETHER_DISPLAY_TABLE, AETHER_DISPLAY_TABLE_ROW, AETHER_DISPLAY_TABLE_CELL, AETHER_DISPLAY_CONTENTS,
+            AETHER_DISPLAY_LIST_ITEM, AETHER_DISPLAY_TABLE_ROW_GROUP, AETHER_DISPLAY_TABLE_HEADER_GROUP,
+            AETHER_DISPLAY_TABLE_FOOTER_GROUP, AETHER_DISPLAY_TABLE_CAPTION
         };
         reg->register_property("display", false,
             STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST,

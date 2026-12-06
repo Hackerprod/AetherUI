@@ -170,6 +170,8 @@ internal static class Program
     {
         DisplayKind.InlineBlock => "inline-block", DisplayKind.LineBreak => "line-break",
         DisplayKind.TableRow => "table-row", DisplayKind.TableCell => "table-cell",
+        DisplayKind.ListItem => "list-item", DisplayKind.TableRowGroup => "table-row-group", DisplayKind.TableHeaderGroup => "table-header-group",
+        DisplayKind.TableFooterGroup => "table-footer-group", DisplayKind.TableCaption => "table-caption",
         _ => d.ToString().ToLowerInvariant(),
     };
 
