@@ -1,0 +1,17 @@
+{
+  "viewports": [
+    [
+      300,
+      300
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "pixels:flat:#f",
+      "reason": "Painter gap, not G4: where two borders of unequal width meet, the engine draws a different corner join than Chrome (one anti-aliased pixel column/row at the corner). Box geometry matches."
+    }
+  ]
+}

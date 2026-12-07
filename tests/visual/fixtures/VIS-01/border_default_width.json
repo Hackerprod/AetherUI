@@ -8,24 +8,12 @@
   "fonts": [],
   "xfail": [
     {
-      "id": "box:body",
-      "reason": "Engine gap (CSS Backgrounds 3, border-width initial value medium = 3px): when border-style is solid and only border-top-width is declared, the engine leaves the other sides at 0 (box 60x21 against Chrome 66x24). Real Tailwind pages carry the preflight '*{border-width:0}' and are unaffected; this fixture documents the raw behaviour."
-    },
-    {
-      "id": "box:#x",
-      "reason": "Engine gap (CSS Backgrounds 3, border-width initial value medium = 3px): when border-style is solid and only border-top-width is declared, the engine leaves the other sides at 0 (box 60x21 against Chrome 66x24). Real Tailwind pages carry the preflight '*{border-width:0}' and are unaffected; this fixture documents the raw behaviour."
-    },
-    {
       "id": "pixels:flat:#x",
-      "reason": "Engine gap (CSS Backgrounds 3, border-width initial value medium = 3px): when border-style is solid and only border-top-width is declared, the engine leaves the other sides at 0 (box 60x21 against Chrome 66x24). Real Tailwind pages carry the preflight '*{border-width:0}' and are unaffected; this fixture documents the raw behaviour."
+      "reason": "Painter gap, not G4: where two borders of unequal width meet (here 1px top, 3px other sides) the engine draws a different corner join than Chrome (one anti-aliased pixel row at the corner). Box geometry matches since G4 (border-width initial medium)."
     },
     {
       "id": "pixels:edge-away:#x",
-      "reason": "Engine gap (CSS Backgrounds 3, border-width initial value medium = 3px): when border-style is solid and only border-top-width is declared, the engine leaves the other sides at 0 (box 60x21 against Chrome 66x24). Real Tailwind pages carry the preflight '*{border-width:0}' and are unaffected; this fixture documents the raw behaviour."
-    },
-    {
-      "id": "pixels:edge-safety",
-      "reason": "Engine gap (CSS Backgrounds 3, border-width initial value medium = 3px): when border-style is solid and only border-top-width is declared, the engine leaves the other sides at 0 (box 60x21 against Chrome 66x24). Real Tailwind pages carry the preflight '*{border-width:0}' and are unaffected; this fixture documents the raw behaviour. (consequence: the border pixels exceed the 0.5% edge allowance of this tiny viewport)"
+      "reason": "Painter gap, not G4: where two borders of unequal width meet (here 1px top, 3px other sides) the engine draws a different corner join than Chrome (one anti-aliased pixel row at the corner). Box geometry matches since G4 (border-width initial medium)."
     }
   ]
 }

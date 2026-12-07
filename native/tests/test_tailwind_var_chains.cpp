@@ -453,8 +453,21 @@ void group_calc() {
               "border-bottom-width:calc(1px * var(--tw-divide-y-reverse))}.divide-y>*{border-style:solid}");
         f.resolve();
         Flat a, x; f.read(a, "a"); f.read(x, "x");
-        need(near_(px(a.s.border_width.top), 0), "C3b first child");
+        // G4: the first child has border-style solid and no declared width, so its width is the CSS initial
+        // `medium` (3px, Chrome-verified); this fixture has no Tailwind preflight `*{border-width:0}`. It was 0
+        // before G4 only because the engine's initial width was 0. The preflight variant below keeps the 0.
+        need(near_(px(a.s.border_width.top), 3), "C3b first child (initial medium without preflight)");
         need(near_(px(x.s.border_width.top), 1) && near_(px(x.s.border_width.bottom), 0), "C3b second child");
+    }
+    { // C3b-preflight: same DOM with the Tailwind preflight reset, as real pages carry it: first child stays 0.
+        Fixture f("<html><body><div id='p' class='divide-y'><div id='a'></div><div id='x'></div></div></body></html>");
+        f.css("*{border-width:0;border-style:solid}"
+              ".divide-y>:not([hidden])~:not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)));"
+              "border-bottom-width:calc(1px * var(--tw-divide-y-reverse))}.divide-y>*{border-style:solid}");
+        f.resolve();
+        Flat a, x; f.read(a, "a"); f.read(x, "x");
+        need(near_(px(a.s.border_width.top), 0), "C3b-preflight first child");
+        need(near_(px(x.s.border_width.top), 1) && near_(px(x.s.border_width.bottom), 0), "C3b-preflight second child");
     }
     { // C4 assorted arithmetic with vars.
         Fixture f; Flat s;

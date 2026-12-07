@@ -1,0 +1,53 @@
+{
+  "viewports": [
+    [
+      300,
+      200
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "box:body",
+      "reason": "Engine gap, not G4: border-style:inherit is ignored (the style longhands have no inherit hook; explicit inherit of a non-inherited property is unsupported for them), so the box stays style none. The following sibling shifts accordingly. Chrome: 36x16 for #g_style_inherit."
+    },
+    {
+      "id": "box:body>div[0]",
+      "reason": "Engine gap, not G4: border-style:inherit is ignored (the style longhands have no inherit hook; explicit inherit of a non-inherited property is unsupported for them), so the box stays style none. The following sibling shifts accordingly. Chrome: 36x16 for #g_style_inherit."
+    },
+    {
+      "id": "box:#g_style_inherit",
+      "reason": "Engine gap, not G4: border-style:inherit is ignored (the style longhands have no inherit hook; explicit inherit of a non-inherited property is unsupported for them), so the box stays style none. The following sibling shifts accordingly. Chrome: 36x16 for #g_style_inherit."
+    },
+    {
+      "id": "box:#after",
+      "reason": "Engine gap, not G4: border-style:inherit is ignored (the style longhands have no inherit hook; explicit inherit of a non-inherited property is unsupported for them), so the box stays style none. The following sibling shifts accordingly. Chrome: 36x16 for #g_style_inherit."
+    },
+    {
+      "id": "pixels:flat:body",
+      "reason": "Engine gap, not G4: border-style:inherit is ignored (the style longhands have no inherit hook; explicit inherit of a non-inherited property is unsupported for them), so the box stays style none. The following sibling shifts accordingly. Chrome: 36x16 for #g_style_inherit."
+    },
+    {
+      "id": "pixels:flat:#g_style_inherit",
+      "reason": "Engine gap, not G4: border-style:inherit is ignored (the style longhands have no inherit hook; explicit inherit of a non-inherited property is unsupported for them), so the box stays style none. The following sibling shifts accordingly. Chrome: 36x16 for #g_style_inherit."
+    },
+    {
+      "id": "pixels:flat:#after",
+      "reason": "Engine gap, not G4: border-style:inherit is ignored (the style longhands have no inherit hook; explicit inherit of a non-inherited property is unsupported for them), so the box stays style none. The following sibling shifts accordingly. Chrome: 36x16 for #g_style_inherit."
+    },
+    {
+      "id": "pixels:edge-away:#g_style_inherit",
+      "reason": "Engine gap, not G4: border-style:inherit is ignored (the style longhands have no inherit hook; explicit inherit of a non-inherited property is unsupported for them), so the box stays style none. The following sibling shifts accordingly. Chrome: 36x16 for #g_style_inherit."
+    },
+    {
+      "id": "pixels:edge-away:#after",
+      "reason": "Engine gap, not G4: border-style:inherit is ignored (the style longhands have no inherit hook; explicit inherit of a non-inherited property is unsupported for them), so the box stays style none. The following sibling shifts accordingly. Chrome: 36x16 for #g_style_inherit."
+    },
+    {
+      "id": "pixels:edge-safety",
+      "reason": "Engine gap, not G4: border-style:inherit is ignored (the style longhands have no inherit hook; explicit inherit of a non-inherited property is unsupported for them), so the box stays style none. The following sibling shifts accordingly. Chrome: 36x16 for #g_style_inherit."
+    }
+  ]
+}

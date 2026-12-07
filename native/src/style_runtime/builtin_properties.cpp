@@ -1713,10 +1713,10 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 aether_border_width_for_side(st->border_width, side) = l;
             };
         };
-        reg->register_property("border-top-width",    false, STYLE_IMPACT_LAYOUT|STYLE_IMPACT_PAINT|STYLE_IMPACT_HITTEST, "0", bi_try_border_width, bwa(aether_border_side_t::top));
-        reg->register_property("border-right-width",  false, STYLE_IMPACT_LAYOUT|STYLE_IMPACT_PAINT|STYLE_IMPACT_HITTEST, "0", bi_try_border_width, bwa(aether_border_side_t::right));
-        reg->register_property("border-bottom-width", false, STYLE_IMPACT_LAYOUT|STYLE_IMPACT_PAINT|STYLE_IMPACT_HITTEST, "0", bi_try_border_width, bwa(aether_border_side_t::bottom));
-        reg->register_property("border-left-width",   false, STYLE_IMPACT_LAYOUT|STYLE_IMPACT_PAINT|STYLE_IMPACT_HITTEST, "0", bi_try_border_width, bwa(aether_border_side_t::left));
+        reg->register_property("border-top-width",    false, STYLE_IMPACT_LAYOUT|STYLE_IMPACT_PAINT|STYLE_IMPACT_HITTEST, "medium", bi_try_border_width, bwa(aether_border_side_t::top));
+        reg->register_property("border-right-width",  false, STYLE_IMPACT_LAYOUT|STYLE_IMPACT_PAINT|STYLE_IMPACT_HITTEST, "medium", bi_try_border_width, bwa(aether_border_side_t::right));
+        reg->register_property("border-bottom-width", false, STYLE_IMPACT_LAYOUT|STYLE_IMPACT_PAINT|STYLE_IMPACT_HITTEST, "medium", bi_try_border_width, bwa(aether_border_side_t::bottom));
+        reg->register_property("border-left-width",   false, STYLE_IMPACT_LAYOUT|STYLE_IMPACT_PAINT|STYLE_IMPACT_HITTEST, "medium", bi_try_border_width, bwa(aether_border_side_t::left));
     }
 
     // border-style (top/right/bottom/left)

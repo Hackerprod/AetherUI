@@ -1,0 +1,29 @@
+{
+  "viewports": [
+    [
+      300,
+      500
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "pixels:flat:#j_left_none",
+      "reason": "Painter gap, not G4: where two borders of unequal width meet, the engine draws a different corner join than Chrome (one anti-aliased pixel column/row at the corner). Box geometry matches."
+    },
+    {
+      "id": "pixels:flat:#k_top_initial",
+      "reason": "Painter gap, not G4: where two borders of unequal width meet, the engine draws a different corner join than Chrome (one anti-aliased pixel column/row at the corner). Box geometry matches."
+    },
+    {
+      "id": "pixels:edge-away:#j_left_none",
+      "reason": "Painter gap, not G4: where two borders of unequal width meet, the engine draws a different corner join than Chrome (one anti-aliased pixel column/row at the corner). Box geometry matches."
+    },
+    {
+      "id": "pixels:edge-away:#k_top_initial",
+      "reason": "Painter gap, not G4: where two borders of unequal width meet, the engine draws a different corner join than Chrome (one anti-aliased pixel column/row at the corner). Box geometry matches."
+    }
+  ]
+}

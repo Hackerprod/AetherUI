@@ -865,7 +865,12 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
         return false;
     };
     // T19_SCOPE_END
+    // G4: true when the last successful apply_definition() resolved to a real declared value
+    // (a value, a css-wide inherit from a parent, or a substituted var() that parsed). initial, unset,
+    // failed/cyclic var() and var() resolving to a css-wide keyword leave it false.
+    bool applied_explicit = false;
     auto apply_definition = [&](size_t i) {
+        applied_explicit = false;
         if (!cascade[i].is_set) return false;
         const auto& definition = registry->definitions[i];
         const auto& compiled = cascade[i].value;
@@ -889,10 +894,12 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
             std::to_string(measures->document->initial_font_size) + "px" : definition.initial_value;
         std::string value;
         bool explicit_inherit = false;
+        bool declared_value = false;
         switch (compiled.mode) {
         case compiled_value_mode::value:
             typography_set(definition.name, compiled.typography_source);
             value = compiled.typed_value;
+            declared_value = true;
             break;
         case compiled_value_mode::initial:
             typography_reset(definition.name);
@@ -975,6 +982,7 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
                 if (!definition.css_wide || (definition.inherited && parent)) return false;
                 value = initial_value;
             } else {
+                declared_value = !typography_initial_wide && typography_keyword!="inherit" && typography_keyword!="unset";
                 if (typography_index>=0 && !typography_scope_uncertain() && !typography_css_wide(typography_keyword)) typography_set(definition.name, typography_resolved_source);
             }
             break;
@@ -999,7 +1007,19 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
             if (typography_index>=0) { typography_reset(definition.name); typography.coverage_gaps |= 2; }
             return false;
         }
+        applied_explicit = declared_value || explicit_inherit;
         return true;
+    };
+
+    // G4: which border-width sides carry an explicit (declared or inherited) value.
+    static const char* const border_width_names[4] = {"border-top-width","border-right-width","border-bottom-width","border-left-width"};
+    size_t border_width_ids[4]; bool border_width_explicit[4] = {false,false,false,false};
+    for (int side = 0; side < 4; ++side) {
+        const auto* bw = registry->try_get(border_width_names[side]);
+        border_width_ids[side] = bw ? static_cast<size_t>(bw->id) : static_cast<size_t>(-1);
+    }
+    auto note_border_width = [&](size_t i) {
+        for (int side = 0; side < 4; ++side) if (border_width_ids[side] == i) border_width_explicit[side] = applied_explicit;
     };
 
     // Font-size has a semantic phase independent of registry/declaration order.
@@ -1016,8 +1036,10 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
             apply_definition(i);
     }
     for (size_t i = 0; i < cascade.size(); ++i) {
-        if (cascade[i].is_set && !is_color_producer(registry->definitions[i]) && registry->definitions[i].name != "font-size")
+        if (cascade[i].is_set && !is_color_producer(registry->definitions[i]) && registry->definitions[i].name != "font-size") {
             apply_definition(i);
+            note_border_width(i);
+        }
     }
     // Deterministic local-time-zero sample, after normal cascade and before
     // freezing/diff/layout. Each resolution starts from an unanimated builder.
@@ -1056,6 +1078,20 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
     measure_compute_paint_lengths(next, *measures);
     resolve_symbolic_colors(next, color_references);
     normalize_overflow_axes(next);
+    // G4: a border width that was not explicitly resolved is the CSS initial `medium` (3px) when the side's
+    // border-style occupies space and 0 otherwise (Chrome computes 0 for style none/hidden). Explicit widths,
+    // including ones kept under style none, are never touched.
+    {
+        const int32_t styles[4] = {next.border_styles.top, next.border_styles.right,
+                                   next.border_styles.bottom, next.border_styles.left};
+        aether_css_length* widths[4] = {&next.border_width.top, &next.border_width.right,
+                                        &next.border_width.bottom, &next.border_width.left};
+        for (int side = 0; side < 4; ++side) {
+            if (border_width_explicit[side]) continue;
+            if (aether_border_style_occupies_space(styles[side])) { *widths[side] = aether_css_length_zero(); widths[side]->value = 3.f; widths[side]->unit = AETHER_CSS_UNIT_PX; }
+            else *widths[side] = aether_css_length_zero();
+        }
+    }
 
     // <br> has an HTML display semantic, not merely a managed bridge convention.
     // Preserve an author-specified display value, but make an otherwise unstyled

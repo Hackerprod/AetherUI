@@ -1,0 +1,33 @@
+{
+  "viewports": [
+    [
+      300,
+      200
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "pixels:flat:#a",
+      "reason": "Painter gap, not G4 (widths match: box geometry passes): dashed, dotted and double borders are painted differently from Chrome (dash/dot pattern and double-line placement)."
+    },
+    {
+      "id": "pixels:flat:#b",
+      "reason": "Painter gap, not G4 (widths match: box geometry passes): dashed, dotted and double borders are painted differently from Chrome (dash/dot pattern and double-line placement)."
+    },
+    {
+      "id": "pixels:edge-away:#a",
+      "reason": "Painter gap, not G4 (widths match: box geometry passes): dashed, dotted and double borders are painted differently from Chrome (dash/dot pattern and double-line placement)."
+    },
+    {
+      "id": "pixels:edge-away:#b",
+      "reason": "Painter gap, not G4 (widths match: box geometry passes): dashed, dotted and double borders are painted differently from Chrome (dash/dot pattern and double-line placement)."
+    },
+    {
+      "id": "pixels:edge-away:#c",
+      "reason": "Painter gap, not G4 (widths match: box geometry passes): dashed, dotted and double borders are painted differently from Chrome (dash/dot pattern and double-line placement)."
+    }
+  ]
+}
