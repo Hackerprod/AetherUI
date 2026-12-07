@@ -4,9 +4,14 @@
 // byte-identical to the constant the managed host used to own; it now lives
 // here so the native core is the single owner of the engine defaults. The
 // string is a static literal valid for the process lifetime.
+// LH-03: the inherited text defaults (colour, family, size, line-height) sit on the
+// root, not on body, so an author rule on `html` (e.g. Tailwind preflight) is not
+// shadowed by a directly matched UA body rule and reaches body by inheritance.
+// `body:root` keeps documents that are rooted at body (no html element) as before.
 AETHER_API const char* aether_style_runtime_defaults_css() {
     return R"css(html, body { display: block; }
-body { margin: 8px; color: #202124; font-family: "Segoe UI"; font-size: 16px; line-height: 1.25; }
+html, body:root { color: #202124; font-family: "Segoe UI"; font-size: 16px; line-height: 1.25; }
+body { margin: 8px; }
 head, title, meta, link, style, script { display: none; }
 div, form, p, section, article, header, footer, main, nav, h1, h2, h3, h4, h5, h6 { display: block; }
 table { display: table; }

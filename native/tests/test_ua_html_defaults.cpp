@@ -426,12 +426,128 @@ static void t5_display_keywords() {
     }
 }
 
+// LH-03: UA text defaults sit on the root, so author rules on `html` are not shadowed.
+static bool col_is(const aether_color_rgba& c, float r, float g, float b) {
+    return near_(c.r * 255.f, r, .6f) && near_(c.g * 255.f, g, .6f) && near_(c.b * 255.f, b, .6f);
+}
+static void expect_text(Page& p, const char* id, const char* family, float size, float r, float g, float b, float lh_factor, const std::string& what) {
+    const aether_computed_style_t& s = p.S(id);
+    check(std::strcmp(s.font_family, family) == 0, what + ": font-family of #" + id + " is " + s.font_family + ", expected " + family);
+    check(near_(s.font_size, size), what + ": font-size of #" + id);
+    check(col_is(s.color, r, g, b), what + ": color of #" + id);
+    if (lh_factor > 0) check(near_(s.line_height, lh_factor), what + ": line-height factor of #" + id);
+}
+static float line_h(const std::string& html, const std::string& css, const char* id = "d") {
+    Page p(html, css);
+    auto m = layout(p);
+    auto it = m.find(id);
+    return it != m.end() && it->second.has ? it->second.h : -1.f;
+}
+
+static void t6_root_inheritance() {
+    const std::string doc = "<!doctype html><html><body id=b><div id=d>Hxg</div></body></html>";
+    const std::string seg = "Segoe UI";
+    {
+        Page p(doc);
+        expect_text(p, "d", "Segoe UI", 16, 32, 33, 36, 1.25f, "no author");
+        expect_text(p, "b", "Segoe UI", 16, 32, 33, 36, 1.25f, "no author");
+        check(near_(px(p.S("b").margin.top, 16), 8) && near_(px(p.S("b").margin.left, 16), 8), "body margin 8 kept");
+        check(line_h(doc, "") == 20.f, "no author: one line 20");
+    }
+    {
+        Page p(doc, "html{font-family:Arial;line-height:1.5}");
+        expect_text(p, "d", "Arial", 16, 32, 33, 36, 1.5f, "html family+lh");
+        expect_text(p, "b", "Arial", 16, 32, 33, 36, 1.5f, "html family+lh");
+        check(line_h(doc, "html{font-family:Arial;line-height:1.5}") == 24.f, "html lh 1.5 -> 24");
+    }
+    check(line_h(doc, "html{line-height:24px}") == 24.f, "html lh 24px -> 24");
+    {
+        Page p(doc, "html{font-size:20px;color:#ff0000}");
+        expect_text(p, "d", "Segoe UI", 20, 255, 0, 0, 1.25f, "html size+color");
+        expect_text(p, "b", "Segoe UI", 20, 255, 0, 0, 1.25f, "html size+color");
+    }
+    {
+        Page p(doc, "html{color:#f00}");
+        expect_text(p, "d", "Segoe UI", 16, 255, 0, 0, 1.25f, "html color only");
+    }
+    {
+        Page p(doc, "html{font-family:Arial;line-height:1} body{font-family:Times;line-height:1.5}");
+        expect_text(p, "b", "Times", 16, 32, 33, 36, 1.5f, "html+body");
+        expect_text(p, "d", "Times", 16, 32, 33, 36, 1.5f, "html+body");
+        check(line_h(doc, "html{font-family:Arial;line-height:1} body{font-family:Times;line-height:1.5}") == 24.f, "body wins: 24");
+    }
+    {
+        Page p(doc, "body{font-family:Times;line-height:1.5}");
+        expect_text(p, "d", "Times", 16, 32, 33, 36, 1.5f, "body only");
+    }
+    {
+        Page p(doc, "*{font-family:Arial;line-height:1}");
+        expect_text(p, "b", "Arial", 16, 32, 33, 36, 1.f, "star");
+        expect_text(p, "d", "Arial", 16, 32, 33, 36, 1.f, "star");
+    }
+    {
+        Page p(doc, ":root{font-family:Arial;line-height:1.5;color:#00aa00}");
+        expect_text(p, "d", "Arial", 16, 0, 170, 0, 1.5f, ":root");
+        // :root beats html in specificity (Chrome parity), source order irrelevant.
+        Page q(doc, ":root{line-height:2} html{line-height:1}");
+        check(near_(q.S("d").line_height, 2.f), ":root specificity beats html");
+    }
+    {
+        Page p(doc, "html{line-height:1.5 !important;font-family:Arial !important;color:#0a0 !important}");
+        expect_text(p, "d", "Arial", 16, 0, 170, 0, 1.5f, "html !important");
+        Page q(doc, "html{line-height:2 !important} body{line-height:1}");
+        check(near_(q.S("b").line_height, 1.f), "body direct author rule beats inherited !important html");
+    }
+    {
+        Page p("<!doctype html><html style='line-height:1.5;font-family:Arial;color:#f00'><body id=b><div id=d>Hxg</div></body></html>");
+        expect_text(p, "d", "Arial", 16, 255, 0, 0, 1.5f, "inline style on html");
+        check(line_h("<!doctype html><html style='line-height:1.5'><body><div id=d>Hxg</div></body></html>", "") == 24.f, "inline html lh 1.5 -> 24");
+    }
+    {
+        // rem resolves from the html font size, author html size wins over the UA 16px.
+        const std::string rd = "<!doctype html><html><body id=b><div id=d style='width:10rem'>Hxg</div></body></html>";
+        Page p(rd, "html{font-size:15px}");
+        expect_text(p, "d", "Segoe UI", 15, 32, 33, 36, -1, "html font-size 15");
+        auto m = layout(p);
+        check(near_(m["d"].w, 150.f), "10rem with html 15px = 150");
+        Page q(rd, "html{font-size:62.5%}");
+        auto mq = layout(q);
+        check(near_(mq["d"].w, 100.f), "10rem with html 62.5% = 100");
+        Page r(rd, "html{font-size:20px} body{font-size:1rem}");
+        expect_text(r, "d", "Segoe UI", 20, 32, 33, 36, -1, "html 20px, body 1rem");
+    }
+    {
+        // The flat factor of `normal` is not a round trip; use the laid out height (fake measurer: 20).
+        check(line_h(doc, "html{line-height:1.5} body{line-height:normal}") == 20.f, "body line-height:normal wins over html 1.5");
+        check(line_h(doc, "html{line-height:1.5}") == 24.f, "control: html 1.5 alone gives 24");
+    }
+    {
+        // Body-rooted documents (no html element) keep the UA defaults on body.
+        Page p("<body id=b><div id=d>Hxg</div></body>");
+        expect_text(p, "b", "Segoe UI", 16, 32, 33, 36, 1.25f, "body-rooted");
+        expect_text(p, "d", "Segoe UI", 16, 32, 33, 36, 1.25f, "body-rooted");
+        check(near_(px(p.S("b").margin.top, 16), 8), "body-rooted margin 8");
+        Page q("<style>#d{padding:1px}</style><body id=b><div id=d>Hxg</div></body>");
+        expect_text(q, "b", "Segoe UI", 16, 32, 33, 36, 1.25f, "style+body-rooted");
+        expect_text(q, "d", "Segoe UI", 16, 32, 33, 36, 1.25f, "style+body-rooted");
+        Page r("<body id=b><div id=d>Hxg</div></body>", "body{font-family:Arial}");
+        expect_text(r, "d", "Arial", 16, 32, 33, 36, 1.25f, "body-rooted author body");
+    }
+    {
+        // html itself has no margin; body keeps 8 in a normal document.
+        Page p(doc);
+        check(near_(px(p.S("b").margin.bottom, 16), 8), "body margin bottom 8");
+    }
+    (void)seg;
+}
+
 int main() {
     t1_display_and_box();
     t2_hidden_cascade();
     t3_fixture_geometry();
     t3b_table_geometry_unchanged();
     t5_display_keywords();
+    t6_root_inheritance();
     if (g_failures) { std::fprintf(stderr, "%d failure(s)\n", g_failures); return 1; }
     std::puts("OK: UA HTML defaults");
     return 0;
