@@ -69,6 +69,7 @@ add_library(aether_core SHARED
     src/layout/form_controls.cpp
     src/layout/inline_text.cpp
     src/layout/inline_break.cpp
+    src/layout/line_break.cpp
     src/layout/flex_resolver.cpp
     src/layout/intrinsic_sizing.cpp
     src/layout/margin_adjacency.cpp
@@ -1841,6 +1842,18 @@ if(AETHERUI_BUILD_TESTS)
         target_include_directories(aether_text_break_${text_break_test}_test PRIVATE src)
         target_link_libraries(aether_text_break_${text_break_test}_test PRIVATE AetherUI::Core)
         add_test(NAME aether.text-break-${text_break_test} COMMAND aether_text_break_${text_break_test}_test)
+    endforeach()
+    # P0-06b phase 1: Chrome-parity line-break opportunities (hyphens, `?`, CJK, em dash, ZWSP). Pure helper + engine rows.
+    add_executable(aether_line_break_helper_test tests/test_line_break_helper.cpp src/layout/line_break.cpp src/layout/inline_break.cpp)
+    target_include_directories(aether_line_break_helper_test PRIVATE src)
+    target_compile_definitions(aether_line_break_helper_test PRIVATE AETHER_LB_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    add_test(NAME aether.line-break-helper COMMAND aether_line_break_helper_test)
+    foreach(text_wrap_test layout intrinsic budget)
+        add_executable(aether_text_wrap_${text_wrap_test}_test tests/test_text_wrap_${text_wrap_test}.cpp)
+        target_include_directories(aether_text_wrap_${text_wrap_test}_test PRIVATE src)
+        target_link_libraries(aether_text_wrap_${text_wrap_test}_test PRIVATE AetherUI::Core)
+        target_compile_definitions(aether_text_wrap_${text_wrap_test}_test PRIVATE AETHER_LB_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+        add_test(NAME aether.text-wrap-${text_wrap_test} COMMAND aether_text_wrap_${text_wrap_test}_test)
     endforeach()
     add_executable(aether_text_break_bridge_test tests/test_text_break_bridge.cpp)
     target_link_libraries(aether_text_break_bridge_test PRIVATE AetherUI::Core)

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+@font-face{font-family:AetherSynLb;font-weight:400;src:url(../../fonts/aethersyn-lb-400.ttf) format("truetype")}
+html,body{margin:0;padding:0;background-color:#ffffff;color:#000000;font-family:Arial;font-size:16px;font-weight:400;line-height:normal}
+.col{display:flex;flex-direction:column;align-items:flex-start}
+.col>div{margin:0 0 6px 0}
+.t{font-family:AetherSynLb;font-size:10px;line-height:12px;background-color:#e0e8f4}
+.t b{font-weight:400}
+.ib{display:inline-block;width:5px;height:5px;background-color:#c04040}
+</style></head><body>
+<!-- P0-06b: Chrome 159 wraps every row at the UAX #14 opportunities below; the engine must agree. Font AetherSynLb at 10px/12px: every printable ASCII is 5px (A 6, B 5, C 4, space 3), em dash and CJK / kana / Hangul 10, NBSP 3, ZWSP / WJ 0, e-acute / ellipsis 5.
+     Every container width is at least 2px away from every run of atoms that could fill a line (checked with work/P0-06b/tools/model.py), so the additive atom widths cannot flip a decision. -->
+<div class="col">
+<div id="hy" class="t" style="width:32px">foo-bar-baz</div>
+<div id="hy_wide" class="t" style="width:47px">foo-bar-baz</div>
+<div id="date" class="t" style="width:30px">2024-01-02</div>
+<div id="words" class="t" style="width:41px">aa bb-cc dd-ee</div>
+<div id="words2" class="t" style="width:48px">aa bb-cc dd-ee</div>
+<div id="dbl" class="t" style="width:22px">foo--bar</div>
+<div id="digits" class="t" style="width:22px">a-1-2-3-4</div>
+<div id="q" class="t" style="width:22px">x?y?z?w</div>
+<div id="parens" class="t" style="width:48px">(aa)(bb)(cc)</div>
+<div id="em" class="t" style="width:28px">aaa&#x2014;bbb&#x2014;ccc</div>
+<div id="ell" class="t" style="width:28px">aa&#x2026;bb&#x2026;cc</div>
+<div id="zw" class="t" style="width:22px">aa&#x200B;bb&#x200B;cc</div>
+<div id="cjk" class="t" style="width:28px">&#x6F22;&#x5B57;&#x65E5;&#x672C;&#x8A9E;&#x6F22;&#x5B57;</div>
+<div id="cjk_hy" class="t" style="width:28px">&#x6F22;&#x5B57;-&#x65E5;&#x672C;-ab</div>
+<div id="cjk_mix" class="t" style="width:22px">ab&#x6F22;cd&#x5B57;ef</div>
+<div id="cjk_punct" class="t" style="width:28px">&#x6F22;&#x5B57;&#x3001;&#x65E5;&#x672C;&#x3002;&#x8A9E;</div>
+<div id="hangul" class="t" style="width:28px">&#xD55C;&#xAE00;&#xD55C;&#xAE00;</div>
+<div id="kana" class="t" style="width:28px">&#x3042;&#x3063;&#x3044;&#x3046;&#x3042;</div>
+<div id="path" class="t" style="width:107px">/usr/local/bin/some-tool</div>
+<div id="slashes" class="t" style="width:22px">a/b/c/d/e</div>
+<div id="winpath" class="t" style="width:52px">C:\Program Files\My-App\bin</div>
+<div id="url" class="t" style="width:77px">https://x.y/z?a=1&amp;b=2</div>
+<div id="url_long" class="t" style="width:38px">https://example.com/a-b/c-d?x=1&amp;y=2</div>
+<div id="uuid" class="t" style="width:43px">123e4567-e89b-12d3</div>
+<div id="plain" class="t" style="width:12px">a!b a.b,c;d:e&amp;f=g%h#i_j@k</div>
+<div id="x_dash_a" class="t" style="width:15px">x -a</div>
+<div id="x_dash_5" class="t" style="width:15px">x -5</div>
+<div id="paren_dash" class="t" style="width:12px">(-a)</div>
+<div id="a_dash_e" class="t" style="width:16px">a -&#xE9;</div>
+<div id="nbhy" class="t" style="width:23px">aaa&#x2011;bbb</div>
+<div id="wj" class="t" style="width:23px">aaa&#x2060;bbb</div>
+<div id="p_normal" class="t" style="width:33px">aa-bbbbbbbbbbbb</div>
+<div id="p_bw" class="t" style="width:33px;overflow-wrap:break-word">aa-bbbbbbbbbbbb</div>
+<div id="p_any" class="t" style="width:33px;overflow-wrap:anywhere">aa-bbbbbbbbbbbb</div>
+<div id="p_wbbw" class="t" style="width:33px;word-break:break-word">aa-bbbbbbbbbbbb</div>
+<div id="p_ball" class="t" style="width:33px;word-break:break-all">aa-bbbbbbbbbbbb</div>
+<div id="p_keep" class="t" style="width:33px;word-break:keep-all">aa-bbbbbbbbbbbb</div>
+<div id="p_nowrap" class="t" style="width:33px;white-space:nowrap">aa-bbbbbbbbbbbb</div>
+<div id="p_pre" class="t" style="width:33px;white-space:pre">aa-bbbbbbbbbbbb</div>
+<div id="p_pw" class="t" style="width:33px;white-space:pre-wrap">aa-bbbbbbbbbbbb</div>
+<div id="p_pw_bw" class="t" style="width:33px;white-space:pre-wrap;overflow-wrap:break-word">aa-bbbbbbbbbbbb</div>
+<div id="p_chain" class="t" style="width:33px;overflow-wrap:break-word">aa-bbbbbbbbbbbb-cc</div>
+<div id="p_pw_sp" class="t" style="width:33px;white-space:pre-wrap">aaa-   bbb</div>
+<div id="p_pw_nl" class="t" style="width:33px;white-space:pre-wrap">aaa-bbb
+ccc-ddd</div>
+<div id="k_cjk" class="t" style="width:28px;word-break:keep-all">&#x6F22;&#x5B57;&#x65E5;&#x672C;-ab&#x8A9E;&#x6F22;</div>
+<div id="n_cjk" class="t" style="width:28px">&#x6F22;&#x5B57;&#x65E5;&#x672C;-ab&#x8A9E;&#x6F22;</div>
+<div id="center" class="t" style="width:38px;text-align:center">foo-bar-baz</div>
+<div id="right" class="t" style="width:38px;text-align:right">foo-bar-baz</div>
+<div id="it_after" class="t" style="width:23px">foo-<b id="s_a">bar</b></div>
+<div id="it_before" class="t" style="width:23px">foo<b id="s_b">-bar</b></div>
+<div id="it_mid" class="t" style="width:13px">a<b id="s_m">-</b>5</div>
+<div id="it_none" class="t" style="width:23px">aaa<b id="s_n">bbb</b></div>
+<div id="atom" class="t" style="width:13px">x<span id="ib1" class="ib"></span>-y</div>
+</div></body></html>

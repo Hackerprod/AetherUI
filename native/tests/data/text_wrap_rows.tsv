@@ -1,0 +1,126 @@
+# P0-06b layout rows: name<TAB>variant (n = white-space as given, p = pre-wrap twin)<TAB>css on #p<TAB>html<TAB>container width<TAB>Chrome 159 lines (| separated, trailing spaces removed)
+# Font: aethersyn-lb-400.ttf at 10px/12px (see tests/visual/fonts/make_synthetic_fonts.py); \\ = backslash, \n = newline, \uXXXX / \UXXXXXXXX = code point.
+hyphen	n		foo-bar-baz	20	foo-|bar-|baz
+hyphen	n		foo-bar-baz	35	foo-|bar-baz
+hyphen	n		foo-bar-baz	45	foo-bar-|baz
+hyphen	n		foo-bar-baz	60	foo-bar-baz
+hyphen	p	white-space:pre-wrap	foo-bar-baz	20	foo-|bar-|baz
+hyphen	p	white-space:pre-wrap	foo-bar-baz	35	foo-|bar-baz
+hyphen	p	white-space:pre-wrap	foo-bar-baz	45	foo-bar-|baz
+hyphen	p	white-space:pre-wrap	foo-bar-baz	60	foo-bar-baz
+date	n		2024-01-02	20	2024-|01-|02
+date	n		2024-01-02	25	2024-|01-02
+date	n		2024-01-02	45	2024-01-|02
+date	p	white-space:pre-wrap	2024-01-02	20	2024-|01-|02
+date	p	white-space:pre-wrap	2024-01-02	25	2024-|01-02
+date	p	white-space:pre-wrap	2024-01-02	45	2024-01-|02
+words_hyphen	n		aa bb-cc dd-ee	20	aa|bb-|cc|dd-|ee
+words_hyphen	n		aa bb-cc dd-ee	25	aa|bb-cc|dd-ee
+words_hyphen	n		aa bb-cc dd-ee	35	aa bb-|cc dd-|ee
+words_hyphen	n		aa bb-cc dd-ee	45	aa bb-cc|dd-ee
+words_hyphen	n		aa bb-cc dd-ee	60	aa bb-cc dd-|ee
+words_hyphen	p	white-space:pre-wrap	aa bb-cc dd-ee	20	aa|bb-|cc|dd-|ee
+words_hyphen	p	white-space:pre-wrap	aa bb-cc dd-ee	25	aa|bb-cc|dd-ee
+words_hyphen	p	white-space:pre-wrap	aa bb-cc dd-ee	35	aa bb-|cc dd-|ee
+words_hyphen	p	white-space:pre-wrap	aa bb-cc dd-ee	45	aa bb-cc|dd-ee
+words_hyphen	p	white-space:pre-wrap	aa bb-cc dd-ee	60	aa bb-cc dd-|ee
+double_hyphen	n		foo--bar	20	foo-|-bar
+double_hyphen	n		foo--bar	25	foo--|bar
+double_hyphen	p	white-space:pre-wrap	foo--bar	20	foo-|-bar
+double_hyphen	p	white-space:pre-wrap	foo--bar	25	foo--|bar
+digits_chain	n		a-1-2-3-4	20	a-1-|2-3-|4
+digits_chain	p	white-space:pre-wrap	a-1-2-3-4	20	a-1-|2-3-|4
+question	n		x?y?z?w	20	x?y?|z?w
+question	p	white-space:pre-wrap	x?y?z?w	20	x?y?|z?w
+parens	n		(aa)(bb)(cc)	45	(aa)(bb)|(cc)
+parens	p	white-space:pre-wrap	(aa)(bb)(cc)	45	(aa)(bb)|(cc)
+em_dash	n		aaa\u2014bbb\u2014ccc	20	aaa|\u2014|bbb|\u2014|ccc
+em_dash	n		aaa\u2014bbb\u2014ccc	25	aaa\u2014|bbb\u2014|ccc
+ellipsis	n		aa\u2026bb\u2026cc	20	aa\u2026|bb\u2026|cc
+zwsp	n		aa\u200Bbb\u200Bcc	20	aa\u200Bbb\u200B|cc
+cjk	n		\u6F22\u5B57\u65E5\u672C\u8A9E\u6F22\u5B57	25	\u6F22\u5B57|\u65E5\u672C|\u8A9E\u6F22|\u5B57
+cjk_hyphen	n		\u6F22\u5B57-\u65E5\u672C-ab	25	\u6F22\u5B57-|\u65E5\u672C-|ab
+cjk_latin	n		ab\u6F22cd\u5B57ef	20	ab\u6F22|cd\u5B57|ef
+cjk_punct	n		\u6F22\u5B57\u3001\u65E5\u672C\u3002\u8A9E	25	\u6F22|\u5B57\u3001|\u65E5|\u672C\u3002|\u8A9E
+hangul	n		\uD55C\uAE00\uD55C\uAE00	25	\uD55C\uAE00|\uD55C\uAE00
+kana	n		\u3042\u3063\u3044\u3046\u3042	25	\u3042\u3063|\u3044\u3046|\u3042
+path_posix	n		/usr/local/bin/some-tool	70	/usr/local/bin/some-|tool
+path_posix	n		/usr/local/bin/some-tool	100	/usr/local/bin/some-|tool
+path_posix	n		/usr/local/bin/some-tool	120	/usr/local/bin/some-tool
+path_posix	p	white-space:pre-wrap	/usr/local/bin/some-tool	70	/usr/local/bin/some-|tool
+path_posix	p	white-space:pre-wrap	/usr/local/bin/some-tool	100	/usr/local/bin/some-|tool
+path_posix	p	white-space:pre-wrap	/usr/local/bin/some-tool	120	/usr/local/bin/some-tool
+path_slashes	n		a/b/c/d/e	20	a/b/c/d/e
+path_slashes	p	white-space:pre-wrap	a/b/c/d/e	20	a/b/c/d/e
+path_windows	n		C:\\Program Files\\My-App\\bin	45	C:\\Program|Files\\My-|App\\bin
+path_windows	n		C:\\Program Files\\My-App\\bin	60	C:\\Program|Files\\My-|App\\bin
+path_windows	p	white-space:pre-wrap	C:\\Program Files\\My-App\\bin	45	C:\\Program|Files\\My-|App\\bin
+path_windows	p	white-space:pre-wrap	C:\\Program Files\\My-App\\bin	60	C:\\Program|Files\\My-|App\\bin
+url	n		https://x.y/z?a=1&b=2	50	https://x.y/z?|a=1&b=2
+url	n		https://x.y/z?a=1&b=2	70	https://x.y/z?|a=1&b=2
+url	n		https://x.y/z?a=1&b=2	90	https://x.y/z?|a=1&b=2
+url	p	white-space:pre-wrap	https://x.y/z?a=1&b=2	50	https://x.y/z?|a=1&b=2
+url	p	white-space:pre-wrap	https://x.y/z?a=1&b=2	70	https://x.y/z?|a=1&b=2
+url	p	white-space:pre-wrap	https://x.y/z?a=1&b=2	90	https://x.y/z?|a=1&b=2
+url_long	n		https://example.com/a-b/c-d?x=1&y=2	35	https://example.com/a-|b/c-d?|x=1&y=2
+url_long	n		https://example.com/a-b/c-d?x=1&y=2	70	https://example.com/a-|b/c-d?x=1&y=2
+url_long	p	white-space:pre-wrap	https://example.com/a-b/c-d?x=1&y=2	35	https://example.com/a-|b/c-d?|x=1&y=2
+url_long	p	white-space:pre-wrap	https://example.com/a-b/c-d?x=1&y=2	70	https://example.com/a-|b/c-d?x=1&y=2
+uuid	n		123e4567-e89b-12d3	40	123e4567-|e89b-|12d3
+uuid	n		123e4567-e89b-12d3	60	123e4567-|e89b-12d3
+uuid	p	white-space:pre-wrap	123e4567-e89b-12d3	40	123e4567-|e89b-|12d3
+uuid	p	white-space:pre-wrap	123e4567-e89b-12d3	60	123e4567-|e89b-12d3
+no_opportunity_punct	n		a!b a.b,c;d:e&f=g%h#i_j@k	10	a!b|a.b,c;d:e&f=g%h#i_j@k
+no_opportunity_punct	n		a!b a.b,c;d:e&f=g%h#i_j@k	20	a!b|a.b,c;d:e&f=g%h#i_j@k
+no_opportunity_punct	p	white-space:pre-wrap	a!b a.b,c;d:e&f=g%h#i_j@k	10	a!b|a.b,c;d:e&f=g%h#i_j@k
+no_opportunity_punct	p	white-space:pre-wrap	a!b a.b,c;d:e&f=g%h#i_j@k	20	a!b|a.b,c;d:e&f=g%h#i_j@k
+numbers	n		1,234.56 12:30:45 v1.2.3	20	1,234.56|12:30:45|v1.2.3
+numbers	n		1,234.56 12:30:45 v1.2.3	40	1,234.56|12:30:45|v1.2.3
+numbers	p	white-space:pre-wrap	1,234.56 12:30:45 v1.2.3	20	1,234.56|12:30:45|v1.2.3
+numbers	p	white-space:pre-wrap	1,234.56 12:30:45 v1.2.3	40	1,234.56|12:30:45|v1.2.3
+nbsp	n		aaa\u00A0bbb	20	aaa\u00A0bbb
+nb_hyphen	n		aaa\u2011bbb	20	aaa\u2011bbb
+word_joiner	n		aaa\u2060bbb	20	aaa\u2060bbb
+x_dash_a	n		x -a	15	x -|a
+x_dash_a	p	white-space:pre-wrap	x -a	15	x -|a
+x_dash_5	n		x -5	15	x|-5
+x_dash_5	p	white-space:pre-wrap	x -5	15	x|-5
+paren_dash	n		(-a)	10	(-|a)
+paren_dash	p	white-space:pre-wrap	(-a)	10	(-|a)
+a_dash_eacute	n		a -\u00E9	13	a|-\u00E9
+e_acute_1	n		\u00E9-1	10	\u00E9-1
+prefix_hyphen_lines	n		aaa bbb-ccc ddd	20	aaa|bbb-|ccc|ddd
+prefix_hyphen_lines	n		aaa bbb-ccc ddd	30	aaa|bbb-|ccc|ddd
+prefix_hyphen_lines	p	white-space:pre-wrap	aaa bbb-ccc ddd	20	aaa|bbb-|ccc|ddd
+prefix_hyphen_lines	p	white-space:pre-wrap	aaa bbb-ccc ddd	30	aaa|bbb-|ccc|ddd
+p_normal	n		aa-bbbbbbbbbbbb	30	aa-|bbbbbbbbbbbb
+p_normal	p	white-space:pre-wrap	aa-bbbbbbbbbbbb	30	aa-|bbbbbbbbbbbb
+p_break_word	n	overflow-wrap:break-word	aa-bbbbbbbbbbbb	30	aa-|bbbbbb|bbbbbb
+p_break_word	p	overflow-wrap:break-word;white-space:pre-wrap	aa-bbbbbbbbbbbb	30	aa-|bbbbbb|bbbbbb
+p_anywhere	n	overflow-wrap:anywhere	aa-bbbbbbbbbbbb	30	aa-|bbbbbb|bbbbbb
+p_anywhere	p	overflow-wrap:anywhere;white-space:pre-wrap	aa-bbbbbbbbbbbb	30	aa-|bbbbbb|bbbbbb
+p_wordbreak_bw	n	word-break:break-word	aa-bbbbbbbbbbbb	30	aa-|bbbbbb|bbbbbb
+p_wordbreak_bw	p	word-break:break-word;white-space:pre-wrap	aa-bbbbbbbbbbbb	30	aa-|bbbbbb|bbbbbb
+p_break_all	n	word-break:break-all	aa-bbbbbbbbbbbb	30	aa-bbb|bbbbbb|bbb
+p_break_all	p	word-break:break-all;white-space:pre-wrap	aa-bbbbbbbbbbbb	30	aa-bbb|bbbbbb|bbb
+p_keep_all	n	word-break:keep-all	aa-bbbbbbbbbbbb	30	aa-|bbbbbbbbbbbb
+p_keep_all	p	word-break:keep-all;white-space:pre-wrap	aa-bbbbbbbbbbbb	30	aa-|bbbbbbbbbbbb
+p_nowrap	n	white-space:nowrap	aa-bbbbbbbbbbbb	30	aa-bbbbbbbbbbbb
+p_pre	n	white-space:pre	aa-bbbbbbbbbbbb	30	aa-bbbbbbbbbbbb
+p_prewrap_bw	n	overflow-wrap:break-word	aa-bbbbbbbbbbbb	30	aa-|bbbbbb|bbbbbb
+p_prewrap_bw	p	overflow-wrap:break-word;white-space:pre-wrap	aa-bbbbbbbbbbbb	30	aa-|bbbbbb|bbbbbb
+p_bw_chain	n	overflow-wrap:break-word	aa-bbbbbbbbbbbb-cc	30	aa-|bbbbbb|bbbbbb|-cc
+p_bw_chain	p	overflow-wrap:break-word;white-space:pre-wrap	aa-bbbbbbbbbbbb-cc	30	aa-|bbbbbb|bbbbbb|-cc
+p_xx_yyyy	n	overflow-wrap:break-word	xx-yyyy-zzzzzzzzzzzzzzzz	30	xx-|yyyy-|zzzzzz|zzzzzz|zzzz
+p_xx_yyyy	p	overflow-wrap:break-word;white-space:pre-wrap	xx-yyyy-zzzzzzzzzzzzzzzz	30	xx-|yyyy-|zzzzzz|zzzzzz|zzzz
+p_keepall_cjk	n	word-break:keep-all	\u6F22\u5B57\u65E5\u672C-ab\u8A9E\u6F22	25	\u6F22\u5B57\u65E5\u672C-|ab\u8A9E\u6F22
+p_normal_cjk	n		\u6F22\u5B57\u65E5\u672C-ab\u8A9E\u6F22	25	\u6F22\u5B57|\u65E5\u672C-|ab\u8A9E|\u6F22
+align_center	n	text-align:center	foo-bar-baz	35	foo-|bar-baz
+align_right	n	text-align:right	foo-bar-baz	35	foo-|bar-baz
+item_after	n		foo-<b>bar</b>	20	foo-|bar
+item_before	n		foo<b>-bar</b>	20	foo-|bar
+item_mid	n		a<b>-</b>5	10	a-|5
+item_none	n		aaa<b>bbb</b>	20	aaabbb
+inline_block	n		x<span style="display:inline-block;width:5px;height:5px"></span>-y	10	x|-y
+prewrap_spaces	n	white-space:pre-wrap	aaa-   bbb	30	aaa-|bbb
+prewrap_newline	n	white-space:pre-wrap	aaa-bbb\nccc-ddd	30	aaa-|bbb|ccc-|ddd

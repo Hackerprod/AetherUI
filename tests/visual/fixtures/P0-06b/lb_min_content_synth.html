@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+@font-face{font-family:AetherSynLb;font-weight:400;src:url(../../fonts/aethersyn-lb-400.ttf) format("truetype")}
+html,body{margin:0;padding:0;background-color:#ffffff;color:#000000;font-family:Arial;font-size:16px;font-weight:400;line-height:normal}
+.k{position:relative;margin:0 0 6px 10px;font-family:AetherSynLb;font-size:10px;line-height:12px}
+.k b{font-weight:400}
+.b1{background-color:#e0e8f4}
+.b2{background-color:#f4e0e0}
+.sib{width:5px;height:5px;background-color:#c04040}
+</style></head><body>
+<!-- P0-06b: min-content / shrink-to-fit sizes of a word with line-break opportunities (T = aaaa-bbbb, 45px, widest atom 25px). Numbers are Chrome 159's; AetherSynLb at 10px/12px, every ASCII character 5px. -->
+<div class="k"><div id="flex_auto" class="b1" style="display:flex;width:40px"><div id="i1" class="b2">aaaa-bbbb</div><div id="x1" class="sib"></div></div></div>
+<div class="k"><div id="flex_min0" class="b1" style="display:flex;width:40px"><div id="i2" class="b2" style="min-width:0">aaaa-bbbb</div><div id="x2" class="sib"></div></div></div>
+<div class="k"><div id="flex_fit" class="b1" style="display:flex;width:100px"><div id="i3" class="b2">aaaa-bbbb</div><div id="i3b" class="b2">aaaa-bbbb</div></div></div>
+<div class="k"><div id="ib_host" class="b1" style="width:40px"><div id="ib" class="b2" style="display:inline-block">aaaa-bbbb</div></div></div>
+<div class="k"><div id="minc" class="b1" style="width:min-content">aaaa-bbbb</div></div>
+<div class="k"><div id="fitc" class="b1" style="width:fit-content;max-width:30px">aaaa-bbbb</div></div>
+<div class="k"><div id="grid_auto" class="b1" style="display:grid;grid-template-columns:auto auto;width:60px"><div id="i4" class="b2">aaaa-bbbb</div><div id="i4b" class="b2">aaaa-bbbb</div></div></div>
+<div class="k"><div id="grid_fr" class="b1" style="display:grid;grid-template-columns:1fr 1fr;width:60px"><div id="i5" class="b2">aaaa-bbbb</div><div id="i5b" class="b2">aaaa-bbbb</div></div></div>
+<div class="k"><div id="tbl" class="b1" style="display:table;width:40px"><div style="display:table-row"><div id="cell" class="b2" style="display:table-cell">aaaa-bbbb</div></div></div></div>
+<div class="k"><div id="abs_host" class="b1" style="position:relative;width:200px;height:40px"><div id="abs" class="b2" style="position:absolute;left:0;top:0;max-width:30px">aaaa-bbbb</div></div></div>
+<div class="k"><div id="path_flex" class="b1" style="display:flex;width:70px"><div id="path" class="b2">/usr/local/bin/some-tool</div><div id="x3" class="sib"></div></div></div>
+<div class="k"><div id="bw_flex" class="b1" style="display:flex;width:40px"><div id="i6" class="b2" style="min-width:0;overflow-wrap:break-word">aaaa-bbbb-ccccccccc</div><div id="x4" class="sib"></div></div></div>
+<div class="k"><div id="bw_ib_host" class="b1" style="width:40px"><div id="bw_ib" class="b2" style="display:inline-block;overflow-wrap:break-word">aaaa-bbbb-ccccccccc</div></div></div>
+<div class="k"><div id="any_minc" class="b1" style="width:min-content;overflow-wrap:anywhere">aaaa-bbbb</div></div>
+<div class="k"><div id="nowrap_minc" class="b1" style="width:min-content;white-space:nowrap">aaaa-bbbb</div></div>
+<div class="k"><div id="pw_minc" class="b1" style="width:min-content;white-space:pre-wrap">aaaa-bbbb</div></div>
+<div class="k"><div id="two_items" class="b1" style="width:min-content">aaaa-<b id="s_two">bb</b>b</div></div>
+</body></html>

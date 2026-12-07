@@ -28,6 +28,7 @@ struct policy {
     bool all_opportunity = false; // a break between any two clusters, the unit fills the current line (break-all)
     bool emergency = false;       // the unit moves to a fresh line first, is broken only when it still does not fit
     bool min_breaks = false;      // min-content of the unit is its widest cluster
+    bool keep_all = false;        // P0-06b: word-break:keep-all; changes only the UAX #14 opportunities (never active()/min_breaks)
     constexpr bool active() const noexcept { return all_opportunity || emergency; }
 };
 constexpr policy policy_from_bits(uint8_t bits) noexcept {
@@ -36,6 +37,7 @@ constexpr policy policy_from_bits(uint8_t bits) noexcept {
     out.all_opportunity = word_break == 1;
     out.emergency = overflow_wrap == 1 || overflow_wrap == 2 || word_break == 3;
     out.min_breaks = word_break == 1 || word_break == 3 || overflow_wrap == 2;
+    out.keep_all = word_break == 2;
     return out;
 }
 

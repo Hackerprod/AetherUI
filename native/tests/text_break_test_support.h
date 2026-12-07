@@ -2,6 +2,7 @@
 // expected number is host independent) and a fixture that exposes the text fragments of a container line by line.
 // Advances at font:10px/12px: A=6, B=5, C=4, space=3, any other ASCII 5; a non-ASCII base code point 5, combining
 // marks / ZWJ / variation selectors / tags 0. Chrome 159 measurements of the same synthetic font (aethersyn-400.ttf).
+// P0-06b adds the advances of aethersyn-lb-400.ttf for the code points its rows use (see advance_of).
 #pragma once
 #include <aether/aether.h>
 #include <aether/aether_contextual_style.h>
@@ -19,8 +20,16 @@ namespace tbt {
 inline std::vector<std::string>& host_log() { static std::vector<std::string> log; return log; }
 inline bool& host_logging() { static bool on = false; return on; }
 
+// P0-06b tests switch this on: the advances of aethersyn-lb-400.ttf (em dash / CJK 10, NBSP 3, ZWSP 0). Off, every non-ASCII base is 5
+// as before (the P0-06 rows use CJK clusters with 5px advances).
+inline bool& lb_advances() { static bool on = false; return on; }
+
 inline float advance_of(uint32_t cp) {
     if (cp == 0x200D || cp == 0xFE0F || (cp >= 0x0300 && cp <= 0x036F)) return 0.f;
+    // P0-06b (aethersyn-lb-400.ttf): em dash and CJK / kana / Hangul / fullwidth forms are 10, NBSP 3, ZWSP / WJ / BOM 0.
+    if (lb_advances() && (cp == 0x200B || cp == 0x2060 || cp == 0xFEFF)) return 0.f;
+    if (lb_advances() && (cp == 0xA0 || cp == 0x2007 || cp == 0x202F)) return 3.f;
+    if (lb_advances() && (cp == 0x2014 || cp == 0x2015 || (cp >= 0x3000 && cp <= 0x9FFF) || (cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0xFF00 && cp <= 0xFFEF))) return 10.f;
     if (cp == 'A') return 6.f;
     if (cp == 'B') return 5.f;
     if (cp == 'C') return 4.f;

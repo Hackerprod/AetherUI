@@ -1,0 +1,21 @@
+{
+  "viewports": [
+    [
+      420,
+      520
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "elements:missing:#s*",
+      "reason": "plain inline elements have no layout box (INL-01); the words they hold are laid out and gated through the pixel and block text gates"
+    },
+    {
+      "id": "text:#s*:missing",
+      "reason": "plain inline elements have no layout box (INL-01), their text is owned by the enclosing block in the engine"
+    }
+  ]
+}

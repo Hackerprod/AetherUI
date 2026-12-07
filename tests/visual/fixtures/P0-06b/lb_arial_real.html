@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+html,body{margin:0;padding:0;background-color:#ffffff;color:#000000;font-family:Arial;font-size:14px;font-weight:400;line-height:20px}
+.col>div{margin:0 0 8px 8px;background-color:#e8eef8}
+.fl{display:flex;align-items:flex-start;margin:0 0 8px 8px}
+.fl>div{background-color:#e8eef8}
+</style></head><body>
+<!-- P0-06b: real Arial 14px/20px. Container widths come from the Chrome canvas prefix widths of every candidate line (work/P0-06b/tools/arialfit.py):
+     every wrap decision is at least 10px away from the width (the P0-06 3.5px exception is not needed here, atoms are wide). Rows: Windows path, POSIX path, URL with ? and &, prose with hyphens, UUID, dates, numbers. -->
+<div class="col">
+<div id="win3" style="width:203px">C:\Program Files\Common Files\Aether-Tools\bin\aether-cli.exe</div>
+<div id="win4" style="width:154px">C:\Program Files\Common Files\Aether-Tools\bin\aether-cli.exe</div>
+<div id="posix3" style="width:202px">/var/lib/aether-cache/segments/20240601-segment-000042.bin</div>
+<div id="posix4" style="width:109px">/var/lib/aether-cache/segments/20240601-segment-000042.bin</div>
+<div id="url_a" style="width:290px">https://example.com/downloads/archive-2024/report-final.pdf?version=2&amp;lang=en</div>
+<div id="url_b" style="width:354px">https://example.com/downloads/archive-2024/report-final.pdf?version=2&amp;lang=en</div>
+<div id="url_c" style="width:400px">https://example.com/downloads/archive-2024/report-final.pdf?version=2&amp;lang=en</div>
+<div id="prose3" style="width:210px">A well-known, state-of-the-art, cross-platform toolkit for server-side rendering</div>
+<div id="prose4" style="width:154px">A well-known, state-of-the-art, cross-platform toolkit for server-side rendering</div>
+<div id="uuid3" style="width:121px">123e4567-e89b-12d3-a456-426614174000</div>
+<div id="uuid4" style="width:83px">123e4567-e89b-12d3-a456-426614174000</div>
+<div id="dates" style="width:167px">2024-06-01 2024-06-02 2024-06-03 2024-06-04 2024-06-05</div>
+<div id="numbers" style="width:159px">1,234.56 3.14159 10/20/2024 12:30-13:45 (a)(b)(c) a?b?c</div>
+<div id="bw_url" style="width:290px;overflow-wrap:break-word">https://example.com/downloads/archive-2024/report-final.pdf?version=2&amp;lang=en</div>
+</div>
+<div class="fl" style="width:200px"><div id="fl_uuid" style="min-width:0;overflow-wrap:break-word;width:121px">123e4567-e89b-12d3-a456-426614174000</div></div>
+</body></html>
