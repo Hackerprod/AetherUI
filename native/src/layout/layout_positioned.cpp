@@ -230,7 +230,8 @@ void layout_positioned_children(
                     const auto axis = flex_axis(parent_box->style.flex_direction);
                     if (axis.horizontal) {
                         const auto justify = parent_box->style.justify_content;
-                        center_bias = justify == AETHER_JUSTIFY_CENTER;
+                        center_bias = justify == AETHER_JUSTIFY_CENTER || justify == AETHER_JUSTIFY_SPACE_AROUND ||
+                            justify == AETHER_JUSTIFY_SPACE_EVENLY;   // P0-05b: sole-item fallback is centre
                         end_bias = justify == AETHER_JUSTIFY_LOGICAL_END ||
                             (justify != AETHER_JUSTIFY_LOGICAL_START &&
                              ((justify == AETHER_JUSTIFY_END) != axis.reverse));

@@ -177,6 +177,61 @@ internal static class NativeAbiDriftTests
             "DisplayKind 10..16 must be ListItem, TableRowGroup, TableHeaderGroup, TableFooterGroup, TableCaption, InlineFlex, Grid.");
     }
 
+    /// <summary>
+    /// aether_justify_content_t and aether_align_self_t carry explicit enumerator values (aliases, -1), which
+    /// <see cref="ParseEnum"/> rejects, so this check resolves values itself: explicit number, alias to an earlier
+    /// enumerator, or previous + 1. P0-05b (ABI 0.45) appended SpaceAround/SpaceEvenly/Baseline.
+    /// </summary>
+    internal static void FlexAlignmentEnumsMatchHeader()
+    {
+        var header = StripComments(ReadAetherHeader());
+        void Compare<TEnum>(string nativeType, string prefix) where TEnum : struct, Enum
+        {
+            var native = ParseEnumValues(header, nativeType);
+            foreach (var name in Enum.GetNames<TEnum>())
+            {
+                var key = prefix + Regex.Replace(name, "(?<!^)([A-Z])", "_$1").ToUpperInvariant();
+                Require(native.TryGetValue(key, out var value), $"{nativeType} has no enumerator {key} for managed {typeof(TEnum).Name}.{name}.");
+                Require(Convert.ToInt64(Enum.Parse<TEnum>(name)) == value,
+                    $"{typeof(TEnum).Name}.{name} is {Convert.ToInt64(Enum.Parse<TEnum>(name))} but {key} is {value} in aether.h.");
+            }
+        }
+        // Historical managed aliases (FlexStart/FlexEnd/LogicalStart/LogicalEnd) map onto START/END/LOGICAL_*.
+        var justify = ParseEnumValues(header, "aether_justify_content_t");
+        Require(justify["AETHER_JUSTIFY_SPACE_AROUND"] == 6 && justify["AETHER_JUSTIFY_SPACE_EVENLY"] == 7 && justify["AETHER_JUSTIFY_LOGICAL_END"] == 5,
+            "aether_justify_content_t: SPACE_AROUND/SPACE_EVENLY must be 6/7 (appended in ABI 0.45).");
+        Require((int)JustifyContent.SpaceAround == justify["AETHER_JUSTIFY_SPACE_AROUND"] && (int)JustifyContent.SpaceEvenly == justify["AETHER_JUSTIFY_SPACE_EVENLY"] &&
+                (int)JustifyContent.SpaceBetween == justify["AETHER_JUSTIFY_SPACE_BETWEEN"] && (int)JustifyContent.LogicalEnd == justify["AETHER_JUSTIFY_LOGICAL_END"],
+            "JustifyContent does not mirror aether_justify_content_t.");
+        Compare<AlignItems>("aether_align_items_t", "AETHER_ALIGN_");
+        var self = ParseEnumValues(header, "aether_align_self_t", ParseEnumValues(header, "aether_align_items_t"));
+        Require(self["AETHER_ALIGN_SELF_AUTO"] == -1 && self["AETHER_ALIGN_SELF_BASELINE"] == 4, "aether_align_self_t: AUTO must be -1 and BASELINE 4.");
+        Require((int)AlignSelf.Auto == -1 && (int)AlignSelf.Baseline == self["AETHER_ALIGN_SELF_BASELINE"] && (int)AlignSelf.End == self["AETHER_ALIGN_SELF_END"],
+            "AlignSelf does not mirror aether_align_self_t.");
+    }
+
+    private static Dictionary<string, long> ParseEnumValues(string strippedHeader, string typeName, IReadOnlyDictionary<string, long>? outer = null)
+    {
+        var m = Regex.Match(strippedHeader, @"typedef\s+enum\s*\{([^}]*)\}\s*" + Regex.Escape(typeName) + @"\s*;");
+        Require(m.Success, $"enum {typeName} not found in aether.h (header format changed?)");
+        var values = new Dictionary<string, long>();
+        long next = 0;
+        foreach (var part in m.Groups[1].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var pieces = part.Split('=', 2, StringSplitOptions.TrimEntries);
+            if (pieces.Length == 2)
+            {
+                var text = pieces[1];
+                next = long.TryParse(text, out var number) ? number
+                    : values.TryGetValue(text, out var alias) ? alias
+                    : outer is not null && outer.TryGetValue(text, out var outerAlias) ? outerAlias
+                    : throw new InvalidOperationException($"{typeName}.{pieces[0]}: cannot resolve '{text}'.");
+            }
+            values[pieces[0]] = next++;
+        }
+        return values;
+    }
+
     // ---- helpers -----------------------------------------------------------------------------
 
     private static void Require(bool condition, string message)

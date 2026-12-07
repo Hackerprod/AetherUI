@@ -20,8 +20,8 @@ support: only the explicitly listed keywords below are admitted.
 | display | block flex none initial inherit unset | display consumer; other layout modes excluded |
 | flex-direction | row row-reverse column column-reverse initial inherit unset | physical flex flows |
 | flex-wrap | nowrap wrap initial | wrap-reverse excluded |
-| justify-content | start end flex-start flex-end center space-between initial inherit unset | native space-around/evenly approximate center, therefore excluded |
-| align-items | start end flex-start flex-end center stretch initial | native baseline approximation excluded |
+| justify-content | start end flex-start flex-end center space-between initial inherit unset | native space-around/evenly are real since ABI 0.45 (P0-05b); this profile still excludes them |
+| align-items | start end flex-start flex-end center stretch initial | native baseline is real since ABI 0.45 (P0-05b, flex rows); this profile still excludes it |
 | align-self | previous row plus auto | auto resolves from parent |
 | align-content | stretch initial | other native ignored values excluded |
 | position | static initial | positioned subtree outside RTL proof |

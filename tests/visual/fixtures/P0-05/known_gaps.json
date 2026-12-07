@@ -10,42 +10,6 @@
   ],
   "xfail": [
     {
-      "id": "box:#p0",
-      "reason": "flex align-items:baseline is parsed but mapped to flex-start (no baseline alignment in the flex algorithm; needs an appended aether_align_items_t value, P0-05b): items and chip sit at the start instead of on the shared baseline."
-    },
-    {
-      "id": "box:#c0",
-      "reason": "flex align-items:baseline is parsed but mapped to flex-start (no baseline alignment in the flex algorithm; needs an appended aether_align_items_t value, P0-05b): items and chip sit at the start instead of on the shared baseline."
-    },
-    {
-      "id": "box:#i0",
-      "reason": "flex align-items:baseline is parsed but mapped to flex-start (no baseline alignment in the flex algorithm; needs an appended aether_align_items_t value, P0-05b): items and chip sit at the start instead of on the shared baseline."
-    },
-    {
-      "id": "box:#j0",
-      "reason": "flex align-items:baseline is parsed but mapped to flex-start (no baseline alignment in the flex algorithm; needs an appended aether_align_items_t value, P0-05b): items and chip sit at the start instead of on the shared baseline."
-    },
-    {
-      "id": "box:#k0",
-      "reason": "flex align-items:baseline is parsed but mapped to flex-start (no baseline alignment in the flex algorithm; needs an appended aether_align_items_t value, P0-05b): items and chip sit at the start instead of on the shared baseline."
-    },
-    {
-      "id": "box:#i1",
-      "reason": "justify-content:space-around is not an ABI value yet; the engine centres the items (P0-05b: appended aether_justify_content_t values)."
-    },
-    {
-      "id": "box:#j1",
-      "reason": "justify-content:space-around is not an ABI value yet; the engine centres the items (P0-05b: appended aether_justify_content_t values)."
-    },
-    {
-      "id": "box:#i2",
-      "reason": "justify-content:space-evenly is not an ABI value yet; the engine centres the items (P0-05b: appended aether_justify_content_t values)."
-    },
-    {
-      "id": "box:#j2",
-      "reason": "justify-content:space-evenly is not an ABI value yet; the engine centres the items (P0-05b: appended aether_justify_content_t values)."
-    },
-    {
       "id": "box:#p3",
       "reason": "UA sheet lacks `button{line-height:normal;color:buttontext}` and `font:` handling: a <button> inherits line-height 1.5 (31 px tall instead of Chrome's 26) and the engine UA colour is #202124 instead of black; same difference as a plain <button> (P1-02 forms)."
     },
@@ -74,44 +38,12 @@
       "reason": "UA sheet lacks `button{line-height:normal;color:buttontext}` and `font:` handling: a <button> inherits line-height 1.5 (31 px tall instead of Chrome's 26) and the engine UA colour is #202124 instead of black; same difference as a plain <button> (P1-02 forms)."
     },
     {
-      "id": "text:#p0:0:y",
-      "reason": "flex align-items:baseline is parsed but mapped to flex-start (no baseline alignment in the flex algorithm; needs an appended aether_align_items_t value, P0-05b): items and chip sit at the start instead of on the shared baseline."
-    },
-    {
-      "id": "text:#k0:0:y",
-      "reason": "flex align-items:baseline is parsed but mapped to flex-start (no baseline alignment in the flex algorithm; needs an appended aether_align_items_t value, P0-05b): items and chip sit at the start instead of on the shared baseline."
-    },
-    {
       "id": "text:#p3:0:y",
       "reason": "UA sheet lacks `button{line-height:normal;color:buttontext}` and `font:` handling: a <button> inherits line-height 1.5 (31 px tall instead of Chrome's 26) and the engine UA colour is #202124 instead of black; same difference as a plain <button> (P1-02 forms)."
     },
     {
-      "id": "pixels:flat:body>div[0]",
-      "reason": "flex align-items:baseline is parsed but mapped to flex-start (no baseline alignment in the flex algorithm; needs an appended aether_align_items_t value, P0-05b): items and chip sit at the start instead of on the shared baseline."
-    },
-    {
-      "id": "pixels:flat:#p0",
-      "reason": "flex align-items:baseline is parsed but mapped to flex-start (no baseline alignment in the flex algorithm; needs an appended aether_align_items_t value, P0-05b): items and chip sit at the start instead of on the shared baseline."
-    },
-    {
-      "id": "pixels:flat:#c0",
-      "reason": "flex align-items:baseline is parsed but mapped to flex-start (no baseline alignment in the flex algorithm; needs an appended aether_align_items_t value, P0-05b): items and chip sit at the start instead of on the shared baseline."
-    },
-    {
-      "id": "pixels:flat:#j0",
-      "reason": "flex align-items:baseline is parsed but mapped to flex-start (no baseline alignment in the flex algorithm; needs an appended aether_align_items_t value, P0-05b): items and chip sit at the start instead of on the shared baseline."
-    },
-    {
-      "id": "pixels:flat:#k0",
-      "reason": "flex align-items:baseline is parsed but mapped to flex-start (no baseline alignment in the flex algorithm; needs an appended aether_align_items_t value, P0-05b): items and chip sit at the start instead of on the shared baseline."
-    },
-    {
       "id": "pixels:flat:body>div[3]",
       "reason": "UA sheet lacks `button{line-height:normal;color:buttontext}` and `font:` handling: a <button> inherits line-height 1.5 (31 px tall instead of Chrome's 26) and the engine UA colour is #202124 instead of black; same difference as a plain <button> (P1-02 forms)."
-    },
-    {
-      "id": "pixels:edge-away:#c0",
-      "reason": "flex align-items:baseline is parsed but mapped to flex-start (no baseline alignment in the flex algorithm; needs an appended aether_align_items_t value, P0-05b): items and chip sit at the start instead of on the shared baseline."
     }
   ]
 }

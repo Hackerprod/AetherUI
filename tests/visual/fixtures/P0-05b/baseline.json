@@ -1,0 +1,21 @@
+{
+  "viewports": [
+    [
+      420,
+      1711
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "style:#bb11:display",
+      "reason": "Computed display of a blockified box: Chrome reports `block` for the span child of a flex container (flex item) and the engine keeps the specified `inline`. Layout is already blockified (geometry equal); computed-style gap, same class as P0-05/chip_basic style:#i10:display."
+    },
+    {
+      "id": "hit:42,1197",
+      "reason": "Chrome hit-tests the text fragment, whose content area (37 px for 32px Arial at line-height:1) is 2.5 px taller than the 32 px line box, so a point 2 px above `#b15` still returns it; the engine hit test uses the box rect and returns the flex container. Geometry of every box is equal; hit-test ink-overflow gap, independent of baseline alignment."
+    }
+  ]
+}

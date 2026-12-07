@@ -607,12 +607,23 @@ static float flex_line_used_main_size(const std::vector<aether_layout_box_s*>& b
     return used;
 }
 
+// P0-05b: with `ascent` (baseline alignment active; NaN entries do not participate) the participants form one
+// group whose extent is the largest ascent plus the largest descent below the shared baseline (Flexbox 9.4 step 8).
 static float flex_line_cross_size(const std::vector<aether_layout_box_s*>& boxes,
-                                  const aether_flex_line_s& line, bool horizontal) {
+                                  const aether_flex_line_s& line, bool horizontal,
+                                  const std::vector<float>* ascent = nullptr) {
     float size = 0.f;
+    float max_ascent = -INFINITY, max_below = 0.f;
     for (const size_t index : line.item_indices) {
-        size = std::max(size, flex_box_cross_size(boxes[index], horizontal));
+        const float cross = flex_box_cross_size(boxes[index], horizontal);
+        if (ascent && !ascent->empty() && std::isfinite((*ascent)[index])) {
+            max_ascent = std::max(max_ascent, (*ascent)[index]);
+            max_below = std::max(max_below, cross - (*ascent)[index]);
+            continue;
+        }
+        size = std::max(size, cross);
     }
+    if (std::isfinite(max_ascent)) size = std::max(size, max_ascent + max_below);
     return size;
 }
 
@@ -750,10 +761,30 @@ float layout_flex_children(
     // is reconstructed for stretch. Lines own disjoint item indices, so the
     // second pass can reread each untouched line without temporary allocation.
     const auto& lines = resolved.resolution.lines;
+    // P0-05b: first-baseline alignment. Only horizontal-tb rows and only when the host opted into Chrome line
+    // metrics (same gate as the inline baseline model); anywhere else `baseline` behaves as start. Items with an
+    // auto cross margin are excluded (Chrome 159), baseline-less items synthesise one from their border box.
+    std::vector<float> item_ascent;
+    if (layout_baseline_model(engine) && horizontal && !column && (!writing || writing->writing_mode() == 0)) {
+        item_ascent.assign(children.size(), NAN);
+        bool any = false;
+        for (size_t index = 0; index < children.size(); ++index) {
+            const auto child_style = get_style(styles, children[index]);
+            if (flex_cross_alignment(style, child_style) != AETHER_ALIGN_BASELINE ||
+                flex_cross_margins_are_auto(child_style, horizontal) || !resolved.boxes[index]) continue;
+            float ascent = 0.f;
+            if (layout_flex_item_baseline(engine, resolved.boxes[index], ascent)) { item_ascent[index] = ascent; any = true; }
+        }
+        if (!any) item_ascent.clear();
+    }
+    // P0-05b: align-content of a wrapping container (grid sidecar). `normal`/`stretch` keep the equal line stretch.
+    const auto grid_sidecar = writing ? writing->grid() : aether::css::grid_style_ref{};
+    const auto align_content = style.flex_wrap && grid_sidecar ? grid_sidecar->align_content : aether::css::grid_align::normal;
+    const bool stretch_lines = align_content == aether::css::grid_align::normal || align_content == aether::css::grid_align::stretch;
     float natural_cross_size = cross_gap * static_cast<float>(lines.empty() ? 0 : lines.size() - 1);
     if (!definite_line_cross_size) {
         for (const auto& line : lines) {
-            natural_cross_size += flex_line_cross_size(resolved.boxes, line, horizontal);
+            natural_cross_size += flex_line_cross_size(resolved.boxes, line, horizontal, &item_ascent);
         }
     }
     const float natural_cross_height = has_definite_height ? content.height : natural_cross_size;
@@ -761,24 +792,36 @@ float layout_flex_children(
         ? *definite_line_cross_size : used_cross_size_for_height(natural_cross_height);
     // Only the effective initial/stretch policy is represented by the style.
     // A wrapping container keeps natural lines on overflow, even for one line.
-    const float line_stretch = style.flex_wrap
+    const float line_stretch = style.flex_wrap && stretch_lines
         ? std::max(0.f, used_cross_size - natural_cross_size) / static_cast<float>(lines.empty() ? 1 : lines.size())
         : 0.f;
 
     float total_main_size = 0.f;
     placement.cross_extents.reserve(lines.size());
+    placement.align_content = align_content;
     for (const auto& line : lines) {
         const float cross_extent = style.flex_wrap
-            ? flex_line_cross_size(resolved.boxes, line, horizontal) + line_stretch
+            ? flex_line_cross_size(resolved.boxes, line, horizontal, &item_ascent) + line_stretch
             : used_cross_size;
         stretch_flex_line_items(engine, styles, children, resolved, line,
             content, containing_height, style, horizontal, cross_extent, result);
         placement.cross_extents.push_back(cross_extent);
+        if (!item_ascent.empty()) {
+            float line_max = NAN;
+            for (const size_t index : line.item_indices)
+                if (std::isfinite(item_ascent[index])) line_max = std::isfinite(line_max) ? std::max(line_max, item_ascent[index]) : item_ascent[index];
+            placement.line_max_ascent.push_back(line_max);
+            // Only the first line decides the container's own baseline (Flexbox 8.5).
+            if (&line == &lines.front())
+                for (const size_t index : line.item_indices)
+                    if (std::isfinite(item_ascent[index])) resolved.boxes[index]->flex_baseline_item = true;
+        }
         total_main_size = std::max(total_main_size,
             flex_line_used_main_size(resolved.boxes, line, horizontal, gap));
         for (const size_t index : line.item_indices) parent_box->add_child(resolved.boxes[index]);
     }
     placement.children = &children;
+    placement.item_ascent = std::move(item_ascent);
     placement.boxes = std::move(resolved.boxes);
     placement.lines = std::move(resolved.resolution.lines);
     placement.gap = gap;
@@ -805,6 +848,31 @@ void place_flex_children(const StyleLookup* styles,
     const float cross_origin = horizontal ? final_content.y : final_content.x;
     const float total_cross_extent = horizontal ? final_content.height : final_content.width;
     float cross_distance = 0.f;
+    // P0-05b: align-content for a wrapping container. Free space is measured against the final content cross size
+    // (an auto-height container has none). center/end are unsafe (may overflow at the start, Chrome 159); the
+    // distributing values fall back to start when the free space is negative.
+    float line_spacing = 0.f;
+    if (style.flex_wrap && !plan.lines.empty()) {
+        using aether::css::grid_align;
+        const float lines_count = static_cast<float>(plan.lines.size());
+        float used = plan.cross_gap * (lines_count - 1.f);
+        for (const float extent : plan.cross_extents) used += extent;
+        const float cross_free = total_cross_extent - used;
+        switch (plan.align_content) {
+        case grid_align::end: cross_distance = cross_free; break;
+        case grid_align::center: cross_distance = cross_free / 2.f; break;
+        case grid_align::space_between:
+            if (cross_free > 0.f && lines_count > 1.f) line_spacing = cross_free / (lines_count - 1.f);
+            break;
+        case grid_align::space_around:
+            if (cross_free > 0.f) { line_spacing = cross_free / lines_count; cross_distance = line_spacing / 2.f; }
+            break;
+        case grid_align::space_evenly:
+            if (cross_free > 0.f) { line_spacing = cross_free / (lines_count + 1.f); cross_distance = line_spacing; }
+            break;
+        default: break;   // normal/stretch (lines already stretched) and start
+        }
+    }
     for (size_t line_index = 0; line_index < plan.lines.size(); ++line_index) {
         const auto& line = plan.lines[line_index];
         const float cross_extent = plan.cross_extents[line_index];
@@ -816,6 +884,13 @@ void place_flex_children(const StyleLookup* styles,
         float distance = flex_main_alignment_offset(style.justify_content, free, axis.logical_reverse);
         if (style.justify_content == AETHER_JUSTIFY_SPACE_BETWEEN && line.item_indices.size() > 1) {
             spacing += std::max(0.f, free) / static_cast<float>(line.item_indices.size() - 1);
+        } else if (free > 0.f && line.item_indices.size() > 1 &&
+                   (style.justify_content == AETHER_JUSTIFY_SPACE_AROUND || style.justify_content == AETHER_JUSTIFY_SPACE_EVENLY)) {
+            // P0-05b: a lone item or negative free space keeps the `safe center` / start fallback of the offset function.
+            const float count = static_cast<float>(line.item_indices.size());
+            const float share = style.justify_content == AETHER_JUSTIFY_SPACE_AROUND ? free / count : free / (count + 1.f);
+            distance = style.justify_content == AETHER_JUSTIFY_SPACE_AROUND ? share / 2.f : share;
+            spacing += share;
         }
         for (const size_t index : line.item_indices) {
             auto* child_box = plan.boxes[index];
@@ -828,6 +903,9 @@ void place_flex_children(const StyleLookup* styles,
                 const int32_t alignment = flex_cross_alignment(style, child_style);
                 if (alignment == AETHER_ALIGN_CENTER) item_cross_distance += cross_free / 2.f;
                 else if (alignment == AETHER_ALIGN_END) item_cross_distance += cross_free;
+                else if (alignment == AETHER_ALIGN_BASELINE && !plan.item_ascent.empty() &&
+                         std::isfinite(plan.item_ascent[index]) && std::isfinite(plan.line_max_ascent[line_index]))
+                    item_cross_distance += plan.line_max_ascent[line_index] - plan.item_ascent[index];
             }
             const float cross_position = flex_main_position(cross_origin, total_cross_extent,
                 cross_distance + item_cross_distance, flex_box_cross_size(child_box, horizontal), axis.cross_reverse);
@@ -842,6 +920,6 @@ void place_flex_children(const StyleLookup* styles,
                 (horizontal ? cross_position : main_position) - flow_margin.y);
             distance += outer_main + spacing;
         }
-        cross_distance += cross_extent + plan.cross_gap;
+        cross_distance += cross_extent + plan.cross_gap + line_spacing;
     }
 }

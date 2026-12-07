@@ -64,6 +64,7 @@ internal static class Program
         ("Native ABI drift: every managed entry point is exported and declared", NativeAbiDriftTests.EntryPointsAreExportedAndDeclared),
         ("Native ABI drift: layout sizes and enums match the header", NativeAbiDriftTests.LayoutAndEnumsMatchHeader),
         ("Native ABI drift: DisplayKind mirrors aether_display_kind_t", NativeAbiDriftTests.DisplayKindMatchesHeader),
+        ("Native ABI drift: flex alignment enums mirror aether.h (0.45)", NativeAbiDriftTests.FlexAlignmentEnumsMatchHeader),
         ("Native ABI drift: text-measure option and capability bit 9 mirror the header", NativeAbiDriftTests.TextMeasureOptionMirrorsHeader),
         ("Native ABI drift: font-faces capability bit 10, font_used_family size 1416 and face-table declarations", NativeAbiDriftTests.FontFacesMirrorHeader),
         ("P0-09 phase 3: face token naming and the used family on the computed style", FontFaceTests.TokenNaming),

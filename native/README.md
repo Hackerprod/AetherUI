@@ -1295,3 +1295,23 @@ engine has no replaced boxes yet); percentage `row-gap` with an indefinite heigh
 placement); a grid item's computed `display` reports the specified value, not the blockified one (same class as flex items);
 the restricted B0 / html-ltr profiles refuse `display:grid` (flat display 16), as they already refuse flex; `display:contents`
 children of a grid container are demoted to block (LAY-01).
+
+## Flex baseline alignment, space-around/evenly and align-content (P0-05b, ABI 0.45)
+
+ABI 0.45 appends four enum values and nothing else (no capability bit, mask stays `0x7FF`, computed-style size unchanged):
+`AETHER_JUSTIFY_SPACE_AROUND = 6`, `AETHER_JUSTIFY_SPACE_EVENLY = 7`, `AETHER_ALIGN_BASELINE = 4` and `AETHER_ALIGN_SELF_BASELINE = 4`.
+Before 0.45 the parser mapped `space-around|space-evenly` to `center` and `baseline` to `start`.
+
+* `align-items|align-self: baseline | first baseline` aligns the first baselines of the items of a line (CSS Flexbox 9.4 step 8): the line cross size is
+  the largest ascent plus the largest descent below the shared baseline, the group sits at the cross-start of the line. It runs only for horizontal-tb
+  rows (`row`, `row-reverse`) and only when the host opted into Chrome line metrics (`AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE`, same gate as the
+  inline baseline model); column flex, vertical writing modes and grid keep treating `baseline` as `start` (what Chrome does for column), and an item with an
+  auto cross margin does not participate. A baseline-less item synthesises its baseline from its border-box bottom edge, a scroll container item
+  (`overflow` other than visible/clip) clamps its baseline to its border-box bottom. `last baseline` and `safe|unsafe ...` are dropped at parse time.
+* A flex container's own baseline (inline-flex atom, flex child of an inline-block) is the baseline of the first item of its FIRST line that is
+  baseline-aligned, otherwise of its first item; grid containers and column flex keep the first item. A flex scroll-container atom clamps its baseline to its border box.
+* `justify-content: space-around | space-evenly` distribute the free space of every line (a lone item is centred, negative free space is start;
+  auto margins and `flex-grow` win because they leave no free space). The grid sidecar keyword is unchanged.
+* `align-content` on a `flex-wrap` container (read from the grid sidecar; a `nowrap` container ignores it): `normal|stretch` keep the equal stretch of the
+  lines, `start|flex-start`, `end|flex-end`, `center` (unsafe, may overflow at the start) and `space-between|around|evenly` (start when the free space is
+  negative) place the lines with their natural cross size. `wrap-reverse` is still modelled as `wrap`.

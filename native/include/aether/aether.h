@@ -27,7 +27,7 @@ extern "C" {
  * ABI 1.0, a major-version change denotes an incompatible ABI.
  */
 #define AETHER_ABI_VERSION_MAJOR 0u
-#define AETHER_ABI_VERSION_MINOR 44u
+#define AETHER_ABI_VERSION_MINOR 45u
 #define AETHER_ABI_VERSION_PATCH 0u
 
 #define AETHER_ABI_VERSION_MAKE(major, minor, patch) \
@@ -425,14 +425,19 @@ typedef enum {
     AETHER_JUSTIFY_FLEX_START = AETHER_JUSTIFY_START,
     AETHER_JUSTIFY_FLEX_END = AETHER_JUSTIFY_END,
     AETHER_JUSTIFY_LOGICAL_START = 4,
-    AETHER_JUSTIFY_LOGICAL_END = 5
+    AETHER_JUSTIFY_LOGICAL_END = 5,
+    /* Appended in ABI 0.45 (P0-05b): flex space-around / space-evenly (the grid keyword still travels in the sidecar). */
+    AETHER_JUSTIFY_SPACE_AROUND = 6,
+    AETHER_JUSTIFY_SPACE_EVENLY = 7
 } aether_justify_content_t;
 
 typedef enum {
     AETHER_ALIGN_STRETCH = 0,
     AETHER_ALIGN_START,
     AETHER_ALIGN_CENTER,
-    AETHER_ALIGN_END
+    AETHER_ALIGN_END,
+    /* Appended in ABI 0.45 (P0-05b): first-baseline alignment (flex rows only; elsewhere it behaves as start). */
+    AETHER_ALIGN_BASELINE
 } aether_align_items_t;
 
 /* align-self has the same resolved values as align-items, plus auto to inherit the
@@ -443,7 +448,8 @@ typedef enum {
     AETHER_ALIGN_SELF_STRETCH = AETHER_ALIGN_STRETCH,
     AETHER_ALIGN_SELF_START = AETHER_ALIGN_START,
     AETHER_ALIGN_SELF_CENTER = AETHER_ALIGN_CENTER,
-    AETHER_ALIGN_SELF_END = AETHER_ALIGN_END
+    AETHER_ALIGN_SELF_END = AETHER_ALIGN_END,
+    AETHER_ALIGN_SELF_BASELINE = AETHER_ALIGN_BASELINE /* appended in ABI 0.45 (P0-05b) */
 } aether_align_self_t;
 
 typedef enum {

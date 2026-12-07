@@ -345,7 +345,7 @@ void alignment() {
                   "#p{display:grid;width:500px;height:200px;grid-template-columns:100px 100px;grid-template-rows:40px 40px;justify-content:space-between;align-content:space-around;}", 800);
         ok_page(page);
         expect(page, "a", 0, 30, 100, 40); expect(page, "b", 400, 30, 100, 40); expect(page, "c", 0, 130, 100, 40); expect(page, "d", 400, 130, 100, 40); }
-    {   active = "G6g justify-content:space-around (grid honours it; flex keeps centre)";
+    {   active = "G6g justify-content:space-around (grid honours it; flex distributes it too since P0-05b)";
         Page page(html(boxes("ab", "height:10px")), "#p{display:grid;width:300px;grid-template-columns:repeat(2,100px);justify-content:space-around;}");
         ok_page(page);
         expect(page, "a", 25, 0, 100, 10); expect(page, "b", 175, 0, 100, 10); }

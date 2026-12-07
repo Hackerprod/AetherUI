@@ -28,6 +28,10 @@ inline float flex_main_alignment_offset(int32_t alignment, float free, bool reve
         case AETHER_JUSTIFY_FLEX_END: return free;
         case AETHER_JUSTIFY_LOGICAL_START: return reverse ? free : 0.f;
         case AETHER_JUSTIFY_LOGICAL_END: return reverse ? 0.f : free;
+        // P0-05b: a sole item (the only case reaching here for the distributing values) falls back to
+        // `safe center`: centred with positive free space, start otherwise.
+        case AETHER_JUSTIFY_SPACE_AROUND:
+        case AETHER_JUSTIFY_SPACE_EVENLY: return free > 0.f ? free / 2.f : 0.f;
         default: return 0.f; // flex-start; space-between's single-item fallback.
     }
 }

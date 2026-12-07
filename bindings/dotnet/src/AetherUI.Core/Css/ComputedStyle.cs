@@ -50,6 +50,9 @@ public enum JustifyContent : byte
     FlexEnd = End,
     LogicalStart = 4,
     LogicalEnd = 5,
+    // Appended in ABI 0.45 (P0-05b).
+    SpaceAround = 6,
+    SpaceEvenly = 7,
 }
 
 public enum AlignItems : byte
@@ -58,6 +61,8 @@ public enum AlignItems : byte
     Start,
     Center,
     End,
+    // Appended in ABI 0.45 (P0-05b): first-baseline alignment (flex rows).
+    Baseline,
 }
 
 public enum AlignSelf : sbyte
@@ -67,6 +72,7 @@ public enum AlignSelf : sbyte
     Start = 1,
     Center = 2,
     End = 3,
+    Baseline = 4,
 }
 
 public enum TextAlign : byte

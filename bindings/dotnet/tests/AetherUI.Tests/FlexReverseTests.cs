@@ -19,6 +19,13 @@ internal static class FlexReverseTests
         Equal((int)JustifyContent.FlexEnd, 2, "FlexEnd alias");
         Equal((int)JustifyContent.LogicalStart, 4, "LogicalStart ABI");
         Equal((int)JustifyContent.LogicalEnd, 5, "LogicalEnd ABI");
+        // Appended in ABI 0.45 (P0-05b). NativeAbiDriftTests.FlexAlignmentEnumsMatchHeader compares them with aether.h.
+        Equal((int)JustifyContent.SpaceAround, 6, "SpaceAround ABI");
+        Equal((int)JustifyContent.SpaceEvenly, 7, "SpaceEvenly ABI");
+        Equal((int)AlignItems.Baseline, 4, "AlignItems.Baseline ABI");
+        Equal((int)AlignSelf.Baseline, 4, "AlignSelf.Baseline ABI");
+        Equal((int)AlignItems.End, 3, "AlignItems.End ABI");
+        Equal((int)AlignSelf.Auto, -1, "AlignSelf.Auto ABI");
         foreach (var (direction, value, column) in new[] {
             ("row", 0, false), ("column", 1, true),
             ("row-reverse", 2, false), ("column-reverse", 3, true) })

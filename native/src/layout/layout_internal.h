@@ -9,6 +9,7 @@
 #include "../abi/aether_abi.h"
 #include "../dom/dom_types.h"
 #include "../css/css_types.h"
+#include "../css/grid_style.h"
 #include "../css/border_utils.h"
 #include "../css/text_transform.h"
 #include "box_model.h"
@@ -75,6 +76,12 @@ struct flex_placement_plan_s {
     std::vector<aether_layout_box_s*> boxes;
     std::vector<aether_flex_line_s> lines;
     std::vector<float> cross_extents;
+    // P0-05b: baseline alignment (empty when inactive). item_ascent[i] is NaN for items that do not participate;
+    // line_max_ascent[l] is the largest participant ascent of line l (NaN when the line has none).
+    std::vector<float> item_ascent;
+    std::vector<float> line_max_ascent;
+    // P0-05b: align-content for a wrapping container, from the grid sidecar (0 = normal/stretch).
+    aether::css::grid_align align_content = aether::css::grid_align::normal;
     float gap = 0.f, cross_gap = 0.f;
 };
 
@@ -193,6 +200,8 @@ void layout_add_auto_margin_space(aether_layout_box_s* box, float left, float to
 // Fit-content (shrink-to-fit) border width of a box with width:auto; NAN when the box sizes itself.
 float atomic_inline_fit_width(const aether_layout_engine_s* engine, const StyleLookup* styles,
                               aether_node_s* element, float available_width, aether_layout_result_s* result);
+// P0-05b: first baseline of a laid-out flex item as the distance below its margin-box top (false: none derivable).
+bool layout_flex_item_baseline(const aether_layout_engine_s* engine, const aether_layout_box_s* item, float& ascent);
 
 float layout_table_children(
     const aether_layout_engine_s* engine,

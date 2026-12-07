@@ -260,13 +260,14 @@ void flow_and_alignment() {
 
 void content_distribution_shadow() {
     active = "justify-content shadow";
-    // Flat flex projection is bit-for-bit what it was; the grid sidecar can tell `normal` from an explicit `flex-start`.
+    // Flat flex projection is what it was (except space-around/evenly, see below); the grid sidecar can tell `normal` from an explicit `flex-start`.
     struct row { const char* keyword; int32_t flat; grid_align grid; };
     const row rows[] = {
         {"flex-start", AETHER_JUSTIFY_FLEX_START, grid_align::start}, {"start", AETHER_JUSTIFY_LOGICAL_START, grid_align::start},
         {"end", AETHER_JUSTIFY_LOGICAL_END, grid_align::end}, {"flex-end", AETHER_JUSTIFY_FLEX_END, grid_align::end},
         {"center", AETHER_JUSTIFY_CENTER, grid_align::center}, {"space-between", AETHER_JUSTIFY_SPACE_BETWEEN, grid_align::space_between},
-        {"space-around", AETHER_JUSTIFY_CENTER, grid_align::space_around}, {"space-evenly", AETHER_JUSTIFY_CENTER, grid_align::space_evenly},
+        // P0-05b (ABI 0.45): the flat value of these two moved from CENTER to the real flex keyword; the grid keyword is unchanged.
+        {"space-around", AETHER_JUSTIFY_SPACE_AROUND, grid_align::space_around}, {"space-evenly", AETHER_JUSTIFY_SPACE_EVENLY, grid_align::space_evenly},
         {"normal", AETHER_JUSTIFY_FLEX_START, grid_align::normal}, {"stretch", AETHER_JUSTIFY_FLEX_START, grid_align::stretch},
     };
     for (const auto& r : rows) {

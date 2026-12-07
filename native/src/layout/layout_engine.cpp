@@ -1579,7 +1579,13 @@ static bool atomic_inline_baseline(const aether_layout_engine_s* engine, const a
     if (is_replaced_inline_box(box) || (is_scroll_container(box) && box->style.display != AETHER_DISPLAY_FLEX)) return true;
     float y = 0.f;
     switch (box_baseline_y(engine, box, false, y)) {
-    case baseline_result_e::found: ascent = y - box->margin_box.y; return true;
+    case baseline_result_e::found:
+        ascent = y - box->margin_box.y;
+        // P0-05b: a flex scroll container (overflow other than visible/clip on either axis) clamps its baseline to its
+        // border-box bottom (Chrome 159: `inline-flex;overflow:hidden;height:10px` with a 32px item has baseline 10).
+        if (is_scroll_container(box) && box->style.display == AETHER_DISPLAY_FLEX)
+            ascent = std::min(ascent, box->border_box.y + box->border_box.height - box->margin_box.y);
+        return true;
     case baseline_result_e::none: return true;
     case baseline_result_e::unsupported: return false;
     }
@@ -1608,9 +1614,41 @@ static baseline_result_e element_baseline_y(const aether_layout_engine_s* engine
     }
     return box_baseline_y(engine, child, first, y);
 }
+// First baseline (absolute y) of one in-flow flex/grid item. A flex item that is a scroll container still contributes its
+// first baseline (Chrome 159: `inline-flex > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`); the
+// bottom-margin-edge rule only applies to the inline-block / atomic box itself. An item without a baseline synthesises it
+// from its border box (not the margin box). P0-05b: a scroll-container item clamps its baseline to its border-box bottom.
+static baseline_result_e flex_item_baseline_y(const aether_layout_engine_s* engine, const aether_layout_box_s* item, float& y) {
+    const bool scroll_item = is_scroll_container(item) && !is_atomic_inline_style(item->style) &&
+        !item->is_atomic_control && !item->is_initial_canvas && item->style.display != AETHER_DISPLAY_FLEX &&
+        item->style.display != AETHER_DISPLAY_TABLE && item->style.display != AETHER_DISPLAY_TABLE_ROW &&
+        item->style.display != AETHER_DISPLAY_TABLE_CELL;
+    auto result = scroll_item ? box_baseline_y(engine, item, true, y) : element_baseline_y(engine, item, true, y);
+    if (result == baseline_result_e::none) { y = item->border_box.y + item->border_box.height; result = baseline_result_e::found; }
+    if (result == baseline_result_e::found && is_scroll_container(item))
+        y = std::min(y, item->border_box.y + item->border_box.height);
+    return result;
+}
+// P0-05b: ascent of a flex item's first baseline above its margin-box top; false when no baseline can be derived
+// (unsupported inner display kind): the item then keeps start alignment.
+bool layout_flex_item_baseline(const aether_layout_engine_s* engine, const aether_layout_box_s* item, float& ascent) {
+    float y = 0.f;
+    if (item->kind != LAYOUT_BOX_ELEMENT || flex_item_baseline_y(engine, item, y) != baseline_result_e::found) return false;
+    ascent = y - item->margin_box.y;
+    return std::isfinite(ascent);
+}
 static baseline_result_e box_baseline_y(const aether_layout_engine_s* engine, const aether_layout_box_s* box,
                                         bool first, float& y) {
     if ((box->style.display == AETHER_DISPLAY_FLEX || box->style.grid) && box->kind == LAYOUT_BOX_ELEMENT) {
+        // P0-05b (Chrome 159): a horizontal-tb row flex container whose FIRST line holds baseline-aligned items takes
+        // its baseline from the first of them (grid, column and later lines keep the first item).
+        if (box->style.display == AETHER_DISPLAY_FLEX && !box->style.grid)
+            for (const auto* item : box->children)
+                if (item->flex_baseline_item) {
+                    const auto picked = flex_item_baseline_y(engine, item, y);
+                    if (picked != baseline_result_e::unsupported) return picked;
+                    break;
+                }
         // Flex container (P0-04: and grid container, whose children are in placement order): the baseline of its first in-flow item (item margin-box top plus the item's own
         // first baseline; an item without one contributes its bottom margin edge).
         for (const auto* item : box->children) {
@@ -1623,17 +1661,7 @@ static baseline_result_e box_baseline_y(const aether_layout_engine_s* engine, co
             case AETHER_DISPLAY_NONE: case AETHER_DISPLAY_LINE_BREAK: case AETHER_DISPLAY_CONTENTS: continue;
             default: break;
             }
-            // A flex item that is a scroll container still contributes its first baseline (Chrome 159:
-            // `inline-flex > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`); the bottom-margin-edge
-            // rule only applies to the inline-block / atomic box itself.
-            const bool scroll_item = is_scroll_container(item) && !is_atomic_inline_style(item->style) &&
-                !item->is_atomic_control && !item->is_initial_canvas && item->style.display != AETHER_DISPLAY_FLEX &&
-                item->style.display != AETHER_DISPLAY_TABLE && item->style.display != AETHER_DISPLAY_TABLE_ROW &&
-                item->style.display != AETHER_DISPLAY_TABLE_CELL;
-            const auto result = scroll_item ? box_baseline_y(engine, item, true, y) : element_baseline_y(engine, item, true, y);
-            // A flex item without a baseline synthesises it from its border box (not the margin box).
-            if (result == baseline_result_e::none) { y = item->border_box.y + item->border_box.height; return baseline_result_e::found; }
-            return result;
+            return flex_item_baseline_y(engine, item, y);
         }
         return baseline_result_e::none;
     }

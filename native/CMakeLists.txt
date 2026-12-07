@@ -1764,6 +1764,11 @@ if(AETHERUI_BUILD_TESTS)
     target_include_directories(aether_inline_flex_test PRIVATE src)
     target_link_libraries(aether_inline_flex_test PRIVATE AetherUI::Core)
     add_test(NAME aether.inline-flex COMMAND aether_inline_flex_test)
+    # P0-05b: flex align-items/self:baseline, justify-content space-around/evenly, flex-wrap align-content (Chrome 159 numbers).
+    add_executable(aether_flex_baseline_test tests/test_flex_baseline.cpp)
+    target_include_directories(aether_flex_baseline_test PRIVATE src)
+    target_link_libraries(aether_flex_baseline_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.flex-baseline COMMAND aether_flex_baseline_test)
 
     # P0-04: CSS grid. Parse/sidecar (public ABI + frozen measures) and layout (Chrome-measured numbers).
     add_executable(aether_grid_parse_test tests/test_grid_parse.cpp)

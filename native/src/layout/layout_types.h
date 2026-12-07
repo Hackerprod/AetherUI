@@ -137,6 +137,9 @@ struct aether_layout_box_s {
     // atomic inline box (NaN otherwise). Translates with the box geometry; used as the static position of
     // out-of-flow siblings, which stay at the line top while the in-flow content shifts to the baseline.
     float inline_line_top = NAN;
+    // P0-05b: a flex item of the FIRST line of a horizontal-tb row container that participates in baseline
+    // alignment (the container's own baseline then comes from it, CSS Flexbox 8.5). Never set for grid/column.
+    bool flex_baseline_item = false;
 
     aether_thicknessf used_border{};
     aether_rectf margin_box{};

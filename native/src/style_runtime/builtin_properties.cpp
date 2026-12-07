@@ -1118,7 +1118,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
         // P0-04: `normal` (the CSS initial value) and `stretch` join the list; both behave as flex-start for flex.
         // `left`/`right` fold to the logical start/end of a left-to-right row. The canonical value keeps the authored
         // keyword after the flat flex value ("3|space-between") so grid can tell `normal` from an explicit `flex-start`
-        // and honour space-around/space-evenly (flex still maps those two to center, see P0-05b).
+        // and honour space-around/space-evenly. P0-05b (ABI 0.45): the flat value now carries the real flex keyword.
         static const char* kw[] = {
             "normal","stretch","start","flex-start","end","flex-end","center","space-between","space-around","space-evenly",
             "left","right"
@@ -1127,7 +1127,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
             AETHER_JUSTIFY_FLEX_START,AETHER_JUSTIFY_FLEX_START,
             AETHER_JUSTIFY_LOGICAL_START,AETHER_JUSTIFY_FLEX_START,
             AETHER_JUSTIFY_LOGICAL_END,AETHER_JUSTIFY_FLEX_END,
-            AETHER_JUSTIFY_CENTER,AETHER_JUSTIFY_SPACE_BETWEEN,AETHER_JUSTIFY_CENTER,AETHER_JUSTIFY_CENTER,
+            AETHER_JUSTIFY_CENTER,AETHER_JUSTIFY_SPACE_BETWEEN,AETHER_JUSTIFY_SPACE_AROUND,AETHER_JUSTIFY_SPACE_EVENLY,
             AETHER_JUSTIFY_LOGICAL_START,AETHER_JUSTIFY_LOGICAL_END
         };
         reg->register_property("justify-content", false, STYLE_IMPACT_LAYOUT, "normal",
@@ -1157,18 +1157,19 @@ void builtin_properties_register(style_property_registry_s* reg) {
 
     // align-items
     {
+        // P0-05b (ABI 0.45): `baseline` / `first baseline` are the real first-baseline value (flex rows); `last baseline` is dropped.
         static const char* kw[] = { "stretch","start","flex-start","end","flex-end","center","baseline",
-            "normal","self-start","self-end" };
+            "normal","self-start","self-end","first baseline" };
         static const int32_t vals[] = {
             AETHER_ALIGN_STRETCH,AETHER_ALIGN_START,AETHER_ALIGN_START,
-            AETHER_ALIGN_END,AETHER_ALIGN_END,AETHER_ALIGN_CENTER,AETHER_ALIGN_START,
-            AETHER_ALIGN_STRETCH,AETHER_ALIGN_START,AETHER_ALIGN_END
+            AETHER_ALIGN_END,AETHER_ALIGN_END,AETHER_ALIGN_CENTER,AETHER_ALIGN_BASELINE,
+            AETHER_ALIGN_STRETCH,AETHER_ALIGN_START,AETHER_ALIGN_END,AETHER_ALIGN_BASELINE
         };
         reg->register_property("align-items", false, STYLE_IMPACT_LAYOUT, "stretch",
             [](const char* s, std::string& o) -> bool {
                 std::string v;
-                if (!bi_try_keyword(s, kw, 10, v)) return false;
-                for (int i = 0; i < 10; ++i)
+                if (!bi_try_keyword(s, kw, 11, v)) return false;
+                for (int i = 0; i < 11; ++i)
                     if (str_iequals(v, kw[i])) { o = std::to_string(vals[i]); return true; }
                 return false;
             },
@@ -1178,18 +1179,18 @@ void builtin_properties_register(style_property_registry_s* reg) {
     // align-self
     {
         static const char* kw[] = { "auto","stretch","start","flex-start","end","flex-end","center","baseline",
-            "normal","self-start","self-end" };
+            "normal","self-start","self-end","first baseline" };
         static const int32_t vals[] = {
             AETHER_ALIGN_SELF_AUTO, AETHER_ALIGN_SELF_STRETCH, AETHER_ALIGN_SELF_START,
             AETHER_ALIGN_SELF_START, AETHER_ALIGN_SELF_END, AETHER_ALIGN_SELF_END,
-            AETHER_ALIGN_SELF_CENTER, AETHER_ALIGN_SELF_START,
-            AETHER_ALIGN_SELF_STRETCH, AETHER_ALIGN_SELF_START, AETHER_ALIGN_SELF_END
+            AETHER_ALIGN_SELF_CENTER, AETHER_ALIGN_SELF_BASELINE,
+            AETHER_ALIGN_SELF_STRETCH, AETHER_ALIGN_SELF_START, AETHER_ALIGN_SELF_END, AETHER_ALIGN_SELF_BASELINE
         };
         reg->register_property("align-self", false, STYLE_IMPACT_LAYOUT, "auto",
             [](const char* s, std::string& o) -> bool {
                 std::string v;
-                if (!bi_try_keyword(s, kw, 11, v)) return false;
-                for (int i = 0; i < 11; ++i)
+                if (!bi_try_keyword(s, kw, 12, v)) return false;
+                for (int i = 0; i < 12; ++i)
                     if (str_iequals(v, kw[i])) { o = std::to_string(vals[i]); return true; }
                 return false;
             },
@@ -1198,7 +1199,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
 
     // align-content
     {
-        // Flex ignores align-content (no multi-line distribution yet); the value is stored in the grid sidecar only.
+        // The value is stored in the grid sidecar only (no flat field); flex-wrap layout (P0-05b) reads it from there.
         // `normal` is the CSS initial value (behaves as stretch for grid).
         static const char* kw[] = {
             "normal","stretch","start","flex-start","end","flex-end","center","space-between","space-around","space-evenly"
