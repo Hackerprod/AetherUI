@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+html,body{margin:0;padding:0;background-color:#ffffff;color:#000000;font-family:Arial;font-size:14px;font-weight:400;line-height:20px}
+.col{display:flex;flex-direction:column;align-items:flex-start}
+.col>div{margin:0 0 8px 0}
+.row{background-color:#e8eef6}
+.break-words{overflow-wrap:break-word}
+.break-all{word-break:break-all}
+</style></head><body>
+<!-- P0-06: real Arial 14px. The widths were chosen with the Arial prefix widths of Chrome so that every wrap decision is
+     at least 3.5px from a boundary (a 5% margin is impossible for per-character breaking: Arial hex digits are ~7.8px
+     apart, see tests/visual/README.md rule 5). Hyphens and slashes are avoided on purpose: the engine has no UAX #14
+     opportunities after them yet (documented divergence). -->
+<div class="col">
+<div id="hash" class="row break-all" style="width:205px">9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08</div>
+<div id="token" class="row" style="width:209px;overflow-wrap:anywhere">download_archive_final_report_version_2024_package_manifest</div>
+<div id="flexrow" class="row" style="display:flex;width:260px"><div id="flexitem" class="break-words" style="min-width:0">aether_cache_segments_20240601_segment_000042_bin_file_backup</div></div>
+<div id="log" class="row" style="width:215px;white-space:pre-wrap;overflow-wrap:break-word">20240601T120000Z worker7 ERROR timeout contacting backend=eucentral1a.internal:8443 request_id=7f3c9a1e44b0</div>
+<div id="plain" class="row" style="width:215px">20240601T120000Z worker7 ERROR timeout contacting</div>
+</div>
+</body></html>

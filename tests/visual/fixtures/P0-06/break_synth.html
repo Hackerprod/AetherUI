@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+@font-face{font-family:AetherSyn;font-weight:400;src:url(../../fonts/aethersyn-400.ttf) format("truetype")}
+html,body{margin:0;padding:0;background-color:#ffffff;color:#000000;font-family:Arial;font-size:16px;font-weight:400;line-height:normal}
+.col{display:flex;flex-direction:column;align-items:flex-start}
+.col>div{margin:0 0 6px 0}
+.t{font-family:AetherSyn;font-size:10px;line-height:12px;width:100px;background-color:#e0e8f4}
+</style></head><body>
+<!-- P0-06: Chrome 159 breaks every row the way the engine must (synthetic font: A=6 B=5 C=4 space=3 at 10px). Wrap decisions are integer advances, at least 2px from any prefix boundary. -->
+<div class="col">
+<div id="normal" class="t">AAAAAAAAAAAAAAAAAAAA</div>
+<div id="keepall" class="t" style="word-break:keep-all">AAAAAAAAAAAAAAAAAAAA</div>
+<div id="bw" class="t" style="overflow-wrap:break-word">AAAAAAAAAAAAAAAAAAAA</div>
+<div id="any" class="t" style="overflow-wrap:anywhere">AAAAAAAAAAAAAAAAAAAA</div>
+<div id="ball" class="t" style="word-break:break-all">AAAAAAAAAAAAAAAAAAAA</div>
+<div id="wbbw" class="t" style="word-break:break-word">AAAAAAAAAAAAAAAAAAAA</div>
+<div id="ww" class="t" style="word-wrap:break-word">AAAAAAAAAAAAAAAAAAAA</div>
+<div id="bb_bw" class="t" style="overflow-wrap:break-word">BB AAAAAAAAAAAAAAAAAAAA</div>
+<div id="bb_any" class="t" style="overflow-wrap:anywhere">BB AAAAAAAAAAAAAAAAAAAA</div>
+<div id="bb_ball" class="t" style="word-break:break-all">BB AAAAAAAAAAAAAAAAAAAA</div>
+<div id="a_bbb" class="t" style="overflow-wrap:break-word">AAAAAAAAAAAAAAAAAAAA BBB</div>
+<div id="span_only" class="t">BBB<span id="s_only" style="word-break:break-all">AAAAAAAAAAAAAAAAAAAA</span></div>
+<div id="two_item" class="t" style="overflow-wrap:break-word">AAAAAAAAAA<b id="s_two" style="font-weight:400">AAAAAAAAAA</b></div>
+<div id="mixed" class="t" style="overflow-wrap:anywhere">BBB AAAAAAAAAAAAAAAAAAAAAAAA CCCCCCCCCCCCCCCCCCCCCCCCCC BB</div>
+<div id="center" class="t" style="overflow-wrap:break-word;text-align:center">BB AAAAAAAAAAAAAAAAAAAA</div>
+<div id="right" class="t" style="word-break:break-all;text-align:right">AAAAAAAAAAAAAAAAAAAA</div>
+<div id="lh20" class="t" style="overflow-wrap:anywhere;line-height:20px">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</div>
+<div id="narrow" class="t" style="word-break:break-all;width:3px">AAAA</div>
+<div id="narrow_bw" class="t" style="overflow-wrap:break-word;width:3px">AAAA</div>
+<div id="nowrap_ball" class="t" style="white-space:nowrap;word-break:break-all">AAAAAAAAAAAAAAAAAAAA</div>
+<div id="pre_bw" class="t" style="white-space:pre;overflow-wrap:break-word">AAAAAAAAAAAAAAAAAAAA</div>
+<div id="inherited" class="t" style="overflow-wrap:anywhere"><span id="s_inh">AAAAAAAAAAAAAAAAAAAA</span></div>
+</div></body></html>

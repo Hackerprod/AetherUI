@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+/* P0-06 self-test page: one word Chrome breaks across lines (anywhere), one that stays on its line. */
+html,body{margin:0;background:#ffffff;color:#202020;font:14px/18px Arial}
+#w{position:absolute;left:10px;top:10px;width:60px;overflow-wrap:anywhere}
+#s{position:absolute;left:100px;top:10px;width:150px}
+</style></head><body><div id="w">abcdefghijklmnopqrstuvwxyz0123456789</div><div id="s">short word</div></body></html>

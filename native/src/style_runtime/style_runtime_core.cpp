@@ -573,6 +573,8 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
         measures->line_height = parent->measures->line_height;
         measures->direction_rtl = parent->measures->direction_rtl;
         measures->writing_mode = parent->measures->writing_mode;
+        measures->word_break = parent->measures->word_break;
+        measures->overflow_wrap = parent->measures->overflow_wrap;
         measure_set_property_dependencies(*measures, "line-height", MEASURE_PARENT);
     }
     const bool document_element = !node->is_generated && node->type == AETHER_NODE_ELEMENT &&

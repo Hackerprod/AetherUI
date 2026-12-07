@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+@font-face{font-family:AetherSyn;font-weight:400;src:url(../../fonts/aethersyn-400.ttf) format("truetype")}
+html,body{margin:0;padding:0;background-color:#ffffff;color:#000000;font-family:Arial;font-size:16px;font-weight:400;line-height:normal}
+.col{display:flex;flex-direction:column;align-items:flex-start}
+.col>div{margin:0 0 6px 0}
+.slot{height:30px;width:420px;margin:0}
+.t{font-family:AetherSyn;font-size:10px;line-height:12px;width:100px;background-color:#e0e8f4}
+</style></head><body>
+<!-- P0-06 known gap (not part of this item): a column flex item with align-items:flex-start is sized to its max-content width and never clamped to the container (the engine gives 60 x 12, Chrome 40 x 24 for the breaking policies; plain words behave the same way). The rows n_col / bw_col (no min-content reduction) agree. -->
+<div class="col">
+<div class="slot"><div id="n_col" class="t" style="display:flex;flex-direction:column;align-items:flex-start;width:40px;word-break:normal"><div id="n_coli">AAAAAAAAAA</div></div></div>
+<div class="slot"><div id="bw_col" class="t" style="display:flex;flex-direction:column;align-items:flex-start;width:40px;overflow-wrap:break-word"><div id="bw_coli">AAAAAAAAAA</div></div></div>
+<div class="slot"><div id="any_col" class="t" style="display:flex;flex-direction:column;align-items:flex-start;width:40px;overflow-wrap:anywhere"><div id="any_coli">AAAAAAAAAA</div></div></div>
+<div class="slot"><div id="ball_col" class="t" style="display:flex;flex-direction:column;align-items:flex-start;width:40px;word-break:break-all"><div id="ball_coli">AAAAAAAAAA</div></div></div>
+<div class="slot"><div id="wbbw_col" class="t" style="display:flex;flex-direction:column;align-items:flex-start;width:40px;word-break:break-word"><div id="wbbw_coli">AAAAAAAAAA</div></div></div>
+</div></body></html>

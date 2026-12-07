@@ -48,6 +48,13 @@ public:
         default: break;
         }
     }
+    // P0-06: word-break (bits 0-1: 0 normal, 1 break-all, 2 keep-all, 3 break-word) and overflow-wrap
+    // (bits 2-3: 0 normal, 1 break-word, 2 anywhere). 0 when no sidecar exists == both initial.
+    uint8_t text_break_bits() const noexcept {
+        if (!measures_) return 0;
+        const auto& scalars = measures_->scalars();
+        return static_cast<uint8_t>((scalars.word_break & 3) | ((scalars.overflow_wrap & 3) << 2));
+    }
     const FrozenMeasuresRef& measures_owner() const noexcept { return measures_; }
     ComputedStyleReadView view() const noexcept { return style_->view().with_scalars(*this); }
     const StyleScalars& scalars() const noexcept { return *this; }

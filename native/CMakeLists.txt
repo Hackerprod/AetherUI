@@ -68,6 +68,7 @@ add_library(aether_core SHARED
     src/layout/box_model.cpp
     src/layout/form_controls.cpp
     src/layout/inline_text.cpp
+    src/layout/inline_break.cpp
     src/layout/flex_resolver.cpp
     src/layout/intrinsic_sizing.cpp
     src/layout/margin_adjacency.cpp
@@ -1810,6 +1811,22 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_inline_flex_test PRIVATE AetherUI::Core)
     add_test(NAME aether.inline-flex COMMAND aether_inline_flex_test)
     # P0-05b: flex align-items/self:baseline, justify-content space-around/evenly, flex-wrap align-content (Chrome 159 numbers).
+    # P0-06: long-text breaking (overflow-wrap / word-wrap / word-break).
+    add_executable(aether_text_break_helper_test tests/test_text_break_helper.cpp src/layout/inline_break.cpp)
+    target_include_directories(aether_text_break_helper_test PRIVATE src)
+    add_test(NAME aether.text-break-helper COMMAND aether_text_break_helper_test)
+    foreach(text_break_test layout intrinsic)
+        add_executable(aether_text_break_${text_break_test}_test tests/test_text_break_${text_break_test}.cpp src/layout/inline_break.cpp)
+        target_include_directories(aether_text_break_${text_break_test}_test PRIVATE src)
+        target_link_libraries(aether_text_break_${text_break_test}_test PRIVATE AetherUI::Core)
+        add_test(NAME aether.text-break-${text_break_test} COMMAND aether_text_break_${text_break_test}_test)
+    endforeach()
+    add_executable(aether_text_break_bridge_test tests/test_text_break_bridge.cpp)
+    target_link_libraries(aether_text_break_bridge_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.text-break-bridge COMMAND aether_text_break_bridge_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
     add_executable(aether_flex_baseline_test tests/test_flex_baseline.cpp)
     target_include_directories(aether_flex_baseline_test PRIVATE src)
     target_link_libraries(aether_flex_baseline_test PRIVATE AetherUI::Core)
@@ -1922,6 +1939,12 @@ if(AETHERUI_BUILD_TESTS)
     target_include_directories(aether_style_diff_catalog_test PRIVATE include src)
     target_compile_definitions(aether_style_diff_catalog_test PRIVATE AETHER_EXPORTS)
     add_test(NAME aether.style-diff-catalog COMMAND aether_style_diff_catalog_test)
+    # P0-06: parse/cascade/inheritance of overflow-wrap, word-wrap and word-break reads the private measure sidecar.
+    add_executable(aether_text_break_parse_test tests/test_text_break_parse.cpp
+        $<TARGET_OBJECTS:aether_flex_text_test_core>)
+    target_include_directories(aether_text_break_parse_test PRIVATE include src)
+    target_compile_definitions(aether_text_break_parse_test PRIVATE AETHER_EXPORTS)
+    add_test(NAME aether.text-break-parse COMMAND aether_text_break_parse_test)
     add_executable(aether_style_semantic_diff_test tests/test_style_semantic_diff.cpp src/css/frozen_c_string.cpp)
     target_link_libraries(aether_style_semantic_diff_test PRIVATE AetherUI::Core)
     add_test(NAME aether.style-semantic-diff COMMAND aether_style_semantic_diff_test)

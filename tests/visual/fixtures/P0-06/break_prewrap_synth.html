@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+@font-face{font-family:AetherSyn;font-weight:400;src:url(../../fonts/aethersyn-400.ttf) format("truetype")}
+html,body{margin:0;padding:0;background-color:#ffffff;color:#000000;font-family:Arial;font-size:16px;font-weight:400;line-height:normal}
+.col{display:flex;flex-direction:column;align-items:flex-start}
+.col>div{margin:0 0 6px 0}
+.t{font-family:AetherSyn;font-size:10px;line-height:12px;width:100px;background-color:#e0e8f4}
+</style></head><body>
+<!-- P0-06: pre-wrap / pre-line rows (hanging resolver, source-unit resolver for pre-line). A x16 + 3 spaces hang past the box (105px) and BBB moves down. -->
+<div class="col">
+<div id="pw_bw" class="t" style="white-space:pre-wrap;overflow-wrap:break-word">AAAAAAAAAAAAAAAAAAAA
+B</div>
+<div id="pw_alone" class="t" style="white-space:pre-wrap">AAAAAAAAAAAAAAAAAAAA
+B</div>
+<div id="pw_hang" class="t" style="white-space:pre-wrap;overflow-wrap:break-word">AAAAAAAAAAAAAAAA   BBB</div>
+<div id="pw_any" class="t" style="white-space:pre-wrap;overflow-wrap:anywhere">AAAAAAAAAAAAAAAAAAAA
+B</div>
+<div id="pw_ball" class="t" style="white-space:pre-wrap;word-break:break-all">AAAAAAAAAAAAAAAAAAAA
+B</div>
+<div id="pl_bw" class="t" style="white-space:pre-line;overflow-wrap:break-word">AAAAAAAAAAAAAAAAAAAA
+B</div>
+<div id="pl_alone" class="t" style="white-space:pre-line">AAAAAAAAAAAAAAAAAAAA
+B</div>
+<div id="pw_spaces" class="t" style="white-space:pre-wrap;overflow-wrap:break-word">AA  BB AAAAAAAAAAAAAAAAAA</div>
+</div></body></html>

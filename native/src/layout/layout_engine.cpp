@@ -7,6 +7,7 @@
 using aether::layout::NativeTextAccess;
 #include "layout_scroll_bounds.h"
 #include "inline_line_resolver.h"
+#include "inline_break.h"
 #include "b2_inline_ledger.h"
 #include <aether/aether_contextual_transitions.h>
 #include "input_hit_test.h"
@@ -1107,6 +1108,8 @@ static bool uses_source_unit_resolver(const aether_layout_engine_s* engine,
                     item.style.text_transform != AETHER_TEXT_TRANSFORM_NONE)))
             return reject();
         if (b2) {
+            // P0-06: the bridge cannot measure substrings, so a break policy is rejected deterministically.
+            if (item.style.text_break_bits() != 0) return reject();
             if (!aether_b2_inline_text_supported(item.text)) return reject();
             if (!item.text.empty() && (!item.source_node || item.source_node->type != AETHER_NODE_TEXT ||
                 item.source_begin != 0 || item.source_end != item.source_node->text.size() ||
@@ -1498,6 +1501,108 @@ static float checked_inline_sum(float left, float right) {
     return sum;
 }
 
+// ── P0-06 long-text breaking (overflow-wrap / word-wrap / word-break) ──────────────────────────────────────
+// One pass object per resolver invocation: the call budget (placement and the height probe run the very same
+// sequence and exhaust it at the same point) and the per-pass cluster width memo.
+namespace tb = aether::text_break;
+struct break_pass_s {
+    tb::break_budget budget;
+    tb::cluster_cache cache;
+};
+struct break_piece_s {
+    size_t clusters = 0;
+    aether::rendering::text::Measurement measured{};
+};
+static tb::policy item_break_policy(const inline_item_s& item) {
+    return tb::policy_from_bits(item.style.text_break_bits());
+}
+static uint64_t break_style_key(const inline_item_s& item) {
+    return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(item.style.style_owner().get()));
+}
+// The next piece of `text` starting at cluster `first`: the largest cluster prefix that fits `limit`
+// (0 clusters == not even one fits and `force_one` is false). `avg` seeds the search and drives the estimate
+// that replaces host calls once the pass budget is exhausted (never an error).
+static break_piece_s measure_break_piece(const aether_layout_engine_s* engine, const inline_item_s& item,
+    std::string_view text, std::span<const uint32_t> ends, size_t first, float limit, float avg,
+    const aether_text_metrics_t& whole, break_pass_s& pass, bool force_one)
+{
+    const size_t remaining = ends.size() - first;
+    const size_t start = first ? ends[first - 1] : 0;
+    break_piece_s out;
+    const auto estimated = [&](size_t k) {
+        out.clusters = k;
+        out.measured = {{avg > 0.f ? avg * static_cast<float>(k) : whole.width, whole.height, whole.baseline}, {}};
+        return out;
+    };
+    if (!pass.budget.take_piece()) return estimated(remaining);   // the rest becomes one overflowing piece
+    std::unordered_map<size_t, aether::rendering::text::Measurement> memo;
+    const auto measure = [&](std::string_view s) {
+        const std::string owned(s);
+        auto measured = engine_measure_text_transport(engine, owned.c_str(), &item.style, 0.f, item.element);
+        const float width = measured.metrics.width;
+        memo.insert_or_assign(s.size(), std::move(measured));
+        return width;
+    };
+    const auto fit = tb::fit_prefix(measure, text, ends, first, limit, avg, &pass.budget);
+    size_t k = fit.clusters;
+    if (fit.estimated && k > 0) return estimated(k);
+    if (k == 0) {
+        if (!force_one) return out;
+        k = 1;   // progress guarantee: a piece always holds one cluster (the line overflows by it)
+        if (!memo.count(ends[first] - start)) {
+            if (!pass.budget.take_call()) return estimated(1);
+            measure(text.substr(start, ends[first] - start));
+        }
+    }
+    const size_t bytes = ends[first + k - 1] - start;
+    auto found = memo.find(bytes);
+    if (found == memo.end()) { measure(text.substr(start, bytes)); found = memo.find(bytes); }
+    out.clusters = k;
+    out.measured = std::move(found->second);
+    return out;
+}
+// Splits one text run into pieces. room() = width left on the current line, has_content() = the line holds
+// something, place(text, measured, first_piece) appends a piece, line_break() closes the current line softly.
+template<class Room, class HasContent, class Place, class LineBreak>
+static void split_text_run(const aether_layout_engine_s* engine, const inline_item_s& item, std::string_view text,
+    const aether::rendering::text::Measurement& whole, break_pass_s& pass,
+    Room room, HasContent has_content, Place place, LineBreak line_break)
+{
+    std::vector<uint32_t> ends;
+    tb::cluster_ends(text, ends);
+    const size_t total = ends.size();
+    if (!total) return;
+    const float avg = whole.metrics.width / static_cast<float>(total);
+    size_t position = 0;
+    bool stalled = false;
+    while (position < total) {
+        const float limit = room();
+        if (position == 0 && whole.metrics.width <= limit) { place(text, whole, true); return; }
+        const auto piece = measure_break_piece(engine, item, text, ends, position, limit, avg, whole.metrics, pass,
+                                               !has_content() || stalled);
+        if (piece.clusters == 0) { line_break(); stalled = true; continue; }
+        stalled = false;
+        const size_t begin = position ? ends[position - 1] : 0, end = ends[position + piece.clusters - 1];
+        place(text.substr(begin, end - begin), piece.measured, position == 0);
+        position += piece.clusters;
+        if (position < total) line_break();
+    }
+}
+// min-content of one breakable run: its widest cluster (memoised per pass).
+static float run_widest_cluster(const aether_layout_engine_s* engine, const inline_item_s& item,
+    std::string_view text, float width, break_pass_s& pass)
+{
+    std::vector<uint32_t> ends;
+    tb::cluster_ends(text, ends);
+    if (ends.empty()) return width;
+    const auto measure = [&](std::string_view s) {
+        const std::string owned(s);
+        return engine_measure_text_transport(engine, owned.c_str(), &item.style, 0.f, item.element).metrics.width;
+    };
+    return tb::widest_cluster(measure, text, ends, pass.cache, break_style_key(item), &pass.budget,
+        width / static_cast<float>(ends.size()));
+}
+
 struct measured_source_unit {
     std::pmr::vector<measured_inline_fragment> fragments;
     float width = 0.f;
@@ -1566,6 +1671,7 @@ static float resolve_source_inline_lines(
     const bool wrap = aether_white_space_allows_soft_wrap(mode);
     auto* resource=collection.units.get_allocator().resource();
     inline_line_resolver resolver(available_width, minimum_line_height,resource,strut_ascent);
+    break_pass_s break_pass;
     std::pmr::vector<measured_inline_fragment> line(resource);
     measured_source_unit pending(resource);
     const inline_source_unit* pending_source = nullptr;
@@ -1599,6 +1705,47 @@ static float resolve_source_inline_lines(
         unit.fragments.clear();
         unit.width = 0.f;
     };
+    // P0-06: places one broken unit. The pending separator joins the line with the first piece (or is dropped
+    // when the line breaks before anything of the unit fits); b2 rejects break policies, so no provenance here.
+    auto split_unit = [&](measured_source_unit& unit, const inline_source_unit& source) {
+        const auto drop_pending_and_close = [&]() {
+            close(inline_line_end::soft);
+            if (pending_source) for (const auto& f : pending_source->fragments) run_events(f.strut_events);
+            pending.fragments.clear();
+            pending.width = 0.f;
+            pending_source = nullptr;
+        };
+        for (size_t k = 0; k < unit.fragments.size(); ++k) {
+            const auto& item = items[unit.fragments[k].item_index];
+            const auto place = [&](measured_inline_fragment fragment, bool first_piece) {
+                if (!pending.fragments.empty()) { accept(pending, pending_source); }
+                pending_source = nullptr;
+                if (first_piece) run_events(source.fragments[k].strut_events);
+                if (use_struts) struts.apply(extend);
+                resolver.append(fragment.metrics);
+                line.push_back(std::move(fragment));
+            };
+            if (!item_break_policy(item).active()) { place(std::move(unit.fragments[k]), true); continue; }
+            const auto& whole_fragment = unit.fragments[k];
+            const aether::rendering::text::Measurement whole{
+                {whole_fragment.metrics.width, whole_fragment.metrics.height, whole_fragment.metrics.baseline},
+                whole_fragment.native_text.run};
+            split_text_run(engine, item, std::string_view(whole_fragment.text), whole, break_pass,
+                [&]() { return available_width - resolver.physical_width() - pending.width; },
+                [&]() { return !resolver.empty(); },
+                [&](std::string_view text, const aether::rendering::text::Measurement& measured, bool first_piece) {
+                    place({whole_fragment.item_index, text,
+                        {measured.metrics.width, measured.metrics.height, measured.metrics.baseline, true, false,
+                         item.style.white_space}, nullptr, {}, {measured.run, measured.metrics.baseline},
+                        whole_fragment.source_first_range, whole_fragment.source_range_count,
+                        whole_fragment.source_token, whole_fragment.source_fragment, whole_fragment.source_group, resource},
+                        first_piece);
+                },
+                drop_pending_and_close);
+        }
+        unit.fragments.clear();
+        unit.width = 0.f;
+    };
     for (const auto& source : units) {
         if(collection.b2)engine->html_ltr_bridge()->b2_work(B2Work::token_visits,1);
         if (source.kind == inline_source_kind::forced) {
@@ -1614,7 +1761,22 @@ static float resolve_source_inline_lines(
             pending_source = &source;
             continue;
         }
-        if (wrap && !pending.fragments.empty() &&
+        // P0-06: a unit with an active break policy that does not fit the room left is split into pieces.
+        // break-all fills the current line (no move to a fresh line first); the emergency policies keep the
+        // existing move-to-the-next-line decision and break only what still does not fit an empty line.
+        bool policy_active = false, fill_first = false;
+        if (wrap && source.kind == inline_source_kind::word) {
+            for (size_t k = 0; k < source.fragments.size(); ++k) {
+                const auto policy = item_break_policy(items[source.fragments[k].item_index]);
+                policy_active |= policy.active();
+                if (k == 0) fill_first = policy.all_opportunity;
+            }
+        }
+        const auto overflows = [&]() {
+            return resolver.physical_width() + checked_inline_sum(pending.width, unit.width) > available_width;
+        };
+        const bool skip_prebreak = policy_active && fill_first && overflows();
+        if (!skip_prebreak && wrap && !pending.fragments.empty() &&
             resolver.needs_break(checked_inline_sum(pending.width, unit.width), true)) {
             close(inline_line_end::soft);
             if(output)for(const auto& f:pending.fragments){
@@ -1628,6 +1790,10 @@ static float resolve_source_inline_lines(
             if (pending_source) for (const auto& f : pending_source->fragments) run_events(f.strut_events);
             pending.fragments.clear();
             pending.width = 0.f;
+        }
+        if (policy_active && overflows()) {
+            split_unit(unit, source);
+            continue;
         }
         accept(pending, pending_source);
         pending_source = nullptr;
@@ -1647,6 +1813,7 @@ static aether_inline_intrinsic_sizes_s measure_source_intrinsic_sizes(
     const auto& units=collection.units;
     aether_inline_intrinsic_sizes_s result{};
     float line_width = 0.f;
+    break_pass_s break_pass;
     const bool wrap = aether_white_space_allows_soft_wrap(mode);
     for (const auto& source : units) {
         if(collection.b2)engine->html_ltr_bridge()->b2_work(B2Work::token_visits,1);
@@ -1657,8 +1824,20 @@ static aether_inline_intrinsic_sizes_s measure_source_intrinsic_sizes(
         }
         const auto unit = measure_source_unit(engine, items, source,size_t(&source-units.data()));
         line_width = checked_inline_sum(line_width, unit.width);
-        if (wrap && source.kind == inline_source_kind::word)
-            result.min_content = std::max(result.min_content, unit.width);
+        if (wrap && source.kind == inline_source_kind::word) {
+            // P0-06: fragments whose policy lets them break anywhere contribute their widest cluster; runs of
+            // other fragments keep their summed width (a documented approximation for mixed units).
+            float unit_min = 0.f, run = 0.f;
+            for (size_t k = 0; k < unit.fragments.size(); ++k) {
+                const auto& fragment = unit.fragments[k];
+                const auto& item = items[fragment.item_index];
+                if (item_break_policy(item).min_breaks) {
+                    unit_min = std::max({unit_min, run, run_widest_cluster(engine, item, fragment.text, fragment.metrics.width, break_pass)});
+                    run = 0.f;
+                } else run = checked_inline_sum(run, fragment.metrics.width);
+            }
+            result.min_content = std::max(result.min_content, std::max(unit_min, run));
+        }
     }
     result.max_content = std::max(result.max_content, line_width);
     if (!wrap) result.min_content = result.max_content;
@@ -1827,6 +2006,7 @@ static float resolve_hanging_inline_lines(
     const bool use_struts = std::isfinite(strut_ascent);
     auto extend = [&](float a, float d) { resolver.extend(a, d); };
     std::pmr::vector<measured_inline_fragment> line, unit;
+    break_pass_s break_pass;
     float total_height = 0.f, unit_width = 0.f;
     bool previous_collapsible = false;
     bool opportunity = false, preserved_opportunity = false;
@@ -1847,11 +2027,44 @@ static float resolve_hanging_inline_lines(
         resolver.append(fragment.metrics);
         line.push_back(std::move(fragment));
     };
+    // P0-06: pieces of an unbreakable unit that does not fit. The spaces before the unit are already on the line.
+    auto split_unit = [&]() {
+        const auto line_break = [&]() { close(inline_line_end::soft); };
+        for (auto& fragment : unit) {
+            const auto& item = items[fragment.item_index];
+            if (!item_break_policy(item).active() || !aether_white_space_allows_soft_wrap(item.style.white_space)) {
+                accept(std::move(fragment));
+                continue;
+            }
+            const aether::rendering::text::Measurement whole{
+                {fragment.metrics.width, fragment.metrics.height, fragment.metrics.baseline}, fragment.native_text.run};
+            const std::string text(fragment.text);
+            split_text_run(engine, item, text, whole, break_pass,
+                [&]() { return available_width - resolver.physical_width(); },
+                [&]() { return !resolver.empty(); },
+                [&](std::string_view piece, const aether::rendering::text::Measurement& measured, bool) {
+                    accept(measured_inline_fragment{fragment.item_index, piece,
+                        {measured.metrics.width, measured.metrics.height, measured.metrics.baseline, true, false,
+                         item.style.white_space}, nullptr, {}, {measured.run, measured.metrics.baseline}});
+                },
+                line_break);
+        }
+    };
     auto flush_unit = [&]() {
         if (unit.empty()) return;
-        if (resolver.needs_break(unit_width, opportunity && (preserved_opportunity || unit_can_wrap)))
+        bool policy_active = false, fill_first = false;
+        for (size_t index = 0; unit_can_wrap && index < unit.size(); ++index) {
+            const auto& item = items[unit[index].item_index];
+            const auto policy = item_break_policy(item);
+            policy_active |= policy.active() && aether_white_space_allows_soft_wrap(item.style.white_space);
+            if (index == 0) fill_first = policy.all_opportunity;
+        }
+        const auto overflows = [&]() { return resolver.physical_width() + unit_width > available_width; };
+        const bool opportunity_here = opportunity && (preserved_opportunity || unit_can_wrap);
+        if (!(policy_active && fill_first && overflows()) && resolver.needs_break(unit_width, opportunity_here))
             close(inline_line_end::soft);
-        for (auto& fragment : unit) accept(std::move(fragment));
+        if (policy_active && overflows()) split_unit();
+        else for (auto& fragment : unit) accept(std::move(fragment));
         unit.clear(); unit_width = 0.f;
         opportunity = preserved_opportunity = false;
     };
@@ -2134,6 +2347,7 @@ float layout_inline_items(
     };
 
     bool previous_collapsible_space = false;
+    break_pass_s break_pass;
     for (auto& item : items) {
         if (inline_item_skipped(engine, item)) continue;
         if (item.strut_event != inline_item_s::strut_event_e::none) {
@@ -2199,29 +2413,49 @@ float layout_inline_items(
             const bool allow_wrap = aether_white_space_allows_soft_wrap(item.style.white_space);
             const auto measured = engine_measure_text_transport(engine, token.text.c_str(), &item.style, 0.f, item.element);
             const auto metrics = measured.metrics;
-            if (allow_wrap && cursor_x > start_x && cursor_x + metrics.width > start_x + available_width &&
+            // P0-06: overflow-wrap / word-break policy of a word that does not fit the room left.
+            const auto policy = allow_wrap && token.kind == aether_inline_text_token_kind_e::word ?
+                item_break_policy(item) : tb::policy{};
+            const bool overflows_line = cursor_x + metrics.width > start_x + available_width;
+            const bool split_word = policy.active() && overflows_line;
+            if (allow_wrap && cursor_x > start_x && overflows_line &&
+                !(split_word && policy.all_opportunity) &&
                 (!whitespace || token.kind == aether_inline_text_token_kind_e::preserved_space)) {
                 finish_line(false);
             }
 
-            auto* fragment = result->create_box();
-            fragment->kind = LAYOUT_BOX_TEXT;
-            fragment->element = item.element;
-            fragment->style = item.style;
-            fragment->presentation_owner = item.element ? item.element->anonymous_flex_owner : nullptr;
-            fragment->text = token.text;
-            fragment->native_text = {measured.run,metrics.baseline};
-            fragment->content_box = { cursor_x, cursor_y, metrics.width, metrics.height };
-            fragment->padding_box = fragment->content_box;
-            fragment->border_box  = fragment->content_box;
-            fragment->margin_box  = fragment->content_box;
-            parent_box->add_child(fragment);
-            struts.apply(strut_extend);
-            if (result->records_boxes) result->paint_order.push_back(fragment);
-            cursor_x += metrics.width;
-            line_height = std::max(line_height, metrics.height);
-            prefix_ascent = std::max(prefix_ascent, metrics.baseline);
-            prefix_descent = std::max(prefix_descent, metrics.height - metrics.baseline);
+            const auto place_text = [&](std::string_view text, const aether::rendering::text::Measurement& piece) {
+                const auto& piece_metrics = piece.metrics;
+                auto* fragment = result->create_box();
+                fragment->kind = LAYOUT_BOX_TEXT;
+                fragment->element = item.element;
+                fragment->style = item.style;
+                fragment->presentation_owner = item.element ? item.element->anonymous_flex_owner : nullptr;
+                fragment->text = std::string(text);
+                fragment->native_text = {piece.run,piece_metrics.baseline};
+                fragment->content_box = { cursor_x, cursor_y, piece_metrics.width, piece_metrics.height };
+                fragment->padding_box = fragment->content_box;
+                fragment->border_box  = fragment->content_box;
+                fragment->margin_box  = fragment->content_box;
+                parent_box->add_child(fragment);
+                struts.apply(strut_extend);
+                if (result->records_boxes) result->paint_order.push_back(fragment);
+                cursor_x += piece_metrics.width;
+                line_height = std::max(line_height, piece_metrics.height);
+                prefix_ascent = std::max(prefix_ascent, piece_metrics.baseline);
+                prefix_descent = std::max(prefix_descent, piece_metrics.height - piece_metrics.baseline);
+            };
+            if (split_word && cursor_x + metrics.width > start_x + available_width) {
+                split_text_run(engine, item, token.text, measured, break_pass,
+                    [&]() { return start_x + available_width - cursor_x; },
+                    [&]() { return cursor_x > start_x; },
+                    [&](std::string_view text, const aether::rendering::text::Measurement& piece, bool) {
+                        place_text(text, piece);
+                    },
+                    [&]() { finish_line(false); });
+            } else {
+                place_text(token.text, measured);
+            }
             previous_collapsible_space = collapsible;
         }
     }
@@ -2434,6 +2668,7 @@ static intrinsic_widths_s measure_inline_items_intrinsic_widths(
         return {sizes.min_content, sizes.max_content};
     }
     std::vector<aether_inline_intrinsic_fragment_s> minimum_fragments, maximum_fragments;
+    break_pass_s break_pass;
     const auto append = [&](aether_inline_fragment_kind_e kind, intrinsic_widths_s widths) {
         if (request.minimum) minimum_fragments.push_back({kind, widths.min_content});
         if (request.maximum) maximum_fragments.push_back({kind, widths.max_content});
@@ -2468,8 +2703,12 @@ static intrinsic_widths_s measure_inline_items_intrinsic_widths(
             const float width = engine_measure_text_transport(
                 engine, token.text.c_str(), &item.style, 0.f, item.element).metrics.width;
             if (wraps || !request.minimum) {
+                // P0-06: a word of a run whose policy lets it break anywhere has a min-content of its widest cluster.
+                float minimum_width = width;
+                if (wraps && !whitespace && request.minimum && item_break_policy(item).min_breaks)
+                    minimum_width = run_widest_cluster(engine, item, token.text, width, break_pass);
                 append(whitespace ? aether_inline_fragment_kind_e::whitespace : aether_inline_fragment_kind_e::word,
-                    {width, width});
+                    {minimum_width, width});
             } else {
                 if (request.maximum) maximum_fragments.push_back({whitespace ? aether_inline_fragment_kind_e::whitespace
                                                                              : aether_inline_fragment_kind_e::word, width});
@@ -2713,6 +2952,7 @@ static float measure_inline_items_height(
     float line_ascent = 0.f, line_descent = -std::numeric_limits<float>::infinity();
     float cursor_x = 0.f;
     float total_height = 0.f;
+    break_pass_s break_pass;
     bool has_line_content = false;
     bool previous_collapsible_space = false;
 
@@ -2769,6 +3009,26 @@ static float measure_inline_items_height(
             const bool whitespace = token.kind != aether_inline_text_token_kind_e::word;
             const auto measured = engine_measure_text_transport(engine, token.text.c_str(), &item.style, 0.f, item.element);
             const auto metrics = measured.metrics;
+            // P0-06: the same break policy and piece loop as final inline layout.
+            const bool allow_wrap = aether_white_space_allows_soft_wrap(item.style.white_space);
+            const auto policy = allow_wrap && !whitespace ? item_break_policy(item) : tb::policy{};
+            if (policy.active() && cursor_x + metrics.width > available_width) {
+                const auto place_piece = [&](std::string_view, const aether::rendering::text::Measurement& piece, bool) {
+                    cursor_x += piece.metrics.width;
+                    line_height = std::max(line_height, piece.metrics.height);
+                    has_line_content = true;
+                    line_ascent = std::max(line_ascent, piece.metrics.baseline);
+                    line_descent = std::max(line_descent, piece.metrics.height - piece.metrics.baseline);
+                };
+                if (!policy.all_opportunity && has_line_content) finish_line(false);
+                if (cursor_x + metrics.width > available_width)
+                    split_text_run(engine, item, token.text, measured, break_pass,
+                        [&]() { return available_width - cursor_x; }, [&]() { return has_line_content; },
+                        place_piece, [&]() { finish_line(false); });
+                else place_piece({}, measured, true);
+                if (has_line_content) previous_collapsible_space = collapsible;
+                continue;
+            }
             // Match final inline layout: forced breaks remain unconditional, but
             // soft wrapping belongs to the text run rather than its parent.
             if (append_fragment(metrics.width, metrics.height, whitespace, collapsible,

@@ -45,6 +45,10 @@ struct measure_state_s {
     bool direction_rtl = false;
     aether::css::GradientEvidence background_gradient = aether::css::GradientEvidence::unproven;
     int32_t writing_mode = 0; // 0 horizontal-tb, 1 vertical-rl, 2 vertical-lr
+    // P0-06: inherited long-text breaking policy. word_break 0 normal, 1 break-all, 2 keep-all, 3 break-word;
+    // overflow_wrap 0 normal, 1 break-word, 2 anywhere.
+    int32_t word_break = 0;
+    int32_t overflow_wrap = 0;
     std::shared_ptr<const document_measure_context_s> document;
     float parent_font_size = 16, self_font_size = 16;
     measure_line_height_s line_height;
@@ -93,6 +97,8 @@ struct measure_property_delta_s {
     std::optional<int32_t> flex_order;
     std::optional<bool> direction_rtl;
     std::optional<int32_t> writing_mode;
+    std::optional<int32_t> word_break;
+    std::optional<int32_t> overflow_wrap;
     std::optional<aether::css::GradientEvidence> background_gradient;
     std::optional<float> self_font_size;
     std::optional<measure_line_height_s> line_height;
@@ -141,6 +147,12 @@ public:
     }
     int32_t writing_mode() const noexcept {
         return delta_ && delta_->writing_mode ? *delta_->writing_mode : base_->writing_mode;
+    }
+    int32_t word_break() const noexcept {
+        return delta_ && delta_->word_break ? *delta_->word_break : base_->word_break;
+    }
+    int32_t overflow_wrap() const noexcept {
+        return delta_ && delta_->overflow_wrap ? *delta_->overflow_wrap : base_->overflow_wrap;
     }
     bool direction_rtl() const noexcept {
         return delta_ && delta_->direction_rtl ? *delta_->direction_rtl : base_->direction_rtl;
@@ -226,6 +238,12 @@ public:
     }
     void set_writing_mode(int32_t value) noexcept {
         if (target_) target_->writing_mode = value; else delta_->writing_mode = value;
+    }
+    void set_word_break(int32_t value) noexcept {
+        if (target_) target_->word_break = value; else delta_->word_break = value;
+    }
+    void set_overflow_wrap(int32_t value) noexcept {
+        if (target_) target_->overflow_wrap = value; else delta_->overflow_wrap = value;
     }
     void set_direction_rtl(bool value) noexcept {
         if (target_) target_->direction_rtl = value; else delta_->direction_rtl = value;

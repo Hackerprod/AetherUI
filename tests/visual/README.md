@@ -120,6 +120,12 @@ Fixture rules (from the validation):
    slice is still P1-11.
 5. Keep every wrapping decision at least 5 % of the container width away from a break; avoid text-dependent box sizes except in text fixtures; give text
    containers fixed `width/height` where possible.
+   Documented exception (P0-06, `fixtures/P0-06/arial_real`): rows that break a long token per character with real Arial (hash, identifier, path) cannot keep 5 % of
+   the container: Arial hex digits are ~7.8px apart, so the best possible margin to a prefix boundary is ~3.9px (1.7 % of 205px). Those rows pick the container width with
+   the Arial prefix widths measured in Chrome (`work/P0-06/tools`) so every decision is >= 3.5px from a boundary; tolerances are NOT loosened. The synthetic-font rows
+   (`break_synth`, `break_prewrap_synth`, `min_content_synth`) use integer advances (A=6 B=5 C=4 space=3 at 10px) and keep every decision >= 2px away. Avoid hyphens and
+   slashes inside long tokens: the engine has no UAX #14 break opportunity after them yet (Chrome `normal` breaks `aaaa-bbbb` after the hyphen; known divergence).
+   Text records of a word that Chrome breaks across lines are split per line segment by the harness (`vis_chrome.py`, self-test `wrap:`), like the engine's pieces.
 6. Prefer integer coordinates unless the fractional case is the point (`VIS-01/flex_rem`). Content taller than the viewport is fine (`--hide-scrollbars`).
 7. Tailwind-like pages: include the preflight `*{border-width:0;border-style:solid}` if the page relies on it (the engine does not apply the CSS initial
    `medium` border width, see `VIS-01/border_default_width`).

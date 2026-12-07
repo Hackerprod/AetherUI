@@ -94,6 +94,8 @@ struct MeasureScalarValues {
     bool direction_rtl = false;
     int32_t writing_mode = 0; // 0 horizontal-tb, 1 vertical-rl, 2 vertical-lr
     aether::css::GradientEvidence background_gradient = aether::css::GradientEvidence::unproven;
+    int32_t word_break = 0;     // P0-06, appended last so positional initialisers extend naturally
+    int32_t overflow_wrap = 0;
 };
 struct MeasureBackgroundPosition { aether_css_length x{}, y{}; };
 struct MeasureBackgroundSize { int32_t kind = 0; aether_css_length x{}, y{}; };

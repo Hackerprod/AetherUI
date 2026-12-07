@@ -67,6 +67,23 @@ function dump(){
       const re=/\S+/g;let m;
       while((m=re.exec(n.textContent))){
         const rg=d.createRange();rg.setStart(n,m.index);rg.setEnd(n,m.index+m[0].length);
+        // P0-06: a word that Chrome breaks across lines (overflow-wrap / word-break) has rects with several distinct
+        // line tops; it is then split by grapheme cluster into one record per line segment, like the engine's pieces.
+        // A word on one line keeps the single bounding rect, so every pre-existing expected file is unchanged.
+        const tops=[];for(const q of rg.getClientRects()){if(!tops.some(t=>Math.abs(t-q.y)<1))tops.push(q.y);}
+        if(tops.length>1){
+          const segs=[];let off=m.index;
+          const parts=(typeof Intl!=='undefined'&&Intl.Segmenter)?Array.from(new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(m[0]),s=>s.segment):Array.from(m[0]);
+          for(const part of parts){
+            const cr=d.createRange();cr.setStart(n,off);cr.setEnd(n,off+part.length);off+=part.length;
+            const b=cr.getClientRects()[0]||cr.getBoundingClientRect();
+            const last=segs[segs.length-1];
+            if(last&&Math.abs(last.y-b.y)<1){last.text+=part;last.r=Math.max(last.r,b.x+b.width);last.x=Math.min(last.x,b.x);}
+            else segs.push({text:part,x:b.x,y:b.y,r:b.x+b.width,h:b.height});
+          }
+          for(const s of segs)out.text.push({owner:key,text:s.text,x:s.x,y:s.y,w:s.r-s.x,h:s.h});
+          continue;
+        }
         const r=rg.getBoundingClientRect();
         out.text.push({owner:key,text:m[0],x:r.x,y:r.y,w:r.width,h:r.height});
       }

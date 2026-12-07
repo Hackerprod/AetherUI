@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+@font-face{font-family:AetherSyn;font-weight:400;src:url(../../fonts/aethersyn-400.ttf) format("truetype")}
+html,body{margin:0;padding:0;background-color:#ffffff;color:#000000;font-family:Arial;font-size:16px;font-weight:400;line-height:normal}
+.col{display:flex;flex-direction:column;align-items:flex-start}
+.col>div{margin:0 0 6px 0}
+.t{font-family:AetherSyn;font-size:10px;line-height:12px;width:100px;background-color:#e0e8f4}
+</style></head><body>
+<!-- P0-06: intrinsic sizes. Container 40px, text A x10 = 60px. Only anywhere / break-all / word-break:break-word lower min-content to the widest cluster (6px); overflow-wrap:break-word does not. -->
+<div class="col">
+<div id="n_mc" class="t" style="word-break:normal;width:min-content">AAAAAAAAAA</div>
+<div id="n_ib_box" style="width:40px;font-family:AetherSyn;font-size:10px;line-height:12px;margin:0 0 6px 0"><div id="n_ib" class="t" style="display:inline-block;width:auto;word-break:normal">AAAAAAAAAA</div></div>
+<div id="n_fc_box" style="width:40px;margin:0 0 6px 0"><div id="n_fc" class="t" style="width:fit-content;word-break:normal">AAAAAAAAAA</div></div>
+<div id="n_fx" class="t" style="display:flex;width:40px;word-break:normal"><div id="n_fxi">AAAAAAAAAA</div><div id="n_fxs" style="width:5px;height:5px;background-color:#c04040"></div></div>
+<div id="n_fxz" class="t" style="display:flex;width:40px;word-break:normal"><div id="n_fxzi" style="min-width:0">AAAAAAAAAA</div><div id="n_fxzs" style="width:5px;height:5px;background-color:#c04040"></div></div>
+<div id="n_gr" class="t" style="display:grid;grid-template-columns:1fr 1fr;word-break:normal"><div id="n_gr1">AAAAAAAAAA</div><div id="n_gr2">B</div></div>
+<div id="n_wds" class="t" style="width:min-content;word-break:normal">AA BBBBBB CCCCCCCCCC</div>
+<div id="bw_mc" class="t" style="overflow-wrap:break-word;width:min-content">AAAAAAAAAA</div>
+<div id="bw_ib_box" style="width:40px;font-family:AetherSyn;font-size:10px;line-height:12px;margin:0 0 6px 0"><div id="bw_ib" class="t" style="display:inline-block;width:auto;overflow-wrap:break-word">AAAAAAAAAA</div></div>
+<div id="bw_fc_box" style="width:40px;margin:0 0 6px 0"><div id="bw_fc" class="t" style="width:fit-content;overflow-wrap:break-word">AAAAAAAAAA</div></div>
+<div id="bw_fx" class="t" style="display:flex;width:40px;overflow-wrap:break-word"><div id="bw_fxi">AAAAAAAAAA</div><div id="bw_fxs" style="width:5px;height:5px;background-color:#c04040"></div></div>
+<div id="bw_fxz" class="t" style="display:flex;width:40px;overflow-wrap:break-word"><div id="bw_fxzi" style="min-width:0">AAAAAAAAAA</div><div id="bw_fxzs" style="width:5px;height:5px;background-color:#c04040"></div></div>
+<div id="bw_gr" class="t" style="display:grid;grid-template-columns:1fr 1fr;overflow-wrap:break-word"><div id="bw_gr1">AAAAAAAAAA</div><div id="bw_gr2">B</div></div>
+<div id="bw_wds" class="t" style="width:min-content;overflow-wrap:break-word">AA BBBBBB CCCCCCCCCC</div>
+<div id="any_mc" class="t" style="overflow-wrap:anywhere;width:min-content">AAAAAAAAAA</div>
+<div id="any_ib_box" style="width:40px;font-family:AetherSyn;font-size:10px;line-height:12px;margin:0 0 6px 0"><div id="any_ib" class="t" style="display:inline-block;width:auto;overflow-wrap:anywhere">AAAAAAAAAA</div></div>
+<div id="any_fc_box" style="width:40px;margin:0 0 6px 0"><div id="any_fc" class="t" style="width:fit-content;overflow-wrap:anywhere">AAAAAAAAAA</div></div>
+<div id="any_fx" class="t" style="display:flex;width:40px;overflow-wrap:anywhere"><div id="any_fxi">AAAAAAAAAA</div><div id="any_fxs" style="width:5px;height:5px;background-color:#c04040"></div></div>
+<div id="any_fxz" class="t" style="display:flex;width:40px;overflow-wrap:anywhere"><div id="any_fxzi" style="min-width:0">AAAAAAAAAA</div><div id="any_fxzs" style="width:5px;height:5px;background-color:#c04040"></div></div>
+<div id="any_gr" class="t" style="display:grid;grid-template-columns:1fr 1fr;overflow-wrap:anywhere"><div id="any_gr1">AAAAAAAAAA</div><div id="any_gr2">B</div></div>
+<div id="any_wds" class="t" style="width:min-content;overflow-wrap:anywhere">AA BBBBBB CCCCCCCCCC</div>
+<div id="ball_mc" class="t" style="word-break:break-all;width:min-content">AAAAAAAAAA</div>
+<div id="ball_ib_box" style="width:40px;font-family:AetherSyn;font-size:10px;line-height:12px;margin:0 0 6px 0"><div id="ball_ib" class="t" style="display:inline-block;width:auto;word-break:break-all">AAAAAAAAAA</div></div>
+<div id="ball_fc_box" style="width:40px;margin:0 0 6px 0"><div id="ball_fc" class="t" style="width:fit-content;word-break:break-all">AAAAAAAAAA</div></div>
+<div id="ball_fx" class="t" style="display:flex;width:40px;word-break:break-all"><div id="ball_fxi">AAAAAAAAAA</div><div id="ball_fxs" style="width:5px;height:5px;background-color:#c04040"></div></div>
+<div id="ball_fxz" class="t" style="display:flex;width:40px;word-break:break-all"><div id="ball_fxzi" style="min-width:0">AAAAAAAAAA</div><div id="ball_fxzs" style="width:5px;height:5px;background-color:#c04040"></div></div>
+<div id="ball_gr" class="t" style="display:grid;grid-template-columns:1fr 1fr;word-break:break-all"><div id="ball_gr1">AAAAAAAAAA</div><div id="ball_gr2">B</div></div>
+<div id="ball_wds" class="t" style="width:min-content;word-break:break-all">AA BBBBBB CCCCCCCCCC</div>
+<div id="wbbw_mc" class="t" style="word-break:break-word;width:min-content">AAAAAAAAAA</div>
+<div id="wbbw_ib_box" style="width:40px;font-family:AetherSyn;font-size:10px;line-height:12px;margin:0 0 6px 0"><div id="wbbw_ib" class="t" style="display:inline-block;width:auto;word-break:break-word">AAAAAAAAAA</div></div>
+<div id="wbbw_fc_box" style="width:40px;margin:0 0 6px 0"><div id="wbbw_fc" class="t" style="width:fit-content;word-break:break-word">AAAAAAAAAA</div></div>
+<div id="wbbw_fx" class="t" style="display:flex;width:40px;word-break:break-word"><div id="wbbw_fxi">AAAAAAAAAA</div><div id="wbbw_fxs" style="width:5px;height:5px;background-color:#c04040"></div></div>
+<div id="wbbw_fxz" class="t" style="display:flex;width:40px;word-break:break-word"><div id="wbbw_fxzi" style="min-width:0">AAAAAAAAAA</div><div id="wbbw_fxzs" style="width:5px;height:5px;background-color:#c04040"></div></div>
+<div id="wbbw_gr" class="t" style="display:grid;grid-template-columns:1fr 1fr;word-break:break-word"><div id="wbbw_gr1">AAAAAAAAAA</div><div id="wbbw_gr2">B</div></div>
+<div id="wbbw_wds" class="t" style="width:min-content;word-break:break-word">AA BBBBBB CCCCCCCCCC</div>
+<div id="pw_any_fx" class="t" style="display:flex;width:40px;white-space:pre-wrap;overflow-wrap:anywhere"><div id="pw_any_fxi">AAAAAAAAAA</div><div id="pw_any_fxs" style="width:5px;height:5px;background-color:#c04040"></div></div>
+<div id="pw_bw_fx" class="t" style="display:flex;width:40px;white-space:pre-wrap;overflow-wrap:break-word"><div id="pw_bw_fxi">AAAAAAAAAA</div><div id="pw_bw_fxs" style="width:5px;height:5px;background-color:#c04040"></div></div>
+<div id="nowrap_mc" class="t" style="white-space:nowrap;overflow-wrap:break-word;width:min-content">AA BBB</div>
+</div></body></html>

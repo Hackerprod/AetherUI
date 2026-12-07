@@ -1286,6 +1286,45 @@ void builtin_properties_register(style_property_registry_s* reg) {
         if (context.measures) context.measures->set_direction_rtl(parent && parent->direction_rtl());
     };
 
+    // P0-06: long-text breaking. Both values are inherited and live ONLY in the measure sidecar (like
+    // direction); the flat ABI struct is untouched. Unsupported values fail parse() so the declaration
+    // is dropped and the previous cascade value stays (Chrome parity); nothing can fail layout or style copy.
+    {
+        static const char* const wrap_kw[] = {"normal", "break-word", "anywhere"};
+        static const char* const break_kw[] = {"normal", "break-all", "keep-all", "break-word"};
+        const auto sidecar_keyword = [reg](const char* name, const char* const* kw, int count, bool wrap) {
+            reg->register_property(name, true, STYLE_IMPACT_TEXT_LAYOUT | STYLE_IMPACT_LAYOUT, "normal",
+                [kw, count](const char* source, std::string& out) { return bi_try_keyword(source, kw, count, out); },
+                [](aether_computed_style_t*, const std::string&) {});
+            auto& def = reg->definitions.back();
+            def.css_wide = bi_origin_css_wide;
+            def.apply_with_context = [kw, count, wrap](property_apply_context_s& context, const std::string& value) {
+                if (!context.measures) return;
+                int32_t index = 0;
+                for (int i = 0; i < count; ++i) if (value == kw[i]) index = i;
+                if (wrap) context.measures->set_overflow_wrap(index); else context.measures->set_word_break(index);
+            };
+            def.inherit_context = [wrap](property_apply_context_s& context, ComputedStyleReadView,
+                                         const MeasuresReadView* parent) {
+                if (!context.measures) return;
+                if (wrap) context.measures->set_overflow_wrap(parent ? parent->overflow_wrap() : 0);
+                else context.measures->set_word_break(parent ? parent->word_break() : 0);
+            };
+        };
+        sidecar_keyword("overflow-wrap", wrap_kw, 3, true);
+        sidecar_keyword("word-break", break_kw, 4, false);
+        // word-wrap is the legacy exact alias of overflow-wrap (shared later-wins cascade).
+        reg->register_shorthand("word-wrap",
+            [](const char* source, style_shorthand_writer_s& writer) -> bool {
+                const std::string text = str_trim(source ? source : "");
+                std::string keyword;
+                if (bi_is_global_keyword(text)) { writer.set("overflow-wrap", text.c_str()); return true; }
+                if (!bi_try_keyword(text.c_str(), wrap_kw, 3, keyword)) return false;
+                writer.set("overflow-wrap", keyword.c_str());
+                return true;
+            }, {"overflow-wrap"});
+    }
+
     // order
     reg->register_property("order", false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "0",
         [](const char* source, std::string& out) {

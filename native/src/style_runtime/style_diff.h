@@ -116,6 +116,8 @@ AETHER_STYLE_PAYLOAD_POLICIES(AETHER_PAYLOAD_POLICY)
     X(direction_rtl) \
     X(writing_mode) \
     X(background_gradient) \
+    X(word_break) \
+    X(overflow_wrap) \
     X(row_gap) \
     X(column_gap) \
     X(background_positions) \
@@ -149,6 +151,8 @@ AETHER_SIDECAR_POLICY(flex_order, value, 7, false)
 AETHER_SIDECAR_POLICY(direction_rtl, value, 7, true)
 AETHER_SIDECAR_POLICY(writing_mode, value, 7, true)
 AETHER_SIDECAR_POLICY(background_gradient, value, 2, false)
+AETHER_SIDECAR_POLICY(word_break, value, 81, true)
+AETHER_SIDECAR_POLICY(overflow_wrap, value, 81, true)
 AETHER_SIDECAR_POLICY(row_gap, value, 17, false)
 AETHER_SIDECAR_POLICY(column_gap, value, 17, false)
 AETHER_SIDECAR_POLICY(background_positions, metadata, 0, false)
@@ -256,6 +260,7 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"min-width", DependencyPercentagePolicy::dimension, PropertyStatePolicy::stored},
     {"opacity", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"order", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"overflow-wrap", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"overflow-x", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"overflow-y", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"padding-bottom", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
@@ -279,6 +284,7 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"transition-timing-function", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"visibility", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"white-space", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"word-break", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"width", DependencyPercentagePolicy::dimension, PropertyStatePolicy::stored},
     {"writing-mode", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"z-index", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},

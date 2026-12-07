@@ -184,7 +184,7 @@ struct B0SourceSession::State {
  void verify_style(aether_node_t node){
   auto record=map->current->backing()->find_owner(node);require(bool(record));
   const auto& measures=record->measures();
-  if(measures&&(!measures->contextual_lengths().empty()||!measures->intrinsic_keywords().empty()||measures->scalars().flex_order!=0||measures->scalars().direction_rtl||measures->scalars().writing_mode!=0))fail();
+  if(measures&&(!measures->contextual_lengths().empty()||!measures->intrinsic_keywords().empty()||measures->scalars().flex_order!=0||measures->scalars().direction_rtl||measures->scalars().writing_mode!=0||measures->scalars().word_break!=0||measures->scalars().overflow_wrap!=0))fail();
   Flat flat;core(aether::style::export_owned_flat(record->style_view(),&flat.s));const auto& s=flat.s;
   // Ciclo 16 (M10, Rev 4): los valores planos son físicos (:2125/:991/M7) y los
   // topes de este gate son rangos CSS; sin escalarlos, un valor CSS válido

@@ -109,6 +109,23 @@ def e2e_tests(env) -> None:
     check("e2e: xfail that starts passing FAILs as XPASS", r["status"] == "FAIL" and len(r["xpass"]) == 1)
 
 
+def wrap_tests(env) -> None:
+    """P0-06 harness: a word Chrome breaks across lines yields one text record per line segment (split by grapheme
+    cluster); a word on one line stays ONE record, so the existing expected files are unchanged."""
+    chrome = env["chrome"]
+    out = env["work"] / "selftest-wrap"
+    geo = chrome.capture(SELF / "wrap.html", 300, 120, "selftest-wrap", out / "wrap.png")
+    long_pieces = [t for t in geo["text"] if t["owner"] == "#w"]
+    short_words = [t for t in geo["text"] if t["owner"] == "#s"]
+    check("wrap: a broken word becomes several records", len(long_pieces) >= 3, str(len(long_pieces)))
+    check("wrap: the pieces concatenate to the word", "".join(t["text"] for t in long_pieces) == "abcdefghijklmnopqrstuvwxyz0123456789")
+    tops = [round(t["y"]) for t in long_pieces]
+    check("wrap: every piece is on its own line, top to bottom", tops == sorted(set(tops)) and len(set(tops)) == len(tops), str(tops))
+    check("wrap: each piece is one line high", all(abs(t["h"] - long_pieces[0]["h"]) < 0.5 and t["h"] < 25 for t in long_pieces))
+    check("wrap: pieces stay inside the 60px box", all(t["x"] >= 9.9 and t["x"] + t["w"] <= 70.1 for t in long_pieces))
+    check("wrap: single-line words are one record each", [t["text"] for t in short_words] == ["short", "word"])
+
+
 def run_runner(args: list[str], env_extra: dict, drop: tuple[str, ...], log: Path) -> tuple[int, str]:
     env = {k: v for k, v in os.environ.items() if k not in drop}
     env.update(env_extra)
@@ -158,6 +175,7 @@ def run(args) -> int:
     env = rv.prepare(args, need_cases=False)
     try:
         e2e_tests(env)
+        wrap_tests(env)
     finally:
         if env["chrome"] is not None:
             env["chrome"].sweep()

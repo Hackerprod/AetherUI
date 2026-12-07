@@ -261,6 +261,12 @@ AETHER_SIDECAR_COMPARATOR(background_gradient) {
 AETHER_SIDECAR_COMPARATOR(writing_mode) {
     sidecar_changed<StyleSidecar::writing_mode>(result, input.previous.scalars().writing_mode != input.candidate.writing_mode);
 } AETHER_SIDECAR_END
+AETHER_SIDECAR_COMPARATOR(word_break) {
+    sidecar_changed<StyleSidecar::word_break>(result, input.previous.scalars().word_break != input.candidate.word_break);
+} AETHER_SIDECAR_END
+AETHER_SIDECAR_COMPARATOR(overflow_wrap) {
+    sidecar_changed<StyleSidecar::overflow_wrap>(result, input.previous.scalars().overflow_wrap != input.candidate.overflow_wrap);
+} AETHER_SIDECAR_END
 AETHER_SIDECAR_COMPARATOR(direction_rtl) {
     sidecar_changed<StyleSidecar::direction_rtl>(result, input.previous.scalars().direction_rtl != input.candidate.direction_rtl);
 } AETHER_SIDECAR_END
