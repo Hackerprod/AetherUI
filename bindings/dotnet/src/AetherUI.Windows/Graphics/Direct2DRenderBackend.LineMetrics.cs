@@ -22,7 +22,7 @@ public sealed partial class Direct2DRenderBackend : ITextMeasurerLineHeight
 
     private DirectWriteFaceMetrics ResolveFaceMetrics(string family, UiFontWeight weight)
     {
-        family = string.IsNullOrWhiteSpace(family) ? "Segoe UI" : family;
+        family = _fontNames.Resolve(family);
         if (FontFaceToken.IsToken(family) && TokenCollection(family) is null) family = "Segoe UI";
         weight = EffectiveWeight(family, weight);
         var key = new FaceMetricsKey(family, weight);

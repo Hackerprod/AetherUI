@@ -14,6 +14,9 @@ namespace AetherUI.Windows.Graphics;
 public sealed partial class Direct2DRenderBackend : IFontFaceRegistry
 {
     private FontFaceRegistry? _fontFaces;
+    private FontNameResolver? _fontNamesInstance;
+    // Without the registry (no IDWriteFactory5) every non-generic name is accepted as written, as before phase 4.
+    private FontNameResolver _fontNames => _fontNamesInstance ??= new FontNameResolver(family => _fontFaces?.IsFamilyInstalled(family) ?? true);
 
     internal FontFaceRegistry? FontFaceRegistryForTests => _fontFaces;
 
@@ -47,9 +50,27 @@ public sealed partial class Direct2DRenderBackend : IFontFaceRegistry
         FontFaceCacheClears++;
     }
 
-    bool IFontFaceRegistry.IsFamilyInstalled(string family) => _fontFaces?.IsFamilyInstalled(family) ?? false;
+    /// <summary>
+    /// The engine's font probe. Installed families answer from the system collection; the four generic keywords this host can map
+    /// (monospace, sans-serif, serif, system-ui) answer true when their Windows family is installed, so a list such as
+    /// "monospace, Arial" stops at the keyword like Chrome. ui-* and the other unmapped keywords answer false (they are not
+    /// families on Windows: the walk skips them).
+    /// </summary>
+    bool IFontFaceRegistry.IsFamilyInstalled(string family) =>
+        FontNameResolver.MapGeneric(family) is { } generic
+            ? _fontFaces?.IsFamilyInstalled(generic) ?? false
+            : _fontFaces?.IsFamilyInstalled(family) ?? false;
 
-    void IFontFaceRegistry.RefreshInstalledFonts() => _fontFaces?.RefreshInstalledFonts();
+    void IFontFaceRegistry.RefreshInstalledFonts()
+    {
+        _fontFaces?.RefreshInstalledFonts();
+        // The resolver cache (and every family-keyed cache built from it) depends on what is installed.
+        _fontNames.Clear();
+        OnFontFacesChanged();
+    }
+
+    /// <summary>The shared family resolver (tests).</summary>
+    internal FontNameResolver FontNameResolverForTests => _fontNames;
 
     bool IFontFaceRegistry.TryPrepareFont(string sourceKey, Func<byte[]?> readBytes)
     {

@@ -1,0 +1,30 @@
+{
+  "viewports": [
+    [
+      300,
+      60
+    ]
+  ],
+  "fonts": [
+    "Arial",
+    "Consolas"
+  ],
+  "xfail": [
+    {
+      "id": "box:#d-bare",
+      "reason": "Chrome quirk not implemented (P0-09 phase 4, open item): a font-family list that is exactly the single keyword `monospace` with no author font-size anywhere computes 13px (the generic fixed font size), the engine keeps the inherited 16px (Consolas 'iiiiWW iiiiWW' = 92.92 vs 114.36). `Consolas, monospace` and any explicit/inherited author size are unaffected (monospace_explicit_size, #d-list)."
+    },
+    {
+      "id": "text:#d-bare:0:w",
+      "reason": "Chrome quirk not implemented (P0-09 phase 4, open item): a font-family list that is exactly the single keyword `monospace` with no author font-size anywhere computes 13px (the generic fixed font size), the engine keeps the inherited 16px (Consolas 'iiiiWW iiiiWW' = 92.92 vs 114.36). `Consolas, monospace` and any explicit/inherited author size are unaffected (monospace_explicit_size, #d-list)."
+    },
+    {
+      "id": "pixels:flat:body>div[0]",
+      "reason": "Chrome quirk not implemented (P0-09 phase 4, open item): a font-family list that is exactly the single keyword `monospace` with no author font-size anywhere computes 13px (the generic fixed font size), the engine keeps the inherited 16px (Consolas 'iiiiWW iiiiWW' = 92.92 vs 114.36). `Consolas, monospace` and any explicit/inherited author size are unaffected (monospace_explicit_size, #d-list)."
+    },
+    {
+      "id": "pixels:text-bbox:#d-bare:0",
+      "reason": "Chrome quirk not implemented (P0-09 phase 4, open item): a font-family list that is exactly the single keyword `monospace` with no author font-size anywhere computes 13px (the generic fixed font size), the engine keeps the inherited 16px (Consolas 'iiiiWW iiiiWW' = 92.92 vs 114.36). `Consolas, monospace` and any explicit/inherited author size are unaffected (monospace_explicit_size, #d-list)."
+    }
+  ]
+}

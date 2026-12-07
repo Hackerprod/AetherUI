@@ -635,7 +635,7 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
         bool wrap,
         bool verticalCenter)
     {
-        family = string.IsNullOrWhiteSpace(family) ? "Segoe UI" : family;
+        family = _fontNames.Resolve(family); // generic keywords, aliases and family lists (P0-09 phase 4)
         fontSize = float.IsFinite(fontSize) && fontSize > 0 ? fontSize : 16f;
         var tokenCollection = TokenCollection(family);
         if (FontFaceToken.IsToken(family) && tokenCollection is null)

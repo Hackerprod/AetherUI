@@ -36,6 +36,8 @@ public sealed partial class Direct2DRenderBackend
         ID2D1DeviceContext target,
         DrawTextShadowCommand command)
     {
+        // The mask cache key keeps the specified family (cleared on installed-font change); drawing uses the resolved name.
+        command = command with { FontFamily = _fontNames.Resolve(command.FontFamily) };
         var mask = Direct2DTextShadowPainter.CreateMask(target, command, _dpiScale);
         if (mask.IsEmpty)
         {

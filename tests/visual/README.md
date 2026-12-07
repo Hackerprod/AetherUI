@@ -94,8 +94,10 @@ Fixture rules (from the validation):
 
 1. `<html lang="en">`, `<meta charset>`, opaque white `html`/`body` background, `margin:0` unless margins are the point.
 2. Set `color` explicitly on `html,body` (the engine UA stylesheet gives the root the colour `#202124`, Chrome's default is black). Do not rely on UA defaults.
-3. Fonts: explicit `font-family: Arial` (or `Segoe UI`) on `html`; no generic families (`sans-serif`, `system-ui`, `monospace`) and no fallback lists, the
-   engine and Chrome resolve them to different faces. Weights 400 and 700 only, integer px font sizes. The runner checks every family listed
+3. Fonts: explicit `font-family: Arial` (or `Segoe UI`) on `html`; generic families and fallback lists only in `P0-09` (since phase 4 the host maps `monospace` -> Consolas,
+   `sans-serif` -> Arial, `serif` -> Times New Roman, `system-ui` -> Segoe UI, `Helvetica` -> Arial, `Courier` -> Courier New; `ui-*` and unknown names -> Times New Roman like Chrome on Windows).
+   A fixture must not depend on fonts that differ across machines: the generic fixtures rely on the stock Windows fonts Arial, Consolas, Times New Roman, Segoe UI and
+   Courier New, listed in `"fonts"` so the preflight fails (exit 2) where one is missing; anything else (Menlo, Inter, SF Mono, cursive/fantasy) is not portable and stays out. Weights 400 and 700 only, integer px font sizes. The runner checks every family listed
    in `"fonts"` in Chrome (installed, and probe width pinned in `tolerances.default.json`) and fails with exit 2 otherwise. `@font-face` works since
    P0-09 phase 3 (ttf/otf only, see "Synthetic fonts" below): declare the face in the fixture itself with a `url()` relative to the fixture
    (`../../fonts/<file>.ttf`); Chrome loads it through `file://` (`--allow-file-access-from-files`, the wrapper waits for `document.fonts.ready`) and VisCapture

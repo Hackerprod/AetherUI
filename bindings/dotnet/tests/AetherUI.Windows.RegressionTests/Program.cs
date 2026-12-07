@@ -57,6 +57,8 @@ VerifyChromeLineMetricsThroughBackend();
 Console.WriteLine("OK: DirectWrite host answers Chrome line metrics (LH-01) passed");
 VerifyFontFacesThroughDirectWrite();
 Console.WriteLine("OK: @font-face faces through DirectWrite (P0-09 phase 3) passed");
+VerifyGenericFamiliesThroughDirectWrite();
+Console.WriteLine("OK: generic family mapping and family lists through DirectWrite (P0-09 phase 4) passed");
     VerifyIncrementalRenderMatchesFullFrame();
     VerifyIncrementalRenderMatchesFullFrameInsideScrolledContent();
     VerifyIncrementalPaintChangeStartsAtFirstChangedCommand();
@@ -572,6 +574,78 @@ static void VerifyChromeLineMetricsThroughBackend()
     if (MathF.Abs(oneLine.Height - 24f) > .01f)
     {
         throw new InvalidOperationException($"Unexpected single-line height {oneLine.Height}.");
+    }
+}
+
+static void VerifyGenericFamiliesThroughDirectWrite()
+{
+    // "iiiiWW" at 100px measured in headless Chrome 159 on Windows: the numbers below are Chrome's.
+    using var window = HiddenWindow.Create();
+    using var backend = new Direct2DRenderBackend(window.Handle, 96, 64, 1, DriverType.Warp);
+    ITextMeasurerLineHeight measurer = backend;
+    IFontFaceRegistry registry = backend;
+    float Width(string family, string? used = null) =>
+        measurer.MeasureText("iiiiWW", new ComputedStyle { FontFamily = family, FontUsedFamily = used ?? "", FontSize = 100 }, -1).Width;
+    void Near(string family, float expected, string? used = null)
+    {
+        var actual = Width(family, used);
+        if (MathF.Abs(actual - expected) > .03f) throw new InvalidOperationException($"'{family}' (used '{used}'): expected {expected}, got {actual}");
+    }
+
+    // Single generic keyword published by the engine as the used family, and the same text as a raw specified family (no probe).
+    foreach (var used in new bool[] { true, false })
+    {
+        string? U(string name) => used ? name : null;
+        Near("monospace", 329.89f, U("monospace"));
+        Near("sans-serif", 277.64f, U("sans-serif"));
+        Near("serif", 299.91f, U("serif"));
+        Near("system-ui", 283.70f, U("system-ui"));
+        foreach (var ui in new[] { "ui-monospace", "ui-sans-serif", "ui-serif", "ui-rounded" }) Near(ui, 299.91f, U(ui));
+        Near("Nope", 299.91f, U("Nope"));
+        Near("Helvetica", 277.64f, U("Helvetica"));
+        Near("Courier", 360.06f, U("Courier"));
+        Near("Consolas", 329.89f, U("Consolas"));
+        Near("Arial", 277.64f, U("Arial"));
+        Near("Segoe UI", 283.70f, U("Segoe UI"));
+    }
+
+    // Raw lists (a host without probe, or a list nothing in the engine resolved): walked in order like Chrome.
+    Near("ui-monospace, Consolas, \"SF Mono\", monospace", 329.89f);
+    Near("ui-monospace, \"SF Mono\", monospace", 329.89f);
+    Near("ui-monospace, \"SF Mono\", Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace", 329.89f);
+    Near("Nope, sans-serif", 277.64f);
+    Near("Nope, monospace", 329.89f);
+    Near("monospace, monospace", 329.89f);
+    Near("Inter, sans-serif", 277.64f);
+    Near("Inter, system-ui, sans-serif", 283.70f);
+    Near("system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif", 283.70f);
+    Near("\"monospace\"", 299.91f);
+
+    // The probe the engine uses: installed families and mappable generics true, ui-* and unknown false.
+    if (!registry.IsFamilyInstalled("monospace") || !registry.IsFamilyInstalled("sans-serif") || !registry.IsFamilyInstalled("serif") ||
+        !registry.IsFamilyInstalled("system-ui") || registry.IsFamilyInstalled("ui-monospace") || registry.IsFamilyInstalled("ui-serif") ||
+        registry.IsFamilyInstalled("ui-sans-serif") || registry.IsFamilyInstalled("ui-rounded") || registry.IsFamilyInstalled("Definitely Not A Font"))
+    {
+        throw new InvalidOperationException("Generic-family probe answered wrongly.");
+    }
+
+    // The shared resolver is cached and cleared when the installed-font set changes.
+    var resolver = backend.FontNameResolverForTests;
+    if (resolver.CacheCount == 0) throw new InvalidOperationException("The resolver cache stayed empty.");
+    var walks = resolver.ResolveCount;
+    Width("monospace", "monospace");
+    if (resolver.ResolveCount != walks) throw new InvalidOperationException("A cached family walked again.");
+    var clears = backend.FontFaceCacheClears;
+    registry.RefreshInstalledFonts();
+    if (resolver.CacheCount != 0 || backend.FontFaceCacheClears != clears + 1) throw new InvalidOperationException("RefreshInstalledFonts must clear the resolver cache and the family-keyed caches.");
+    Near("monospace", 329.89f, "monospace");
+
+    // Line metrics go through the same resolver: Consolas line metrics for the generic keyword.
+    var mono = measurer.MeasureText("x", new ComputedStyle { FontFamily = "monospace", FontSize = 100 }, -1);
+    var consolas = measurer.MeasureText("x", new ComputedStyle { FontFamily = "Consolas", FontSize = 100 }, -1);
+    if (MathF.Abs(mono.Height - consolas.Height) > .01f || MathF.Abs(mono.Baseline - consolas.Baseline) > .01f)
+    {
+        throw new InvalidOperationException($"monospace line metrics {mono.Height}/{mono.Baseline} != Consolas {consolas.Height}/{consolas.Baseline}");
     }
 }
 
