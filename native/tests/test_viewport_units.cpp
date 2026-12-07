@@ -346,9 +346,12 @@ void math_functions() {
         require_near(plain.px("a", "height"), 720, "var(--h) = 100dvh");
     }
     {
-        Page page("#a{width:50px;width:min(10vw,5vw)}#b{width:50px;width:min(10%,5vw)}");
+        // P0-04b: percentage-bearing math now applies (it used to be dropped); b resolves at layout: min(10% of 1280, 5vw).
+        Page page("#a{width:50px;width:min(10vw,5vw)}#b{width:50px;width:min(10%,5vw)}#d{width:50px;width:min(10%,5)}",
+                  1280, 720, 1, "<div id='a'></div><div id='b'></div><div id='d'></div>");
         require_near(page.px("a", "width"), 64, "valid math overrides earlier width");
-        require_near(page.px("b", "width"), 50, "percentage math dropped, earlier width wins");
+        require_near(page.layout("b").width, 64, "percentage math applies: min(10% of 1280, 5vw)");
+        require_near(page.px("d", "width"), 50, "length/number mix is invalid, earlier width wins");
     }
     {
         // Unclamped negative results: pinned at layout, never negative boxes.
@@ -415,10 +418,18 @@ void other_units() {
 }
 
 void invalid_declarations() {
-    for (const char* bad : {"width:100dvhh", "width:100dvx", "width:100 dvh", "width:-1dvh", "width:min(10%,5px)",
-                            "width:calc(50% + 1vmin)", "width:min()", "width:min(1px,)", "width:clamp(1px,2px)",
+    for (const char* bad : {"width:100dvhh", "width:100dvx", "width:100 dvh", "width:-1dvh", "width:min(10%,5)",
+                            "width:calc(50% + 1vmin * 1vmin)", "width:min()", "width:min(1px,)", "width:clamp(1px,2px)",
                             "width:max(1px,wat)", "width:100vm", "width:min(1px 2px)", "width:calc(1vmin * 1vmin)"})
         dropped(bad);
+}
+
+// P0-04b: the two declarations removed from invalid_declarations (percentage-bearing math is valid now).
+void valid_percentage_math() {
+    Page page("#a{width:min(10%,5px)}#b{width:calc(50% + 1vmin)}",
+              1280, 720, 1, "<div id='a'></div><div id='b'></div>");
+    require_near(page.layout("a").width, 5, "width:min(10%,5px) = min(128,5)");
+    require_near(page.layout("b").width, 647.2f, "width:calc(50% + 1vmin) = 640 + 7.2");
 }
 
 void media() {
@@ -442,6 +453,7 @@ int main() {
     math_functions();
     other_units();
     invalid_declarations();
+    valid_percentage_math();
     media();
     std::printf("PASS viewport units (%d checks)\n", checks);
     return 0;

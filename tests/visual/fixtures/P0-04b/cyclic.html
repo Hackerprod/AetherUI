@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-04b cyclic</title>
+<style>
+*,::before,::after{box-sizing:border-box;border-width:0;border-style:solid}
+html,body{margin:0;background:#fff;color:#000;font-family:Arial;line-height:20px;font-size:16px}
+.p{display:inline-block;background:#ddd}
+.row{height:30px}
+.s{width:80px;height:10px;background:#7fb0ff}
+.k{height:10px;background:#ffb070}
+.a1{width:min(100%,100px)}
+.a2{width:calc(100% - 20px)}
+.a3{width:calc(100% + 20px)}
+.a4{width:max(50%,150px)}
+.a5{min-width:min(100%,150px)}
+.a6{max-width:min(100%,50px)}
+.a7{margin-left:max(10px,10%)}
+.a8{padding-left:max(10px,10%)}
+</style></head><body>
+<div class="row"><div id="p1" class="p"><div class="s" id="s1"></div><div id="k1" class="k a1"></div></div></div>
+<div class="row"><div id="p2" class="p"><div class="s" id="s2"></div><div id="k2" class="k a2"></div></div></div>
+<div class="row"><div id="p3" class="p"><div class="s" id="s3"></div><div id="k3" class="k a3"></div></div></div>
+<div class="row"><div id="p4" class="p"><div class="s" id="s4"></div><div id="k4" class="k a4"></div></div></div>
+<div class="row"><div id="p5" class="p"><div class="s" id="s5"></div><div id="k5" class="k a5"></div></div></div>
+<div class="row"><div id="p6" class="p"><div class="s" id="s6"></div><div id="k6" class="k a6"></div></div></div>
+<div class="row"><div id="p7" class="p"><div class="s" id="s7"></div><div id="k7" class="k a7"></div></div></div>
+<div class="row"><div id="p8" class="p"><div class="s" id="s8"></div><div id="k8" class="k a8"></div></div></div>
+</body></html>

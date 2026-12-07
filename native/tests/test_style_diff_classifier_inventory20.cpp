@@ -132,6 +132,17 @@ void scalars() {
     for(auto& c:f.builder.flat.font_family)c='A'; f.freeze();
     f.builder.flat.font_family[63]='B';f.expect(82,82);f.builder.flat.font_family[63]='A';f.expect(0,0,true);
     f.builder.flat.opacity=0;f.freeze();f.builder.flat.opacity=-0.f;f.expect(0,0,true);
+    // P0-04b: a NaN-valued length is the private marker of a percentage-bearing math length; the identical marker is
+    // storage-equivalent (no layout impact, the tree is compared through its sidecar), a different slot is a change.
+    {
+        const auto nan=std::numeric_limits<float>::quiet_NaN();
+        const auto saved=f.builder.flat.width;
+        f.builder.flat.width.value=nan;f.builder.flat.width.unit=AETHER_CSS_UNIT_LINEAR;
+        f.builder.flat.width.linear_percent=1;f.builder.flat.width.linear_em=1;
+        f.freeze();f.expect(0,0,true);
+        f.builder.flat.width.linear_em=2;f.expect(7);
+        f.builder.flat.width=saved;f.freeze();f.expect(0,0,true);
+    }
     f.builder.flat.opacity=std::numeric_limits<float>::quiet_NaN();f.freeze();f.expect(12);
 }
 void payloads() {

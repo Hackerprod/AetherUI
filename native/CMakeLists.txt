@@ -1081,6 +1081,15 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_viewport_units_test PRIVATE AetherUI::Core)
     add_test(NAME aether.viewport-units COMMAND aether_viewport_units_test)
 
+    # P0-04b: percentage-bearing min()/max()/clamp()/calc() on sizing, margin, inset and gap.
+    add_executable(aether_p04b_sizing_math_test tests/test_p04b_sizing_math.cpp)
+    target_link_libraries(aether_p04b_sizing_math_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.p04b-sizing-math COMMAND aether_p04b_sizing_math_test)
+    add_executable(aether_p04b_math_slots_test tests/test_p04b_math_slots.cpp)
+    target_include_directories(aether_p04b_math_slots_test PRIVATE include src)
+    target_link_libraries(aether_p04b_math_slots_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.p04b-math-slots COMMAND aether_p04b_math_slots_test)
+
     add_executable(aether_media_typed_values_test tests/test_media_typed_values.cpp)
     target_link_libraries(aether_media_typed_values_test PRIVATE AetherUI::Core)
     add_test(NAME aether.media-typed-values COMMAND aether_media_typed_values_test)

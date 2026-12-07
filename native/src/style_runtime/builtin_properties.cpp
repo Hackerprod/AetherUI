@@ -9,6 +9,7 @@ using namespace aether::style;
 #include "shadow_values.h"
 #include "css_component_values.h"
 #include "gap_length_source.h"
+#include "../css/math_slots.h"
 #include "../primitives/ascii_text.h"
 #include <limits>
 #include <charconv>
@@ -163,11 +164,21 @@ static bool bi_is_sizing_math_property(const std::string& name) {
     for (const char* candidate : names) if (name == candidate) return true;
     return false;
 }
+// P0-04b: percentage-bearing math (min(100%,28rem), clamp(...%...)) is admitted per property: the tree stays in the
+// measures sidecar and the flat field carries a typed marker (css/math_slots.h) that layout resolves against the
+// property's percentage basis. Properties not listed here keep the percentage-free-only rule (declaration dropped).
+static bool bi_percent_math_property(const std::string& name) {
+    static const char* const names[] = {"width", "min-width", "max-width",
+        "margin-top", "margin-right", "margin-bottom", "margin-left"};
+    for (const char* candidate : names) if (name == candidate) return true;
+    return false;
+}
+// Flat linear calc() (calc(100% - 32px)) stays a flat LINEAR length; only what the flat form cannot hold needs a tree.
 static bool bi_sizing_math_needs_tree(const std::string& source, aether::css::math_tree& tree) {
     const std::string value = str_trim(source);
     aether_css_length flat;
     if (bi_css_length(value, flat, false)) return false;
-    return bi_contextual_length(value, tree) && !aether::css::math_has_percentage(tree);
+    return bi_contextual_length(value, tree);
 }
 static bool bi_try_contextual_nonnegative(const char* source, std::string& output) {
     if (bi_try_non_negative_length(source, output)) return true;
@@ -2330,10 +2341,31 @@ void builtin_properties_register(style_property_registry_s* reg) {
             }
             auto& m = *c.measures;
             m.set_property_dependencies(measure_source_dependencies(value));
+            const bool sizing_property = bi_is_sizing_math_property(name);
+            if (sizing_property && !sizing_math) m.set_tree(name, {});   // a winning flat value clears an earlier tree
             if (sizing_math) {
                 const auto inputs = m.read().inputs();
                 const auto computed = aether::css::compute_contextual_math(sizing_tree, inputs.self_font_size,
                     inputs.root_font_size, inputs.viewport_width, inputs.viewport_height, inputs.dpi_scale);
+                if (aether::css::math_has_percentage(sizing_tree)) {
+                    if (!bi_percent_math_property(name)) throw std::invalid_argument("Percentage math is not supported here");
+                    // A value that is not representable even against a 0 or 1px basis is dropped here (the
+                    // declaration, never the page); anything larger overflows at layout and acts as auto/none/0.
+                    double probe = 0;
+                    if (!aether::css::resolve_contextual_math(computed, 0, probe) ||
+                        !aether::css::resolve_contextual_math(computed, 1, probe))
+                        throw std::overflow_error("Non-finite computed CSS math");
+                    const auto deps = aether::css::math_dependencies(sizing_tree);
+                    const uint32_t dependencies = ((deps & 1) ? MEASURE_PERCENTAGE : 0) |
+                        ((deps & 2) ? MEASURE_SELF_FONT : 0) | ((deps & 4) ? MEASURE_ROOT_FONT : 0) |
+                        ((deps & 8) ? MEASURE_VIEWPORT : 0);
+                    m.set_tree(name, computed);
+                    m.set_property_dependencies(dependencies);
+                    if (auto* target = field(*c.style))
+                        *target = aether::css::math_marker(aether::css::math_slot_from_name(name.c_str()));
+                    return;
+                }
+                m.set_tree(name, {});
                 double used = 0;
                 if (!aether::css::resolve_contextual_math(computed, 0, used))
                     throw std::overflow_error("Non-finite computed CSS math");
@@ -2437,6 +2469,9 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 auto copy = parent;
                 *dst = *field(copy);
                 if (name == "flex-basis") c.style->flex_basis.kind = parent.flex_basis.kind;
+                // P0-04b: an inherited marker needs the parent's tree under the same property name.
+                if (bi_is_sizing_math_property(name) && c.measures)
+                    c.measures->set_tree(name, pm ? pm->contextual_tree(name) : aether::css::math_tree{});
             } else if (name == "font-size") { c.style->font_size = parent.font_size; c.measures->set_self_font_size(parent.font_size); }
             else if (name == "line-height") { c.style->line_height = parent.line_height; if (pm) c.measures->set_line_height(pm->line_height()); }
             else if (pm && name == "row-gap") c.measures->set_row_gap(pm->row_gap());
@@ -2497,7 +2532,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
             }
             const auto inputs = c.measures->read().inputs();
             auto computed = aether::css::compute_contextual_math(tree, inputs.self_font_size,
-                inputs.root_font_size, inputs.viewport_width, inputs.viewport_height);
+                inputs.root_font_size, inputs.viewport_width, inputs.viewport_height, inputs.dpi_scale);
             const auto deps = aether::css::math_dependencies(tree);
             uint32_t dependencies = ((deps & 1) ? MEASURE_PERCENTAGE : 0) |
                 ((deps & 2) ? MEASURE_SELF_FONT : 0) | ((deps & 4) ? MEASURE_ROOT_FONT : 0) |
@@ -2528,11 +2563,12 @@ void builtin_properties_register(style_property_registry_s* reg) {
         const auto name = definition.name;
         if (!bi_is_sizing_math_property(name)) continue;
         const auto parse = definition.parse;
-        definition.parse = [parse](const char* source, std::string& out) {
+        definition.parse = [parse, name](const char* source, std::string& out) {
             if (parse && parse(source, out)) return true;
             const std::string value = str_trim(source ? source : "");
             aether::css::math_tree tree;
-            if (!bi_contextual_length(value, tree) || aether::css::math_has_percentage(tree)) return false;
+            if (!bi_contextual_length(value, tree)) return false;
+            if (aether::css::math_has_percentage(tree) && !bi_percent_math_property(name)) return false;
             out = value; return true;
         };
         const auto legacy = definition.apply;

@@ -3,6 +3,7 @@
 #include "../css/measure_state.h"
 #include "style_property_registry_internal.h"
 #include "frozen_runtime_metadata.h"
+#include <cmath>
 
 namespace aether::style {
 namespace {
@@ -15,7 +16,10 @@ constexpr uint32_t all_impact =
 // Never compare padding, pointers, or an active union arm as a whole byte blob.
 template<class T> bool equal(const T& a, const T& b) noexcept { return a == b; }
 bool equal(const aether_css_length& a, const aether_css_length& b) noexcept {
-    return a.value == b.value && a.unit == b.unit && a.linear_percent == b.linear_percent &&
+    // P0-04b: NaN is the private placeholder/marker value of contextual math lengths; two identical placeholders are
+    // the same style (the math tree itself is compared through the sidecar).
+    const bool same_value = a.value == b.value || (std::isnan(a.value) && std::isnan(b.value));
+    return same_value && a.unit == b.unit && a.linear_percent == b.linear_percent &&
         a.linear_em == b.linear_em && a.linear_rem == b.linear_rem &&
         a.linear_vw == b.linear_vw && a.linear_vh == b.linear_vh;
 }

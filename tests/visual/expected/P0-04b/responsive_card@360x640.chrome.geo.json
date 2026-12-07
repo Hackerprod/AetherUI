@@ -1,0 +1,474 @@
+{
+ "dpr": 1,
+ "elements": [
+  {
+   "h": 330,
+   "hasText": true,
+   "key": "body",
+   "ph": 330,
+   "pw": 360,
+   "px": 0,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "body",
+   "w": 360,
+   "x": 0,
+   "y": 0
+  },
+  {
+   "h": 330,
+   "hasText": true,
+   "key": "body>div[0]",
+   "ph": 330,
+   "pw": 360,
+   "px": 0,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 360,
+   "x": 0,
+   "y": 0
+  },
+  {
+   "h": 60,
+   "hasText": true,
+   "key": "#card",
+   "ph": 60,
+   "pw": 360,
+   "px": 0,
+   "py": 8,
+   "style": {
+    "backgroundColor": [
+     127,
+     176,
+     255,
+     1
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 360,
+   "x": 0,
+   "y": 8
+  },
+  {
+   "h": 40,
+   "hasText": false,
+   "key": "#inset",
+   "ph": 40,
+   "pw": 328,
+   "px": 16,
+   "py": 80,
+   "style": {
+    "backgroundColor": [
+     255,
+     176,
+     112,
+     1
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 328,
+   "x": 16,
+   "y": 80
+  },
+  {
+   "h": 94,
+   "hasText": false,
+   "key": "#w1",
+   "ph": 94,
+   "pw": 320,
+   "px": 0,
+   "py": 132,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 320,
+   "x": 0,
+   "y": 132
+  },
+  {
+   "h": 94,
+   "hasText": false,
+   "key": "#pad",
+   "ph": 94,
+   "pw": 320,
+   "px": 0,
+   "py": 132,
+   "style": {
+    "backgroundColor": [
+     184,
+     224,
+     160,
+     1
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 320,
+   "x": 0,
+   "y": 132
+  },
+  {
+   "h": 30,
+   "hasText": false,
+   "key": "#padin",
+   "ph": 30,
+   "pw": 256,
+   "px": 32,
+   "py": 164,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 256,
+   "x": 32,
+   "y": 164
+  },
+  {
+   "h": 30,
+   "hasText": false,
+   "key": "#wide",
+   "ph": 30,
+   "pw": 360,
+   "px": 0,
+   "py": 238,
+   "style": {
+    "backgroundColor": [
+     200,
+     160,
+     232,
+     1
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 360,
+   "x": 0,
+   "y": 238
+  },
+  {
+   "h": 30,
+   "hasText": false,
+   "key": "#w2",
+   "ph": 30,
+   "pw": 320,
+   "px": 0,
+   "py": 280,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 320,
+   "x": 0,
+   "y": 280
+  },
+  {
+   "h": 30,
+   "hasText": false,
+   "key": "#ml",
+   "ph": 30,
+   "pw": 100,
+   "px": 16,
+   "py": 280,
+   "style": {
+    "backgroundColor": [
+     232,
+     208,
+     112,
+     1
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 100,
+   "x": 16,
+   "y": 280
+  }
+ ],
+ "fonts": {},
+ "hits": [
+  {
+   "key": "#card",
+   "x": 36,
+   "y": 64
+  },
+  {
+   "key": "#card",
+   "x": 108,
+   "y": 64
+  },
+  {
+   "key": "#card",
+   "x": 180,
+   "y": 64
+  },
+  {
+   "key": "#card",
+   "x": 252,
+   "y": 64
+  },
+  {
+   "key": "#card",
+   "x": 324,
+   "y": 64
+  },
+  {
+   "key": "#padin",
+   "x": 36,
+   "y": 192
+  },
+  {
+   "key": "#padin",
+   "x": 108,
+   "y": 192
+  },
+  {
+   "key": "#padin",
+   "x": 180,
+   "y": 192
+  },
+  {
+   "key": "#padin",
+   "x": 252,
+   "y": 192
+  },
+  {
+   "key": "body>div[0]",
+   "x": 324,
+   "y": 192
+  },
+  {
+   "key": "body>div[0]",
+   "x": 36,
+   "y": 320
+  },
+  {
+   "key": "body>div[0]",
+   "x": 108,
+   "y": 320
+  },
+  {
+   "key": "body>div[0]",
+   "x": 180,
+   "y": 320
+  },
+  {
+   "key": "body>div[0]",
+   "x": 252,
+   "y": 320
+  },
+  {
+   "key": "body>div[0]",
+   "x": 324,
+   "y": 320
+  },
+  {
+   "key": "html",
+   "x": 36,
+   "y": 448
+  },
+  {
+   "key": "html",
+   "x": 108,
+   "y": 448
+  },
+  {
+   "key": "html",
+   "x": 180,
+   "y": 448
+  },
+  {
+   "key": "html",
+   "x": 252,
+   "y": 448
+  },
+  {
+   "key": "html",
+   "x": 324,
+   "y": 448
+  },
+  {
+   "key": "html",
+   "x": 36,
+   "y": 576
+  },
+  {
+   "key": "html",
+   "x": 108,
+   "y": 576
+  },
+  {
+   "key": "html",
+   "x": 180,
+   "y": 576
+  },
+  {
+   "key": "html",
+   "x": 252,
+   "y": 576
+  },
+  {
+   "key": "html",
+   "x": 324,
+   "y": 576
+  }
+ ],
+ "ih": 640,
+ "iw": 360,
+ "ok": true,
+ "text": [
+  {
+   "h": 16,
+   "owner": "#card",
+   "text": "Responsive",
+   "w": 73.15625,
+   "x": 20,
+   "y": 20
+  },
+  {
+   "h": 16,
+   "owner": "#card",
+   "text": "card",
+   "w": 27.25,
+   "x": 97.03125,
+   "y": 20
+  }
+ ]
+}

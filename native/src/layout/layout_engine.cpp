@@ -1,6 +1,7 @@
 #include "initial_canvas.h"
 /* ── Layout Engine — core box layout, flow, inline, and intrinsic sizing ─ */
 #include "layout_internal.h"
+#include "../css/math_slots.h"
 #include "../rendering/html_ltr/session.h"
 #include "native_text_transaction.h"
 using aether::layout::NativeTextAccess;
@@ -70,6 +71,19 @@ static float resolve_length(aether_css_length l, float reference,
 float resolve(const aether_layout_engine_s* e,
               aether_css_length value, float reference,
               const BoxStyleSnapshot& style) {
+    // P0-04b: a percentage-bearing math length (marker in the flat field) resolves its sidecar tree against the
+    // reference. Any failure (lost sidecar, non-finite basis or result, |x| > FLT_MAX) yields NaN, which every
+    // site already treats as auto / none / 0: a style value never fails the layout call.
+    if (const auto slot = aether::css::math_marker_slot(value); slot != aether::css::math_slot::none) {
+        const auto& owner = style.measures_owner();
+        if (!owner) return NAN;
+        const aether::style::MeasuresReadView measures(*owner);
+        const auto tree = measures.contextual_tree(std::string(aether::css::math_slot_name(slot)));
+        double used = 0.;
+        if (!tree || !aether::css::resolve_contextual_math(tree, reference, used) || !std::isfinite(used) ||
+            std::abs(used) > std::numeric_limits<float>::max()) return NAN;
+        return static_cast<float>(used);
+    }
     // Ciclo 16 (M8, Rev 4): los inputs ya son físicos (plano :2125/:991,
     // measures M1); resolver con la escala del motor los duplicaría
     // (Defecto 2: 100px -> 200 plano -> 400 layout). quarters=4 es

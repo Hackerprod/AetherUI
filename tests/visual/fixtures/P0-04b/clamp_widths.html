@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-04b clamp_widths</title>
+<style>
+*,::before,::after{box-sizing:border-box;border-width:0;border-style:solid}
+html,body{margin:0;background:#fff;color:#000;font-family:Arial;line-height:20px;font-size:16px}
+.box{height:24px;margin-bottom:6px}
+.blk{margin-bottom:10px;background:#eee}
+.c1{width:clamp(200px,50%,520px);background:#7fb0ff}
+.c2{width:200px;min-width:max(50%,300px);background:#ffb070}
+.c3{width:min(100%,max(200px,calc(50% + 20px)));background:#b8e0a0}
+.c4{width:max(0px,calc(100% - 500px));background:#c8a0e8}
+.c5{width:min(50%,10vw,20em);font-size:10px;background:#e8d070}
+.c6{width:calc(100% - min(10px,5vw));background:#f09090}
+.c7{width:60%;max-width:min(100%,100px);padding:0 10px;background:#80d0d0}
+.flex{display:flex;margin-bottom:10px;background:#eee}
+.f1{flex:1 1 0;max-width:min(30%,100px);height:24px;background:#7fb0ff}
+.f2{flex:0 1 auto;width:min(100%,500px);height:24px;background:#ffb070}
+.f3{width:90px;height:24px;background:#b8e0a0;flex:0 1 auto}
+.grid{display:grid;grid-template-columns:120px 1fr;margin-bottom:10px;background:#eee}
+.g1{width:min(100%,90px);height:24px;background:#c8a0e8}
+.g2{width:min(100%,200px);height:24px;background:#e8d070}
+</style></head><body>
+<div id="b1" class="blk" style="width:360px"><div id="k1" class="box c1"></div><div id="k2" class="box c2"></div><div id="k3" class="box c3"></div><div id="k4" class="box c4"></div></div>
+<div id="b2" class="blk" style="width:240px"><div id="k5" class="box c5"></div><div id="k6" class="box c6"></div><div id="k7" class="box c7"></div></div>
+<div id="fl" class="flex" style="width:300px"><div id="f1" class="f1"></div><div id="f2" class="f2"></div><div id="f3" class="f3"></div></div>
+<div id="gr" class="grid" style="width:300px"><div id="g1" class="g1"></div><div id="g2" class="g2"></div></div>
+</body></html>

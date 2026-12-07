@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-04b responsive_card</title>
+<style>
+*,::before,::after{box-sizing:border-box;border-width:0;border-style:solid}
+html{font-size:16px}
+html,body{margin:0;background:#fff;color:#000;font-family:Arial;line-height:20px}
+.page{padding:8px 0}
+.card{max-width:min(100%,28rem);margin:0 auto 12px;height:60px;background:#7fb0ff;padding:10px 20px;font-size:14px}
+.inset{width:calc(100% - 32px);margin:0 auto 12px;height:40px;background:#ffb070}
+.pad{padding:max(16px,10%);background:#b8e0a0;margin-bottom:12px}
+.pad .inner{height:30px;background:#fff}
+.w320{width:320px}
+.wide{width:min(100%,600px);height:30px;background:#c8a0e8;margin-bottom:12px}
+.margin-l{margin-left:max(10px,5%);width:100px;height:30px;background:#e8d070;margin-bottom:12px}
+</style></head><body>
+<div class="page">
+<div id="card" class="card">Responsive card</div>
+<div id="inset" class="inset"></div>
+<div id="w1" class="w320"><div id="pad" class="pad"><div id="padin" class="inner"></div></div></div>
+<div id="wide" class="wide"></div>
+<div id="w2" class="w320"><div id="ml" class="margin-l"></div></div>
+</div>
+</body></html>
