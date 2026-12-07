@@ -29,7 +29,7 @@ internal static class Program
         try
         {
             var o = Options.Parse(args);
-            if (o is null) return Fail(2, "usage: VisCapture --print-abi | --html <file> --width <px> --height <px> --out-png <file> --out-json <file> [--dpr 1] [--driver warp]");
+            if (o is null) return Fail(2, "usage: VisCapture --print-abi | --html <file> --width <px> --height <px> --out-png <file> --out-json <file> [--dpr 1] [--driver warp] | --html <file> --width <px> --height <px> --out-png <file> --dump-tree <file> [--scroll-steps <target>=<y1>,<y2>..]");
             var abi = CheckAbi();
             if (abi is not null) return Fail(5, abi, Abi());
             if (o.PrintAbi)
@@ -107,7 +107,7 @@ internal static class Program
             {
                 var eq = entry.IndexOf('=');
                 var xy = entry[(eq + 1)..].Split(',');
-                var target = document.GetElementById(entry[..eq]) ?? throw new InvalidOperationException("scroll target not found: " + entry[..eq]);
+                var target = ResolveTarget(document, entry[..eq]) ?? throw new InvalidOperationException("scroll target not found: " + entry[..eq]);
                 host.SetScrollOffset(target, new ScrollOffset(
                     float.Parse(xy[0], CultureInfo.InvariantCulture), float.Parse(xy[1], CultureInfo.InvariantCulture)));
                 do { host.Render(); frames++; } while ((host.NeedsRender || host.HasActiveTransitions) && frames < 24);
@@ -123,6 +123,7 @@ internal static class Program
 
         var layout = host.Layout ?? throw new InvalidOperationException("no layout after render");
         var doc = host.Document ?? throw new InvalidOperationException("no document after render");
+        if (o.DumpTree is not null) return DumpTreeMode(o, host, backend, layout, doc, w, h, frames);
         var body = doc.Body ?? throw new InvalidOperationException("document has no body");
 
         var elements = new List<object>();
@@ -179,6 +180,47 @@ internal static class Program
             elements, text, hits, hitsNative, doc = docSize, scrollbars,
         }, Json));
         Console.WriteLine(JsonSerializer.Serialize(new { ok = true, width = w, height = h, elements = elements.Count, text = text.Count, abi }, Json));
+        return 0;
+    }
+
+    // GOLDEN-01: a scroll target is an element id, or "tag:<name>" for the first element with that tag.
+    private static ElementNode? ResolveTarget(DocumentNode document, string name) =>
+        name.StartsWith("tag:", StringComparison.Ordinal) ? document.GetElementsByTagName(name[4..]).FirstOrDefault() : document.GetElementById(name);
+
+    internal static string DisplayNameOf(DisplayKind d) => DisplayName(d);
+
+    // GOLDEN-01 `--dump-tree`: write the full element tree (Chrome document order) after the first capture, then optionally render the
+    // successive scroll positions of one container ("--scroll-steps tag:main=420,840") into <out-png stem>.step<k>.png.
+    private static int DumpTreeMode(Options o, UiDocumentHost host, Direct2DRenderBackend backend, LayoutResult layout, DocumentNode doc,
+                                    int w, int h, int frames)
+    {
+        var (tree, count) = TreeDump.Build(host, layout, doc);
+        var abi = Abi();
+        File.WriteAllText(o.DumpTree!, JsonSerializer.Serialize(new { ok = true, width = w, height = h, dpr = o.Dpr, frames, abi, tree }, Json));
+        var steps = 0;
+        if (o.ScrollSteps is not null)
+        {
+            var eq = o.ScrollSteps.IndexOf('=');
+            var target = ResolveTarget(doc, o.ScrollSteps[..eq]);
+            if (target is not null)
+            {
+                var stem = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(o.OutPng))!, Path.GetFileNameWithoutExtension(o.OutPng));
+                foreach (var y in o.ScrollSteps[(eq + 1)..].Split(',', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    host.SetScrollOffset(target, new ScrollOffset(0, float.Parse(y, CultureInfo.InvariantCulture)));
+                    var f = 0;
+                    do { host.Render(); f++; } while ((host.NeedsRender || host.HasActiveTransitions) && f < 24);
+                    var captureId = (long)(steps + 2);  // ids must increase monotonically; the first capture used 1
+                    backend.BeginDiagnosticCapture(new CaptureRequest(captureId, w, h, o.Dpr));
+                    host.Render();
+                    var frame = backend.TakeDiagnosticCapture(captureId);
+                    if (frame.PixelWidth != w || frame.PixelHeight != h) return Fail(4, $"captured {frame.PixelWidth}x{frame.PixelHeight}, expected {w}x{h}");
+                    steps++;
+                    PngWriter.Write($"{stem}.step{steps}.png", PngWriter.ToRgba(frame.BgraPremultiplied, w, h, frame.RowStride), w, h);
+                }
+            }
+        }
+        Console.WriteLine(JsonSerializer.Serialize(new { ok = true, width = w, height = h, elements = count, steps, abi }, Json));
         return 0;
     }
 
@@ -254,11 +296,11 @@ internal static class Program
     private static double[] Rgba(ColorRgba c) =>
         [Math.Round(c.R * 255.0, 3), Math.Round(c.G * 255.0, 3), Math.Round(c.B * 255.0, 3), Math.Round(c.A, 4)];
 
-    private sealed record Options(bool PrintAbi, string Html, int Width, int Height, string OutPng, string OutJson, float Dpr, string? Scroll = null, string? Points = null)
+    private sealed record Options(bool PrintAbi, string Html, int Width, int Height, string OutPng, string OutJson, float Dpr, string? Scroll = null, string? Points = null, string? DumpTree = null, string? ScrollSteps = null)
     {
         public static Options? Parse(string[] args)
         {
-            string? html = null, png = null, json = null, scroll = null, points = null; int w = 0, h = 0; float dpr = 1; var printAbi = false;
+            string? html = null, png = null, json = null, scroll = null, points = null, dump = null, steps = null; int w = 0, h = 0; float dpr = 1; var printAbi = false;
             for (var i = 0; i < args.Length; i++)
             {
                 string Next() => i + 1 < args.Length ? args[++i] : throw new ArgumentException("missing value for " + args[i]);
@@ -273,13 +315,16 @@ internal static class Program
                     case "--dpr": dpr = float.Parse(Next(), CultureInfo.InvariantCulture); break;
                     case "--scroll": scroll = Next(); break;
                     case "--points": points = Next(); break;
+                    case "--dump-tree": dump = Next(); break;
+                    case "--scroll-steps": steps = Next(); break;
                     case "--driver": if (!Next().Equals("warp", StringComparison.OrdinalIgnoreCase)) return null; break;
                     default: return null;
                 }
             }
             if (printAbi) return new Options(true, "", 0, 0, "", "", 1);
+            if (dump is not null && json is null) json = dump;  // --dump-tree replaces --out-json
             if (html is null || png is null || json is null || w < 16 || h < 16 || w > 8192 || h > 8192 || dpr <= 0) return null;
-            return new Options(false, html, w, h, png, json, dpr, scroll, points);
+            return new Options(false, html, w, h, png, json, dpr, scroll, points, dump, steps);
         }
     }
 }
