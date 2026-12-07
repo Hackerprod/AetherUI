@@ -185,7 +185,7 @@ static void emit_stroke_rounded_rect(std::vector<aether_paint_command_t>& cmds,
 static void emit_draw_text(std::vector<aether_paint_command_t>& cmds,
                             const char* text, aether_rectf rect,
                             const char* font_family, float font_size, int32_t font_weight,
-                            int32_t text_align, aether_color_rgba color, bool wrap) {
+                            int32_t text_align, aether_color_rgba color, bool wrap, float letter_spacing = 0.f) {
     aether_paint_command_t cmd{};
     paint_command_guard_s guard{cmd};
     cmd.tag = AETHER_PAINT_DRAW_TEXT;
@@ -197,6 +197,7 @@ static void emit_draw_text(std::vector<aether_paint_command_t>& cmds,
     cmd.data.draw_text.text_align = text_align;
     cmd.data.draw_text.color = color;
     cmd.data.draw_text.wrap = wrap ? AETHER_TRUE : AETHER_FALSE;
+    cmd.data.draw_text.letter_spacing = letter_spacing;
     cmds.push_back(cmd);
     guard.release();
 }
@@ -204,7 +205,8 @@ static void emit_draw_text(std::vector<aether_paint_command_t>& cmds,
 static void emit_draw_text_gradient(std::vector<aether_paint_command_t>& cmds,
                                      const char* text, aether_rectf rect,
                                      const char* font_family, float font_size, int32_t font_weight,
-                                     int32_t text_align, const aether_linear_gradient& gradient, float opacity) {
+                                     int32_t text_align, const aether_linear_gradient& gradient, float opacity,
+                                     float letter_spacing = 0.f) {
     aether_paint_command_t cmd{};
     paint_command_guard_s guard{cmd};
     cmd.tag = AETHER_PAINT_DRAW_TEXT_GRADIENT;
@@ -216,6 +218,7 @@ static void emit_draw_text_gradient(std::vector<aether_paint_command_t>& cmds,
     cmd.data.draw_text_gradient.text_align = text_align;
     cmd.data.draw_text_gradient.gradient = copy_gradient(gradient);
     cmd.data.draw_text_gradient.opacity = opacity;
+    cmd.data.draw_text_gradient.letter_spacing = letter_spacing;
     cmds.push_back(cmd);
     guard.release();
 }
@@ -223,7 +226,7 @@ static void emit_draw_text_gradient(std::vector<aether_paint_command_t>& cmds,
 static void emit_draw_text_shadow(std::vector<aether_paint_command_t>& cmds,
                                   const char* text, aether_rectf rect,
                                   const char* font_family, float font_size, int32_t font_weight,
-                                  int32_t text_align, aether_shadow shadow, bool wrap) {
+                                  int32_t text_align, aether_shadow shadow, bool wrap, float letter_spacing = 0.f) {
     aether_paint_command_t cmd{};
     paint_command_guard_s guard{cmd};
     cmd.tag = AETHER_PAINT_DRAW_TEXT_SHADOW;
@@ -235,6 +238,7 @@ static void emit_draw_text_shadow(std::vector<aether_paint_command_t>& cmds,
     cmd.data.draw_text_shadow.text_align = text_align;
     cmd.data.draw_text_shadow.shadow = shadow;
     cmd.data.draw_text_shadow.wrap = wrap ? AETHER_TRUE : AETHER_FALSE;
+    cmd.data.draw_text_shadow.letter_spacing = letter_spacing;
     cmds.push_back(cmd);
     guard.release();
 }
@@ -254,7 +258,7 @@ static void emit_text_shadows(std::vector<aether_paint_command_t>& cmds,
         auto shadow = shadows[index];
         shadow.color = apply_opacity(shadow.color, opacity);
         emit_draw_text_shadow(cmds, text, rect, style.text_family(), style.font_size,
-                              style.font_weight, text_align, shadow, wrap);
+                              style.font_weight, text_align, shadow, wrap, style.letter_spacing);
     }
 }
 
@@ -486,14 +490,16 @@ static void paint_box(aether_display_list_builder_s* builder,
                                                style.font_size, &gradient)) {
                     emit_draw_text_gradient(cmds, box->text.c_str(), box->content_box,
                                             style.text_family(), style.font_size, style.font_weight,
-                                            AETHER_TEXT_ALIGN_START, gradient, ctx.effective_opacity);
+                                            AETHER_TEXT_ALIGN_START, gradient, ctx.effective_opacity,
+                                            style.letter_spacing);
                     /* resolved gradient owned by its scope */
                 }
             } else {
                 emit_draw_text(cmds, box->text.c_str(), box->content_box,
                                style.text_family(), style.font_size, style.font_weight,
                                AETHER_TEXT_ALIGN_START,
-                               apply_opacity(style.color, ctx.effective_opacity), false);
+                               apply_opacity(style.color, ctx.effective_opacity), false,
+                               style.letter_spacing);
             }
         }
             if(builder->native_text_runs && cmds.size()!=first_text_command) {
@@ -981,6 +987,7 @@ static AETHER_PAINT_CONTROL_NOINLINE void paint_control(aether_display_list_buil
         command.data.draw_text.text_align = AETHER_TEXT_ALIGN_START;
         command.data.draw_text.color = presentation->color;
         command.data.draw_text.wrap = AETHER_FALSE;
+        command.data.draw_text.letter_spacing = box->style.letter_spacing;
         cmds.push_back(command);
         guard.release();
         auto placement = atomic.text;
@@ -1014,7 +1021,7 @@ static AETHER_PAINT_CONTROL_NOINLINE void paint_control(aether_display_list_buil
     emit_draw_text(cmds, displayed.c_str(), box->content_box,
                    style.text_family(), style.font_size, style.font_weight,
                    style.text_align,
-                   apply_opacity(color, ctx.effective_opacity), false);
+                   apply_opacity(color, ctx.effective_opacity), false, style.letter_spacing);
 
     // Caret for focused input
     if (element == focused_element && (builder->contextual_text_measurer || builder->text_measurer)) {
@@ -1031,6 +1038,8 @@ static AETHER_PAINT_CONTROL_NOINLINE void paint_control(aether_display_list_buil
             ? contextual_measurer(displayed.c_str(), callback_style.get(),
                 measure_used_line_height(measures ? &*measures : nullptr, style), box->content_box.width, callback_data)
             : measurer(displayed.c_str(), callback_style.get(), box->content_box.width, callback_data); });
+        // TYP-01: this direct host call bypasses engine_measure_text, so it adds the same letter-spacing.
+        metrics.width = aether::layout_text::add_letter_spacing(metrics.width, style.letter_spacing, displayed.c_str());
         float caret_x = std::min(box->content_box.x + box->content_box.width - 1,
                                  box->content_box.x + metrics.width + 1);
         float caret_top = box->content_box.y
@@ -1253,6 +1262,7 @@ AETHER_API aether_status_t aether_display_list_get_command(
             out_cmd->data.draw_text.text_align = src.data.draw_text.text_align;
             out_cmd->data.draw_text.color = src.data.draw_text.color;
             out_cmd->data.draw_text.wrap = src.data.draw_text.wrap;
+            out_cmd->data.draw_text.letter_spacing = src.data.draw_text.letter_spacing;
             break;
         case AETHER_PAINT_DRAW_TEXT_GRADIENT:
             out_cmd->data.draw_text_gradient.text = checked_strdup(src.data.draw_text_gradient.text);
@@ -1264,6 +1274,7 @@ AETHER_API aether_status_t aether_display_list_get_command(
             out_cmd->data.draw_text_gradient.text_align = src.data.draw_text_gradient.text_align;
             out_cmd->data.draw_text_gradient.gradient = copy_gradient(src.data.draw_text_gradient.gradient);
             out_cmd->data.draw_text_gradient.opacity = src.data.draw_text_gradient.opacity;
+            out_cmd->data.draw_text_gradient.letter_spacing = src.data.draw_text_gradient.letter_spacing;
             break;
         case AETHER_PAINT_DRAW_TEXT_SHADOW:
             out_cmd->data.draw_text_shadow.text = checked_strdup(src.data.draw_text_shadow.text);
@@ -1275,6 +1286,7 @@ AETHER_API aether_status_t aether_display_list_get_command(
             out_cmd->data.draw_text_shadow.text_align = src.data.draw_text_shadow.text_align;
             out_cmd->data.draw_text_shadow.shadow = src.data.draw_text_shadow.shadow;
             out_cmd->data.draw_text_shadow.wrap = src.data.draw_text_shadow.wrap;
+            out_cmd->data.draw_text_shadow.letter_spacing = src.data.draw_text_shadow.letter_spacing;
             break;
         case AETHER_PAINT_PUSH_CLIP:
             out_cmd->data.push_clip = src.data.push_clip;

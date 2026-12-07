@@ -6,9 +6,9 @@ namespace AetherUI.Core.Native;
 /// </summary>
 public static class NativeAbiContract
 {
-    public const uint ExpectedMajor = 0, ExpectedMinor = 45, ExpectedPatch = 0;
+    public const uint ExpectedMajor = 0, ExpectedMinor = 46, ExpectedPatch = 0;
     public const uint ExpectedVersion = (ExpectedMajor << 24) | (ExpectedMinor << 16) | ExpectedPatch;
-    public const string ExpectedVersionText = "0.45.0";
+    public const string ExpectedVersionText = "0.46.0";
     public const ulong RequiredCapabilities =
         (1UL << 0) | (1UL << 1) | (1UL << 2) | (1UL << 3) | (1UL << 4) | (1UL << 5) | (1UL << 6);
 
@@ -56,7 +56,7 @@ public static class NativeAbiContract
     }
 }
 
-/// <summary>Byte layout of aether_paint_command_t for ABI 0.45.0 (layout unchanged since 0.34) on supported 64-bit ABIs.</summary>
+/// <summary>Byte layout of aether_paint_command_t for ABI 0.46.0 (0.46 appended a float letter_spacing to the three text payloads; the command size is unchanged) on supported 64-bit ABIs.</summary>
 public static class NativePaintCommandLayout
 {
     public const int Tag = 0;
@@ -66,9 +66,9 @@ public static class NativePaintCommandLayout
         GradientData = 72, GradientOpacity = 96;
     public const int StrokeRect = 8, StrokeRadii = 24, StrokeWidth = 56, StrokeColor = 60;
     public const int TextPointer = 8, TextRect = 16, TextFamily = 32, TextSize = 96,
-        TextWeight = 100, TextAlignment = 104, TextColor = 108, TextWrap = 124;
-    public const int TextGradientData = 112, TextGradientOpacity = 136;
-    public const int TextShadowOffsetX = 108, TextShadowColor = 124, TextShadowInset = 140, TextShadowWrap = 144;
+        TextWeight = 100, TextAlignment = 104, TextColor = 108, TextWrap = 124, TextLetterSpacing = 128;
+    public const int TextGradientData = 112, TextGradientOpacity = 136, TextGradientLetterSpacing = 140;
+    public const int TextShadowOffsetX = 108, TextShadowColor = 124, TextShadowInset = 140, TextShadowWrap = 144, TextShadowLetterSpacing = 148;
     public const int ClipRect = 8, ClipRadii = 24;
     public const int BorderOuterRect = 8, BorderOuterRadii = 24, BorderInnerRect = 56,
         BorderInnerRadii = 72, BorderSide = 104, BorderStyle = 108, BorderColor = 112;

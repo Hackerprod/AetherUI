@@ -95,13 +95,34 @@ internal static class NativeAbiDriftTests
         Require(NativeAbiContract.KnownCapabilities == 0x7FF, "KnownCapabilities must be 0x7FF for ABI 0.42.");
         Require((NativeMethods.AbiCapabilities() & (1UL << 10)) != 0, "Loaded runtime does not advertise the font-faces capability.");
         Require((NativeAbiContract.RequiredCapabilities & (1UL << 10)) == 0, "RequiredCapabilities must not require the font-faces bit.");
-        // font_used_family[64] is appended after transition_timing: 1352 -> 1416 bytes, alignment 8.
-        Require(NativeMethods.ComputedStyleSize() == 1416, $"Native computed-style size is {NativeMethods.ComputedStyleSize()}, expected 1416 for ABI 0.42.");
-        Require(StyleRuntimeInterop.ComputedStyleSize == 1416, $"Managed computed-style size is {StyleRuntimeInterop.ComputedStyleSize}, expected 1416.");
+        // font_used_family[64] is appended after transition_timing (0.42: 1352 -> 1416 bytes); 0.46 appended float
+        // letter_spacing at 1416 (-> 1424 bytes with alignment 8). Same checks as before, new reason: TYP-01.
+        Require(NativeMethods.ComputedStyleSize() == 1424, $"Native computed-style size is {NativeMethods.ComputedStyleSize()}, expected 1424 for ABI 0.46 (0.42 appended font_used_family, 0.46 appended letter_spacing).");
+        Require(StyleRuntimeInterop.ComputedStyleSize == 1424, $"Managed computed-style size is {StyleRuntimeInterop.ComputedStyleSize}, expected 1424.");
         Require(Regex.IsMatch(aether, @"char\s+font_used_family\[64\]\s*;"), "aether_computed_style_t.font_used_family[64] is missing from aether.h.");
         foreach (var name in new[] { "table_version", "count", "get", "get_src", "set_state" })
             Require(Regex.IsMatch(aether, @"AETHER_API\s+[^;{]*aether_style_runtime_font_face_" + name + @"\s*\("), "aether_style_runtime_font_face_" + name + " is not declared.");
         Require(Regex.IsMatch(aether, @"AETHER_API\s+void\s+aether_style_runtime_set_font_probe\s*\("), "aether_style_runtime_set_font_probe is not declared.");
+    }
+
+    /// <summary>TYP-01 (ABI 0.46): float letter_spacing appended to the computed style and to the three text payloads; no capability bit.</summary>
+    internal static void LetterSpacingMirrorsHeader()
+    {
+        var aether = ReadAetherHeader();
+        var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) >= 46 && NativeAbiContract.ExpectedMinor >= 46, "letter-spacing needs ABI 0.46 or newer in aether.h and NativeAbiContract.");
+        Require(Regex.IsMatch(aether, @"char\s+font_used_family\[64\]\s*;\s*(?:/\*.*?\*/\s*)?float\s+letter_spacing\s*;", RegexOptions.Singleline),
+            "float letter_spacing must follow font_used_family at the end of aether_computed_style_t.");
+        Require(NativeMethods.ComputedStyleSize() == 1424 && StyleRuntimeInterop.ComputedStyleSize == 1424, "computed style is 1424 bytes native and managed.");
+        Require(NativeAbiContract.KnownCapabilities == 0x7FF, "ABI 0.46 adds no capability bit (mask stays 0x7FF).");
+        Require(Regex.IsMatch(aether, @"aether_bool_t wrap; float letter_spacing;[^}]*\} draw_text;"), "draw_text must end with float letter_spacing after wrap.");
+        Require(Regex.IsMatch(aether, @"float opacity; float letter_spacing;[^}]*\} draw_text_gradient;"), "draw_text_gradient must end with float letter_spacing after opacity.");
+        Require(Regex.IsMatch(aether, @"aether_bool_t wrap; float letter_spacing;[^}]*\} draw_text_shadow;"), "draw_text_shadow must end with float letter_spacing after wrap.");
+        Require(NativePaintCommandLayout.TextWrap == 124 && NativePaintCommandLayout.TextLetterSpacing == 128, "draw_text letter_spacing offset 128 (after wrap@124).");
+        Require(NativePaintCommandLayout.TextGradientOpacity == 136 && NativePaintCommandLayout.TextGradientLetterSpacing == 140, "draw_text_gradient letter_spacing offset 140.");
+        Require(NativePaintCommandLayout.TextShadowWrap == 144 && NativePaintCommandLayout.TextShadowLetterSpacing == 148, "draw_text_shadow letter_spacing offset 148.");
+        Require((nuint)NativePaintCommandLayout.MinimumBufferSize <= NativeMethods.PaintCommandSize() && NativeMethods.PaintCommandSize() == 200,
+            "the paint command size stays 200 bytes.");
     }
 
     internal static void EntryPointsAreExportedAndDeclared()

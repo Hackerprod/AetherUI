@@ -79,7 +79,7 @@ class NativeTextTransaction final {
    const MeasuresReadView measures(*record->measures());
    if(owner->type!=AETHER_NODE_ELEMENT || owner->pseudo_element!=aether_pseudo_element_t::none ||
       owner->anonymous_flex_owner || s.display!=AETHER_DISPLAY_BLOCK || s.grid || s.white_space!=AETHER_WHITE_SPACE_NOWRAP ||
-      s.text_transform!=AETHER_TEXT_TRANSFORM_NONE || s.font_weight!=400 ||
+      s.text_transform!=AETHER_TEXT_TRANSFORM_NONE || s.letter_spacing!=0.f || s.font_weight!=400 ||
       s.font_size!=float(policy_->seal_->font->size_26_6)/64.f ||
       std::string(s.font_family.data(),strnlen(s.font_family.data(),s.font_family.size()))!="SyntheticTest" ||
       measures.direction_rtl() || measures.writing_mode()!=0 || measures.word_break()!=0 || measures.overflow_wrap()!=0 || measures.text_overflow()!=0 || s.has_text_gradient ||

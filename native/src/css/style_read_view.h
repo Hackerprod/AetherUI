@@ -56,7 +56,8 @@
     X(int32_t, transition_properties) \
     X(float, transition_duration) \
     X(float, transition_delay) \
-    X(int32_t, transition_timing)
+    X(int32_t, transition_timing) \
+    X(float, letter_spacing)
 
 namespace aether::style {
 

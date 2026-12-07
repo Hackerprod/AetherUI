@@ -135,7 +135,7 @@ void abi_shape() {
     require(AETHER_ABI_VERSION_GET_MAJOR(aether_abi_version()) == 0 && AETHER_ABI_VERSION_GET_MINOR(aether_abi_version()) >= 42, "ABI >= 0.42");
     require((aether_abi_capabilities() & AETHER_CAPABILITY_FONT_FACES) == AETHER_CAPABILITY_FONT_FACES, "capability bit");
     require(AETHER_CAPABILITY_FONT_FACES == (UINT64_C(1) << 10), "capability bit 10");
-    require(sizeof(aether_computed_style_t) == 1416 && aether_computed_style_size() == 1416, "style size 1416");
+    require(sizeof(aether_computed_style_t) == 1424 && aether_computed_style_size() == 1424, "style size 1424 (ABI 0.46 appended letter_spacing)");
     require(offsetof(aether_computed_style_t, font_used_family) == 1352, "used family appended at 1352");
     require(offsetof(aether_computed_style_t, transition_timing) == 1348, "earlier offsets unchanged");
     require(sizeof(((aether_computed_style_t*)nullptr)->font_used_family) == 64, "used family 64 bytes");

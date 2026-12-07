@@ -1867,6 +1867,12 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_text_overflow_layout_test PRIVATE AetherUI::Core)
     add_test(NAME aether.text-overflow-layout COMMAND aether_text_overflow_layout_test)
 
+    # TYP-01: letter-spacing (ABI 0.46): cascade, engine-side measurement, wrapping, intrinsic sizes, ellipsis, paint payloads.
+    add_executable(aether_letter_spacing_test tests/test_letter_spacing.cpp src/layout/inline_break.cpp)
+    target_include_directories(aether_letter_spacing_test PRIVATE src)
+    target_link_libraries(aether_letter_spacing_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.letter-spacing COMMAND aether_letter_spacing_test)
+
     add_executable(aether_flex_baseline_test tests/test_flex_baseline.cpp)
     target_include_directories(aether_flex_baseline_test PRIVATE src)
     target_link_libraries(aether_flex_baseline_test PRIVATE AetherUI::Core)

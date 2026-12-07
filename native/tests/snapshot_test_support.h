@@ -59,7 +59,7 @@ inline bool scalar_style_equal(const aether_computed_style_t& a,const aether_com
     SAME(border_styles.left); SAME(border_styles.top); SAME(border_styles.right); SAME(border_styles.bottom);
     SAME(has_text_gradient); VALUE(transform_origin.x); VALUE(transform_origin.y); VALUE(border_radii); SAME(opacity);
     if(std::strcmp(a.font_family,b.font_family)) return false;
-    SAME(font_size); SAME(font_weight); SAME(line_height); SAME(text_align); SAME(text_transform); SAME(white_space);
+    SAME(font_size); SAME(font_weight); SAME(line_height); SAME(text_align); SAME(text_transform); SAME(letter_spacing); SAME(white_space);
     SAME(overflow_x); SAME(overflow_y); SAME(cursor); SAME(pointer_events); SAME(visible); SAME(z_index); SAME(z_index_kind);
     SAME(transition_properties); SAME(transition_duration); SAME(transition_delay); SAME(transition_timing);
 #undef SAME

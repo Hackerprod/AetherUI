@@ -74,6 +74,7 @@ public static class StyleRuntimeBridge
                 .ToArray(),
             FontFamily = source.FontFamily,
             FontUsedFamily = source.FontUsedFamily,
+            LetterSpacing = source.LetterSpacing,
             FontSize = source.FontSize,
             FontWeight = (FontWeight)source.FontWeight,
             LineHeight = source.LineHeight,

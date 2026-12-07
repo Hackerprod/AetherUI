@@ -59,8 +59,10 @@ A parameter change that preserves that predicate does not add layout.
 
 Examples: opacity alone is 12, removing width and changing opacity is 15,
 width+cursor is 103, background+cursor is 98, and opacity+cursor is 108.
-Registered properties without observable state, such as `font-style`,
-`letter-spacing`, `order` and `align-content`, do not invent visual work.
+Registered properties without observable state, such as `font-style`
+and the `animation-*` longhands, do not invent visual work.
+`letter-spacing` (TYP-01, ABI 0.46) is a stored inherited scalar (computed px) with impact 83
+(text layout + paint + layout, like `font-size`): changing it re-measures text.
 
 ## Semantic sidecars
 

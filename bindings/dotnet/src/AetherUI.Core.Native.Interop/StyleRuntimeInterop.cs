@@ -67,6 +67,10 @@ public sealed record NativeComputedStyle(
     /// Empty means <see cref="FontFamily"/> (the specified first family). Hosts must prefer it for measurement.
     /// </summary>
     public string FontUsedFamily { get; init; } = string.Empty;
+
+    /// <summary>ABI 0.46 <c>letter_spacing</c>: computed CSS px (<c>normal</c> = 0), inherited. The engine adds it to every
+    /// measured text width; hosts only apply it when painting and must never add it to their own measurements.</summary>
+    public float LetterSpacing { get; init; }
 }
 
 public sealed record NativeStyleResolution(
@@ -574,6 +578,8 @@ internal readonly record struct FlexBasisRaw(int Kind, LengthRaw Length)
         public int TransitionTiming;
         // ABI 0.42 (appended): "@aether-face:<id>" or a family name chosen from the font-family list; empty = FontFamily.
         public fixed byte FontUsedFamily[64];
+        // ABI 0.46 (appended): letter-spacing in px; 4 bytes + 4 padding (size 1424).
+        public float LetterSpacing;
 
         public NativeComputedStyle ToPublic()
         {
@@ -592,7 +598,7 @@ internal readonly record struct FlexBasisRaw(int Kind, LengthRaw Length)
                 family, FontSize, FontWeight, LineHeight, TextAlign, TextTransform, WhiteSpace,
                 OverflowX, OverflowY, Cursor, PointerEvents, Visible != 0,
                 TransitionProperties, TransitionDuration, TransitionDelay, TransitionTiming)
-            { ZIndex = ZIndexKind == 1 ? ZIndex : null, FontUsedFamily = usedFamily };
+            { ZIndex = ZIndexKind == 1 ? ZIndex : null, FontUsedFamily = usedFamily, LetterSpacing = LetterSpacing };
         }
     }
 

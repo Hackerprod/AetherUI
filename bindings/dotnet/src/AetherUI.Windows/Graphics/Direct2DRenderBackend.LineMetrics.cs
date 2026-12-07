@@ -51,6 +51,10 @@ public sealed partial class Direct2DRenderBackend : ITextMeasurerLineHeight
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Does NOT apply <c>letter-spacing</c> (ABI 0.46): the native engine adds <c>style.LetterSpacing x clusters</c> to
+    /// every width this method returns, so adding it here would count it twice. Only painting applies the spacing.
+    /// </remarks>
     public UiTextMetrics MeasureText(string text, ComputedStyle style, float usedLineHeight, float maxWidth = float.PositiveInfinity)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

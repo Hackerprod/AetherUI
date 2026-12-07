@@ -63,6 +63,7 @@ template<> struct StyleFieldPolicy<StyleField::font_size> { static constexpr uin
 template<> struct StyleFieldPolicy<StyleField::font_family> { static constexpr uint32_t impact = 82; static constexpr bool inherited = true; };
 template<> struct StyleFieldPolicy<StyleField::font_weight> { static constexpr uint32_t impact = 82; static constexpr bool inherited = true; };
 template<> struct StyleFieldPolicy<StyleField::text_align> { static constexpr uint32_t impact = 82; static constexpr bool inherited = true; };
+template<> struct StyleFieldPolicy<StyleField::letter_spacing> { static constexpr uint32_t impact = 83; static constexpr bool inherited = true; };
 template<> struct StyleFieldPolicy<StyleField::text_transform> { static constexpr uint32_t impact = 82; static constexpr bool inherited = true; };
 template<> struct StyleFieldPolicy<StyleField::line_height> { static constexpr uint32_t impact = 81; static constexpr bool inherited = true; };
 template<> struct StyleFieldPolicy<StyleField::white_space> { static constexpr uint32_t impact = 81; static constexpr bool inherited = true; };
@@ -250,7 +251,7 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"justify-items", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"justify-self", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"left", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"letter-spacing", DependencyPercentagePolicy::metadata, PropertyStatePolicy::no_op},
+    {"letter-spacing", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"line-height", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"margin-bottom", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"margin-left", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},

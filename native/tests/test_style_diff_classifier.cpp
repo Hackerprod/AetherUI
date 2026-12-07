@@ -87,7 +87,7 @@ uint32_t expected(StyleField f) {
     case StyleField::transition_properties:case StyleField::transition_duration:case StyleField::transition_delay:case StyleField::transition_timing:return 2;
     case StyleField::border_radii:case StyleField::z_index:case StyleField::z_index_kind:return 6;
     case StyleField::opacity:case StyleField::transform_origin:return 12;
-    case StyleField::font_size:return 83;
+    case StyleField::font_size:case StyleField::letter_spacing:return 83;
     case StyleField::font_family:case StyleField::font_weight:case StyleField::text_align:case StyleField::text_transform:return 82;
     case StyleField::line_height:case StyleField::white_space:return 81;
     case StyleField::cursor:return 96;
@@ -100,7 +100,7 @@ bool inherited(StyleField f) {
     switch(f) {
     case StyleField::color:case StyleField::font_size:case StyleField::font_family:case StyleField::font_weight:
     case StyleField::text_align:case StyleField::text_transform:case StyleField::line_height:case StyleField::white_space:
-    case StyleField::cursor:case StyleField::pointer_events:case StyleField::visible:return true;
+    case StyleField::letter_spacing:case StyleField::cursor:case StyleField::pointer_events:case StyleField::visible:return true;
     default:return false;
     }
 }

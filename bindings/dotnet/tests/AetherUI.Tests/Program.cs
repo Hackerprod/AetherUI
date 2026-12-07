@@ -66,7 +66,8 @@ internal static class Program
         ("Native ABI drift: DisplayKind mirrors aether_display_kind_t", NativeAbiDriftTests.DisplayKindMatchesHeader),
         ("Native ABI drift: flex alignment enums mirror aether.h (0.45)", NativeAbiDriftTests.FlexAlignmentEnumsMatchHeader),
         ("Native ABI drift: text-measure option and capability bit 9 mirror the header", NativeAbiDriftTests.TextMeasureOptionMirrorsHeader),
-        ("Native ABI drift: font-faces capability bit 10, font_used_family size 1416 and face-table declarations", NativeAbiDriftTests.FontFacesMirrorHeader),
+        ("Native ABI drift: font-faces capability bit 10, computed style size 1424 (0.42 font_used_family + 0.46 letter_spacing) and face-table declarations", NativeAbiDriftTests.FontFacesMirrorHeader),
+        ("Native ABI drift: letter_spacing (ABI 0.46) mirrors the header: style field, three payload offsets, no capability bit", NativeAbiDriftTests.LetterSpacingMirrorsHeader),
         ("P0-09 phase 3: face token naming and the used family on the computed style", FontFaceTests.TokenNaming),
         ("P0-09 phase 3: font sources resolve data:/file:/relative urls and honour the resolver", FontFaceTests.SourceResolver),
         ("P0-09 phase 3: face pump registers faces, reports state, probes families and survives rebuilds", FontFaceTests.FacePumpProbeAndCaches),
@@ -86,6 +87,7 @@ internal static class Program
         ("Native style runtime emits nested element background", NativeStyleRuntimeEmitsNestedElementBackground),
         ("Native box-shadow lists preserve declaration and paint order", NativeBoxShadowListsPreservePaintOrder),
         ("Native text-shadow inherits and emits flat paint commands", NativeTextShadowInheritsAndEmitsPaintCommands),
+        ("TYP-01: letter-spacing is computed in px, inherited, bridged and decoded on the three text commands", NativeLetterSpacingIsComputedInheritedAndDecoded),
         ("Native backdrop-filter emits ordered declarative commands", NativeBackdropFilterEmitsOrderedDeclarativeCommands),
         ("Native transform cascade preserves typed 2D operations", NativeTransformCascadePreservesTypedOperations),
         ("Native rotated border transform matches its border-box origin", NativeRotatedBorderTransformMatchesBorderBoxOrigin),
@@ -1833,6 +1835,31 @@ internal static class Program
 
     private static string DescribeFills(FillRoundedRectangleCommand[] fills) =>
         string.Join(", ", fills.Select(fill => $"({fill.Color.R:F2},{fill.Color.G:F2},{fill.Color.B:F2})"));
+
+    private static void NativeLetterSpacingIsComputedInheritedAndDecoded()
+    {
+        const string markup = """
+            <style>
+              body { margin: 0; }
+              #parent { font-size: 10px; letter-spacing: .1em; text-shadow: 1px 1px 0 #ff0000; }
+              #child { display: block; width: 300px; font-size: 20px; }
+              #plain { display: block; width: 300px; letter-spacing: normal; }
+            </style>
+            <body><div id="parent"><span id="child">Tracked</span><span id="plain">Plain</span></div></body>
+            """;
+        using var renderer = new RecordingRenderer();
+        using var host = new UiDocumentHost(new RawMarkupComponent(markup), new ApproximateTextMeasurer(), renderer, new UiHostOptions());
+        host.SetViewport(320, 200, 1);
+        host.Render();
+        Assert.Equal(1f, Assert.NotNull(host.Layout?.FindPrimaryBox(Assert.NotNull(host.Document?.GetElementById("parent")))).Style.LetterSpacing);
+        // inheritance carries the computed px (1px), not .1em of the child's 20px
+        Assert.Equal(1f, Assert.NotNull(host.Layout?.FindPrimaryBox(Assert.NotNull(host.Document?.GetElementById("child")))).Style.LetterSpacing);
+        Assert.Equal(0f, Assert.NotNull(host.Layout?.FindPrimaryBox(Assert.NotNull(host.Document?.GetElementById("plain")))).Style.LetterSpacing);
+        var commands = renderer.LastDisplayList?.Commands ?? throw new InvalidOperationException("Native display list was not captured.");
+        Assert.Equal(1f, commands.OfType<DrawTextCommand>().Single(static text => text.Text == "Tracked").LetterSpacing);
+        Assert.Equal(1f, commands.OfType<DrawTextShadowCommand>().First(static text => text.Text == "Tracked").LetterSpacing);
+        Assert.Equal(0f, commands.OfType<DrawTextCommand>().Single(static text => text.Text == "Plain").LetterSpacing);
+    }
 
     private static void NativeTextShadowInheritsAndEmitsPaintCommands()
     {

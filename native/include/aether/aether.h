@@ -27,7 +27,7 @@ extern "C" {
  * ABI 1.0, a major-version change denotes an incompatible ABI.
  */
 #define AETHER_ABI_VERSION_MAJOR 0u
-#define AETHER_ABI_VERSION_MINOR 45u
+#define AETHER_ABI_VERSION_MINOR 46u
 #define AETHER_ABI_VERSION_PATCH 0u
 
 #define AETHER_ABI_VERSION_MAKE(major, minor, patch) \
@@ -640,6 +640,14 @@ typedef struct {
        aether_font_face_info_t.face_id) or a family name chosen from the font-family list (the first
        name the host font probe accepts). With no @font-face rule and no probe it is always empty. */
     char              font_used_family[64];
+
+    /* Appended in ABI 0.46 (inherited, computed value): letter-spacing in CSS px, `normal` = 0.
+       em/rem are resolved against the element's own final font-size and children inherit the px
+       value. The engine already adds `letter_spacing x grapheme clusters` (trailing cluster
+       included) to every text width it gets back from the host measurer; a host measurer
+       MUST NOT add it again (it may read this field, e.g. to disable ligatures). Percentages
+       and calc() containing them are rejected by the parser. */
+    float             letter_spacing;
 } aether_computed_style_t;
 
 typedef enum {
@@ -955,9 +963,9 @@ typedef struct {
            They differ for clipped/repeated CSS gradient tiles. */
         struct { aether_rectf rect; aether_corner_radii radii; aether_rectf gradient_rect; aether_linear_gradient gradient; float opacity; } fill_rounded_rect_gradient;
         struct { aether_rectf rect; aether_corner_radii radii; float stroke_width; aether_color_rgba color; } stroke_rounded_rect;
-        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_color_rgba color; aether_bool_t wrap; } draw_text;
-        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_linear_gradient gradient; float opacity; } draw_text_gradient;
-        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_shadow shadow; aether_bool_t wrap; } draw_text_shadow;
+        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_color_rgba color; aether_bool_t wrap; float letter_spacing; /* ABI 0.46, px, added after every cluster */ } draw_text;
+        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_linear_gradient gradient; float opacity; float letter_spacing; /* ABI 0.46 */ } draw_text_gradient;
+        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_shadow shadow; aether_bool_t wrap; float letter_spacing; /* ABI 0.46 */ } draw_text_shadow;
         struct { aether_rectf rect; aether_corner_radii radii; } push_clip;
         struct { aether_rectf outer_rect; aether_corner_radii outer_radii;
                  aether_rectf inner_rect; aether_corner_radii inner_radii;

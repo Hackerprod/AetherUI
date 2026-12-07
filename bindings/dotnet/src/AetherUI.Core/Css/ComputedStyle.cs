@@ -284,6 +284,10 @@ public sealed class ComputedStyle
     /// published one, else the specified first family.</summary>
     public string EffectiveFontFamily => FontUsedFamily.Length > 0 ? FontUsedFamily : FontFamily;
     public float FontSize { get; set; } = 16;
+
+    /// <summary>CSS letter-spacing in px (ABI 0.46; <c>normal</c> = 0), the computed inherited value. The engine adds
+    /// it to every text width it measures; the host adds it only when painting.</summary>
+    public float LetterSpacing { get; set; }
     public FontWeight FontWeight { get; set; } = FontWeight.Normal;
     public float LineHeight { get; set; } = 1.25f;
     public TextAlign TextAlign { get; set; } = TextAlign.Start;
@@ -312,6 +316,7 @@ public sealed class ComputedStyle
         result.LineHeight = parent.LineHeight;
         result.TextAlign = parent.TextAlign;
         result.TextTransform = parent.TextTransform;
+        result.LetterSpacing = parent.LetterSpacing;
         result.Cursor = parent.Cursor;
         result.PointerEvents = parent.PointerEvents;
         return result;

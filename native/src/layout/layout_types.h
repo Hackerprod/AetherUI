@@ -23,6 +23,7 @@ using aether::layout::StyleOperationPin;
 using aether::layout::LayoutOperationPin;
 using aether::layout::CallbackEpochGuard;
 #include "../css/measure_state.h"
+#include "text_spacing.h"
 #include "../dom/dom_types.h"
 #include "../rendering/stacking.h"
 #include "../rendering/text/shaped_run.h"
@@ -648,6 +649,9 @@ inline aether_text_metrics_t engine_measure_text(
     if (!guard.valid() || !valid_node()) throw std::runtime_error("DOM mutated during text measurement");
     if (!std::isfinite(metrics.width) || !std::isfinite(metrics.height) || !std::isfinite(metrics.baseline) || metrics.width < 0.f || metrics.height < 0.f)
         throw std::overflow_error("Invalid text metrics");
+    // TYP-01: the engine, not the host measurer, adds letter-spacing (after the callback; the html_ltr bridge branch
+    // above returns before this point and rejects non-zero spacing in its own profile checks).
+    metrics.width = aether::layout_text::add_letter_spacing(metrics.width, style->scalars().letter_spacing, text);
     return metrics;
 }
 

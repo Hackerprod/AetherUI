@@ -36,7 +36,8 @@ public sealed record DrawTextCommand(
     FontWeight FontWeight,
     TextAlign Alignment,
     ColorRgba Color,
-    bool Wrap = false) : PaintCommand;
+    bool Wrap = false,
+    float LetterSpacing = 0f) : PaintCommand;
 public sealed record DrawTextGradientCommand(
     string Text,
     RectF Rectangle,
@@ -45,7 +46,8 @@ public sealed record DrawTextGradientCommand(
     FontWeight FontWeight,
     TextAlign Alignment,
     LinearGradient Gradient,
-    float Opacity) : PaintCommand;
+    float Opacity,
+    float LetterSpacing = 0f) : PaintCommand;
 public sealed record DrawTextShadowCommand(
     string Text,
     RectF Rectangle,
@@ -54,7 +56,8 @@ public sealed record DrawTextShadowCommand(
     FontWeight FontWeight,
     TextAlign Alignment,
     BoxShadow Shadow,
-    bool Wrap = false) : PaintCommand;
+    bool Wrap = false,
+    float LetterSpacing = 0f) : PaintCommand;
 public enum BackgroundImageSizeKind { Auto, Explicit, Cover, Contain }
 public enum BackgroundRepeat { Repeat, NoRepeat, Space, Round }
 public enum BackdropFilterKind { Blur, Brightness, Contrast, Saturate }

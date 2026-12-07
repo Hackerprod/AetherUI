@@ -7,8 +7,15 @@
 #include <stdint.h>
 #define REQUIRE(x) do { if (!(x)) { fprintf(stderr,"FAIL contextual C ABI: %s line %d\n",#x,__LINE__);return 1; } } while(0)
 #if UINTPTR_MAX == UINT64_MAX
-/* ABI 0.42 appended font_used_family[64] after transition_timing: 1352 -> 1416, existing offsets unchanged. */
-_Static_assert(sizeof(aether_computed_style_t)==1416,"flat style size baseline");
+/* ABI 0.42 appended font_used_family[64] after transition_timing: 1352 -> 1416, existing offsets unchanged.
+   ABI 0.46 (TYP-01) appended float letter_spacing at 1416: 1416 -> 1424 (alignment 8); the three text paint payloads
+   gained a trailing float at command offsets 128/140/148 and the command size is unchanged. */
+_Static_assert(sizeof(aether_computed_style_t)==1424,"flat style size baseline");
+_Static_assert(offsetof(aether_computed_style_t,letter_spacing)==1416,"letter_spacing offset");
+_Static_assert(AETHER_ABI_VERSION_MINOR==46u,"ABI 0.46");
+_Static_assert(offsetof(aether_paint_command_t,data.draw_text.letter_spacing)==128,"text letter-spacing offset");
+_Static_assert(offsetof(aether_paint_command_t,data.draw_text_gradient.letter_spacing)==140,"text gradient letter-spacing offset");
+_Static_assert(offsetof(aether_paint_command_t,data.draw_text_shadow.letter_spacing)==148,"text shadow letter-spacing offset");
 _Static_assert(_Alignof(aether_computed_style_t)==8,"flat style alignment baseline");
 _Static_assert(sizeof(aether_css_length)==28,"flat length size baseline");
 _Static_assert(_Alignof(aether_css_length)==4,"flat length alignment baseline");

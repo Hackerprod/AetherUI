@@ -1632,9 +1632,20 @@ void builtin_properties_register(style_property_registry_s* reg) {
         [](const char* src, std::string& o) -> bool {
             std::string t = str_trim(src);
             if (str_iequals(t, "normal")) { o = "0"; return true; }
-            return bi_try_length(src, o);
+            // TYP-01: Chrome keeps a percentage unresolved (against the element's own font-size at use time), which a
+            // px-valued inherited scalar cannot represent: `%` and calc() containing it drop the declaration.
+            aether_css_length l;
+            if (!bi_css_length(t, l, false) || l.unit == AETHER_CSS_UNIT_PERCENT || l.unit == AETHER_CSS_UNIT_AUTO ||
+                (l.unit == AETHER_CSS_UNIT_LINEAR && l.linear_percent != 0)) return false;
+            o = t; return true;
         },
-        [](aether_computed_style_t* st, const std::string& v) { (void)st; (void)v; });
+        // Flat route (no measures sidecar): only absolute px and em against the flat font-size can be resolved.
+        [](aether_computed_style_t* st, const std::string& v) {
+            aether_css_length l;
+            if (!bi_css_length(str_trim(v), l, false)) return;
+            if (l.unit == AETHER_CSS_UNIT_PX) st->letter_spacing = l.value;
+            else if (l.unit == AETHER_CSS_UNIT_EM) st->letter_spacing = l.value * st->font_size;
+        });
 
     // ── Paint ──────────────────────────────────────────────────
 
@@ -2405,7 +2416,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
         };
         aether_computed_style_t dummy{};
         if (!field(dummy) && name != "font-size" && name != "line-height" &&
-            name != "row-gap" && name != "column-gap") continue;
+            name != "row-gap" && name != "column-gap" && name != "letter-spacing") continue;
         const auto legacy = definition.apply;
         definition.css_wide = bi_origin_css_wide;
         definition.apply_with_context = [name, field, legacy](property_apply_context_s& c, const std::string& value) {
@@ -2519,6 +2530,18 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 }
                 return;
             }
+            if (name == "letter-spacing") {
+                // TYP-01: computed px against the element's own final font-size (font-size is applied first in the
+                // cascade); descendants inherit the px value. The parser already rejected %/calc(%).
+                aether_css_length parsed;
+                if (!bi_css_length(str_trim(value), parsed, false) || parsed.unit == AETHER_CSS_UNIT_PERCENT ||
+                    parsed.unit == AETHER_CSS_UNIT_AUTO || (parsed.unit == AETHER_CSS_UNIT_LINEAR && parsed.linear_percent != 0))
+                    throw std::invalid_argument("Invalid letter-spacing");
+                const auto computed = measure_compute_length(parsed, m.read().inputs());   // throws on overflow: declaration dropped
+                if (!std::isfinite(computed.value)) throw std::overflow_error("Non-finite computed letter-spacing");
+                c.style->letter_spacing = computed.value;
+                return;
+            }
             if (name == "row-gap" || name == "column-gap") {
                 aether_css_length parsed;
                 aether::css::math_tree gap_tree;
@@ -2580,6 +2603,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
                     c.measures->set_tree(name, pm ? pm->contextual_tree(name) : aether::css::math_tree{});
             } else if (name == "font-size") { c.style->font_size = parent.font_size; c.measures->set_self_font_size(parent.font_size); }
             else if (name == "line-height") { c.style->line_height = parent.line_height; if (pm) c.measures->set_line_height(pm->line_height()); }
+            else if (name == "letter-spacing") c.style->letter_spacing = parent.letter_spacing;
             else if (pm && name == "row-gap") { c.measures->set_row_gap(pm->row_gap()); c.measures->set_tree(name, pm->contextual_tree(name)); }
             else if (pm && name == "column-gap") { c.measures->set_column_gap(pm->column_gap()); c.measures->set_tree(name, pm->contextual_tree(name)); }
             uint32_t inherited_dependencies = MEASURE_PARENT;

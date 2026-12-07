@@ -64,6 +64,7 @@ aether_status_t computed_style_inherit_checked(const aether_computed_style_t* pa
         s.line_height = parent->line_height;
         s.text_align = parent->text_align;
         s.text_transform = parent->text_transform;
+        s.letter_spacing = parent->letter_spacing;
         s.white_space = parent->white_space;
         s.cursor = parent->cursor;
         s.pointer_events = parent->pointer_events;
@@ -227,7 +228,7 @@ aether_status_t computed_style_inherit_checked(const aether::style::ComputedStyl
         const auto& p=parent->scalars(); auto& s=g.value;
         s.color=p.color; std::strncpy(s.font_family,p.font_family.data(),sizeof(s.font_family)-1);
         s.font_size=p.font_size; s.font_weight=p.font_weight; s.line_height=p.line_height;
-        s.text_align=p.text_align; s.text_transform=p.text_transform; s.white_space=p.white_space;
+        s.text_align=p.text_align; s.text_transform=p.text_transform; s.letter_spacing=p.letter_spacing; s.white_space=p.white_space;
         s.cursor=p.cursor; s.pointer_events=p.pointer_events; s.visible=p.visible;
         const auto status=aether::style::copy_builder_shadows(parent->text_shadows(),&s.text_shadows);
         if(status!=AETHER_OK)return status;

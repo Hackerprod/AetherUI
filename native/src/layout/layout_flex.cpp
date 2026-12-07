@@ -70,6 +70,7 @@ static aether_node_s* create_anonymous_flex_item(
     scalars.line_height = parent_style.line_height;
     scalars.text_align = parent_style.text_align;
     scalars.text_transform = parent_style.text_transform;
+    scalars.letter_spacing = parent_style.letter_spacing;
     scalars.white_space = parent_style.white_space;
     scalars.cursor = parent_style.cursor;
     scalars.visible = parent_style.visible;

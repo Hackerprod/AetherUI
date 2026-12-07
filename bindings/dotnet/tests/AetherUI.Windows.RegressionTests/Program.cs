@@ -59,6 +59,8 @@ VerifyFontFacesThroughDirectWrite();
 Console.WriteLine("OK: @font-face faces through DirectWrite (P0-09 phase 3) passed");
 VerifyGenericFamiliesThroughDirectWrite();
 Console.WriteLine("OK: generic family mapping and family lists through DirectWrite (P0-09 phase 4) passed");
+VerifyMeasureTextIgnoresLetterSpacing();
+Console.WriteLine("OK: host MeasureText does not add letter-spacing (the engine does, TYP-01) passed");
     VerifyIncrementalRenderMatchesFullFrame();
     VerifyIncrementalRenderMatchesFullFrameInsideScrolledContent();
     VerifyIncrementalPaintChangeStartsAtFirstChangedCommand();
@@ -575,6 +577,19 @@ static void VerifyChromeLineMetricsThroughBackend()
     {
         throw new InvalidOperationException($"Unexpected single-line height {oneLine.Height}.");
     }
+}
+
+static void VerifyMeasureTextIgnoresLetterSpacing()
+{
+    // TYP-01 (ABI 0.46): the native engine adds letter_spacing x clusters to every measured width; a host that added it
+    // too would count it twice.
+    using var window = HiddenWindow.Create();
+    using var backend = new Direct2DRenderBackend(window.Handle, 96, 64, 1, DriverType.Warp);
+    ITextMeasurerLineHeight measurer = backend;
+    var plain = measurer.MeasureText("HELLO", new ComputedStyle { FontFamily = "Arial", FontSize = 20 }, -1).Width;
+    var spaced = measurer.MeasureText("HELLO", new ComputedStyle { FontFamily = "Arial", FontSize = 20, LetterSpacing = 4f }, -1).Width;
+    if (MathF.Abs(plain - spaced) > .001f)
+        throw new InvalidOperationException($"MeasureText must ignore LetterSpacing: {plain} vs {spaced}.");
 }
 
 static void VerifyGenericFamiliesThroughDirectWrite()

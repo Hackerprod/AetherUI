@@ -362,7 +362,8 @@ static aether_text_metrics_t nested_measure(const char*, const aether_computed_s
     }
     auto original_buffers=descriptors;original_buffers.background_layers.items=layers.data();
     c.original_buffers=&original_buffers;c.outer=copy;
-    REQUIRE(engine_measure_text(c.inner,"nested",c.box,0).width==10);
+    // TYP-01: the engine adds the (populated, non-zero) letter-spacing of the box style to the host width.
+    REQUIRE(engine_measure_text(c.inner,"nested",c.box,0).width==aether::layout_text::add_letter_spacing(10.f,c.box->scalars().letter_spacing,"nested"));
     REQUIRE(c.outer==copy&&snapshot_test::same_payload_addresses(*copy,descriptors));
     for(int i=0;i<copy->background_layers.count;++i) {
         auto& l=copy->background_layers.items[i];
@@ -399,7 +400,7 @@ static void nested_rich_frames() {
             outer.contextual_text_measurer=inner.contextual_text_measurer=contextual_nested_measure;
             outer.contextual_text_measurer_data=inner.contextual_text_measurer_data=&context;
         }
-        REQUIRE(engine_measure_text(&outer,"outer",&box,0).width==10&&context.calls==2);
+        REQUIRE(engine_measure_text(&outer,"outer",&box,0).width==aether::layout_text::add_letter_spacing(10.f,box.scalars().letter_spacing,"outer")&&context.calls==2);
         snapshot_test::Flat intact;REQUIRE(export_owned_flat(box.view(),&intact.value)==AETHER_OK);
         frozen_test::equal(intact.value,expected.value);
     }

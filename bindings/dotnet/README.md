@@ -240,9 +240,9 @@ regression suite is not evidence that .NET integration or rendering tests ran.
 
 `AetherUI.Core.Native.Interop` validates `aether_abi_version()` and the capability bits the managed
 pipeline requires (including input-hit-test bit 5 and layout-transition-context bit 6, required mask `0x7F`, known mask `0x7FF`) before any native handle is created — a mismatch fails at startup, not partway
-through a render. The binding expects exactly ABI 0.45.0 (`NativeAbiContract.ExpectedMajor/Minor/Patch`)
-and required mask `0x7F` (the full known mask is `0x7FF`, see `NativeAbiContract.KnownCapabilities`); the 0.35-0.45 additions (surface, html-ltr, interaction, b0 source
-APIs, @font-face face table / `font_used_family`, capability bits 7/8/10; 0.45 appends enum values only: `JustifyContent.SpaceAround/SpaceEvenly`, `AlignItems/AlignSelf.Baseline`, no capability bit; bit 9 text-measure options is opt-in at runtime: the Windows host registers it only when its measurer implements `ITextMeasurerLineHeight`) are additive and not bound by .NET. An older runtime reporting
+through a render. The binding expects exactly ABI 0.46.0 (`NativeAbiContract.ExpectedMajor/Minor/Patch`)
+and required mask `0x7F` (the full known mask is `0x7FF`, see `NativeAbiContract.KnownCapabilities`); the 0.35-0.46 additions (surface, html-ltr, interaction, b0 source
+APIs, @font-face face table / `font_used_family`, capability bits 7/8/10; 0.45 appends enum values only: `JustifyContent.SpaceAround/SpaceEvenly`, `AlignItems/AlignSelf.Baseline`, no capability bit; 0.46 appends `float letter_spacing` to the computed style (1416 -> 1424 bytes) and to the three text payloads (command offsets 128/140/148, command size unchanged), no capability bit: the engine adds `letter_spacing x grapheme clusters` to every measured width, so a host measurer must NOT add it again and only applies it when painting; bit 9 text-measure options is opt-in at runtime: the Windows host registers it only when its measurer implements `ITextMeasurerLineHeight`) are additive and not bound by .NET. An older runtime reporting
 `0x1F` fails the version/capability check before the new symbol is called.
 
 Native ABI bump checklist: bump the native header, run `AetherUI.Tests` (the
