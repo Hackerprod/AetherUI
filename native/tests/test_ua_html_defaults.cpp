@@ -430,6 +430,9 @@ static void t5_display_keywords() {
 static bool col_is(const aether_color_rgba& c, float r, float g, float b) {
     return near_(c.r * 255.f, r, .6f) && near_(c.g * 255.f, g, .6f) && near_(c.b * 255.f, b, .6f);
 }
+// LH-03b: the UA sheet no longer sets line-height, so the laid out line height is `normal` (Chrome:
+// Segoe UI 21px, Arial 18px at 16px). The flat factor 1.25 asserted below is only the flat struct
+// default (aether_computed_style_default) that `normal` leaves untouched, not a UA value.
 static void expect_text(Page& p, const char* id, const char* family, float size, float r, float g, float b, float lh_factor, const std::string& what) {
     const aether_computed_style_t& s = p.S(id);
     check(std::strcmp(s.font_family, family) == 0, what + ": font-family of #" + id + " is " + s.font_family + ", expected " + family);
