@@ -1469,6 +1469,12 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_generated_content_escapes_test PRIVATE AetherUI::Core)
     add_test(NAME aether.generated-content-escapes COMMAND aether_generated_content_escapes_test)
 
+    # P0-09 phase 2: @font-face face table, selection, used family (private header, same sources as the variable-string test).
+    add_executable(aether_font_face_table_test tests/test_font_face_table.cpp src/style_runtime/css_variable_tokens.cpp)
+    target_include_directories(aether_font_face_table_test PRIVATE src)
+    target_link_libraries(aether_font_face_table_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.font-face-table COMMAND aether_font_face_table_test)
+
     # Token equivalence and deterministic work-limit tests stay private.
     add_executable(aether_css_variable_boundaries_test tests/test_css_variable_boundaries.cpp
         src/style_runtime/css_variable_tokens.cpp src/style_runtime/variable_resolver.cpp)

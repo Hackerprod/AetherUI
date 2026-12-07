@@ -2029,6 +2029,7 @@ static void collect_inline_element(
         (style.font_size != enclosing_style->font_size ||
          style.line_height != enclosing_style->line_height ||
          std::memcmp(style.font_family.data(), enclosing_style->font_family.data(), style.font_family.size()) != 0 ||
+         std::memcmp(style.font_used_family.data(), enclosing_style->font_used_family.data(), style.font_used_family.size()) != 0 ||
          layout_used_line_height(engine, element, style) != layout_used_line_height(engine, enclosing_element, *enclosing_style));
     if (own_strut)
         output.push_back(inline_item_s::strut_marker(element, style, inline_item_s::strut_event_e::open, output.get_allocator().resource()));

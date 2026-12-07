@@ -6,18 +6,18 @@ namespace AetherUI.Core.Native;
 /// </summary>
 public static class NativeAbiContract
 {
-    public const uint ExpectedMajor = 0, ExpectedMinor = 41, ExpectedPatch = 0;
+    public const uint ExpectedMajor = 0, ExpectedMinor = 42, ExpectedPatch = 0;
     public const uint ExpectedVersion = (ExpectedMajor << 24) | (ExpectedMinor << 16) | ExpectedPatch;
-    public const string ExpectedVersionText = "0.41.0";
+    public const string ExpectedVersionText = "0.42.0";
     public const ulong RequiredCapabilities =
         (1UL << 0) | (1UL << 1) | (1UL << 2) | (1UL << 3) | (1UL << 4) | (1UL << 5) | (1UL << 6);
 
     /// <summary>
     /// Every capability bit defined by the native header the binding was written against
-    /// (bits 0..9). Bits 7/8/9 (surface, html-ltr, text-measure-options) are not required by the managed pipeline and are
+    /// (bits 0..10). Bits 7/8/9/10 (surface, html-ltr, text-measure-options, font-faces) are not required by the managed pipeline and are
     /// intentionally not required; this mask exists so the drift test notices new native bits.
     /// </summary>
-    public const ulong KnownCapabilities = 0x3FF;
+    public const ulong KnownCapabilities = 0x7FF;
 
     /// <summary>Validates the loaded runtime before native resources are created.</summary>
     public static int EnsureCompatible()
@@ -56,7 +56,7 @@ public static class NativeAbiContract
     }
 }
 
-/// <summary>Byte layout of aether_paint_command_t for ABI 0.41.0 (layout unchanged since 0.34) on supported 64-bit ABIs.</summary>
+/// <summary>Byte layout of aether_paint_command_t for ABI 0.42.0 (layout unchanged since 0.34) on supported 64-bit ABIs.</summary>
 public static class NativePaintCommandLayout
 {
     public const int Tag = 0;

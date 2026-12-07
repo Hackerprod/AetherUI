@@ -421,9 +421,12 @@ media_condition_s* media_condition_parse(const char* source, aether_style_diagno
 // ═══ Compiled rule & stylesheet ════════════════════════════════
 
 struct paused_keyframes_s;
+namespace aether::fontface { struct def_s; }
 struct compiled_rule_s {
     bool typography_discarded = false;
     std::shared_ptr<const paused_keyframes_s> keyframes;
+    // @font-face rule (no selector/declarations): rule_id doubles as the stable face id.
+    std::shared_ptr<const aether::fontface::def_s> font_face;
     int32_t  rule_id = 0;
     int64_t  sheet_handle = 0;
     style_sheet_layer layer = style_sheet_layer::author;

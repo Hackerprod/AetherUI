@@ -84,6 +84,26 @@ internal static class NativeAbiDriftTests
         _ = root;
     }
 
+    /// <summary>P0-09 phase 2: capability bit 10 (FONT_FACES), the appended font_used_family field and the 0.42 face-table exports.</summary>
+    internal static void FontFacesMirrorHeader()
+    {
+        var aether = ReadAetherHeader();
+        var m = Regex.Match(aether, @"#\s*define\s+AETHER_CAPABILITY_FONT_FACES\s+\(\s*UINT64_C\(\s*1\s*\)\s*<<\s*(\d+)\s*\)");
+        Require(m.Success && int.Parse(m.Groups[1].Value) == 10,
+            "AETHER_CAPABILITY_FONT_FACES must be capability bit 10 in aether.h (ABI 0.42).");
+        Require((NativeAbiContract.KnownCapabilities & (1UL << 10)) != 0, "KnownCapabilities does not include the font-faces bit.");
+        Require(NativeAbiContract.KnownCapabilities == 0x7FF, "KnownCapabilities must be 0x7FF for ABI 0.42.");
+        Require((NativeMethods.AbiCapabilities() & (1UL << 10)) != 0, "Loaded runtime does not advertise the font-faces capability.");
+        Require((NativeAbiContract.RequiredCapabilities & (1UL << 10)) == 0, "RequiredCapabilities must not require the font-faces bit.");
+        // font_used_family[64] is appended after transition_timing: 1352 -> 1416 bytes, alignment 8.
+        Require(NativeMethods.ComputedStyleSize() == 1416, $"Native computed-style size is {NativeMethods.ComputedStyleSize()}, expected 1416 for ABI 0.42.");
+        Require(StyleRuntimeInterop.ComputedStyleSize == 1416, $"Managed computed-style size is {StyleRuntimeInterop.ComputedStyleSize}, expected 1416.");
+        Require(Regex.IsMatch(aether, @"char\s+font_used_family\[64\]\s*;"), "aether_computed_style_t.font_used_family[64] is missing from aether.h.");
+        foreach (var name in new[] { "table_version", "count", "get", "get_src", "set_state" })
+            Require(Regex.IsMatch(aether, @"AETHER_API\s+[^;{]*aether_style_runtime_font_face_" + name + @"\s*\("), "aether_style_runtime_font_face_" + name + " is not declared.");
+        Require(Regex.IsMatch(aether, @"AETHER_API\s+void\s+aether_style_runtime_set_font_probe\s*\("), "aether_style_runtime_set_font_probe is not declared.");
+    }
+
     internal static void EntryPointsAreExportedAndDeclared()
     {
         var root = FindRepositoryRoot();

@@ -449,6 +449,8 @@ internal readonly record struct FlexBasisRaw(int Kind, LengthRaw Length)
         public float TransitionDuration;
         public float TransitionDelay;
         public int TransitionTiming;
+        // ABI 0.42 (appended): "@aether-face:<id>" or a family name chosen from the font-family list; empty = FontFamily.
+        public fixed byte FontUsedFamily[64];
 
         public NativeComputedStyle ToPublic()
         {

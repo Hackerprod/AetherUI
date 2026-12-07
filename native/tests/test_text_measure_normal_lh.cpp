@@ -101,7 +101,7 @@ int main() {
     REQUIRE(AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE == 1u);
     REQUIRE((aether_abi_capabilities() & AETHER_CAPABILITY_TEXT_MEASURE_OPTIONS) == AETHER_CAPABILITY_TEXT_MEASURE_OPTIONS);
     REQUIRE(AETHER_CAPABILITY_TEXT_MEASURE_OPTIONS == (UINT64_C(1) << 9));
-    REQUIRE(AETHER_ABI_VERSION_MINOR == 41u);
+    REQUIRE(AETHER_ABI_VERSION_MINOR >= 41u); /* introduced in 0.41; 0.42 (P0-09 phase 2) appends the font-face API */
 
     // normal: the host is told (-1) and answers the natural 18px line (Chrome: 18, not 19.2/20).
     { fixture f("#c{font-size:16px;width:200px}", kText, true); f.run();

@@ -253,7 +253,7 @@ static void emit_text_shadows(std::vector<aether_paint_command_t>& cmds,
     for (size_t index = shadows.size(); index-- > 0;) {
         auto shadow = shadows[index];
         shadow.color = apply_opacity(shadow.color, opacity);
-        emit_draw_text_shadow(cmds, text, rect, style.font_family.data(), style.font_size,
+        emit_draw_text_shadow(cmds, text, rect, style.text_family(), style.font_size,
                               style.font_weight, text_align, shadow, wrap);
     }
 }
@@ -484,13 +484,13 @@ static void paint_box(aether_display_list_builder_s* builder,
                 if (resolve_gradient_for_paint(builder, view.text_gradient(), box->content_box,
                                                style.font_size, &gradient)) {
                     emit_draw_text_gradient(cmds, box->text.c_str(), box->content_box,
-                                            style.font_family.data(), style.font_size, style.font_weight,
+                                            style.text_family(), style.font_size, style.font_weight,
                                             AETHER_TEXT_ALIGN_START, gradient, ctx.effective_opacity);
                     /* resolved gradient owned by its scope */
                 }
             } else {
                 emit_draw_text(cmds, box->text.c_str(), box->content_box,
-                               style.font_family.data(), style.font_size, style.font_weight,
+                               style.text_family(), style.font_size, style.font_weight,
                                AETHER_TEXT_ALIGN_START,
                                apply_opacity(style.color, ctx.effective_opacity), false);
             }
@@ -504,7 +504,7 @@ static void paint_box(aether_display_list_builder_s* builder,
                 while(draw_index<cmds.size() && cmds[draw_index].tag==AETHER_PAINT_DRAW_TEXT_SHADOW) {
                     const auto& sh=cmds[draw_index].data.draw_text_shadow;
                     if(!sh.text || std::string_view(sh.text)!=box->text || sh.rect.x!=box->content_box.x || sh.rect.y!=box->content_box.y || sh.rect.width!=box->content_box.width || sh.rect.height!=box->content_box.height ||
-                       std::string_view(sh.font_family,strnlen(sh.font_family,sizeof(sh.font_family)))!=std::string_view(style.font_family.data(),strnlen(style.font_family.data(),style.font_family.size())) ||
+                       std::string_view(sh.font_family,strnlen(sh.font_family,sizeof(sh.font_family)))!=std::string_view(style.text_family(),strnlen(style.text_family(),style.font_family.size())) ||
                        sh.font_size!=style.font_size || sh.font_weight!=style.font_weight ||
                        sh.text_align!=AETHER_TEXT_ALIGN_START) throw std::runtime_error("native text effects unsupported");
                     ++draw_index;
@@ -974,7 +974,7 @@ static AETHER_PAINT_CONTROL_NOINLINE void paint_control(aether_display_list_buil
         command.data.draw_text.rect = evidence.run_rect;
         // The immutable resolved owner supplies the alias, just as for ordinary
         // text. Native profiles validate the alias against their bound font bytes.
-        strncpy(command.data.draw_text.font_family, box->style.font_family.data(), sizeof(command.data.draw_text.font_family)-1);
+        strncpy(command.data.draw_text.font_family, box->style.text_family(), sizeof(command.data.draw_text.font_family)-1);
         command.data.draw_text.font_size = box->style.font_size;
         command.data.draw_text.font_weight = box->style.font_weight;
         command.data.draw_text.text_align = AETHER_TEXT_ALIGN_START;
@@ -1011,7 +1011,7 @@ static AETHER_PAINT_CONTROL_NOINLINE void paint_control(aether_display_list_buil
     emit_text_shadows(cmds, view, displayed.c_str(), box->content_box, style.text_align, false,
                       ctx.effective_opacity);
     emit_draw_text(cmds, displayed.c_str(), box->content_box,
-                   style.font_family.data(), style.font_size, style.font_weight,
+                   style.text_family(), style.font_size, style.font_weight,
                    style.text_align,
                    apply_opacity(color, ctx.effective_opacity), false);
 

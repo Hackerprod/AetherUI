@@ -27,7 +27,7 @@ extern "C" {
  * ABI 1.0, a major-version change denotes an incompatible ABI.
  */
 #define AETHER_ABI_VERSION_MAJOR 0u
-#define AETHER_ABI_VERSION_MINOR 41u
+#define AETHER_ABI_VERSION_MINOR 42u
 #define AETHER_ABI_VERSION_PATCH 0u
 
 #define AETHER_ABI_VERSION_MAKE(major, minor, patch) \
@@ -49,6 +49,9 @@ typedef uint64_t aether_capabilities_t;
 #define AETHER_CAPABILITY_NATIVE_HTML_LTR (UINT64_C(1) << 8)
 /* aether_layout_set_text_measure_options (aether_contextual_layout.h), ABI 0.41. */
 #define AETHER_CAPABILITY_TEXT_MEASURE_OPTIONS (UINT64_C(1) << 9)
+/* @font-face face table, host load state and the used font family
+   (aether_style_runtime_font_face_*, aether_computed_style_t.font_used_family), ABI 0.42. */
+#define AETHER_CAPABILITY_FONT_FACES (UINT64_C(1) << 10)
 #define AETHER_CAPABILITY_DOM           (UINT64_C(1) << 0)
 #define AETHER_CAPABILITY_STYLE_RUNTIME (UINT64_C(1) << 1)
 #define AETHER_CAPABILITY_LAYOUT        (UINT64_C(1) << 2)
@@ -615,6 +618,13 @@ typedef struct {
     float             transition_duration;
     float             transition_delay;
     int32_t           transition_timing;
+
+    /* Appended in ABI 0.42 (computed values only, never inherited): the family that text of this
+       element is measured and painted with. Empty = use font_family. Otherwise either
+       "@aether-face:<id>" (an @font-face face whose host state is loaded; <id> is
+       aether_font_face_info_t.face_id) or a family name chosen from the font-family list (the first
+       name the host font probe accepts). With no @font-face rule and no probe it is always empty. */
+    char              font_used_family[64];
 } aether_computed_style_t;
 
 typedef enum {
@@ -1264,6 +1274,70 @@ AETHER_API aether_status_t aether_style_runtime_update_resolved_style_map(
     int32_t node_count);
 
 AETHER_API void aether_style_runtime_clear_cache(aether_style_runtime_t runtime);
+
+/* ── @font-face (ABI 0.42, AETHER_CAPABILITY_FONT_FACES) ──────────────
+ * The engine parses @font-face rules into a face table and selects the face for a computed
+ * font-family/weight/style (CSS Fonts 4). It never reads font bytes: the host enumerates the table,
+ * loads the first supported src of each face, registers it under the token "@aether-face:<face_id>"
+ * and reports the result with aether_style_runtime_font_face_set_state. Text of an element uses
+ * aether_computed_style_t.font_used_family.
+ *
+ * Face ids are allocated from a monotonic per-runtime counter and are never reused, so they stay
+ * valid across stylesheet additions and removals. The table lists the faces currently in effect in
+ * cascade order (@media conditions are evaluated against the runtime environment; later faces win
+ * ties). aether_style_runtime_font_face_table_version changes whenever the set of effective faces
+ * changes. Strings returned by get/get_src stay valid while the stylesheet that declared the face
+ * lives. Owner thread only; none of these calls re-enters the runtime or calls back, except the
+ * probe, which is invoked synchronously from resolve and must not call into the runtime.
+ *
+ * set_state invalidates computed styles exactly like add_stylesheet (cached node states are
+ * dropped, the next resolve is a full resolve): set the state of every face, then resolve once. */
+#define AETHER_FONT_FACE_STATE_UNAVAILABLE 0u  /* not loaded yet (initial) */
+#define AETHER_FONT_FACE_STATE_LOADED      1u
+#define AETHER_FONT_FACE_STATE_FAILED      2u
+#define AETHER_FONT_FACE_STYLE_NORMAL      0
+#define AETHER_FONT_FACE_STYLE_ITALIC      1
+#define AETHER_FONT_FACE_STYLE_OBLIQUE     2
+#define AETHER_FONT_FACE_SRC_URL           0   /* url(...), as written; the host resolves it */
+#define AETHER_FONT_FACE_SRC_LOCAL         1   /* local(name): recorded, never loaded by the engine */
+
+typedef struct {
+    uint32_t    struct_size;     /* in: sizeof(aether_font_face_info_t) */
+    uint32_t    face_id;
+    const char* family;          /* as declared */
+    int32_t     weight_lo, weight_hi; /* font-weight descriptor, 1..1000 (a single value has lo == hi) */
+    int32_t     style;           /* AETHER_FONT_FACE_STYLE_* */
+    uint32_t    src_count;
+    uint32_t    state;           /* AETHER_FONT_FACE_STATE_* */
+    const char* unicode_range;   /* canonical text, or NULL when none (stored, not applied by layout) */
+} aether_font_face_info_t;
+
+typedef struct {
+    uint32_t    struct_size;     /* in: sizeof(aether_font_face_src_t) */
+    int32_t     kind;            /* AETHER_FONT_FACE_SRC_* */
+    const char* url_or_name;
+    const char* format;          /* lowercase format() hint, or NULL */
+    int32_t     supported;       /* 1 = ttf/otf the host may load; woff/woff2/svg/eot and local() are 0 */
+} aether_font_face_src_t;
+
+AETHER_API uint32_t        aether_style_runtime_font_face_table_version(aether_style_runtime_t runtime);
+AETHER_API uint32_t        aether_style_runtime_font_face_count(aether_style_runtime_t runtime);
+AETHER_API aether_status_t aether_style_runtime_font_face_get(
+    aether_style_runtime_t runtime, uint32_t index, aether_font_face_info_t* out_info);
+AETHER_API aether_status_t aether_style_runtime_font_face_get_src(
+    aether_style_runtime_t runtime, uint32_t index, uint32_t src_index, aether_font_face_src_t* out_src);
+/* state: AETHER_FONT_FACE_STATE_LOADED or _FAILED (or _UNAVAILABLE to reset). An unchanged state is a no-op. */
+AETHER_API aether_status_t aether_style_runtime_font_face_set_state(
+    aether_style_runtime_t runtime, uint32_t face_id, uint32_t state);
+
+/* Host font probe: is this family usable by the host? Asked, in font-family order, about every name
+   that is not an @font-face family, including generic keywords (system-ui, monospace ...); the host
+   answers false for names it cannot resolve (ui-* on Windows). Without a probe the first name that is
+   not an @font-face family ends the walk. Installing or replacing the probe invalidates computed
+   styles like set_state (answers are cached per probe installation). */
+typedef aether_bool_t (*aether_font_probe_fn)(const char* family_utf8, void* user_data);
+AETHER_API void aether_style_runtime_set_font_probe(
+    aether_style_runtime_t runtime, aether_font_probe_fn probe, void* user_data);
 
 /* Native bounded interaction v1. Independent of surfaces and one-shot profiles.
  * Owner-thread only; no callbacks/reentry. Values are private (no getter).

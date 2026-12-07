@@ -7,7 +7,8 @@
 #include <stdint.h>
 #define REQUIRE(x) do { if (!(x)) { fprintf(stderr,"FAIL contextual C ABI: %s line %d\n",#x,__LINE__);return 1; } } while(0)
 #if UINTPTR_MAX == UINT64_MAX
-_Static_assert(sizeof(aether_computed_style_t)==1352,"flat style size baseline");
+/* ABI 0.42 appended font_used_family[64] after transition_timing: 1352 -> 1416, existing offsets unchanged. */
+_Static_assert(sizeof(aether_computed_style_t)==1416,"flat style size baseline");
 _Static_assert(_Alignof(aether_computed_style_t)==8,"flat style alignment baseline");
 _Static_assert(sizeof(aether_css_length)==28,"flat length size baseline");
 _Static_assert(_Alignof(aether_css_length)==4,"flat length alignment baseline");
@@ -21,6 +22,7 @@ _Static_assert(offsetof(aether_computed_style_t,transform_origin)==904,"origin o
 _Static_assert(offsetof(aether_computed_style_t,backdrop_filters)==744,"filter offset baseline");
 _Static_assert(offsetof(aether_computed_style_t,z_index)==1328,"z-index offset baseline");
 _Static_assert(offsetof(aether_computed_style_t,transition_timing)==1348,"transition offset baseline");
+_Static_assert(offsetof(aether_computed_style_t,font_used_family)==1352,"used family offset baseline");
 #endif
 int main(void) {
     aether_doc_t doc=NULL; aether_style_runtime_t runtime=NULL;

@@ -8,6 +8,7 @@
 #include "css_single_identifier.h"
 #include "supports_condition.h"
 #include "paused_keyframes.h"
+#include "font_face_table.h"
 #include "style_property_registry_internal.h"
 #include "../css/linear_gradient.h"
 #include <string_view>
@@ -1024,6 +1025,24 @@ static aether_status_t compile_range(
                     compiled_rule_s rule;rule.rule_id=rule_id_counter++;rule.source_order=rule.rule_id;
                     rule.sheet_handle=sheet_handle;rule.layer=layer;rule.condition=frame.condition;
                     rule.keyframes=std::move(keyframes);out_rules.push_back(std::move(rule));
+                }
+            } else if (str_iequals(name, "font-face")) {
+                // Faces under @media keep that condition (evaluated per environment at resolve time);
+                // @supports already decided frame.active. The block is data only, no font is read here.
+                if (frame.active) {
+                    auto face = aether::fontface::parse_font_face(
+                        source.substr(delimiter + 1, extent->body_end - delimiter - 1));
+                    if (!face) {
+                        if (diagnostics_callback)
+                            diagnostics_callback("AETHER-CSS-FONT-FACE", "@font-face", "",
+                                "@font-face rule ignored: it needs a valid font-family and src.", diagnostics_user_data);
+                    } else {
+                        if(!style_rule_ids_fit(rule_id_counter,1))return source_limit_error(diagnostics_callback,diagnostics_user_data,"Font face rule ID exhausted.");
+                        charge_expansion({},1,true,budget,accounting);
+                        compiled_rule_s rule;rule.rule_id=rule_id_counter++;rule.source_order=rule.rule_id;
+                        rule.sheet_handle=sheet_handle;rule.layer=layer;rule.condition=frame.condition;
+                        rule.font_face=std::move(face);out_rules.push_back(std::move(rule));
+                    }
                 }
             } else if (name == "media") {
                 media_condition_s* media = media_condition_parse(

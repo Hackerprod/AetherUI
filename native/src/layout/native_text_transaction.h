@@ -19,7 +19,7 @@ inline bool scalars_equal(const StyleScalars& a,const StyleScalars& b) {
 #define T17_COMPARE(type,name) if(!eq(a.name,b.name)) return false;
  AETHER_STYLE_SCALAR_FIELDS(T17_COMPARE)
 #undef T17_COMPARE
- return a.font_family==b.font_family;
+ return a.font_family==b.font_family && a.font_used_family==b.font_used_family;
 }
 }
 // This object is never published. All raw DOM use stays on the issuing thread,

@@ -63,6 +63,8 @@ static aether_node_s* create_anonymous_flex_item(
     auto scalars = styles->default_style().scalars();
     scalars.color = parent_style.color;
     std::strncpy(scalars.font_family.data(), parent_style.font_family.data(), scalars.font_family.size() - 1);
+    // The anonymous item's text is measured with the parent's used family too (ABI 0.42).
+    std::strncpy(scalars.font_used_family.data(), parent_style.font_used_family.data(), scalars.font_used_family.size() - 1);
     scalars.font_size = parent_style.font_size;
     scalars.font_weight = parent_style.font_weight;
     scalars.line_height = parent_style.line_height;

@@ -65,6 +65,7 @@ internal static class Program
         ("Native ABI drift: layout sizes and enums match the header", NativeAbiDriftTests.LayoutAndEnumsMatchHeader),
         ("Native ABI drift: DisplayKind mirrors aether_display_kind_t", NativeAbiDriftTests.DisplayKindMatchesHeader),
         ("Native ABI drift: text-measure option and capability bit 9 mirror the header", NativeAbiDriftTests.TextMeasureOptionMirrorsHeader),
+        ("Native ABI drift: font-faces capability bit 10, font_used_family size 1416 and face-table declarations", NativeAbiDriftTests.FontFacesMirrorHeader),
         ("LH-01: Chrome line metrics for Arial/Segoe/Times/Inter/FA/Consolas", LineHeightTests.ChromeLineMetricsMatchChrome),
         ("LH-01: contextual measurer receives used line-height through the native engine", LineHeightTests.ContextualMeasurerReceivesUsedLineHeight),
         ("LH-01: a normal strut is measured by the host", LineHeightTests.NormalStrutIsMeasuredByTheHost),

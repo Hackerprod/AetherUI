@@ -357,6 +357,19 @@ StyleDiff classify_style_diff(ComputedStyleReadView previous, const FrozenMeasur
             if (a == '\0' || b == '\0') terminated = true;
         }
     }
+    // ABI 0.42: the used family is derived from font-family plus external face state; a change of
+    // either is one font_family change (same impact, inherited), without a new StyleField.
+    static_assert(sizeof(candidate.font_used_family) == 64);
+    bool used_equal = true, used_terminated = false;
+    for (size_t i = 0; i < scalars.font_used_family.size(); ++i) {
+        const char a = scalars.font_used_family[i], b = candidate.font_used_family[i];
+        family_storage_equal &= a == b;
+        if (!used_terminated) {
+            used_equal &= a == b;
+            if (a == '\0' || b == '\0') used_terminated = true;
+        }
+    }
+    family_equal &= used_equal;
     if (!family_equal) changed(result, StyleFieldPolicy<StyleField::font_family>::impact, true);
     result.style_storage_equivalent &= family_storage_equal;
     diff_payloads(previous, candidate, result);

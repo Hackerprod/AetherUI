@@ -42,6 +42,7 @@
 #include "frozen_runtime_metadata.h"
 #include "value_audit_internal.h"
 #include "paused_keyframes.h"
+#include "font_face_table.h"
 #include "../css/style_revision.h"
 #include "../css/frozen_measure_read.h"
 #include "../css/style_map_version.h"
@@ -222,6 +223,42 @@ struct aether_style_runtime_s {
     // Borrowed only by a synchronous preparation transaction, like index.
     // Final snapshots retain sampled scalar/measure values, never these pointers.
     std::vector<const compiled_rule_s*> paused_rules;
+    // @font-face state (P0-09 phase 2). `rules` borrows every font-face rule of the live sheets in
+    // cascade order (layer, then source order); media conditions are evaluated against `environment`
+    // when the effective table is built. Everything here is copied into the transaction candidate.
+    struct font_runtime_s {
+        std::vector<const compiled_rule_s*> rules;
+        std::unordered_map<int32_t, uint32_t> states; // face id -> host state (1 loaded, 2 failed)
+        aether_font_probe_fn probe = nullptr;
+        void* probe_user = nullptr;
+        std::unordered_map<std::string, bool> probe_cache; // per probe installation
+        uint32_t table_version = 0;
+        std::vector<int32_t> published_ids;
+        bool effective_valid = false; // candidate-only cache, environment is fixed for its lifetime
+        std::vector<aether::fontface::candidate_s> effective;
+    } fonts;
+    std::vector<aether::fontface::candidate_s> effective_font_faces() const {
+        std::vector<aether::fontface::candidate_s> out;
+        for (const auto* rule : fonts.rules)
+            if (media_condition_matches(rule->condition, &environment))
+                out.push_back({rule->rule_id, rule->font_face.get()});
+        return out;
+    }
+    // Sorted font-face rules of the live sheets, optionally with one extra sheet and omitting one.
+    static std::vector<const compiled_rule_s*> collect_font_rules(const aether_style_runtime_s* runtime,
+        const compiled_style_sheet_s* extra = nullptr, int64_t omit = 0) {
+        std::vector<const compiled_rule_s*> out;
+        auto take = [&](const compiled_style_sheet_s* sheet) {
+            for (const auto& rule : sheet->rules) if (rule.font_face) out.push_back(&rule);
+        };
+        for (const auto& pair : runtime->sheets) if (pair.first != omit) take(pair.second.get());
+        if (extra) take(extra);
+        std::sort(out.begin(), out.end(), [](const compiled_rule_s* a, const compiled_rule_s* b) {
+            if (a->layer != b->layer) return a->layer < b->layer;
+            return a->source_order < b->source_order;
+        });
+        return out;
+    }
     void copy_index_for_preparation(const aether_style_runtime_s& source) {
         index = source.index;
         association_runtime=&source;
@@ -239,6 +276,11 @@ struct aether_style_runtime_s {
         source_budget.compiled_bytes=source_accounting.compiled_bytes;
         for(const auto& sheet:source.sheets)for(const auto& rule:sheet.second->rules)
             if(rule.keyframes)paused_rules.push_back(&rule);
+        fonts.rules = source.fonts.rules;
+        fonts.states = source.fonts.states;
+        fonts.probe = source.fonts.probe;
+        fonts.probe_user = source.fonts.probe_user;
+        fonts.probe_cache = source.fonts.probe_cache;
         // Unlike a generic copy, synchronous preparation borrows only stable,
         // runtime-owned sheets. Public diagnostics are deferred while preparing;
         // the optional internal audit is read-only. Mutations are
@@ -1038,6 +1080,30 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
             typography.line_height_dependencies |= MEASURE_SELF_FONT;
     }
     measure_recompute_dependencies(*measures);
+    // P0-09 phase 2: the family text is measured/painted with. Nothing is published (field stays
+    // empty, output byte-identical) unless the document declares @font-face or a host probe exists.
+    if ((!runtime->fonts.rules.empty() || runtime->fonts.probe) && !typography_discarded &&
+        typography.family_state==TypographyFieldState::known && !typography.families.empty()) {
+        if (!runtime->fonts.effective_valid) {
+            runtime->fonts.effective = runtime->effective_font_faces();
+            runtime->fonts.effective_valid = true;
+        }
+        const int32_t font_style = typography.style_state==TypographyFieldState::known
+            ? (typography.font_style=="italic" ? 1 : typography.font_style=="oblique" ? 2 : 0) : 0;
+        auto& fonts = runtime->fonts;
+        const auto used = aether::fontface::resolve_used_family(typography.families, next.font_weight, font_style,
+            fonts.effective, fonts.states, fonts.probe != nullptr, [&](const std::string& name) {
+                const auto cached = fonts.probe_cache.find(name);
+                if (cached != fonts.probe_cache.end()) return cached->second;
+                const bool answer = fonts.probe(name.c_str(), fonts.probe_user) != AETHER_FALSE;
+                fonts.probe_cache.emplace(name, answer);
+                return answer;
+            });
+        if (!used.empty() && used != next.font_family) {
+            std::strncpy(next.font_used_family, used.c_str(), sizeof(next.font_used_family) - 1);
+            next.font_used_family[sizeof(next.font_used_family) - 1] = '\0';
+        }
+    }
     const bool is_new_node = found == runtime->states.end();
     // One final semantic comparison per existing node. Neither historical
     // declaration masks nor the parent's delta determine this node's work.
@@ -1238,9 +1304,11 @@ static aether_status_t add_stylesheet_common(
         // of selectors in one list. ID capacity already bounds this narrowing.
         const auto rule_count = static_cast<int32_t>(sheet->rules.size());
         auto index = aether_style_runtime_s::prepare_rule_index(runtime, sheet.get());
+        auto font_rules = aether_style_runtime_s::collect_font_rules(runtime, sheet.get());
         runtime->sheets.emplace(handle, std::move(sheet)); // Last fallible allocation.
         using std::swap;
         swap(runtime->index, index);
+        runtime->fonts.rules = std::move(font_rules);
         runtime->states.clear();
         ++runtime->sheet_epoch;
         runtime->next_sheet_handle = handle + 1;
@@ -1311,8 +1379,10 @@ AETHER_API aether_bool_t aether_style_runtime_remove_stylesheet(
         !runtime->sheets.count(sheet_handle)) return AETHER_FALSE;
     try {
         auto index = aether_style_runtime_s::prepare_rule_index(runtime, nullptr, sheet_handle);
+        auto font_rules = aether_style_runtime_s::collect_font_rules(runtime, nullptr, sheet_handle);
         using std::swap;
         swap(runtime->index, index);
+        runtime->fonts.rules = std::move(font_rules);
         runtime->sheets.erase(sheet_handle);
         runtime->states.clear(); ++runtime->sheet_epoch;
         return AETHER_TRUE;
@@ -1826,6 +1896,98 @@ AETHER_API aether_status_t aether_style_runtime_update_resolved_style_map(aether
     }catch(const std::bad_alloc&){return AETHER_ERROR_OUT_OF_MEMORY;}catch(...){return AETHER_ERROR_INVALID_STATE;}
 }
 AETHER_API void aether_style_runtime_clear_cache(aether_style_runtime_t runtime) { if (runtime) { runtime->states.clear(); ++runtime->sheet_epoch; } }
+
+// ===== @font-face face table (ABI 0.42) =====
+namespace {
+bool font_api_allowed(const aether_style_runtime_s* runtime) {
+    return runtime && !runtime->preparing && runtime->owner_thread == std::this_thread::get_id();
+}
+// Bumps table_version when the set of effective faces (id list, in order) changed since last asked.
+std::vector<aether::fontface::candidate_s> font_table_snapshot(aether_style_runtime_s* runtime) {
+    auto effective = runtime->effective_font_faces();
+    std::vector<int32_t> ids;
+    ids.reserve(effective.size());
+    for (const auto& face : effective) ids.push_back(face.id);
+    if (ids != runtime->fonts.published_ids) {
+        runtime->fonts.published_ids = std::move(ids);
+        ++runtime->fonts.table_version;
+    }
+    return effective;
+}
+}
+AETHER_API uint32_t aether_style_runtime_font_face_table_version(aether_style_runtime_t runtime) {
+    if (!font_api_allowed(runtime)) return 0;
+    try { font_table_snapshot(runtime); return runtime->fonts.table_version; } catch (...) { return 0; }
+}
+AETHER_API uint32_t aether_style_runtime_font_face_count(aether_style_runtime_t runtime) {
+    if (!font_api_allowed(runtime)) return 0;
+    try { return static_cast<uint32_t>(font_table_snapshot(runtime).size()); } catch (...) { return 0; }
+}
+AETHER_API aether_status_t aether_style_runtime_font_face_get(
+    aether_style_runtime_t runtime, uint32_t index, aether_font_face_info_t* out_info) {
+    if (!runtime || !out_info) return AETHER_ERROR_NULL_ARG;
+    if (!font_api_allowed(runtime) || out_info->struct_size < sizeof(aether_font_face_info_t)) return AETHER_ERROR_INVALID_STATE;
+    try {
+        const auto effective = font_table_snapshot(runtime);
+        if (index >= effective.size()) return AETHER_ERROR_INVALID_ARGUMENT;
+        const auto& face = effective[index];
+        const auto state = runtime->fonts.states.find(face.id);
+        out_info->face_id = static_cast<uint32_t>(face.id);
+        out_info->family = face.def->family.c_str();
+        out_info->weight_lo = face.def->weight_lo;
+        out_info->weight_hi = face.def->weight_hi;
+        out_info->style = face.def->style;
+        out_info->src_count = static_cast<uint32_t>(face.def->srcs.size());
+        out_info->state = state == runtime->fonts.states.end() ? 0u : state->second;
+        out_info->unicode_range = face.def->unicode_range.empty() ? nullptr : face.def->unicode_range.c_str();
+        return AETHER_OK;
+    } catch (const std::bad_alloc&) { return AETHER_ERROR_OUT_OF_MEMORY; }
+      catch (...) { return AETHER_ERROR_INVALID_STATE; }
+}
+AETHER_API aether_status_t aether_style_runtime_font_face_get_src(
+    aether_style_runtime_t runtime, uint32_t index, uint32_t src_index, aether_font_face_src_t* out_src) {
+    if (!runtime || !out_src) return AETHER_ERROR_NULL_ARG;
+    if (!font_api_allowed(runtime) || out_src->struct_size < sizeof(aether_font_face_src_t)) return AETHER_ERROR_INVALID_STATE;
+    try {
+        const auto effective = font_table_snapshot(runtime);
+        if (index >= effective.size() || src_index >= effective[index].def->srcs.size()) return AETHER_ERROR_INVALID_ARGUMENT;
+        const auto& src = effective[index].def->srcs[src_index];
+        out_src->kind = src.kind;
+        out_src->url_or_name = src.value.c_str();
+        out_src->format = src.format.empty() ? nullptr : src.format.c_str();
+        out_src->supported = src.supported ? 1 : 0;
+        return AETHER_OK;
+    } catch (const std::bad_alloc&) { return AETHER_ERROR_OUT_OF_MEMORY; }
+      catch (...) { return AETHER_ERROR_INVALID_STATE; }
+}
+AETHER_API aether_status_t aether_style_runtime_font_face_set_state(
+    aether_style_runtime_t runtime, uint32_t face_id, uint32_t state) {
+    if (!runtime) return AETHER_ERROR_NULL_ARG;
+    if (!font_api_allowed(runtime)) return AETHER_ERROR_INVALID_STATE;
+    if (state > AETHER_FONT_FACE_STATE_FAILED) return AETHER_ERROR_INVALID_ARGUMENT;
+    // Any declared face may be addressed (also one whose @media is currently false); ids never repeat.
+    bool known = false;
+    for (const auto* rule : runtime->fonts.rules) if (static_cast<uint32_t>(rule->rule_id) == face_id) { known = true; break; }
+    if (!known) return AETHER_ERROR_INVALID_ARGUMENT;
+    try {
+        const auto it = runtime->fonts.states.find(static_cast<int32_t>(face_id));
+        const uint32_t current = it == runtime->fonts.states.end() ? 0u : it->second;
+        if (current == state) return AETHER_OK;
+        if (state == 0) runtime->fonts.states.erase(static_cast<int32_t>(face_id));
+        else runtime->fonts.states[static_cast<int32_t>(face_id)] = state;
+        runtime->states.clear(); ++runtime->sheet_epoch;
+        return AETHER_OK;
+    } catch (const std::bad_alloc&) { return AETHER_ERROR_OUT_OF_MEMORY; }
+      catch (...) { return AETHER_ERROR_INVALID_STATE; }
+}
+AETHER_API void aether_style_runtime_set_font_probe(
+    aether_style_runtime_t runtime, aether_font_probe_fn probe, void* user_data) {
+    if (!font_api_allowed(runtime)) return;
+    runtime->fonts.probe = probe;
+    runtime->fonts.probe_user = user_data;
+    runtime->fonts.probe_cache.clear();
+    runtime->states.clear(); ++runtime->sheet_epoch;
+}
 
 void style_runtime_set_value_audit(aether_style_runtime_t runtime,const style_value_audit_s* audit) {
     if(runtime&&!runtime->preparing&&runtime->owner_thread==std::this_thread::get_id())
