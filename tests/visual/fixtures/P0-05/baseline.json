@@ -1,0 +1,29 @@
+{
+  "viewports": [
+    [
+      420,
+      1322
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "text:#c0:missing",
+      "reason": "VisCapture cannot map text of an anonymous flex item to an owner element (box.Element of the synthetic item is not in the key table), so the text gate sees no lines for the flex container; the same happens for display:flex today. The chip box, icon box and pixels are gated instead."
+    },
+    {
+      "id": "text:#c3:missing",
+      "reason": "VisCapture cannot map text of an anonymous flex item to an owner element (box.Element of the synthetic item is not in the key table), so the text gate sees no lines for the flex container; the same happens for display:flex today. The chip box, icon box and pixels are gated instead."
+    },
+    {
+      "id": "text:#c4:missing",
+      "reason": "VisCapture cannot map text of an anonymous flex item to an owner element (box.Element of the synthetic item is not in the key table), so the text gate sees no lines for the flex container; the same happens for display:flex today. The chip box, icon box and pixels are gated instead."
+    },
+    {
+      "id": "pixels:text-bbox:#j5:0",
+      "reason": "Harness text-ink bbox gate: the ink region of a text line that sits next to a coloured box (chip border, icon sliver, item background) differs by a few px between the two sides although the boxes, flat pixels and the rendered pictures are identical (cmp.png); not a layout difference."
+    }
+  ]
+}

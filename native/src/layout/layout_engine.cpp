@@ -172,6 +172,15 @@ bool is_out_of_flow(const BoxStyleSnapshot& style) {
            style.position == AETHER_POSITION_FIXED;
 }
 
+// P0-05: inline-level boxes that take part in a line as one atomic unit, and the block-level counterparts.
+static bool is_atomic_inline_style(const BoxStyleSnapshot& style) {
+    return style.display == AETHER_DISPLAY_INLINE_BLOCK || style.inline_flex;
+}
+static bool is_block_level_style(const BoxStyleSnapshot& style) {
+    return style.display == AETHER_DISPLAY_BLOCK || (style.display == AETHER_DISPLAY_FLEX && !style.inline_flex) ||
+           style.display == AETHER_DISPLAY_TABLE;
+}
+
 static void offset_rect(aether_rectf& r, float dx, float dy) {
     r.x += dx;
     r.y += dy;
@@ -356,9 +365,18 @@ static void apply_line_alignment(aether_layout_box_s* parent,
                                   align == AETHER_TEXT_ALIGN_RIGHT;
         const bool align_to_center = align == AETHER_TEXT_ALIGN_CENTER;
         if (!align_to_end && !align_to_center) continue;
+        // CSS Text 3 4.1.3: collapsible spaces at the end of a line (typically the source whitespace after the last
+        // atomic inline box, kept under the baseline model) are removed and take no part in alignment.
+        float aligned_width = line.width;
+        const auto content = find_line_content_bounds(parent, line);
+        for (int i = line.end - 1; i > content.last; --i) {
+            const auto* trailing = parent->children[i];
+            if (trailing->style.white_space != AETHER_WHITE_SPACE_PRE && trailing->style.white_space != AETHER_WHITE_SPACE_PRE_WRAP)
+                aligned_width -= trailing->margin_box.width;
+        }
         float offset = align_to_center
-            ? (available_width - line.width) / 2.f
-            : available_width - line.width;
+            ? (available_width - aligned_width) / 2.f
+            : available_width - aligned_width;
         if (offset <= 0) continue;
         for (int i = line.start; i < line.end; i++) {
             offset_box(parent->children[i], offset, 0);
@@ -736,9 +754,9 @@ aether_layout_box_s* layout_element(
         const auto first = box->children.empty() ? nullptr : box->children.front();
         const auto last = box->children.empty() ? nullptr : box->children.back();
         const bool first_is_block = first && first->kind == LAYOUT_BOX_ELEMENT && first->element &&
-            (first->style.display == AETHER_DISPLAY_BLOCK || first->style.display == AETHER_DISPLAY_FLEX);
+            (first->style.display == AETHER_DISPLAY_BLOCK || (first->style.display == AETHER_DISPLAY_FLEX && !first->style.inline_flex));
         const bool last_is_block = last && last->kind == LAYOUT_BOX_ELEMENT && last->element &&
-            (last->style.display == AETHER_DISPLAY_BLOCK || last->style.display == AETHER_DISPLAY_FLEX);
+            (last->style.display == AETHER_DISPLAY_BLOCK || (last->style.display == AETHER_DISPLAY_FLEX && !last->style.inline_flex));
         const float specified_min_height = resolve_semantic_height(engine, style.min_height, containing_height, style, element, "min-height");
 
         aether_margin_adjacency_facts start_facts{};
@@ -949,6 +967,17 @@ static bool b2_inline_policy(const aether_layout_engine_s* engine) {
     return engine && engine->html_ltr_bridge() && engine->html_ltr_bridge()->b2_inline_policy();
 }
 
+// P0-05: a whitespace-only text node that is a direct child of the block container is retained as
+// `legacy_ignored` evidence (B2/source units). The hanging/legacy/intrinsic loops drop it, which removes the
+// collapsible space between two atomic inline boxes (and between an atom and a span). With the baseline model on
+// (LH-01 opt-in host, no html_ltr bridge: the same gate as LH-02/LH-02b) the text is processed like any other
+// text; empty and unit-barrier markers stay ignored. Other hosts keep the legacy drop, which
+// test_inline_units ("fallback capitalization keeps legacy whitespace boundary") and
+// test_inline_capitalization (VT/FF fixtures) pin.
+static bool inline_item_skipped(const aether_layout_engine_s* engine, const inline_item_s& item) {
+    return item.legacy_ignored && (item.text.empty() || item.unit_barrier || !layout_baseline_model(engine));
+}
+
 static bool b2_inline_policy(const aether_layout_engine_s* engine, const std::pmr::vector<inline_item_s>& items) {
     return b2_inline_policy(engine) && !items.empty() &&
         engine->html_ltr_bridge()->b2_inline_owner(items.front().element);
@@ -1148,11 +1177,11 @@ float layout_flow_children(
 // The phase-one path is deliberately sequence-wide. Unsupported content or a
 // flattened inline decoration keeps the complete legacy sequence, rather than
 // mixing incompatible line decisions halfway through a paragraph.
-static bool uses_hanging_line_resolver(const std::pmr::vector<inline_item_s>& items) {
+static bool uses_hanging_line_resolver(const aether_layout_engine_s* engine, const std::pmr::vector<inline_item_s>& items) {
     bool pre_wrap = false;
     bool nowrap_content = false, nowrap_pending_space = false;
     for (const auto& item : items) {
-        if (item.legacy_ignored || item.strut_event != inline_item_s::strut_event_e::none) continue;
+        if (inline_item_skipped(engine, item) || item.strut_event != inline_item_s::strut_event_e::none) continue;
         if (item.hanging_barrier || item.block_anchor_index != static_cast<size_t>(-1)) return false;
         pre_wrap |= item.style.white_space == AETHER_WHITE_SPACE_PRE_WRAP;
         for (unsigned char c : item.text) {
@@ -1518,7 +1547,10 @@ static bool is_scroll_container(const aether_layout_box_s* box) {
 static bool atomic_inline_baseline(const aether_layout_engine_s* engine, const aether_layout_box_s* box, float& ascent) {
     const float bottom = box->margin_box.height;
     ascent = bottom;
-    if (is_replaced_inline_box(box) || is_scroll_container(box)) return true;
+    // P0-05: a flex container keeps its first-item baseline even when it is a scroll container (measured in
+    // Chrome 159: `inline-flex;overflow:hidden` and a block `flex` child with `overflow:hidden`); only block
+    // containers fall back to the bottom margin edge.
+    if (is_replaced_inline_box(box) || (is_scroll_container(box) && box->style.display != AETHER_DISPLAY_FLEX)) return true;
     float y = 0.f;
     switch (box_baseline_y(engine, box, false, y)) {
     case baseline_result_e::found: ascent = y - box->margin_box.y; return true;
@@ -1531,7 +1563,7 @@ static bool atomic_inline_baseline(const aether_layout_engine_s* engine, const a
 // (flex items) instead of the last (block containers).
 static baseline_result_e element_baseline_y(const aether_layout_engine_s* engine, const aether_layout_box_s* child,
                                             bool first, float& y) {
-    if (child->style.display == AETHER_DISPLAY_INLINE_BLOCK || child->is_atomic_control || child->is_initial_canvas) {
+    if (is_atomic_inline_style(child->style) || child->is_atomic_control || child->is_initial_canvas) {
         float a = 0.f;
         if (!atomic_inline_baseline(engine, child, a)) return baseline_result_e::unsupported;
         y = child->margin_box.y + a;
@@ -1544,7 +1576,7 @@ static baseline_result_e element_baseline_y(const aether_layout_engine_s* engine
         return baseline_result_e::unsupported;   // table baselines are not derived: top alignment
     default: break;
     }
-    if (is_scroll_container(child)) {
+    if (is_scroll_container(child) && child->style.display != AETHER_DISPLAY_FLEX) {
         y = child->margin_box.y + child->margin_box.height;   // scroll container: bottom margin edge
         return baseline_result_e::found;
     }
@@ -1565,8 +1597,16 @@ static baseline_result_e box_baseline_y(const aether_layout_engine_s* engine, co
             case AETHER_DISPLAY_NONE: case AETHER_DISPLAY_LINE_BREAK: case AETHER_DISPLAY_CONTENTS: continue;
             default: break;
             }
-            const auto result = element_baseline_y(engine, item, true, y);
-            if (result == baseline_result_e::none) { y = item->margin_box.y + item->margin_box.height; return baseline_result_e::found; }
+            // A flex item that is a scroll container still contributes its first baseline (Chrome 159:
+            // `inline-flex > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`); the bottom-margin-edge
+            // rule only applies to the inline-block / atomic box itself.
+            const bool scroll_item = is_scroll_container(item) && !is_atomic_inline_style(item->style) &&
+                !item->is_atomic_control && !item->is_initial_canvas && item->style.display != AETHER_DISPLAY_FLEX &&
+                item->style.display != AETHER_DISPLAY_TABLE && item->style.display != AETHER_DISPLAY_TABLE_ROW &&
+                item->style.display != AETHER_DISPLAY_TABLE_CELL;
+            const auto result = scroll_item ? box_baseline_y(engine, item, true, y) : element_baseline_y(engine, item, true, y);
+            // A flex item without a baseline synthesises it from its border box (not the margin box).
+            if (result == baseline_result_e::none) { y = item->border_box.y + item->border_box.height; return baseline_result_e::found; }
             return result;
         }
         return baseline_result_e::none;
@@ -1588,6 +1628,24 @@ static baseline_result_e box_baseline_y(const aether_layout_engine_s* engine, co
         if (result != baseline_result_e::none) return result;   // an empty block child is skipped
     }
     return baseline_result_e::none;
+}
+
+// P0-05: used border-box width of an atomic inline box with `width:auto` (CSS Sizing 3 fit-content, the shrink-to-fit
+// of CSS 2.1 10.3.9): min(max-content, max(min-content, available - margins)). NAN when the box sizes itself
+// (own width, intrinsic keyword, opaque control, canvas). The result is passed to layout_element as a forced
+// border width, so min-width/max-width and the padding/border floor are still applied there.
+static float atomic_inline_fit_width(const aether_layout_engine_s* engine, const StyleLookup* styles,
+                                     aether_node_s* element, float available_width, aether_layout_result_s* result) {
+    if (!std::isfinite(available_width) || is_opaque_single_line_control(element) || initial_canvas_for(engine, element)) return NAN;
+    const auto style = get_style(styles, element);
+    const auto measures = layout_measures(styles, element);
+    if (measures && measures->intrinsic_keyword("width") != aether::css::intrinsic_size_keyword::none) return NAN;
+    if (std::isfinite(resolve(engine, style.width, available_width, style))) return NAN;
+    const auto padding = resolve_padding_edges(engine, style.padding, available_width, style);
+    const auto border = resolve_border_edges(engine, style, available_width);
+    const auto margin = resolve_margin_edges(engine, style.margin, available_width, style);
+    const auto raw = measure_intrinsic_widths(engine, styles, element, style, padding, border, available_width, result, {true, true});
+    return std::max(raw.min_content, std::min(raw.max_content, std::max(0.f, available_width - aether_thicknessf_horizontal(margin))));
 }
 
 // Shared streaming adapter for height measurement and final geometry. It only
@@ -1635,7 +1693,7 @@ static float resolve_hanging_inline_lines(
     };
     for (size_t item_index = 0; item_index < items.size(); ++item_index) {
         const auto& item = items[item_index];
-        if (item.legacy_ignored) continue;
+        if (inline_item_skipped(engine, item)) continue;
         if (item.strut_event != inline_item_s::strut_event_e::none) {
             if (use_struts) struts.event(engine, item);
             continue;
@@ -1699,9 +1757,10 @@ static float layout_resolved_inline_items(
     auto atomic = [&](size_t index, float y) {
         const auto& item = items[index];
         const size_t paint_start = result->paint_order.size();
+        const float fit = atomic_inline_fit_width(engine, styles, item.element, available_width, result);
         auto* box = layout_element(engine, styles, item.element,
             {start_x, start_y + y, available_width, available_height}, containing_height,
-            start_y + y, false, 0, false, 0, forced_height_kind_e::none, true, result);
+            start_y + y, false, std::isfinite(fit) ? fit : 0.f, std::isfinite(fit), 0, forced_height_kind_e::none, true, result);
         measured_inline_fragment fragment{index, {},
             {box->margin_box.width, box->margin_box.height, 0.f, false, false, item.style.white_space}, box, {}};
         float atom_ascent = 0.f;
@@ -1828,7 +1887,7 @@ float layout_inline_items(
     if (uses_source_unit_resolver(engine, items, parent_style))
         return layout_resolved_inline_items(engine, styles, parent_box, items,
             start_x, start_y, available_width, available_height, containing_height, parent_style, result, true);
-    if (uses_hanging_line_resolver(items))
+    if (uses_hanging_line_resolver(engine, items))
         return layout_resolved_inline_items(engine, styles, parent_box, items,
             start_x, start_y, available_width, available_height, containing_height, parent_style, result);
     float cursor_x = start_x;
@@ -1912,7 +1971,7 @@ float layout_inline_items(
 
     bool previous_collapsible_space = false;
     for (auto& item : items) {
-        if (item.legacy_ignored) continue;
+        if (inline_item_skipped(engine, item)) continue;
         if (item.strut_event != inline_item_s::strut_event_e::none) {
             if (baseline_model && std::isfinite(strut_ascent)) struts.event(engine, item);
             continue;
@@ -1942,10 +2001,11 @@ float layout_inline_items(
         }
 
         if (item.is_atomic) {
+            const float fit = atomic_inline_fit_width(engine, styles, item.element, available_width, result);
             auto* provisional = layout_element(engine, styles, item.element,
                                               {start_x, cursor_y, available_width, available_height}, containing_height,
                                               cursor_y, false,
-                                              0, false, 0, forced_height_kind_e::none, true, result);
+                                              std::isfinite(fit) ? fit : 0.f, std::isfinite(fit), 0, forced_height_kind_e::none, true, result);
             float w = provisional->margin_box.width;
             if (cursor_x > start_x && cursor_x + w > start_x + available_width) {
                 const float old_y = normal_flow_margin_box(provisional).y;
@@ -2057,14 +2117,13 @@ static void collect_inline_element(
             const bool isolated = is_out_of_flow(child_style);
             if (isolated || child_style.display == AETHER_DISPLAY_LINE_BREAK)
                 retain_unit_admission(output, node, child_style, !transparent_unit_inline(child_style));
-            const bool block = child_style.display == AETHER_DISPLAY_BLOCK ||
-                child_style.display == AETHER_DISPLAY_FLEX || child_style.display == AETHER_DISPLAY_TABLE;
+            const bool block = is_block_level_style(child_style);
             inline_capitalization_context_s independent;
             auto& child_context = (isolated || block) ? independent : context;
             if (child_style.display == AETHER_DISPLAY_LINE_BREAK) {
                 output.push_back(inline_item_s::line_break(node, child_style));
                 child_context.starts_word = true;
-            } else if (initial_canvas_for(engine,node) || is_opaque_single_line_control(node) || child_style.display == AETHER_DISPLAY_INLINE_BLOCK) {
+            } else if (initial_canvas_for(engine,node) || is_opaque_single_line_control(node) || is_atomic_inline_style(child_style)) {
                 output.push_back(inline_item_s::atomic(node, child_style));
                 child_context.starts_word = true;
             } else {
@@ -2156,8 +2215,7 @@ static inline_node_role_e append_inline_node(
         retain_unit_admission(output, node, child_style, true);
         return inline_node_role_e::ignored;
     }
-    if (child_style.display == AETHER_DISPLAY_BLOCK || child_style.display == AETHER_DISPLAY_FLEX ||
-        child_style.display == AETHER_DISPLAY_TABLE) {
+    if (is_block_level_style(child_style)) {
         context.starts_word = true;
         return inline_node_role_e::block_content;
     }
@@ -2165,7 +2223,7 @@ static inline_node_role_e append_inline_node(
         retain_unit_admission(output, node, child_style, !transparent_unit_inline(child_style));
         output.push_back(inline_item_s::line_break(node, child_style));
         context.starts_word = true;
-    } else if (initial_canvas_for(engine,node) || is_opaque_single_line_control(node) || child_style.display == AETHER_DISPLAY_INLINE_BLOCK) {
+    } else if (initial_canvas_for(engine,node) || is_opaque_single_line_control(node) || is_atomic_inline_style(child_style)) {
         output.push_back(inline_item_s::atomic(node, child_style));
         context.starts_word = true;
     } else {
@@ -2217,7 +2275,7 @@ static intrinsic_widths_s measure_inline_items_intrinsic_widths(
         if (request.maximum) maximum_fragments.push_back({kind, widths.max_content});
     };
     for (const auto& item : items) {
-        if (item.legacy_ignored || item.strut_event != inline_item_s::strut_event_e::none) continue;
+        if (inline_item_skipped(engine, item) || item.strut_event != inline_item_s::strut_event_e::none) continue;
         if (item.is_line_break) {
             append(aether_inline_fragment_kind_e::forced_break, {});
             continue;
@@ -2228,17 +2286,33 @@ static intrinsic_widths_s measure_inline_items_intrinsic_widths(
                     child_width_context_e::intrinsic_contribution));
             continue;
         }
+        // P0-05: a run that cannot wrap (nowrap, pre) is one unbreakable unit for the min-content size, like
+        // the source-unit path already does (`!wrap -> min = max`); fit-content of an atomic box needs it.
+        const bool wraps = aether_white_space_allows_soft_wrap(item.style.white_space);
+        float unbreakable = 0.f; bool unbreakable_open = false;
+        const auto flush_unbreakable = [&]() {
+            if (unbreakable_open && request.minimum) minimum_fragments.push_back({aether_inline_fragment_kind_e::word, unbreakable});
+            unbreakable = 0.f; unbreakable_open = false;
+        };
         for (const auto& token : aether_tokenize_inline_text(item.text, item.style.white_space)) {
             if (token.kind == aether_inline_text_token_kind_e::forced_break) {
+                flush_unbreakable();
                 append(aether_inline_fragment_kind_e::forced_break, {});
                 continue;
             }
             const bool whitespace = token.kind != aether_inline_text_token_kind_e::word;
             const float width = engine_measure_text_transport(
                 engine, token.text.c_str(), &item.style, 0.f, item.element).metrics.width;
-            append(whitespace ? aether_inline_fragment_kind_e::whitespace : aether_inline_fragment_kind_e::word,
-                {width, width});
+            if (wraps || !request.minimum) {
+                append(whitespace ? aether_inline_fragment_kind_e::whitespace : aether_inline_fragment_kind_e::word,
+                    {width, width});
+            } else {
+                if (request.maximum) maximum_fragments.push_back({whitespace ? aether_inline_fragment_kind_e::whitespace
+                                                                             : aether_inline_fragment_kind_e::word, width});
+                if (!whitespace || unbreakable_open) { unbreakable += width; unbreakable_open = true; }
+            }
         }
+        flush_unbreakable();
     }
     intrinsic_widths_s widths;
     if (request.minimum) widths.min_content = aether_measure_inline_intrinsic_sizes(minimum_fragments).min_content;
@@ -2453,7 +2527,7 @@ static float measure_inline_items_height(
         return resolve_source_inline_lines(engine, items, parent_style.white_space,
             available_width, line_minimum, emit);
     }
-    if (uses_hanging_line_resolver(items)) {
+    if (uses_hanging_line_resolver(engine, items)) {
         auto atomic = [&](size_t index, float) {
             const auto& item = items[index];
             const auto style = get_style(styles, item.element);
@@ -2497,7 +2571,7 @@ static float measure_inline_items_height(
     };
 
     for (const auto& item : items) {
-        if (item.legacy_ignored || item.strut_event != inline_item_s::strut_event_e::none) continue;
+        if (inline_item_skipped(engine, item) || item.strut_event != inline_item_s::strut_event_e::none) continue;
         if (item.is_line_break) {
             finish_line(true);
             previous_collapsible_space = false;

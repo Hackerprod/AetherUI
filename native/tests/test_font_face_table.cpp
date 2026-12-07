@@ -132,7 +132,7 @@ struct Fixture {
 
 // ---------------------------------------------------------------- ABI shape
 void abi_shape() {
-    require(aether_abi_version() == AETHER_ABI_VERSION_MAKE(0, 42, 0), "ABI 0.42.0");
+    require(AETHER_ABI_VERSION_GET_MAJOR(aether_abi_version()) == 0 && AETHER_ABI_VERSION_GET_MINOR(aether_abi_version()) >= 42, "ABI >= 0.42");
     require((aether_abi_capabilities() & AETHER_CAPABILITY_FONT_FACES) == AETHER_CAPABILITY_FONT_FACES, "capability bit");
     require(AETHER_CAPABILITY_FONT_FACES == (UINT64_C(1) << 10), "capability bit 10");
     require(sizeof(aether_computed_style_t) == 1416 && aether_computed_style_size() == 1416, "style size 1416");

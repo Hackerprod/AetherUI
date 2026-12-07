@@ -1,0 +1,25 @@
+{
+  "viewports": [
+    [
+      420,
+      1978
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "style:#i10:display",
+      "reason": "Computed display of a blockified box: Chrome reports `block`/`flex` for flex items (children of the inline-flex chip) and the engine keeps the specified value (inline-block/inline/inline-flex). Layout is already blockified (geometry equal); computed-style gap, same class as LH-02/ib_gaps style:#k3:display."
+    },
+    {
+      "id": "text:#c10:missing",
+      "reason": "VisCapture cannot map text of an anonymous flex item to an owner element (box.Element of the synthetic item is not in the key table), so the text gate sees no lines for the flex container; the same happens for display:flex today. The chip box, icon box and pixels are gated instead."
+    },
+    {
+      "id": "text:#c11:missing",
+      "reason": "VisCapture cannot map text of an anonymous flex item to an owner element (box.Element of the synthetic item is not in the key table), so the text gate sees no lines for the flex container; the same happens for display:flex today. The chip box, icon box and pixels are gated instead."
+    }
+  ]
+}

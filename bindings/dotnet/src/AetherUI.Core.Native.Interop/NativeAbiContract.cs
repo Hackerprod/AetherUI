@@ -6,9 +6,9 @@ namespace AetherUI.Core.Native;
 /// </summary>
 public static class NativeAbiContract
 {
-    public const uint ExpectedMajor = 0, ExpectedMinor = 42, ExpectedPatch = 0;
+    public const uint ExpectedMajor = 0, ExpectedMinor = 43, ExpectedPatch = 0;
     public const uint ExpectedVersion = (ExpectedMajor << 24) | (ExpectedMinor << 16) | ExpectedPatch;
-    public const string ExpectedVersionText = "0.42.0";
+    public const string ExpectedVersionText = "0.43.0";
     public const ulong RequiredCapabilities =
         (1UL << 0) | (1UL << 1) | (1UL << 2) | (1UL << 3) | (1UL << 4) | (1UL << 5) | (1UL << 6);
 
@@ -56,7 +56,7 @@ public static class NativeAbiContract
     }
 }
 
-/// <summary>Byte layout of aether_paint_command_t for ABI 0.42.0 (layout unchanged since 0.34) on supported 64-bit ABIs.</summary>
+/// <summary>Byte layout of aether_paint_command_t for ABI 0.43.0 (layout unchanged since 0.34) on supported 64-bit ABIs.</summary>
 public static class NativePaintCommandLayout
 {
     public const int Tag = 0;

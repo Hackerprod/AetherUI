@@ -240,8 +240,8 @@ regression suite is not evidence that .NET integration or rendering tests ran.
 
 `AetherUI.Core.Native.Interop` validates `aether_abi_version()` and the capability bits the managed
 pipeline requires (including input-hit-test bit 5 and layout-transition-context bit 6, required mask `0x7F`) before any native handle is created — a mismatch fails at startup, not partway
-through a render. The binding expects exactly ABI 0.42.0 (`NativeAbiContract.ExpectedMajor/Minor/Patch`)
-and required mask `0x7F`; the 0.35-0.42 additions (surface, html-ltr, interaction, b0 source
+through a render. The binding expects exactly ABI 0.43.0 (`NativeAbiContract.ExpectedMajor/Minor/Patch`)
+and required mask `0x7F`; the 0.35-0.43 additions (surface, html-ltr, interaction, b0 source
 APIs, @font-face face table / `font_used_family`, capability bits 7/8/10; bit 9 text-measure options is opt-in at runtime: the Windows host registers it only when its measurer implements `ITextMeasurerLineHeight`) are additive and not bound by .NET. An older runtime reporting
 `0x1F` fails the version/capability check before the new symbol is called.
 

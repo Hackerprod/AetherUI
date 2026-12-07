@@ -27,7 +27,7 @@ extern "C" {
  * ABI 1.0, a major-version change denotes an incompatible ABI.
  */
 #define AETHER_ABI_VERSION_MAJOR 0u
-#define AETHER_ABI_VERSION_MINOR 42u
+#define AETHER_ABI_VERSION_MINOR 43u
 #define AETHER_ABI_VERSION_PATCH 0u
 
 #define AETHER_ABI_VERSION_MAKE(major, minor, patch) \
@@ -390,7 +390,11 @@ typedef enum {
     AETHER_DISPLAY_TABLE_ROW_GROUP,     // 11
     AETHER_DISPLAY_TABLE_HEADER_GROUP,  // 12
     AETHER_DISPLAY_TABLE_FOOTER_GROUP,  // 13
-    AETHER_DISPLAY_TABLE_CAPTION        // 14
+    AETHER_DISPLAY_TABLE_CAPTION,       // 14
+    // Appended in ABI 0.43 (P0-05): the inline-level flex container. Computed value `inline-flex`; layout
+    // lays it out as a flex container that takes part in an inline formatting context as an atomic inline
+    // box, and blockifies it to `flex` when it is absolutely positioned.
+    AETHER_DISPLAY_INLINE_FLEX          // 15
 } aether_display_kind_t;
 
 typedef enum {

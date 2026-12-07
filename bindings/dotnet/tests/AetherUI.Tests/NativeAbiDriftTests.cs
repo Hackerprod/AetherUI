@@ -173,8 +173,8 @@ internal static class NativeAbiDriftTests
             Require(string.Equals(expected, managed[i], StringComparison.OrdinalIgnoreCase),
                 $"Display #{i}: header {native[i]} vs managed DisplayKind.{managed[i]}.");
         }
-        Require(Enum.GetValues<DisplayKind>().Max() == (DisplayKind)14 && managed[10] == "ListItem" && managed[14] == "TableCaption",
-            "DisplayKind 10..14 must be ListItem, TableRowGroup, TableHeaderGroup, TableFooterGroup, TableCaption.");
+        Require(Enum.GetValues<DisplayKind>().Max() == (DisplayKind)15 && managed[10] == "ListItem" && managed[14] == "TableCaption" && managed[15] == "InlineFlex",
+            "DisplayKind 10..15 must be ListItem, TableRowGroup, TableHeaderGroup, TableFooterGroup, TableCaption, InlineFlex.");
     }
 
     // ---- helpers -----------------------------------------------------------------------------

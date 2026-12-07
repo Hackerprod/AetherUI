@@ -14,6 +14,9 @@ class BoxStyleSnapshot : public StyleScalars {
     FrozenStyleRef style_;
     FrozenMeasuresRef measures_;
 public:
+    // P0-05: true for an in-flow `display:inline-flex` box. `display` itself is normalised to FLEX (every
+    // flex-container rule applies unchanged); only the places that decide block-level vs inline-level read this.
+    bool inline_flex = false;
     BoxStyleSnapshot() = default;
     explicit BoxStyleSnapshot(FrozenStyleRef style, FrozenMeasuresRef measures = {})
         : StyleScalars(style->view().scalars()), style_(std::move(style)), measures_(std::move(measures)) {
@@ -27,6 +30,12 @@ public:
         case AETHER_DISPLAY_TABLE_FOOTER_GROUP:
         case AETHER_DISPLAY_TABLE_CAPTION:
             display = AETHER_DISPLAY_BLOCK;
+            break;
+        case AETHER_DISPLAY_INLINE_FLEX:
+            // Blockification (CSS Display 3 2.7): an absolutely positioned inline-flex computes to flex.
+            // A flex item never reaches the inline collectors, so it needs no special case.
+            display = AETHER_DISPLAY_FLEX;
+            inline_flex = position != AETHER_POSITION_ABSOLUTE && position != AETHER_POSITION_FIXED;
             break;
         default: break;
         }

@@ -113,8 +113,8 @@ Fixture rules (from the validation):
 8. Atomic inline boxes (`display:inline-block`, `<button>`, `<a>` blocks) are aligned on the line baseline since LH-02 (strut as ascent/descent pair, baseline of the
    last line box / first flex item / bottom margin edge for empty, scroll-container and replaced boxes), so icon rows with `line-height` 1.5 / 24px / normal are
    exact (`fixtures/LH-02`). Since LH-02b an inline element with its own font-size/line-height contributes its strut also without text (`fixtures/LH-02b`); a plain inline
-   element has no layout box in the engine (INL-01), so give every one an id starting with `s` and strict-xfail `elements:missing:#s*` / `text:#s*:missing`. Not supported yet, keep them out of fixtures or strict-xfail them with the reason (`LH-02/ib_gaps`): `vertical-align` other than
-   baseline, `inline-flex`, whitespace between two adjacent atoms, an `<img>` with default display.
+   element has no layout box in the engine (INL-01), so give every one an id starting with `s` and strict-xfail `elements:missing:#s*` / `text:#s*:missing`. Since P0-05 `display:inline-flex` is an atomic inline box (fixtures `P0-05/*`), shrink-to-fit sizes an atom with `width:auto` (min(max-content, max(min-content, line width))) and, with the same opt-in, the collapsible space between two adjacent atoms is kept. Children of an inline-flex (flex items) report the specified `display` instead of the blockified one: strict-xfail `style:#id:display` (see `P0-05/chip_basic`). Not supported yet, keep them out of fixtures or strict-xfail them with the reason (`LH-02/ib_gaps`): `vertical-align` other than
+   baseline, an `<img>` with default display, `align-items:baseline` / `justify-content:space-around` / `order` in flex.
 
 ## Synthetic fonts (P0-08/P0-09)
 
