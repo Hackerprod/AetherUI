@@ -9,6 +9,8 @@ namespace aether::rendering::html_ltr { class B0SourceSession; }
 #include <memory>
 #include <string>
 #include <vector>
+#include <map>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include "../css/style_map_types.h"
@@ -372,6 +374,9 @@ struct aether_layout_result_s {
     // and final layout reuse these exact nodes, avoiding duplicate synthetic
     // DOM ownership during provisional passes.
     std::unordered_map<aether_node_s*, std::vector<aether_node_s*>> anonymous_flex_items;
+    // P0-04: row-contribution measurements of grid items (outer height at a given area/forced width), so nested
+    // auto-row grids do not re-measure the same subtree at every level. Key: node, area width bits, forced width bits.
+    std::map<std::tuple<const aether_node_s*, uint32_t, uint32_t>, float> grid_measure_memo;
     float root_font_size = 16.f;
     aether_sizef viewport{};
     uint32_t scale_quarters = 4;

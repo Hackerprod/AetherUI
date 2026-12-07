@@ -17,6 +17,10 @@ public:
     // P0-05: true for an in-flow `display:inline-flex` box. `display` itself is normalised to FLEX (every
     // flex-container rule applies unchanged); only the places that decide block-level vs inline-level read this.
     bool inline_flex = false;
+    // P0-04: true for a `display:grid` container. `display` is normalised to BLOCK (a block-level grid container takes
+    // part in every block formatting rule of its parent); only the dispatch, the margin-collapsing exclusion, the
+    // intrinsic sizing and the absolutely positioned static position read this flag.
+    bool grid = false;
     BoxStyleSnapshot() = default;
     explicit BoxStyleSnapshot(FrozenStyleRef style, FrozenMeasuresRef measures = {})
         : StyleScalars(style->view().scalars()), style_(std::move(style)), measures_(std::move(measures)) {
@@ -36,6 +40,10 @@ public:
             // A flex item never reaches the inline collectors, so it needs no special case.
             display = AETHER_DISPLAY_FLEX;
             inline_flex = position != AETHER_POSITION_ABSOLUTE && position != AETHER_POSITION_FIXED;
+            break;
+        case AETHER_DISPLAY_GRID:
+            display = AETHER_DISPLAY_BLOCK;
+            grid = true;
             break;
         default: break;
         }

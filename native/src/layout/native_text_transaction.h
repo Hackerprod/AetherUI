@@ -78,7 +78,7 @@ class NativeTextTransaction final {
    const auto& s=e.style;
    const MeasuresReadView measures(*record->measures());
    if(owner->type!=AETHER_NODE_ELEMENT || owner->pseudo_element!=aether_pseudo_element_t::none ||
-      owner->anonymous_flex_owner || s.display!=AETHER_DISPLAY_BLOCK || s.white_space!=AETHER_WHITE_SPACE_NOWRAP ||
+      owner->anonymous_flex_owner || s.display!=AETHER_DISPLAY_BLOCK || s.grid || s.white_space!=AETHER_WHITE_SPACE_NOWRAP ||
       s.text_transform!=AETHER_TEXT_TRANSFORM_NONE || s.font_weight!=400 ||
       s.font_size!=float(policy_->seal_->font->size_26_6)/64.f ||
       std::string(s.font_family.data(),strnlen(s.font_family.data(),s.font_family.size()))!="SyntheticTest" ||

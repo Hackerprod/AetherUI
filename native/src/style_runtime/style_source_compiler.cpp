@@ -864,7 +864,7 @@ struct supports_parser_s {
         css_component_lexer vl(value.data(),value.size());
         for(;;){auto t=vl.next();if(t.kind==css_variable_token_kind::end)break;if(t.delimiter=='!')return {true,false,false};}
         std::string id;const bool single=css_single_identifier(value,id);
-        bool covered=name=="display"&&single&&(id=="none"||id=="block"||id=="inline"||id=="inline-block"||id=="flex"||id=="table"||id=="table-row"||id=="table-cell"||id=="list-item"||id=="table-row-group"||id=="table-header-group"||id=="table-footer-group"||id=="table-caption"||id=="inline-flex"||id=="initial"||id=="inherit"||id=="unset");
+        bool covered=name=="display"&&single&&(id=="none"||id=="block"||id=="inline"||id=="inline-block"||id=="flex"||id=="table"||id=="table-row"||id=="table-cell"||id=="list-item"||id=="table-row-group"||id=="table-header-group"||id=="table-footer-group"||id=="table-caption"||id=="inline-flex"||id=="grid"||id=="initial"||id=="inherit"||id=="unset");
         if(!registry)return {true,false,false};
         compiled_property_declaration_s discarded;
         // No mutation, style application, diagnostic callbacks or external order.

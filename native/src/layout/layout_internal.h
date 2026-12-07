@@ -175,6 +175,25 @@ float layout_flex_children(
     aether_layout_result_s* result,
     const intrinsic_measurement_s* intrinsic_measurement = nullptr);
 
+// P0-04: CSS grid. Items are laid out directly at their final position (no deferred placement plan).
+// content.height is NaN when the container height is indefinite.
+float layout_grid_children(
+    const aether_layout_engine_s* engine,
+    const StyleLookup* styles,
+    aether_layout_box_s* parent_box,
+    aether_node_s* parent,
+    aether_rectf content,
+    const BoxStyleSnapshot& style,
+    aether_layout_result_s* result,
+    // Content-box min-height / max-height of the container (NaN: none). They make the free space of fr and stretching
+    // rows definite when the height is auto.
+    float min_content_height = NAN, float max_content_height = NAN);
+// Shared flex/grid auto-margin helpers (layout_flex.cpp).
+void layout_add_auto_margin_space(aether_layout_box_s* box, float left, float top, float right, float bottom);
+// Fit-content (shrink-to-fit) border width of a box with width:auto; NAN when the box sizes itself.
+float atomic_inline_fit_width(const aether_layout_engine_s* engine, const StyleLookup* styles,
+                              aether_node_s* element, float available_width, aether_layout_result_s* result);
+
 float layout_table_children(
     const aether_layout_engine_s* engine,
     const StyleLookup* styles,
@@ -213,6 +232,17 @@ intrinsic_widths_s measure_intrinsic_widths(
     aether_node_s* element, const BoxStyleSnapshot& style,
     aether_thicknessf padding, aether_thicknessf border, float maximum,
     aether_layout_result_s* result, intrinsic_width_request_s request);
+
+intrinsic_widths_s measure_intrinsic_grid_widths(
+    const aether_layout_engine_s* engine, const StyleLookup* styles,
+    aether_node_s* element, const BoxStyleSnapshot& style,
+    aether_thicknessf padding, aether_thicknessf border, float maximum,
+    aether_layout_result_s* result, intrinsic_width_request_s request);
+float measure_intrinsic_grid_height(
+    const aether_layout_engine_s* engine, const StyleLookup* styles,
+    aether_node_s* element, const BoxStyleSnapshot& style,
+    aether_thicknessf padding, aether_thicknessf border, float available_width,
+    aether_layout_result_s* result);
 
 // All keyword inputs/outputs are border-box. Indefinite is represented by NaN
 // only at this private geometry boundary, never encoded in a public CSS length.

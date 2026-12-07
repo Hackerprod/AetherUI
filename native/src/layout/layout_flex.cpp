@@ -222,6 +222,9 @@ static void add_auto_margin_space(aether_layout_box_s* box,
     box->margin_box.width += left + right;
     box->margin_box.height += top + bottom;
 }
+void layout_add_auto_margin_space(aether_layout_box_s* box, float left, float top, float right, float bottom) {
+    add_auto_margin_space(box, left, top, right, bottom);
+}
 
 static int auto_margin_count(const BoxStyleSnapshot& style, bool horizontal) {
     return horizontal

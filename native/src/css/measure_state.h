@@ -3,6 +3,7 @@
 #include "contextual_math.h"
 #include "intrinsic_size_keyword.h"
 #include "gradient_evidence.h"
+#include "grid_style.h"
 #include <memory>
 #include <unordered_map>
 #include <string>
@@ -56,6 +57,8 @@ struct measure_state_s {
     std::unordered_map<std::string, uint32_t> property_dependencies;
     std::unordered_map<std::string, aether::css::math_tree> contextual_lengths;
     std::unordered_map<std::string, aether::css::intrinsic_size_keyword> intrinsic_keywords;
+    // P0-04: all grid properties in one immutable value; null == every grid property at its initial value.
+    aether::css::grid_style_ref grid;
 };
 // A unit conversion observes only these numeric inputs. It never owns or
 // copies a node's lists/dependency table, and cannot mutate the document.
@@ -100,6 +103,8 @@ struct measure_property_delta_s {
     // Absent key = unchanged; null tree = erase; non-null = replacement.
     std::unordered_map<std::string, aether::css::math_tree> contextual_lengths;
     std::unordered_map<std::string, aether::css::intrinsic_size_keyword> intrinsic_keywords;
+    // Engaged == the property replaced the grid sidecar (a null pointer is a valid replacement).
+    std::optional<aether::css::grid_style_ref> grid;
 };
 
 // Ephemeral, deeply const reads. A view never escapes the operation retaining
@@ -127,6 +132,9 @@ public:
             if (i != delta_->intrinsic_keywords.end()) return i->second; }
         const auto i = base_->intrinsic_keywords.find(name);
         return i == base_->intrinsic_keywords.end() ? aether::css::intrinsic_size_keyword::none : i->second;
+    }
+    aether::css::grid_style_ref grid() const {
+        return delta_ && delta_->grid ? *delta_->grid : base_->grid;
     }
     aether::css::GradientEvidence background_gradient() const noexcept {
         return delta_ && delta_->background_gradient ? *delta_->background_gradient : base_->background_gradient;
@@ -198,6 +206,9 @@ public:
             if (value == aether::css::intrinsic_size_keyword::none) target_->intrinsic_keywords.erase(name);
             else target_->intrinsic_keywords.insert_or_assign(name, value);
         } else delta_->intrinsic_keywords.insert_or_assign(name, value);
+    }
+    void set_grid(aether::css::grid_style_ref value) {
+        if (target_) target_->grid = std::move(value); else delta_->grid = std::move(value);
     }
     uint32_t property_dependencies() const { return read().property_dependencies(*property_); }
     void set_property_dependencies(uint32_t flags) {

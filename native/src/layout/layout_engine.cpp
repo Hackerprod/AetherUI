@@ -712,6 +712,15 @@ aether_layout_box_s* layout_element(
 
     flex_placement_plan_s flex_placement;
     float content_height;
+    // P0-04: min-height / max-height as content-box sizes, for a grid container with an auto height.
+    float grid_min_content_height = NAN, grid_max_content_height = NAN;
+    if (style.grid && !has_explicit_height && !intrinsic_height) {
+        const auto content_box_size = [&](float border_size) {
+            return std::isfinite(border_size) ? std::max(0.f, style.box_sizing == AETHER_BOX_SIZING_CONTENT_BOX ? border_size : border_size - height_decorations) : NAN;
+        };
+        grid_min_content_height = content_box_size(resolve_semantic_height(engine, style.min_height, containing_height, style, element, "min-height"));
+        grid_max_content_height = content_box_size(resolve_semantic_height(engine, style.max_height, containing_height, style, element, "max-height"));
+    }
     if (box->is_initial_canvas) {
         content_height = canvas.height;
     } else if (intrinsic_control) {
@@ -727,6 +736,11 @@ aether_layout_box_s* layout_element(
                                               std::isfinite(definite_content_height),
                                               containing_height, height_decorations, flex_placement,
                                               result, intrinsic_measurement);
+    } else if (style.grid) {
+        content_height = layout_grid_children(engine, styles, box, element,
+                                              {content_x, content_y, content_width,
+                                               std::isfinite(definite_content_height) ? definite_content_height : NAN},
+                                              style, result, grid_min_content_height, grid_max_content_height);
     } else if (style.display == AETHER_DISPLAY_TABLE) {
         content_height = layout_table_children(engine, styles, box, element,
                                                {content_x, content_y, content_width, child_containing_height},
@@ -754,7 +768,9 @@ aether_layout_box_s* layout_element(
     // Parent/child collapsing is represented as an outward margin on this box and a
     // consumed margin inside its content extent. The child is moved to the content edge;
     // the enclosing block will subsequently position this box using the collapsed value.
-    if (!intrinsic_control && !box->is_initial_canvas && style.display == AETHER_DISPLAY_BLOCK) {
+    // A grid container's items never collapse their margins through it (P0-04); its own margins still collapse
+    // with siblings/parent because the box itself is block-level.
+    if (!intrinsic_control && !box->is_initial_canvas && style.display == AETHER_DISPLAY_BLOCK && !style.grid) {
         // Flex items, positioned boxes and inline-block/atomic layout items
         // establish a BFC just as overflow containers do. This prevents child
         // margins from collapsing through an independently laid-out item.
@@ -1594,8 +1610,8 @@ static baseline_result_e element_baseline_y(const aether_layout_engine_s* engine
 }
 static baseline_result_e box_baseline_y(const aether_layout_engine_s* engine, const aether_layout_box_s* box,
                                         bool first, float& y) {
-    if (box->style.display == AETHER_DISPLAY_FLEX && box->kind == LAYOUT_BOX_ELEMENT) {
-        // Flex container: the baseline of its first in-flow item (item margin-box top plus the item's own
+    if ((box->style.display == AETHER_DISPLAY_FLEX || box->style.grid) && box->kind == LAYOUT_BOX_ELEMENT) {
+        // Flex container (P0-04: and grid container, whose children are in placement order): the baseline of its first in-flow item (item margin-box top plus the item's own
         // first baseline; an item without one contributes its bottom margin edge).
         for (const auto* item : box->children) {
             if (item->kind == LAYOUT_BOX_TEXT) {
@@ -1644,8 +1660,8 @@ static baseline_result_e box_baseline_y(const aether_layout_engine_s* engine, co
 // of CSS 2.1 10.3.9): min(max-content, max(min-content, available - margins)). NAN when the box sizes itself
 // (own width, intrinsic keyword, opaque control, canvas). The result is passed to layout_element as a forced
 // border width, so min-width/max-width and the padding/border floor are still applied there.
-static float atomic_inline_fit_width(const aether_layout_engine_s* engine, const StyleLookup* styles,
-                                     aether_node_s* element, float available_width, aether_layout_result_s* result) {
+float atomic_inline_fit_width(const aether_layout_engine_s* engine, const StyleLookup* styles,
+                              aether_node_s* element, float available_width, aether_layout_result_s* result) {
     if (!std::isfinite(available_width) || is_opaque_single_line_control(element) || initial_canvas_for(engine, element)) return NAN;
     const auto style = get_style(styles, element);
     const auto measures = layout_measures(styles, element);
@@ -2355,6 +2371,7 @@ intrinsic_widths_s measure_intrinsic_widths(
     if (style.display == AETHER_DISPLAY_FLEX) {
         return measure_intrinsic_flex_widths(engine, styles, element, style, padding, border, maximum, result, request);
     }
+    if (style.grid) return measure_intrinsic_grid_widths(engine, styles, element, style, padding, border, maximum, result, request);
     if (style.display == AETHER_DISPLAY_TABLE) {
         const auto widths = measure_intrinsic_table_widths(engine, styles, element, maximum, result);
         return {widths.min_content + decoration, widths.max_content + decoration};
@@ -2466,6 +2483,7 @@ float measure_intrinsic_height(
             aether_thicknessf_vertical(padding) + aether_thicknessf_vertical(border);
     }
 
+    if (style.grid) return measure_intrinsic_grid_height(engine, styles, element, style, padding, border, available_width, result);
     const bool flex = style.display == AETHER_DISPLAY_FLEX;
     const auto writing = layout_measures(styles, element);
     const bool row = flex && flex_axis(style.flex_direction, false, writing ? writing->writing_mode() : 0).horizontal;

@@ -76,6 +76,7 @@ add_library(aether_core SHARED
     src/layout/scrollbar_geometry.cpp
     src/layout/layout_engine.cpp
     src/layout/layout_flex.cpp
+    src/layout/layout_grid.cpp
     src/layout/layout_positioned.cpp
     src/layout/layout_scroll.cpp
     src/layout/layout_table.cpp
@@ -1763,6 +1764,16 @@ if(AETHERUI_BUILD_TESTS)
     target_include_directories(aether_inline_flex_test PRIVATE src)
     target_link_libraries(aether_inline_flex_test PRIVATE AetherUI::Core)
     add_test(NAME aether.inline-flex COMMAND aether_inline_flex_test)
+
+    # P0-04: CSS grid. Parse/sidecar (public ABI + frozen measures) and layout (Chrome-measured numbers).
+    add_executable(aether_grid_parse_test tests/test_grid_parse.cpp)
+    target_include_directories(aether_grid_parse_test PRIVATE src)
+    target_link_libraries(aether_grid_parse_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.grid-parse COMMAND aether_grid_parse_test)
+    add_executable(aether_grid_layout_test tests/test_grid_layout.cpp)
+    target_include_directories(aether_grid_layout_test PRIVATE src)
+    target_link_libraries(aether_grid_layout_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.grid-layout COMMAND aether_grid_layout_test)
     add_executable(aether_inline_span_strut_test tests/test_inline_span_strut.cpp)
     target_include_directories(aether_inline_span_strut_test PRIVATE src)
     target_link_libraries(aether_inline_span_strut_test PRIVATE AetherUI::Core)

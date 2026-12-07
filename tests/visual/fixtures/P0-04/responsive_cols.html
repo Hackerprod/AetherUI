@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-04 responsive_cols</title>
+<style>
+*,::before,::after{box-sizing:border-box;border-width:0;border-style:solid}
+html{font-size:16px}
+html,body{margin:0;background:#fff;color:#000;font-family:Arial;line-height:20px}
+.wrap{padding:16px}
+.grid{display:grid}
+.gap-4{gap:1rem}
+.mb-4{margin-bottom:1rem}
+.cell{height:40px;background:#7fb0ff;font-size:14px;padding:10px}
+.cell.alt{background:#ffb070}
+.grid-cols-1{grid-template-columns:repeat(1,minmax(0,1fr))}
+.grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.col-span-2{grid-column:span 2 / span 2}
+.ws-stats{grid-column:1 / -1}
+@media (min-width:640px){.sm-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (min-width:768px){.md-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (min-width:1024px){.lg-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}.lg-split{grid-template-columns:1.5fr 1fr}}
+@media (min-width:1280px){.xl-split{grid-template-columns:1.4fr 0.9fr}}
+</style></head><body>
+<div class="wrap">
+<div id="r1" class="grid gap-4 mb-4 grid-cols-1 sm-cols-2 md-cols-3 lg-cols-4">
+<div id="r1a" class="cell">Card 1</div><div id="r1b" class="cell alt">Card 2</div><div id="r1c" class="cell">Card 3</div><div id="r1d" class="cell alt">Card 4</div><div id="r1e" class="cell">Card 5</div><div id="r1f" class="cell alt">Card 6</div><div id="r1g" class="cell">Card 7</div>
+</div>
+<div id="r2" class="grid gap-4 mb-4 grid-cols-1 lg-split xl-split">
+<div id="r2a" class="cell">Main</div><div id="r2b" class="cell alt">Side</div>
+</div>
+<div id="r3" class="grid gap-4 mb-4 grid-cols-2 md-cols-3">
+<div id="r3a" class="cell col-span-2">Wide</div><div id="r3b" class="cell alt">B</div><div id="r3c" class="cell">C</div><div id="r3d" class="cell alt">D</div>
+</div>
+<div id="r4" class="grid gap-4 grid-cols-4">
+<div id="r4a" class="cell ws-stats alt">Stats row</div><div id="r4b" class="cell">1</div><div id="r4c" class="cell">2</div><div id="r4d" class="cell">3</div><div id="r4e" class="cell">4</div>
+</div>
+</div>
+</body></html>

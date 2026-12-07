@@ -27,7 +27,7 @@ extern "C" {
  * ABI 1.0, a major-version change denotes an incompatible ABI.
  */
 #define AETHER_ABI_VERSION_MAJOR 0u
-#define AETHER_ABI_VERSION_MINOR 43u
+#define AETHER_ABI_VERSION_MINOR 44u
 #define AETHER_ABI_VERSION_PATCH 0u
 
 #define AETHER_ABI_VERSION_MAKE(major, minor, patch) \
@@ -394,7 +394,12 @@ typedef enum {
     // Appended in ABI 0.43 (P0-05): the inline-level flex container. Computed value `inline-flex`; layout
     // lays it out as a flex container that takes part in an inline formatting context as an atomic inline
     // box, and blockifies it to `flex` when it is absolutely positioned.
-    AETHER_DISPLAY_INLINE_FLEX          // 15
+    AETHER_DISPLAY_INLINE_FLEX,         // 15
+    // Appended in ABI 0.44 (P0-04): the block-level grid container. Computed value `grid`; layout runs the CSS Grid
+    // Layout 1 track sizing and placement algorithms (explicit and implicit tracks, spans, gaps, alignment). The
+    // track lists and placement live in a private style sidecar, not in this struct. `inline-grid` is not supported
+    // (the declaration is dropped like any unsupported value).
+    AETHER_DISPLAY_GRID                 // 16
 } aether_display_kind_t;
 
 typedef enum {

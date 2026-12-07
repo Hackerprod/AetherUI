@@ -39,6 +39,9 @@ measure_inputs_s MeasuresReadView::inputs_with_self_font(float font) const {
 aether::css::intrinsic_size_keyword MeasuresReadView::intrinsic_keyword(const std::string& name) const {
     return frozen_ ? frozen_->intrinsic_keyword(name) : builder_ ? builder_->intrinsic_keyword(name) : aether::css::intrinsic_size_keyword::none;
 }
+aether::css::grid_style_ref MeasuresReadView::grid() const {
+    return frozen_ ? frozen_->grid() : builder_ ? builder_->grid() : aether::css::grid_style_ref{};
+}
 aether::css::math_tree MeasuresReadView::contextual_tree(const std::string& name) const {
     return frozen_ ? frozen_->contextual_tree(name) : builder_ ? builder_->tree(name) : nullptr;
 }
@@ -73,7 +76,7 @@ aether_status_t freeze_runtime_measures(const measure_state_s& source, FrozenDoc
         std::vector<PropertyDependencyInput> dependencies;
         dependencies.reserve(source.property_dependencies.size());
         for(const auto& [name, flags]:source.property_dependencies) if(flags) dependencies.push_back({name,flags});
-        return freeze_measures(scalars,std::move(document),positions,sizes,dependencies,output,source.contextual_lengths,source.intrinsic_keywords);
+        return freeze_measures(scalars,std::move(document),positions,sizes,dependencies,output,source.contextual_lengths,source.intrinsic_keywords,source.grid);
     } catch(const std::bad_alloc&) { return AETHER_ERROR_OUT_OF_MEMORY; }
       catch(...) { return AETHER_ERROR_INVALID_STATE; }
 }

@@ -68,7 +68,8 @@ aether_status_t freeze_measures(MeasureScalarValues scalars,
     std::span<const MeasureBackgroundPosition> positions, std::span<const MeasureBackgroundSize> sizes,
     std::span<const PropertyDependencyInput> dependencies, std::shared_ptr<const FrozenMeasures>& output,
     const std::unordered_map<std::string, aether::css::math_tree>& contextual_lengths,
-    const std::unordered_map<std::string, aether::css::intrinsic_size_keyword>& intrinsic_keywords) noexcept {
+    const std::unordered_map<std::string, aether::css::intrinsic_size_keyword>& intrinsic_keywords,
+    aether::css::grid_style_ref grid) noexcept {
     try {
         if (!document || positions.empty() || sizes.empty()) return AETHER_ERROR_INVALID_STATE;
         for (const auto& [name, tree] : contextual_lengths)
@@ -94,7 +95,7 @@ aether_status_t freeze_measures(MeasureScalarValues scalars,
             return FrozenPropertyDependency(dependencies[cursor++]);
         });
         auto prepared = std::make_shared<const FrozenMeasures>(scalars, std::move(document),
-            std::move(frozen_positions), std::move(frozen_sizes), std::move(frozen_dependencies), contextual_lengths, intrinsic_keywords);
+            std::move(frozen_positions), std::move(frozen_sizes), std::move(frozen_dependencies), contextual_lengths, intrinsic_keywords, std::move(grid));
         output = std::move(prepared); return AETHER_OK;
     } catch (const std::bad_alloc&) { return AETHER_ERROR_OUT_OF_MEMORY; }
       catch (...) { return AETHER_ERROR_INVALID_STATE; }

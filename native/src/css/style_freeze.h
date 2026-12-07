@@ -12,5 +12,6 @@ aether_status_t freeze_measures(MeasureScalarValues scalars,
     std::span<const MeasureBackgroundPosition> positions, std::span<const MeasureBackgroundSize> sizes,
     std::span<const PropertyDependencyInput> dependencies, std::shared_ptr<const FrozenMeasures>& output,
     const std::unordered_map<std::string, aether::css::math_tree>& contextual_lengths = {},
-    const std::unordered_map<std::string, aether::css::intrinsic_size_keyword>& intrinsic_keywords = {}) noexcept;
+    const std::unordered_map<std::string, aether::css::intrinsic_size_keyword>& intrinsic_keywords = {},
+    aether::css::grid_style_ref grid = {}) noexcept;
 } // namespace aether::style

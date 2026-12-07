@@ -83,6 +83,57 @@ static bool bi_try_gap_length(const char* source, std::string& out) {
         bi_try_non_negative_length(normalized.c_str(), out);
 }
 
+
+// ═══ P0-04 grid helpers ═══════════════════════════════════════
+// Track lengths are non-negative <length-percentage> only (calc()/min()/max()/clamp() inside a track list are not
+// supported and drop the declaration). With `inputs` the length is computed to px (em/rem/viewport units, dpi scale)
+// exactly once, like gap; without it (compile-time validation) only the syntax is checked.
+static aether::css::grid_length_fn bi_grid_length_fn(const measure_inputs_s* inputs) {
+    return [inputs](const std::string& token, aether::css::grid_breadth& out) -> bool {
+        aether_css_length length;
+        if (!bi_css_length(token, length, true)) return false;
+        if (length.unit == AETHER_CSS_UNIT_AUTO || length.unit == AETHER_CSS_UNIT_LINEAR) return false;
+        if (length.unit == AETHER_CSS_UNIT_PERCENT) { out = {aether::css::grid_breadth_kind::percent, length.value}; return true; }
+        if (inputs) length = measure_compute_length(length, *inputs);   // throws on overflow: the declaration is dropped
+        out = {aether::css::grid_breadth_kind::px, length.value};
+        return true;
+    };
+}
+static std::string bi_grid_canonical(const char* source) {
+    std::string out;
+    bool space = false;
+    for (const char c : str_trim(source ? source : "")) {
+        if (aether::css::grid_detail::is_space(c)) { space = true; continue; }
+        if (space && !out.empty()) out.push_back(' ');
+        space = false;
+        out.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
+    }
+    return out;
+}
+template<class F> static void bi_grid_modify(property_apply_context_s& context, F&& change) {
+    if (!context.measures) return;
+    const auto current = context.measures->read().grid();
+    aether::css::grid_style_s next = current ? *current : aether::css::grid_style_s{};
+    change(next);
+    context.measures->set_grid(next == aether::css::grid_style_s{} ? aether::css::grid_style_ref{}
+        : std::make_shared<const aether::css::grid_style_s>(std::move(next)));
+}
+// `left`/`right` are valid only for the inline axis (justify-*); the block axis (align-*) rejects them.
+static bool bi_grid_axis_keyword(const std::string& token, bool inline_axis, bool allow_auto, bool allow_space) {
+    aether::css::grid_align ignored;
+    const auto t = aether::css::grid_detail::lower(token);
+    if (!inline_axis && (t == "left" || t == "right")) return false;
+    return aether::css::grid_parse_align(t, allow_auto, allow_space, ignored);
+}
+// justify-content / align-content canonical form: "<flat value>|<keyword>" for the flat flex projection plus the
+// authored keyword (the cascade applies the CSS initial value as the raw keyword, so both spellings are accepted).
+static aether::css::grid_align bi_grid_content_keyword(const std::string& value) {
+    const auto bar = value.find('|');
+    aether::css::grid_align out = aether::css::grid_align::normal;
+    aether::css::grid_parse_align(bar == std::string::npos ? value : value.substr(bar + 1), false, true, out);
+    return out;
+}
+
 static bool bi_try_size(const char* src, std::string& out) {
     if (!src || !*src) return false;
     std::string t = str_trim(src);
@@ -762,13 +813,14 @@ void builtin_properties_register(style_property_registry_s* reg) {
         static const char* kw[] = { "none", "block", "inline", "inline-block", "flex", "line-break",
                                     "table", "table-row", "table-cell", "contents",
                                     "list-item", "table-row-group", "table-header-group",
-                                    "table-footer-group", "table-caption", "inline-flex" };
+                                    "table-footer-group", "table-caption", "inline-flex", "grid" };
         static const int32_t vals[] = {
             AETHER_DISPLAY_NONE, AETHER_DISPLAY_BLOCK, AETHER_DISPLAY_INLINE,
             AETHER_DISPLAY_INLINE_BLOCK, AETHER_DISPLAY_FLEX, AETHER_DISPLAY_LINE_BREAK,
             AETHER_DISPLAY_TABLE, AETHER_DISPLAY_TABLE_ROW, AETHER_DISPLAY_TABLE_CELL, AETHER_DISPLAY_CONTENTS,
             AETHER_DISPLAY_LIST_ITEM, AETHER_DISPLAY_TABLE_ROW_GROUP, AETHER_DISPLAY_TABLE_HEADER_GROUP,
-            AETHER_DISPLAY_TABLE_FOOTER_GROUP, AETHER_DISPLAY_TABLE_CAPTION, AETHER_DISPLAY_INLINE_FLEX
+            AETHER_DISPLAY_TABLE_FOOTER_GROUP, AETHER_DISPLAY_TABLE_CAPTION, AETHER_DISPLAY_INLINE_FLEX,
+            AETHER_DISPLAY_GRID
         };
         reg->register_property("display", false,
             STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST,
@@ -1063,41 +1115,60 @@ void builtin_properties_register(style_property_registry_s* reg) {
 
     // justify-content
     {
+        // P0-04: `normal` (the CSS initial value) and `stretch` join the list; both behave as flex-start for flex.
+        // `left`/`right` fold to the logical start/end of a left-to-right row. The canonical value keeps the authored
+        // keyword after the flat flex value ("3|space-between") so grid can tell `normal` from an explicit `flex-start`
+        // and honour space-around/space-evenly (flex still maps those two to center, see P0-05b).
         static const char* kw[] = {
-            "start","flex-start","end","flex-end","center","space-between","space-around","space-evenly"
+            "normal","stretch","start","flex-start","end","flex-end","center","space-between","space-around","space-evenly",
+            "left","right"
         };
         static const int32_t vals[] = {
+            AETHER_JUSTIFY_FLEX_START,AETHER_JUSTIFY_FLEX_START,
             AETHER_JUSTIFY_LOGICAL_START,AETHER_JUSTIFY_FLEX_START,
             AETHER_JUSTIFY_LOGICAL_END,AETHER_JUSTIFY_FLEX_END,
-            AETHER_JUSTIFY_CENTER,AETHER_JUSTIFY_SPACE_BETWEEN,AETHER_JUSTIFY_CENTER,AETHER_JUSTIFY_CENTER
+            AETHER_JUSTIFY_CENTER,AETHER_JUSTIFY_SPACE_BETWEEN,AETHER_JUSTIFY_CENTER,AETHER_JUSTIFY_CENTER,
+            AETHER_JUSTIFY_LOGICAL_START,AETHER_JUSTIFY_LOGICAL_END
         };
-        reg->register_property("justify-content", false, STYLE_IMPACT_LAYOUT, "flex-start",
+        reg->register_property("justify-content", false, STYLE_IMPACT_LAYOUT, "normal",
             [](const char* s, std::string& o) -> bool {
                 std::string v;
-                if (!bi_try_keyword(s, kw, 8, v)) return false;
-                for (int i = 0; i < 8; ++i)
-                    if (str_iequals(v, kw[i])) { o = std::to_string(vals[i]); return true; }
+                if (!bi_try_keyword(s, kw, 12, v)) return false;
+                for (int i = 0; i < 12; ++i)
+                    if (str_iequals(v, kw[i])) { o = std::to_string(vals[i]) + "|" + kw[i]; return true; }
                 return false;
             },
             [](aether_computed_style_t* st, const std::string& v) { st->justify_content = std::atoi(v.c_str()); });
         reg->definitions.back().css_wide = bi_origin_css_wide;
-        reg->definitions.back().inherit_explicit = [](aether_computed_style_t* st, ComputedStyleReadView parent) {
-            st->justify_content = parent.scalars().justify_content;
+        reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
+            context.style->justify_content = std::atoi(value.c_str());
+            const auto keyword = bi_grid_content_keyword(value);
+            bi_grid_modify(context, [&](aether::css::grid_style_s& g) { g.justify_content = keyword; });
+        };
+        // An explicit `inherit` must also carry the flat flex value (the cascade calls only inherit_context here).
+        reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView parent,
+                                                    const MeasuresReadView* parent_measures) {
+            context.style->justify_content = parent.scalars().justify_content;
+            const auto grid = parent_measures ? parent_measures->grid() : aether::css::grid_style_ref{};
+            const auto keyword = grid ? grid->justify_content : aether::css::grid_align::normal;
+            bi_grid_modify(context, [&](aether::css::grid_style_s& g) { g.justify_content = keyword; });
         };
     }
 
     // align-items
     {
-        static const char* kw[] = { "stretch","start","flex-start","end","flex-end","center","baseline" };
+        static const char* kw[] = { "stretch","start","flex-start","end","flex-end","center","baseline",
+            "normal","self-start","self-end" };
         static const int32_t vals[] = {
             AETHER_ALIGN_STRETCH,AETHER_ALIGN_START,AETHER_ALIGN_START,
-            AETHER_ALIGN_END,AETHER_ALIGN_END,AETHER_ALIGN_CENTER,AETHER_ALIGN_START
+            AETHER_ALIGN_END,AETHER_ALIGN_END,AETHER_ALIGN_CENTER,AETHER_ALIGN_START,
+            AETHER_ALIGN_STRETCH,AETHER_ALIGN_START,AETHER_ALIGN_END
         };
         reg->register_property("align-items", false, STYLE_IMPACT_LAYOUT, "stretch",
             [](const char* s, std::string& o) -> bool {
                 std::string v;
-                if (!bi_try_keyword(s, kw, 7, v)) return false;
-                for (int i = 0; i < 7; ++i)
+                if (!bi_try_keyword(s, kw, 10, v)) return false;
+                for (int i = 0; i < 10; ++i)
                     if (str_iequals(v, kw[i])) { o = std::to_string(vals[i]); return true; }
                 return false;
             },
@@ -1106,17 +1177,19 @@ void builtin_properties_register(style_property_registry_s* reg) {
 
     // align-self
     {
-        static const char* kw[] = { "auto","stretch","start","flex-start","end","flex-end","center","baseline" };
+        static const char* kw[] = { "auto","stretch","start","flex-start","end","flex-end","center","baseline",
+            "normal","self-start","self-end" };
         static const int32_t vals[] = {
             AETHER_ALIGN_SELF_AUTO, AETHER_ALIGN_SELF_STRETCH, AETHER_ALIGN_SELF_START,
             AETHER_ALIGN_SELF_START, AETHER_ALIGN_SELF_END, AETHER_ALIGN_SELF_END,
-            AETHER_ALIGN_SELF_CENTER, AETHER_ALIGN_SELF_START
+            AETHER_ALIGN_SELF_CENTER, AETHER_ALIGN_SELF_START,
+            AETHER_ALIGN_SELF_STRETCH, AETHER_ALIGN_SELF_START, AETHER_ALIGN_SELF_END
         };
         reg->register_property("align-self", false, STYLE_IMPACT_LAYOUT, "auto",
             [](const char* s, std::string& o) -> bool {
                 std::string v;
-                if (!bi_try_keyword(s, kw, 8, v)) return false;
-                for (int i = 0; i < 8; ++i)
+                if (!bi_try_keyword(s, kw, 11, v)) return false;
+                for (int i = 0; i < 11; ++i)
                     if (str_iequals(v, kw[i])) { o = std::to_string(vals[i]); return true; }
                 return false;
             },
@@ -1125,12 +1198,25 @@ void builtin_properties_register(style_property_registry_s* reg) {
 
     // align-content
     {
+        // Flex ignores align-content (no multi-line distribution yet); the value is stored in the grid sidecar only.
+        // `normal` is the CSS initial value (behaves as stretch for grid).
         static const char* kw[] = {
-            "stretch","start","flex-start","end","flex-end","center","space-between","space-around","space-evenly"
+            "normal","stretch","start","flex-start","end","flex-end","center","space-between","space-around","space-evenly"
         };
-        reg->register_property("align-content", false, STYLE_IMPACT_LAYOUT, "stretch",
-            [](const char* s, std::string& o) -> bool { return bi_try_keyword(s, kw, 9, o); },
+        reg->register_property("align-content", false, STYLE_IMPACT_LAYOUT, "normal",
+            [](const char* s, std::string& o) -> bool { return bi_try_keyword(s, kw, 10, o); },
             [](aether_computed_style_t* st, const std::string& v) { (void)st; (void)v; });
+        reg->definitions.back().css_wide = bi_origin_css_wide;
+        reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
+            const auto keyword = bi_grid_content_keyword(value);
+            bi_grid_modify(context, [&](aether::css::grid_style_s& g) { g.align_content = keyword; });
+        };
+        reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView,
+                                                    const MeasuresReadView* parent_measures) {
+            const auto grid = parent_measures ? parent_measures->grid() : aether::css::grid_style_ref{};
+            const auto keyword = grid ? grid->align_content : aether::css::grid_align::normal;
+            bi_grid_modify(context, [&](aether::css::grid_style_s& g) { g.align_content = keyword; });
+        };
     }
 
     // row-gap
@@ -1208,6 +1294,111 @@ void builtin_properties_register(style_property_registry_s* reg) {
                                                 const MeasuresReadView* parent) {
         if (context.measures) context.measures->set_flex_order(parent ? parent->flex_order() : 0);
     };
+
+    // ── Grid (P0-04) ───────────────────────────────────────────
+    // Every grid property writes the one grid sidecar (measure_state_s::grid); nothing reaches the flat struct. An
+    // unsupported grammar fails parse(), so the declaration is dropped and never affects layout or style copy.
+    {
+        using namespace aether::css;
+        const uint32_t grid_impact = STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST;
+        const auto noop_apply = [](aether_computed_style_t*, const std::string&) {};
+        const auto add_inherit = [](style_property_definition_s& def, auto copy) {
+            def.css_wide = bi_origin_css_wide;
+            def.inherit_context = [copy](property_apply_context_s& context, ComputedStyleReadView, const MeasuresReadView* parent) {
+                const auto source = parent ? parent->grid() : grid_style_ref{};
+                const grid_style_s defaults;
+                bi_grid_modify(context, [&](grid_style_s& g) { copy(g, source ? *source : defaults); });
+            };
+        };
+        for (const bool columns : {true, false}) {
+            reg->register_property(columns ? "grid-template-columns" : "grid-template-rows", false, grid_impact, "none",
+                [](const char* s, std::string& o) -> bool {
+                    grid_track_list list;
+                    if (!s || !grid_parse_track_list(s, bi_grid_length_fn(nullptr), true, list)) return false;
+                    o = bi_grid_canonical(s);
+                    return true;
+                }, noop_apply);
+            reg->definitions.back().apply_with_context = [columns](property_apply_context_s& context, const std::string& value) {
+                if (!context.measures) return;
+                const auto inputs = context.measures->read().inputs();
+                grid_track_list list;
+                if (!grid_parse_track_list(value, bi_grid_length_fn(&inputs), true, list)) list = {};
+                bi_grid_modify(context, [&](grid_style_s& g) { (columns ? g.columns : g.rows) = std::move(list); });
+            };
+            add_inherit(reg->definitions.back(), [columns](grid_style_s& g, const grid_style_s& p) { (columns ? g.columns : g.rows) = columns ? p.columns : p.rows; });
+
+            reg->register_property(columns ? "grid-auto-columns" : "grid-auto-rows", false, grid_impact, "auto",
+                [](const char* s, std::string& o) -> bool {
+                    std::vector<grid_track_size> sizes;
+                    if (!s || !grid_parse_auto_tracks(s, bi_grid_length_fn(nullptr), sizes)) return false;
+                    o = bi_grid_canonical(s);
+                    return true;
+                }, noop_apply);
+            reg->definitions.back().apply_with_context = [columns](property_apply_context_s& context, const std::string& value) {
+                if (!context.measures) return;
+                const auto inputs = context.measures->read().inputs();
+                std::vector<grid_track_size> sizes;
+                if (!grid_parse_auto_tracks(value, bi_grid_length_fn(&inputs), sizes)) sizes.clear();
+                // The initial value (one `auto`) is the empty vector so that an all-default style stays a null sidecar.
+                if (sizes.size() == 1 && sizes[0] == grid_track_size{}) sizes.clear();
+                bi_grid_modify(context, [&](grid_style_s& g) { (columns ? g.auto_columns : g.auto_rows) = std::move(sizes); });
+            };
+            add_inherit(reg->definitions.back(), [columns](grid_style_s& g, const grid_style_s& p) { (columns ? g.auto_columns : g.auto_rows) = columns ? p.auto_columns : p.auto_rows; });
+        }
+
+        reg->register_property("grid-auto-flow", false, grid_impact, "row",
+            [](const char* s, std::string& o) -> bool {
+                uint8_t flow = 0;
+                if (!s || !grid_parse_auto_flow(s, flow)) return false;
+                o = grid_auto_flow_text(flow);
+                return true;
+            }, noop_apply);
+        reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
+            uint8_t flow = 0;
+            if (!grid_parse_auto_flow(value, flow)) flow = 0;
+            bi_grid_modify(context, [&](grid_style_s& g) { g.auto_flow = flow; });
+        };
+        add_inherit(reg->definitions.back(), [](grid_style_s& g, const grid_style_s& p) { g.auto_flow = p.auto_flow; });
+
+        struct line_property { const char* name; grid_line grid_style_s::* field; };
+        static const line_property line_properties[] = {
+            {"grid-column-start", &grid_style_s::col_start}, {"grid-column-end", &grid_style_s::col_end},
+            {"grid-row-start", &grid_style_s::row_start}, {"grid-row-end", &grid_style_s::row_end},
+        };
+        for (const auto& line : line_properties) {
+            const auto field = line.field;
+            reg->register_property(line.name, false, grid_impact, "auto",
+                [](const char* s, std::string& o) -> bool {
+                    grid_line parsed;
+                    if (!s || !grid_parse_line(s, parsed)) return false;
+                    o = grid_line_text(parsed);
+                    return true;
+                }, noop_apply);
+            reg->definitions.back().apply_with_context = [field](property_apply_context_s& context, const std::string& value) {
+                grid_line parsed;
+                if (!grid_parse_line(value, parsed)) parsed = {};
+                bi_grid_modify(context, [&](grid_style_s& g) { g.*field = parsed; });
+            };
+            add_inherit(reg->definitions.back(), [field](grid_style_s& g, const grid_style_s& p) { g.*field = p.*field; });
+        }
+
+        for (const bool self : {false, true}) {
+            reg->register_property(self ? "justify-self" : "justify-items", false, grid_impact, self ? "auto" : "normal",
+                [self](const char* s, std::string& o) -> bool {
+                    const auto text = bi_grid_canonical(s);
+                    if (!bi_grid_axis_keyword(text, true, self, false)) return false;
+                    o = text;
+                    return true;
+                }, noop_apply);
+            reg->definitions.back().apply_with_context = [self](property_apply_context_s& context, const std::string& value) {
+                grid_align align = self ? grid_align::auto_ : grid_align::normal;
+                grid_parse_align(value, self, false, align);
+                bi_grid_modify(context, [&](grid_style_s& g) { (self ? g.justify_self : g.justify_items) = align; });
+            };
+            add_inherit(reg->definitions.back(), [self](grid_style_s& g, const grid_style_s& p) {
+                (self ? g.justify_self : g.justify_items) = self ? p.justify_self : p.justify_items; });
+        }
+    }
 
     // ── Text ───────────────────────────────────────────────────
 
@@ -1730,8 +1921,8 @@ void builtin_properties_register(style_property_registry_s* reg) {
             return true;
         }, {"overflow-x", "overflow-y"});
 
-    // gap shorthand
-    reg->register_shorthand("gap",
+    // gap shorthand (grid-gap is the legacy alias)
+    const shorthand_expand_fn gap_expand =
         [](const char* source, style_shorthand_writer_s& writer) -> bool {
             std::string t = str_trim(source);
             if (bi_is_global_keyword(t)) {
@@ -1753,7 +1944,67 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 writer.set("column-gap", v1.c_str());
             }
             return true;
-        }, {"row-gap", "column-gap"});
+        };
+    reg->register_shorthand("gap", gap_expand, {"row-gap", "column-gap"});
+    reg->register_shorthand("grid-gap", gap_expand, {"row-gap", "column-gap"});
+
+    // ── Grid shorthands (P0-04): all-or-nothing, an invalid component drops the whole declaration ──
+    {
+        const auto line_shorthand = [](const char* start_property, const char* end_property) {
+            return [start_property, end_property](const char* source, style_shorthand_writer_s& writer) -> bool {
+                const std::string text = str_trim(source);
+                if (bi_is_global_keyword(text)) { writer.set(start_property, text.c_str()); writer.set(end_property, text.c_str()); return true; }
+                std::vector<std::string> parts;
+                if (!aether::css::grid_detail::split_top(text, '/', parts) || parts.empty() || parts.size() > 2) return false;
+                aether::css::grid_line start, end;
+                if (!aether::css::grid_parse_line(parts[0], start)) return false;
+                if (parts.size() == 2 && !aether::css::grid_parse_line(parts[1], end)) return false;
+                writer.set(start_property, aether::css::grid_line_text(start).c_str());
+                writer.set(end_property, aether::css::grid_line_text(end).c_str());
+                return true;
+            };
+        };
+        reg->register_shorthand("grid-column", line_shorthand("grid-column-start", "grid-column-end"), {"grid-column-start", "grid-column-end"});
+        reg->register_shorthand("grid-row", line_shorthand("grid-row-start", "grid-row-end"), {"grid-row-start", "grid-row-end"});
+
+        // place-items / place-self / place-content: <align-*> [<justify-*>], the second value defaults to the first.
+        const auto place_shorthand = [](const char* block_property, const char* inline_property, bool allow_auto, bool allow_space) {
+            return [=](const char* source, style_shorthand_writer_s& writer) -> bool {
+                const std::string text = str_trim(source);
+                if (bi_is_global_keyword(text)) { writer.set(block_property, text.c_str()); writer.set(inline_property, text.c_str()); return true; }
+                std::vector<std::string> parts;
+                if (!aether::css::grid_detail::split_top(text, 0, parts) || parts.empty() || parts.size() > 2) return false;
+                const auto& first = parts[0];
+                const auto& second = parts.size() == 2 ? parts[1] : parts[0];
+                if (!bi_grid_axis_keyword(first, false, allow_auto, allow_space) || !bi_grid_axis_keyword(second, true, allow_auto, allow_space)) return false;
+                writer.set(block_property, first.c_str());
+                writer.set(inline_property, second.c_str());
+                return true;
+            };
+        };
+        reg->register_shorthand("place-items", place_shorthand("align-items", "justify-items", false, false), {"align-items", "justify-items"});
+        reg->register_shorthand("place-self", place_shorthand("align-self", "justify-self", true, false), {"align-self", "justify-self"});
+        reg->register_shorthand("place-content", place_shorthand("align-content", "justify-content", false, true), {"align-content", "justify-content"});
+
+        // Legacy gap spellings (CSS Grid 1): exact aliases.
+        const auto gap_alias = [](const char* row_property, const char* column_property) {
+            return [row_property, column_property](const char* source, style_shorthand_writer_s& writer) -> bool {
+                const std::string text = str_trim(source);
+                if (bi_is_global_keyword(text)) {
+                    if (row_property) writer.set(row_property, text.c_str());
+                    if (column_property) writer.set(column_property, text.c_str());
+                    return true;
+                }
+                std::string value;
+                if (!bi_try_gap_length(text.c_str(), value)) return false;
+                if (row_property) writer.set(row_property, value.c_str());
+                if (column_property) writer.set(column_property, value.c_str());
+                return true;
+            };
+        };
+        reg->register_shorthand("grid-row-gap", gap_alias("row-gap", nullptr), {"row-gap"});
+        reg->register_shorthand("grid-column-gap", gap_alias(nullptr, "column-gap"), {"column-gap"});
+    }
 
     // background shorthand
     reg->register_shorthand("background",

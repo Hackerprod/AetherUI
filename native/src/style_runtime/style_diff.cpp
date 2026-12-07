@@ -227,6 +227,9 @@ AETHER_SIDECAR_COMPARATOR(property_dependencies) {
 AETHER_SIDECAR_COMPARATOR(intrinsic_keywords) {
     sidecar_changed<StyleSidecar::intrinsic_keywords>(result, input.previous.intrinsic_keywords() != input.candidate.intrinsic_keywords);
 } AETHER_SIDECAR_END
+AETHER_SIDECAR_COMPARATOR(grid) {
+    sidecar_changed<StyleSidecar::grid>(result, !aether::css::grid_style_equal(input.previous.grid(), input.candidate.grid));
+} AETHER_SIDECAR_END
 AETHER_SIDECAR_COMPARATOR(contextual_lengths) {
     const auto& before = input.previous.contextual_lengths();
     const auto& after = input.candidate.contextual_lengths;

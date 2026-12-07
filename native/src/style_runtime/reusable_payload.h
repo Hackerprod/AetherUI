@@ -39,6 +39,7 @@ struct FrozenPayloadMeasures {
     const std::unordered_map<std::string,uint32_t> property_dependencies;
     const std::unordered_map<std::string,aether::css::math_tree> contextual_lengths;
     const std::unordered_map<std::string,aether::css::intrinsic_size_keyword> intrinsic_keywords;
+    const aether::css::grid_style_ref grid;
 private:
     static auto capture_trees(const measure_state_s& s) {
         std::unordered_map<std::string,aether::css::math_tree> out;
@@ -55,7 +56,7 @@ public:
           row_gap(s.row_gap), column_gap(s.column_gap), background_positions(s.background_positions),
           background_sizes(s.background_sizes), dependencies(s.dependencies),
           property_dependencies(s.property_dependencies), contextual_lengths(capture_trees(s)),
-          intrinsic_keywords(s.intrinsic_keywords) {}
+          intrinsic_keywords(s.intrinsic_keywords), grid(s.grid) {}
 };
 struct FrozenReusableNodePayload {
     const FrozenStyleRef style;

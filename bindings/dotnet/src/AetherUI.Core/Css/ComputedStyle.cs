@@ -20,6 +20,7 @@ public enum DisplayKind : byte
     TableFooterGroup,
     TableCaption,
     InlineFlex,
+    Grid,
 }
 
 public enum PositionKind : byte

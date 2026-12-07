@@ -107,6 +107,7 @@ AETHER_STYLE_PAYLOAD_POLICIES(AETHER_PAYLOAD_POLICY)
     X(property_dependencies) \
     X(contextual_lengths) \
     X(intrinsic_keywords) \
+    X(grid) \
     X(combined_dependencies) \
     X(parent_font_size) \
     X(self_font_size) \
@@ -139,6 +140,7 @@ template<StyleSidecar> struct StyleSidecarPolicy;
 AETHER_SIDECAR_POLICY(property_dependencies, percentage_consumers, 0, false)
 AETHER_SIDECAR_POLICY(contextual_lengths, value, 7, false)
 AETHER_SIDECAR_POLICY(intrinsic_keywords, value, 7, false)
+AETHER_SIDECAR_POLICY(grid, value, 7, false)
 AETHER_SIDECAR_POLICY(combined_dependencies, metadata, 0, false)
 AETHER_SIDECAR_POLICY(parent_font_size, metadata, 0, false)
 AETHER_SIDECAR_POLICY(self_font_size, metadata, 0, false)
@@ -175,7 +177,7 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"-webkit-backdrop-filter", DependencyPercentagePolicy::metadata, PropertyStatePolicy::alias},
     {"-webkit-background-clip", DependencyPercentagePolicy::metadata, PropertyStatePolicy::alias},
     {"-webkit-text-fill-color", DependencyPercentagePolicy::metadata, PropertyStatePolicy::alias},
-    {"align-content", DependencyPercentagePolicy::metadata, PropertyStatePolicy::no_op},
+    {"align-content", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"align-items", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"align-self", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     // Parameters are resolved before layout; sampled target fields carry the visual diff.
@@ -228,8 +230,19 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"font-size", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"font-style", DependencyPercentagePolicy::metadata, PropertyStatePolicy::no_op},
     {"font-weight", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"grid-auto-columns", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"grid-auto-flow", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"grid-auto-rows", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"grid-column-end", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"grid-column-start", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"grid-row-end", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"grid-row-start", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"grid-template-columns", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"grid-template-rows", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"height", DependencyPercentagePolicy::dimension, PropertyStatePolicy::stored},
     {"justify-content", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"justify-items", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"justify-self", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"left", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"letter-spacing", DependencyPercentagePolicy::metadata, PropertyStatePolicy::no_op},
     {"line-height", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},

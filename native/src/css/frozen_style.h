@@ -1,6 +1,7 @@
 #pragma once
 #include "intrinsic_size_keyword.h"
 #include "gradient_evidence.h"
+#include "grid_style.h"
 #include "style_read_view.h"
 #include <memory>
 #include <unordered_map>
@@ -113,14 +114,16 @@ class FrozenMeasures {
     const ImmutableArray<FrozenPropertyDependency> dependencies_;
     const std::unordered_map<std::string, aether::css::math_tree> contextual_lengths_;
     const std::unordered_map<std::string, aether::css::intrinsic_size_keyword> intrinsic_keywords_;
+    const aether::css::grid_style_ref grid_;
 public:
     FrozenMeasures(MeasureScalarValues scalars, std::shared_ptr<const FrozenDocumentMeasureContext> document,
         ImmutableArray<MeasureBackgroundPosition> positions, ImmutableArray<MeasureBackgroundSize> sizes,
         ImmutableArray<FrozenPropertyDependency> dependencies,
         std::unordered_map<std::string, aether::css::math_tree> contextual_lengths = {},
-        std::unordered_map<std::string, aether::css::intrinsic_size_keyword> intrinsic_keywords = {})
+        std::unordered_map<std::string, aether::css::intrinsic_size_keyword> intrinsic_keywords = {},
+        aether::css::grid_style_ref grid = {})
         : scalars_(scalars), document_(std::move(document)), positions_(std::move(positions)),
-          sizes_(std::move(sizes)), dependencies_(std::move(dependencies)), contextual_lengths_(std::move(contextual_lengths)), intrinsic_keywords_(std::move(intrinsic_keywords)) {
+          sizes_(std::move(sizes)), dependencies_(std::move(dependencies)), contextual_lengths_(std::move(contextual_lengths)), intrinsic_keywords_(std::move(intrinsic_keywords)), grid_(std::move(grid)) {
         if (!document_) throw std::invalid_argument("missing frozen document context");
     }
     const MeasureScalarValues& scalars() const noexcept { return scalars_; }
@@ -130,6 +133,7 @@ public:
     auto background_sizes() const noexcept { return sizes_.view(); }
     auto property_dependencies() const noexcept { return dependencies_.view(); }
     const auto& intrinsic_keywords() const noexcept { return intrinsic_keywords_; }
+    const aether::css::grid_style_ref& grid() const noexcept { return grid_; }
     aether::css::intrinsic_size_keyword intrinsic_keyword(const std::string& name) const {
         const auto i = intrinsic_keywords_.find(name);
         return i == intrinsic_keywords_.end() ? aether::css::intrinsic_size_keyword::none : i->second;

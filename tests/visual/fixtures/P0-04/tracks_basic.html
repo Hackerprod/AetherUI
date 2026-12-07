@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-04 tracks_basic</title>
+<style>
+html{font-size:16px}
+html,body{margin:0;background:#fff;color:#000;font-family:Arial;line-height:20px}
+.g{display:grid;background:#dde6ff;margin-bottom:12px}
+.g>div{background:#7fb0ff;font-size:14px}
+.g>div.o{background:#ffb070}
+</style></head><body>
+<div id="g1" class="g" style="width:1000px;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 16px">
+<div id="g1a" style="height:20px">1</div><div id="g1b" class="o" style="height:30px">2</div><div id="g1c" style="height:20px">3</div><div id="g1d" class="o" style="height:30px">4</div><div id="g1e" style="height:20px">5</div><div id="g1f" class="o" style="height:30px">6</div>
+</div>
+<div id="g2" class="g" style="width:1000px;grid-template-columns:1.5fr 1fr;gap:24px">
+<div id="g2a" style="height:20px">a</div><div id="g2b" class="o" style="height:20px">b</div>
+</div>
+<div id="g3" class="g" style="width:300px;grid-template-columns:50% 25% 1fr;column-gap:10px">
+<div id="g3a" style="height:20px">a</div><div id="g3b" class="o" style="height:20px">b</div><div id="g3c" style="height:20px">c</div>
+</div>
+<div id="g4" class="g" style="width:400px;grid-template-columns:0.25fr 0.25fr">
+<div id="g4a" style="height:20px">a</div><div id="g4b" class="o" style="height:20px">b</div>
+</div>
+<div id="g5" class="g" style="width:400px;grid-template-columns:200px;grid-template-rows:1fr 2fr">
+<div id="g5a" style="height:30px">a</div><div id="g5b" class="o" style="height:30px">b</div>
+</div>
+<div id="g6" class="g" style="width:300px;height:100px;grid-template-rows:repeat(3,1fr);row-gap:5px">
+<div id="g6a">a</div><div id="g6b" class="o">b</div><div id="g6c">c</div>
+</div>
+<div id="g7" class="g" style="width:300px;grid-template-columns:repeat(2,100px);padding:10px;border:2px solid #003">
+<div id="g7a" style="margin:5px;height:10px"></div><div id="g7b" class="o" style="margin:3px 4px 7px 2px;height:10px"></div>
+</div>
+<div id="g8" class="g" style="width:300px;grid-template-columns:repeat(3,minmax(100px,1fr));gap:10px">
+<div id="g8a" style="height:20px">a</div><div id="g8b" class="o" style="height:20px">b</div><div id="g8c" style="height:20px">c</div>
+</div>
+<div id="g9" class="g" style="width:300px;grid-template-rows:50% auto">
+<div id="g9a" style="height:10px">a</div><div id="g9b" class="o" style="height:10px">b</div>
+</div>
+<div id="g10" class="g" style="width:300px;grid-template-rows:repeat(2,minmax(60px,auto))">
+<div id="g10a" style="height:20px">a</div><div id="g10b" class="o" style="height:100px">b</div>
+</div>
+</body></html>

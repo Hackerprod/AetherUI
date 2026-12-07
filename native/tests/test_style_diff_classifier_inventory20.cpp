@@ -177,7 +177,8 @@ void payloads() {
 }
 // Independent policy checks plus member mutations below cover the complete
 // sidecar inventory. A new inventory entry requires an explicit test decision.
-static_assert(static_cast<size_t>(StyleSidecar::count) == 20);
+// P0-04: the grid sidecar (templates, placement, flow, justify-items/self, justify/align-content shadow) is the 21st entry.
+static_assert(static_cast<size_t>(StyleSidecar::count) == 21);
 static_assert(static_cast<size_t>(StylePayload::count) == 6);
 #define CHECK_SIDECAR(name, expected_kind, mask, inherit) \
     static_assert(StyleSidecarPolicy<StyleSidecar::name>::kind == SidecarPolicyKind::expected_kind); \
@@ -186,6 +187,7 @@ static_assert(static_cast<size_t>(StylePayload::count) == 6);
 CHECK_SIDECAR(property_dependencies, percentage_consumers, 0, false)
 CHECK_SIDECAR(contextual_lengths, value, 7, false)
 CHECK_SIDECAR(intrinsic_keywords, value, 7, false)
+CHECK_SIDECAR(grid, value, 7, false)
 CHECK_SIDECAR(combined_dependencies, metadata, 0, false)
 CHECK_SIDECAR(parent_font_size, metadata, 0, false)
 CHECK_SIDECAR(self_font_size, metadata, 0, false)
@@ -237,6 +239,23 @@ void sidecars() {
             f.measures.intrinsic_keywords.clear(); f.expect(7,0,true,true);
             f.freeze(); f.expect(0,0,true,false);
         }
+    }
+    {   // P0-04: any change of the grid sidecar dirties layout, paint and hit testing; an identical value (even a distinct
+        // pointer, or the all-default value against a null sidecar) classifies as no change.
+        auto columns = std::make_shared<aether::css::grid_style_s>();
+        columns->columns.groups.push_back({aether::css::grid_repeat_kind::count, 2,
+            {aether::css::grid_track_size{{aether::css::grid_breadth_kind::auto_, 0.f}, {aether::css::grid_breadth_kind::fr, 1.f}}}});
+        f.measures.grid = columns; f.expect(7,0,true,true);
+        f.freeze(); f.expect(0,0,true,false);
+        f.measures.grid = std::make_shared<const aether::css::grid_style_s>(*columns); f.expect(0,0,true,false);
+        auto flow = std::make_shared<aether::css::grid_style_s>(*columns); flow->auto_flow = aether::css::grid_flow_dense;
+        f.measures.grid = flow; f.expect(7,0,true,true);
+        f.measures.grid = std::make_shared<const aether::css::grid_style_s>(*columns);
+        f.measures.grid = std::make_shared<const aether::css::grid_style_s>(); f.expect(7,0,true,true);   // default value vs the frozen non-null one
+        f.measures.grid = nullptr; f.expect(7,0,true,true);
+        f.freeze(); f.expect(0,0,true,false);
+        f.measures.grid = std::make_shared<const aether::css::grid_style_s>(); f.expect(0,0,true,false);   // all-default == null
+        f.measures.grid = nullptr;
     }
     f.measures.writing_mode = 1; f.expect(7,7,true,true);
     f.measures.writing_mode = 2; f.expect(7,7,true,true); f.measures.writing_mode = 0;

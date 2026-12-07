@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-04 placement</title>
+<style>
+html{font-size:16px}
+html,body{margin:0;background:#fff;color:#000;font-family:Arial;line-height:20px}
+.g{display:grid;background:#dde6ff;margin-bottom:12px}
+.g>div{background:#7fb0ff;font-size:14px;height:20px}
+.g>div.o{background:#ffb070}
+.g>div.x{background:#9fd89f}
+</style></head><body>
+<div id="g1" class="g" style="width:600px;grid-template-columns:repeat(3,1fr);gap:10px">
+<div id="g1a" style="grid-column:1 / -1">a</div><div id="g1b" class="o" style="grid-column:span 2">b</div><div id="g1c">c</div><div id="g1d" class="x" style="grid-column:2 / 4">d</div><div id="g1e" class="o" style="grid-row:span 2;grid-column:1;height:30px">e</div><div id="g1f">f</div><div id="g1g" class="x">g</div>
+</div>
+<div id="g2" class="g" style="width:400px;grid-template-columns:repeat(3,1fr)">
+<div id="g2a" style="grid-column:1 / 3;grid-row:1 / 3;height:50px">a</div><div id="g2b" class="o">b</div><div id="g2c" class="x">c</div><div id="g2d" style="grid-column:1 / -1">d</div>
+</div>
+<div id="g3" class="g" style="width:300px;grid-template-columns:100px 100px">
+<div id="g3a" style="grid-column:2">a</div><div id="g3b" class="o">b</div><div id="g3c" class="x">c</div>
+</div>
+<div id="g4" class="g" style="width:400px;grid-template-columns:repeat(4,1fr)">
+<div id="g4a" style="grid-column:2 / span 2">a</div><div id="g4b" class="o" style="grid-column-start:3;grid-column-end:-1">b</div><div id="g4c" class="x" style="grid-column:-3 / -1">c</div><div id="g4d" style="grid-column:1 / span 2;grid-row:3">d</div><div id="g4e" class="o" style="grid-row:1 / 3;grid-column:4">e</div>
+</div>
+<div id="g5" class="g" style="width:300px;grid-template-columns:repeat(3,1fr)">
+<div id="g5a" style="grid-row:2">a</div><div id="g5b" class="o">b</div><div id="g5c" class="x" style="grid-column:1">c</div><div id="g5d">d</div>
+</div>
+<div id="g6" class="g" style="width:300px;grid-template-columns:100px 100px">
+<div id="g6a" style="grid-column:3;width:40px">a</div><div id="g6b" class="o">b</div>
+</div>
+<div id="g7" class="g" style="width:300px;grid-template-columns:50px;grid-auto-columns:40px">
+<div id="g7a" style="grid-column:4">a</div><div id="g7b" class="o">b</div>
+</div>
+<div id="g8" class="g" style="width:300px;grid-template-columns:repeat(3,1fr)">
+<div id="g8a" style="grid-column:-2">a</div><div id="g8b" class="o" style="grid-column:-4 / span 1">b</div><div id="g8c" class="x" style="grid-column-end:2">c</div>
+</div>
+<div id="g9" class="g" style="width:300px;grid-template-columns:repeat(3,1fr)">
+<div id="g9a" style="order:3">a</div><div id="g9b" class="o" style="order:1">b</div><div id="g9c" class="x">c</div>
+</div>
+<div id="g10" class="g" style="width:300px;grid-auto-flow:column;grid-template-rows:repeat(2,20px);grid-auto-columns:60px">
+<div id="g10a" style="grid-row:2 / span 2;grid-column:1">a</div><div id="g10b" class="o">b</div><div id="g10c" class="x">c</div>
+</div>
+<div id="g11" class="g" style="width:300px;grid-template-columns:repeat(2,1fr);grid-auto-rows:40px;gap:5px">
+<div id="g11a" style="height:auto">a</div><div id="g11b" class="o" style="height:auto">b</div><div id="g11c" class="x" style="grid-row:span 2;height:auto">c</div><div id="g11d" style="height:auto">d</div>
+</div>
+<div id="g12" class="g" style="width:300px;grid-template-columns:repeat(3,1fr)">
+<div id="g12a" style="grid-column:span 2">a</div><div id="g12b" class="o" style="grid-column:span 2">b</div><div id="g12c" class="x">c</div>
+</div>
+<div id="g13" class="g" style="width:300px;grid-template-columns:repeat(3,1fr);grid-auto-flow:row dense">
+<div id="g13a" style="grid-column:span 2">a</div><div id="g13b" class="o" style="grid-column:span 2">b</div><div id="g13c" class="x">c</div>
+</div>
+<div id="g14" class="g" style="width:300px;grid-template-columns:1fr 1fr">
+<div id="g14a" style="grid-column:1 / 3;width:400px">a</div><div id="g14b" class="o">b</div>
+</div>
+<div id="g15" class="g" style="width:300px;grid-template-columns:1fr 1fr">
+<div id="g15a" style="display:none">a</div><div id="g15b" class="o">b</div><div id="g15c" style="visibility:hidden">c</div><div id="g15d" class="x">d</div>
+</div>
+</body></html>

@@ -1262,3 +1262,36 @@ in this release. General HTML/CSS and gradients remain outside this profile.
 See [B2 source contract](docs/b2-inline-wrap.md) and [test layers](docs/b2-tests.md).
 The additive capability extends B0/B1 with static inline text, wrapping and
 centered lines. It does not enable navigation, authentication or full HTML/CSS.
+
+## CSS grid (P0-04, ABI 0.44)
+
+`display:grid` is a block-level grid container (`AETHER_DISPLAY_GRID = 16`, appended in ABI 0.44; no capability bit, the
+flat `aether_computed_style_t` is unchanged). The track lists and placement live in one private style sidecar
+(`css/grid_style.h`, carried like the intrinsic-keyword sidecar through `measure_state_s` -> `FrozenMeasures`); the layout
+snapshot normalises the keyword to `block` plus a `grid` flag, so every block-level rule of the parent applies unchanged.
+Layout is `layout/layout_grid.cpp`: placement (CSS Grid 8.5, sparse and dense, row and column flow, spans, negative lines),
+track sizing (12.4-12.8: fixed, percentage, `fr`, `auto`, `min-content`, `max-content`, `minmax()`, spanning items, the
+automatic minimum of `1fr`), gaps, `justify/align-items|self`, auto margins and `justify/align-content` distribution.
+
+Supported properties: `display:grid`, `grid-template-columns|rows` (`none`, lengths >= 0, `%`, `fr`, `auto`, `min-content`,
+`max-content`, `minmax()`, `repeat(<1..1000>, ...)`, `repeat(auto-fill|auto-fit, <fixed tracks>)`), `grid-auto-columns|rows`,
+`grid-auto-flow` (`row|column [dense]`), `grid-column|row[-start|-end]` (`auto`, `<integer>`, `span <n>`), `justify-items`,
+`justify-self`, `place-items|self|content`, `align-content`/`justify-content` (`normal` and the grid keywords; flex behaviour
+is unchanged), `gap`/`row-gap`/`column-gap` and the legacy `grid-gap|grid-row-gap|grid-column-gap`.
+
+Never fails: an unsupported grammar is dropped at parse time and the earlier valid declaration survives (`[line names]`,
+`fit-content()`, `calc()/min()/max()/clamp()` inside a track list, nested `repeat()`, `subgrid`, `masonry`,
+`grid-template-areas`, `grid-area`, `grid-template`, `grid`, `display:inline-grid`); used track sizes are clamped to 1e7 px,
+tracks to 1000 (explicit) / 5000 (implicit), spans to 256; layout never throws for a style value.
+
+Also implemented: `auto-fit` collapse of empty repetitions (with their gutter), intrinsic sizes of a grid container (grid as a
+flex item, inside an inline-block, absolutely positioned and shrink-to-fit), `min-height`/`max-height` making the free space of
+`fr` and stretching rows definite, the first-item baseline of a grid container, and the static position of an absolutely
+positioned child (padding box when the grid is positioned, content box otherwise, aligned by `place-items`/`place-self`).
+
+Known limits (documented, not silently wrong): `direction:rtl` and vertical writing modes do not mirror a grid; baseline
+alignment of items degrades to `start`; `explicit align-items:stretch` and `normal` are not told apart for replaced items (the
+engine has no replaced boxes yet); percentage `row-gap` with an indefinite height resolves to 0 (Chrome resolves it for
+placement); a grid item's computed `display` reports the specified value, not the blockified one (same class as flex items);
+the restricted B0 / html-ltr profiles refuse `display:grid` (flat display 16), as they already refuse flex; `display:contents`
+children of a grid container are demoted to block (LAY-01).

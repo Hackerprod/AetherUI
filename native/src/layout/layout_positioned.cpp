@@ -83,8 +83,34 @@ void layout_positioned_children(
             : aether_rectf{containing.x + cross_offset, containing.y + main_offset, 0.f, 0.f};
     };
 
+    // P0-04: an absolutely positioned child of a grid container is aligned inside the static rectangle (padding box when
+    // the grid is the containing block, content box otherwise) as if it were the only item: justify-self / align-self
+    // (auto: the container's justify-items / align-items); `normal` and `stretch` behave as start (Chrome 159).
+    auto grid_static_position = [&](aether_node_s* node, const BoxStyleSnapshot& child_style, const aether_rectf& child_margin_box) {
+        const bool positioned = parent_box->style.position != AETHER_POSITION_STATIC;
+        const aether_rectf rect = positioned ? positioning_block : parent_content_box;
+        const auto parent_measures = layout_measures(styles, parent);
+        const auto child_measures = layout_measures(styles, node);
+        const auto parent_grid = parent_measures ? parent_measures->grid() : aether::css::grid_style_ref{};
+        const auto child_grid = child_measures ? child_measures->grid() : aether::css::grid_style_ref{};
+        aether::css::grid_align inline_align = child_grid ? child_grid->justify_self : aether::css::grid_align::auto_;
+        if (inline_align == aether::css::grid_align::auto_)
+            inline_align = parent_grid ? parent_grid->justify_items : aether::css::grid_align::normal;
+        const int32_t block_align = child_style.align_self == AETHER_ALIGN_SELF_AUTO ? parent_box->style.align_items : child_style.align_self;
+        const float free_x = rect.width - child_margin_box.width, free_y = rect.height - child_margin_box.height;
+        const float dx = inline_align == aether::css::grid_align::end ? free_x : inline_align == aether::css::grid_align::center ? free_x / 2.f : 0.f;
+        const float dy = block_align == AETHER_ALIGN_END ? free_y : block_align == AETHER_ALIGN_CENTER ? free_y / 2.f : 0.f;
+        return aether_rectf{rect.x + dx, rect.y + dy, 0.f, 0.f};
+    };
+
     auto static_position = [&](aether_node_s* node) {
         if (retained_static_anchor) return *retained_static_anchor;
+        // P0-04: a grid container has no previous-sibling flow position. The static rectangle is its padding box when
+        // it is the containing block (positioned), its content box otherwise (measured in Chrome 159).
+        if (parent_box->style.grid)
+            return parent_box->style.position != AETHER_POSITION_STATIC
+                ? aether_rectf{positioning_block.x, positioning_block.y, 0.f, 0.f}
+                : aether_rectf{parent_content_box.x, parent_content_box.y, 0.f, 0.f};
         // A positioned box with an auto inset keeps the position it would have occupied in
         // normal flow. The laid-out in-flow children give us that anchor without putting the
         // positioned box back into sizing. In particular this keeps ::after adjacent to the
@@ -250,7 +276,9 @@ void layout_positioned_children(
         } else {
             static_anchor = parent_box->style.display == AETHER_DISPLAY_FLEX
                 ? flex_static_position(style, parent_content_box, child_box->margin_box)
-                : static_position(node);
+                : parent_box->style.grid && node->pseudo_element == aether_pseudo_element_t::none
+                    ? grid_static_position(node, style, child_box->margin_box)
+                    : static_position(node);
         }
         float x = static_anchor.x;
         if (std::isfinite(left)) {
@@ -316,7 +344,7 @@ bool finalize_fixed_children(const aether_layout_engine_s* engine, const StyleLo
             // translations. Explicit inset axes ignore this anchor; flex keeps
             // recomputing alignment against the new size instead.
             const auto retained_anchor = normal_flow_margin_box(child);
-            const bool retain_block_anchor = parent->style.display == AETHER_DISPLAY_BLOCK &&
+            const bool retain_block_anchor = parent->style.display == AETHER_DISPLAY_BLOCK && !parent->style.grid &&
                 node->pseudo_element == aether_pseudo_element_t::none &&
                 (child->style.display == AETHER_DISPLAY_BLOCK || child->style.display == AETHER_DISPLAY_FLEX ||
                  child->style.display == AETHER_DISPLAY_TABLE);
