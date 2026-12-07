@@ -1,0 +1,25 @@
+{
+  "viewports": [
+    [
+      420,
+      2600
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "elements:missing:#s*",
+      "reason": "plain inline elements have no layout box (INL-01); strut effect is checked on the ids that do"
+    },
+    {
+      "id": "text:#s*:missing",
+      "reason": "plain inline elements have no layout box (INL-01); strut effect is checked on the ids that do"
+    },
+    {
+      "id": "hit:*",
+      "reason": "a hit lands on a plain inline element, which has no layout box in the engine (INL-01); the hit falls through to the paragraph"
+    }
+  ]
+}

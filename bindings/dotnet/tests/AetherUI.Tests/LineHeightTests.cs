@@ -190,6 +190,22 @@ internal static class LineHeightTests
             "opted 100px/24px zero atom: the strut ascent (47) exceeds the line height");
     }
 
+    // LH-02b: an inline element with its own font-size/line-height contributes its strut also without text
+    // (Chrome 159, Arial 16px / 1.5 parent: 48 tall with an icon box or nothing inside the 32px/1.5 span).
+    internal static void InlineElementStrutWithoutText()
+    {
+        const string css = "#c{font-size:16px;width:300px;line-height:1.5}";
+        var (icon, _, _) = LayoutHeight(css,
+            "<span style='font-size:32px;line-height:1.5'><i style='display:inline-block;width:1em;height:1em'></i></span>", opted: true);
+        Require(MathF.Abs(icon - 48) < .01f, $"opted span 32px/1.5 holding an icon box: expected 48, got {icon}");
+        var (empty, _, _) = LayoutHeight(css, "Hello <span style='font-size:32px;line-height:1.5'></span> x", opted: true);
+        Require(MathF.Abs(empty - 48) < .01f, $"opted empty span 32px/1.5: expected 48, got {empty}");
+        var (plain, _, _) = LayoutHeight(css, "Hello <span></span> x", opted: true);
+        Require(MathF.Abs(plain - 24) < .01f, $"opted span without own metrics adds nothing: expected 24, got {plain}");
+        var (_, _, calls) = LayoutHeight(css, "Hello <span style='font-size:32px;line-height:1.5'></span> x", opted: false);
+        Require(calls == 0, "non-opted host gets no empty-text strut measures");
+    }
+
     private static void Require(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);

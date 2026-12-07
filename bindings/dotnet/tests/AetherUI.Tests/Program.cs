@@ -69,6 +69,7 @@ internal static class Program
         ("LH-01: contextual measurer receives used line-height through the native engine", LineHeightTests.ContextualMeasurerReceivesUsedLineHeight),
         ("LH-01: a normal strut is measured by the host", LineHeightTests.NormalStrutIsMeasuredByTheHost),
         ("LH-02: atomic inline boxes are aligned on the baseline (opted-in host)", LineHeightTests.AtomicInlineBoxIsAlignedOnTheBaseline),
+        ("LH-02b: an inline element strut counts without text (opted-in host)", LineHeightTests.InlineElementStrutWithoutText),
         ("RegistrationApp first frame lays out via the native engine", RegistrationFirstFrameTests.Run),
         ("Native style runtime replaces DOM on markup rebuild", NativeStyleRuntimeRebuildReplacesDom),
         ("Native style runtime paints body shorthand gradients", NativeStyleRuntimePaintsBodyShorthandGradient),

@@ -11,7 +11,7 @@
   "xfail": [
     {
       "id": "elements:missing:#s2",
-      "reason": "Text-less inline span with its own font-size/line-height holding only an atom: Chrome gives the span's own strut (48 tall), the flattened span leaves none (LH-02b follow-up)."
+      "reason": "Plain inline span has no layout box (INL-01); its strut effect is checked on the ids that do (LH-02b)."
     },
     {
       "id": "elements:missing:#i3",
@@ -38,14 +38,6 @@
       "reason": "vertical-align is not parsed (P2-02): the box is baseline-aligned. Chrome middle/top placement differs (validation D3)."
     },
     {
-      "id": "box:#m2",
-      "reason": "Text-less inline span with its own font-size/line-height holding only an atom: Chrome gives the span's own strut (48 tall), the flattened span leaves none (LH-02b follow-up)."
-    },
-    {
-      "id": "box:#k2",
-      "reason": "Text-less inline span with its own font-size/line-height holding only an atom: Chrome gives the span's own strut (48 tall), the flattened span leaves none (LH-02b follow-up)."
-    },
-    {
       "id": "style:#k3:display",
       "reason": "Computed display of a blockified box: Chrome reports `block` for flex items and absolutely positioned boxes, the engine keeps the specified value (inline-block / inline). Geometry is equal; no LH-02 relation (computed-style gap)."
     },
@@ -66,24 +58,12 @@
       "reason": "vertical-align is not parsed (P2-02): the box is baseline-aligned. Chrome middle/top placement differs (validation D3)."
     },
     {
-      "id": "text:#k2:0:y",
-      "reason": "Text-less inline span with its own font-size/line-height holding only an atom: Chrome gives the span's own strut (48 tall), the flattened span leaves none (LH-02b follow-up)."
-    },
-    {
       "id": "text:#m5:0:w",
       "reason": "<img> with default display and width/height attributes lays out no box in the engine (images item)."
     },
     {
       "id": "pixels:flat:#m0",
       "reason": "vertical-align is not parsed (P2-02): the box is baseline-aligned. Chrome middle/top placement differs (validation D3)."
-    },
-    {
-      "id": "pixels:flat:#m2",
-      "reason": "Text-less inline span with its own font-size/line-height holding only an atom: Chrome gives the span's own strut (48 tall), the flattened span leaves none (LH-02b follow-up)."
-    },
-    {
-      "id": "pixels:flat:#s2",
-      "reason": "Text-less inline span with its own font-size/line-height holding only an atom: Chrome gives the span's own strut (48 tall), the flattened span leaves none (LH-02b follow-up)."
     },
     {
       "id": "pixels:flat:#m4",
@@ -96,10 +76,6 @@
     {
       "id": "pixels:text-bbox:#m0:0",
       "reason": "vertical-align is not parsed (P2-02): the box is baseline-aligned. Chrome middle/top placement differs (validation D3)."
-    },
-    {
-      "id": "pixels:text-bbox:#k2:0",
-      "reason": "Text-less inline span with its own font-size/line-height holding only an atom: Chrome gives the span's own strut (48 tall), the flattened span leaves none (LH-02b follow-up)."
     },
     {
       "id": "pixels:text-bbox:#m5:0",

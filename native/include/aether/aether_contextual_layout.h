@@ -31,6 +31,8 @@ AETHER_API void aether_display_list_builder_set_contextual_text_measurer(aether_
  * its height the used line height L; atomic inline boxes (inline-block, <button>, ...) are then aligned on the
  * line baseline (baseline = last in-flow line box, first item of a block flex container, bottom margin edge for
  * empty/scroll-container/replaced boxes) and the line is max(ascent) + max(descent) of the strut and every box.
+ * LH-02b: an inline element whose font-size, font-family or line-height differ from its parent's also asks "" for
+ * ITS strut (same contract) and contributes it to every line it holds content on, also without text of its own.
  * <input> and the initial canvas stay top aligned; vertical-align is not parsed (baseline only). The model is off
  * for hosts that did not opt in and while the html_ltr/native-text bridge is active (those keep the previous
  * top-aligned atomic geometry).

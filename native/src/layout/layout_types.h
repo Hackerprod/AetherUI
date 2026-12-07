@@ -307,6 +307,11 @@ struct inline_item_s {
     bool unit_barrier = false;
     // Only the final flow collector creates these zero-consumption markers.
     size_t block_anchor_index = static_cast<size_t>(-1);
+    // LH-02b: zero-width markers around a flattened inline element whose own font / line-height
+    // differ from the enclosing one. They carry the element's strut (ascent/descent pair) to the
+    // lines the element is open on; they never create a line, a fragment or text.
+    enum class strut_event_e : uint8_t { none, open, close };
+    strut_event_e strut_event = strut_event_e::none;
 
     static inline_item_s block_anchor(size_t index) {
         inline_item_s i;
@@ -314,6 +319,14 @@ struct inline_item_s {
         return i;
     }
 
+    static inline_item_s strut_marker(aether_node_s* el, const BoxStyleSnapshot& s, strut_event_e event, std::pmr::memory_resource* r=std::pmr::get_default_resource()) {
+        inline_item_s i(r);
+        i.element = el;
+        i.style = s;
+        i.strut_event = event;
+        // not a unit barrier: the source-unit (text-only) resolver carries the markers itself
+        return i;
+    }
     static inline_item_s text_item(aether_node_s* el, const BoxStyleSnapshot& s,
                                    std::string_view t, std::pmr::memory_resource* r=std::pmr::get_default_resource()) {
         inline_item_s i(r);

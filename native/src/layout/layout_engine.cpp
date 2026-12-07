@@ -394,7 +394,8 @@ static void collect_inline_element(
     const StyleLookup* styles,
     aether_node_s* element,
     const BoxStyleSnapshot& style,
-    std::pmr::vector<inline_item_s>& output, inline_capitalization_context_s& context);
+    std::pmr::vector<inline_item_s>& output, inline_capitalization_context_s& context,
+    aether_node_s* enclosing_element = nullptr, const BoxStyleSnapshot* enclosing_style = nullptr);
 
 enum class inline_node_role_e { ignored, inline_content, block_content };
 
@@ -911,7 +912,7 @@ static float layout_atomic_control(
 // a pending collapsed block margin.
 static bool has_legacy_inline_content(const std::pmr::vector<inline_item_s>& items) {
     return std::any_of(items.begin(), items.end(),
-        [](const inline_item_s& item) { return !item.legacy_ignored; });
+        [](const inline_item_s& item) { return !item.legacy_ignored && item.strut_event == inline_item_s::strut_event_e::none; });
 }
 
 static bool transparent_unit_inline(const BoxStyleSnapshot& style) {
@@ -1151,7 +1152,7 @@ static bool uses_hanging_line_resolver(const std::pmr::vector<inline_item_s>& it
     bool pre_wrap = false;
     bool nowrap_content = false, nowrap_pending_space = false;
     for (const auto& item : items) {
-        if (item.legacy_ignored) continue;
+        if (item.legacy_ignored || item.strut_event != inline_item_s::strut_event_e::none) continue;
         if (item.hanging_barrier || item.block_anchor_index != static_cast<size_t>(-1)) return false;
         pre_wrap |= item.style.white_space == AETHER_WHITE_SPACE_PRE_WRAP;
         for (unsigned char c : item.text) {
@@ -1210,20 +1211,23 @@ struct inline_source_fragment {
     size_t item_index;
     std::pmr::string text;
     size_t first_range=b2_no_index, range_count=0, fragment=b2_no_index;
-    inline_source_fragment(size_t i,std::pmr::memory_resource* r):item_index(i),text(r){}
+    std::pmr::vector<size_t> strut_events;   // LH-02b: marker items placed before this fragment
+    inline_source_fragment(size_t i,std::pmr::memory_resource* r):item_index(i),text(r),strut_events(r){}
 };
 enum class inline_source_kind { word, space, forced };
 struct inline_source_unit {
     inline_source_kind kind;
     std::pmr::vector<inline_source_fragment> fragments;
     aether_node_s* break_node=nullptr;
-    inline_source_unit(inline_source_kind k,std::pmr::memory_resource* r):kind(k),fragments(r){}
+    std::pmr::vector<size_t> strut_events;   // LH-02b: marker items placed before a forced break
+    inline_source_unit(inline_source_kind k,std::pmr::memory_resource* r):kind(k),fragments(r),strut_events(r){}
 };
 struct inline_source_collection {
     std::pmr::vector<inline_source_unit> units;
+    std::pmr::vector<size_t> trailing_strut_events;   // LH-02b: markers after the last placed content
     B2InlineResult provenance;
     bool b2;
-    inline_source_collection(std::pmr::memory_resource* r,bool enabled):units(r),provenance(r),b2(enabled){}
+    inline_source_collection(std::pmr::memory_resource* r,bool enabled):units(r),trailing_strut_events(r),provenance(r),b2(enabled){}
 };
 static inline_source_collection collect_source_units(
     const aether_layout_engine_s* engine,const std::pmr::vector<inline_item_s>& items, int32_t mode,aether_node_s* block_owner=nullptr)
@@ -1238,6 +1242,8 @@ static inline_source_collection collect_source_units(
             report.participants.push_back({item.source_node,item.element,item.style.style_owner().get()});}
     const bool first_collection=b2&&bridge->b2_begin_collection(report);
     bool previous_cr = false, line_content = false, pending_space = false;
+    std::vector<size_t> strut_markers;   // LH-02b: markers waiting for the next fragment / forced unit
+    const auto take_markers=[&](std::pmr::vector<size_t>& to){to.assign(strut_markers.begin(),strut_markers.end());strut_markers.clear();};
     size_t pending_owner = 0,pending_first=b2_no_index,pending_count=0,fragment_serial=0,visible_scalars=0;
     const bool preserve_spaces = mode == AETHER_WHITE_SPACE_PRE || mode == AETHER_WHITE_SPACE_PRE_WRAP;
     const bool preserve_breaks = preserve_spaces || mode == AETHER_WHITE_SPACE_PRE_LINE;
@@ -1250,6 +1256,7 @@ static inline_source_collection collect_source_units(
         if (fragments.empty() || fragments.back().item_index != owner) {
             if(first_collection)bridge->b2_work(B2Work::fragments,1);
             fragments.emplace_back(owner,resource);
+            take_markers(fragments.back().strut_events);
             if(b2){auto& f=fragments.back();f.fragment=fragment_serial++;
                 f.first_range=report.ranges.size();f.range_count=1;
                 report.ranges.push_back({items[owner].source_node,offset,offset,B2Disposition::visible});
@@ -1267,10 +1274,12 @@ static inline_source_collection collect_source_units(
         discard_pending(B2Disposition::trailing);
         if(first_collection)bridge->b2_work(B2Work::tokens,1);
         units.emplace_back(inline_source_kind::forced,resource);units.back().break_node=node;
+        take_markers(units.back().strut_events);
         line_content = false;
     };
     for (size_t index = 0; index < items.size(); ++index) {
         const auto& item = items[index];
+        if (item.strut_event != inline_item_s::strut_event_e::none) {strut_markers.push_back(index);continue;}
         if (item.is_line_break) {forced(item.source_node);previous_cr = false;continue;}
         for (size_t offset=0;offset<item.text.size();++offset) {
             if(b2)bridge->b2_work(B2Work::token_visits,1);
@@ -1296,6 +1305,7 @@ static inline_source_collection collect_source_units(
                     if(first_collection){bridge->b2_work(B2Work::tokens,1);bridge->b2_work(B2Work::fragments,1);}
                     units.emplace_back(inline_source_kind::space,resource);auto& u=units.back();
                     u.fragments.emplace_back(pending_owner,resource);auto& f=u.fragments.back();f.text=" ";
+                    take_markers(f.strut_events);
                     f.first_range=pending_first;f.range_count=pending_count;f.fragment=fragment_serial++;
                     for(size_t i=0;i<pending_count;++i){auto& range=report.ranges[pending_first+i];range.disposition=B2Disposition::contributor;range.group=units.size()-1;
                         range.token=units.size()-1;range.fragment=f.fragment;}
@@ -1309,6 +1319,7 @@ static inline_source_collection collect_source_units(
         }
     }
     discard_pending(B2Disposition::trailing);
+    take_markers(collection.trailing_strut_events);
     if(b2){
         if(!visible_scalars)for(auto& range:report.ranges)range.disposition=B2Disposition::empty_context;
         bridge->b2_preflight(report,units.size(),visible_scalars);
@@ -1346,6 +1357,33 @@ static measured_source_unit measure_source_unit(const aether_layout_engine_s* en
     return result;
 }
 
+// LH-02b: open inline boxes and not yet placed (empty) inline boxes. A strut applies to every line that
+// receives content (text, atom, forced break) while its element is open; an inline box without content
+// applies to the line that gets the next content, or to the last line when that line has content.
+struct inline_strut_state {
+    struct pair { float ascent, descent; };
+    std::vector<pair> open;
+    pair pending{-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()};
+    static pair measure(const aether_layout_engine_s* engine, const inline_item_s& item) {
+        const auto m = engine_measure_text(engine, "", &item.style, 0.f, item.element);
+        return {m.baseline, m.height - m.baseline};
+    }
+    void event(const aether_layout_engine_s* engine, const inline_item_s& item) {
+        if (item.strut_event == inline_item_s::strut_event_e::open) {
+            const auto p = measure(engine, item);
+            open.push_back(p);
+            pending = {std::max(pending.ascent, p.ascent), std::max(pending.descent, p.descent)};
+        } else if (!open.empty()) open.pop_back();
+    }
+    // Merge the open boxes and the pending ones into (ascent, descent); clears pending.
+    template<class Extend> void apply(Extend extend, bool with_open = true) {
+        pair r = pending;
+        if (with_open) for (const auto& p : open) r = {std::max(r.ascent, p.ascent), std::max(r.descent, p.descent)};
+        if (std::isfinite(r.ascent)) extend(r.ascent, r.descent);
+        pending = {-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()};
+    }
+};
+
 // Width, height and geometry share the same source units and callback slices.
 // A collapsible separator waits for the next whole word, so wrapping drops it
 // rather than painting trailing whitespace or allowing a break inside a word.
@@ -1365,9 +1403,20 @@ static float resolve_source_inline_lines(
     inline_line_resolver resolver(available_width, minimum_line_height,resource,strut_ascent);
     std::pmr::vector<measured_inline_fragment> line(resource);
     measured_source_unit pending(resource);
+    const inline_source_unit* pending_source = nullptr;
     float total_height = 0.f;
+    // LH-02b: struts of the inline boxes carried by marker items (same rules as the hanging resolver).
+    inline_strut_state struts;
+    const bool use_struts = std::isfinite(strut_ascent);
+    auto extend = [&](float a, float d) { resolver.extend(a, d); };
+    const auto run_events = [&](const std::pmr::vector<size_t>& events) {
+        if (use_struts) for (const size_t index : events) struts.event(engine, items[index]);
+    };
     auto close = [&](inline_line_end end) {
         if (!resolver.empty() || end == inline_line_end::forced) {
+            // a forced break is content of every open box; a soft wrap applies nothing (an open tag at the
+            // wrap point belongs to the next line), the paragraph end applies the boxes already placed
+            if (use_struts && end != inline_line_end::soft) struts.apply(extend, end == inline_line_end::forced);
             const auto summary = resolver.close(end);
             emit_line(line, summary, total_height, end,output);
             total_height = checked_inline_sum(total_height, summary.height);
@@ -1375,10 +1424,12 @@ static float resolve_source_inline_lines(
         resolver.reset();
         line.clear();
     };
-    auto accept = [&](measured_source_unit& unit) {
-        for (auto& fragment : unit.fragments) {
-            resolver.append(fragment.metrics);
-            line.push_back(std::move(fragment));
+    auto accept = [&](measured_source_unit& unit, const inline_source_unit* source) {
+        for (size_t k = 0; k < unit.fragments.size(); ++k) {
+            if (source) run_events(source->fragments[k].strut_events);
+            if (use_struts) struts.apply(extend);
+            resolver.append(unit.fragments[k].metrics);
+            line.push_back(std::move(unit.fragments[k]));
         }
         unit.fragments.clear();
         unit.width = 0.f;
@@ -1386,6 +1437,7 @@ static float resolve_source_inline_lines(
     for (const auto& source : units) {
         if(collection.b2)engine->html_ltr_bridge()->b2_work(B2Work::token_visits,1);
         if (source.kind == inline_source_kind::forced) {
+            run_events(source.strut_events);
             close(inline_line_end::forced);
             if(output){if(!source.break_node||output->lines.empty())throw std::logic_error("B2 forced break without origin/line");
                 output->breaks.push_back({source.break_node,output->lines.size()-1});}
@@ -1394,6 +1446,7 @@ static float resolve_source_inline_lines(
         auto unit = measure_source_unit(engine, items, source,size_t(&source-units.data()));
         if (wrap && source.kind == inline_source_kind::space) {
             pending = std::move(unit);
+            pending_source = &source;
             continue;
         }
         if (wrap && !pending.fragments.empty() &&
@@ -1406,12 +1459,17 @@ static float resolve_source_inline_lines(
                     r.group=b2_no_index;r.line=output->lines.size()-1;
                 }
             }
+            // the dropped separator still opens/closes its boxes (they wait for the next content)
+            if (pending_source) for (const auto& f : pending_source->fragments) run_events(f.strut_events);
             pending.fragments.clear();
             pending.width = 0.f;
         }
-        accept(pending);
-        accept(unit);
+        accept(pending, pending_source);
+        pending_source = nullptr;
+        accept(unit, &source);
     }
+    if (pending_source && !pending.fragments.empty()) for (const auto& f : pending_source->fragments) run_events(f.strut_events);
+    run_events(collection.trailing_strut_events);
     close(inline_line_end::paragraph_end);
     if(output)engine->html_ltr_bridge()->b2_inline_result(*output);
     return total_height;
@@ -1543,6 +1601,9 @@ static float resolve_hanging_inline_lines(
     MeasureAtomic measure_atomic, EmitLine emit_line, float strut_ascent = NAN)
 {
     inline_line_resolver resolver(available_width, minimum_line_height, std::pmr::get_default_resource(), strut_ascent);
+    inline_strut_state struts;
+    const bool use_struts = std::isfinite(strut_ascent);
+    auto extend = [&](float a, float d) { resolver.extend(a, d); };
     std::pmr::vector<measured_inline_fragment> line, unit;
     float total_height = 0.f, unit_width = 0.f;
     bool previous_collapsible = false;
@@ -1550,6 +1611,7 @@ static float resolve_hanging_inline_lines(
     bool unit_can_wrap = false;
     auto close = [&](inline_line_end end) {
         if (!resolver.empty() || end == inline_line_end::forced) {
+            if (use_struts) struts.apply(extend, end == inline_line_end::forced);   // a forced break is content of every open box
             const auto summary = resolver.close(end);
             emit_line(line, summary, total_height, end);
             total_height += summary.height;
@@ -1559,6 +1621,7 @@ static float resolve_hanging_inline_lines(
         opportunity = preserved_opportunity = false;
     };
     auto accept = [&](measured_inline_fragment fragment) {
+        if (use_struts) struts.apply(extend);
         resolver.append(fragment.metrics);
         line.push_back(std::move(fragment));
     };
@@ -1573,6 +1636,10 @@ static float resolve_hanging_inline_lines(
     for (size_t item_index = 0; item_index < items.size(); ++item_index) {
         const auto& item = items[item_index];
         if (item.legacy_ignored) continue;
+        if (item.strut_event != inline_item_s::strut_event_e::none) {
+            if (use_struts) struts.event(engine, item);
+            continue;
+        }
         if (item.is_line_break) {
             flush_unit(); close(inline_line_end::forced); previous_collapsible = false;
             continue;
@@ -1772,6 +1839,11 @@ float layout_inline_items(
     float line_height = minimum_line_height;
     float prefix_ascent = 0.f, prefix_descent = -std::numeric_limits<float>::infinity();
     int line_start_index = static_cast<int>(parent_box->children.size());
+    // LH-02b: struts of the inline boxes that got content on the current line.
+    inline_strut_state struts;
+    float line_strut_ascent = -std::numeric_limits<float>::infinity(), line_strut_descent = line_strut_ascent;
+    const auto strut_extend = [&](float a, float d) {
+        line_strut_ascent = std::max(line_strut_ascent, a); line_strut_descent = std::max(line_strut_descent, d); };
     std::vector<line_range> line_widths;
 
     // LH-02: a child that is an atomic inline box with a usable baseline (the aligned model only).
@@ -1785,6 +1857,7 @@ float layout_inline_items(
         ascent = 0.f;
         descent = -std::numeric_limits<float>::infinity();
         if (baseline_model && std::isfinite(strut_ascent)) { ascent = strut_ascent; descent = minimum_line_height - strut_ascent; }
+        if (std::isfinite(line_strut_ascent)) { ascent = std::max(ascent, line_strut_ascent); descent = std::max(descent, line_strut_descent); }
         for (int index = line_start_index; index < end; ++index) {
             auto* child = parent_box->children[index];
             if (child->kind != LAYOUT_BOX_TEXT) {
@@ -1833,12 +1906,17 @@ float layout_inline_items(
         cursor_x = start_x;
         line_height = minimum_line_height;
         prefix_ascent = 0.f; prefix_descent = -std::numeric_limits<float>::infinity();
+        line_strut_ascent = line_strut_descent = -std::numeric_limits<float>::infinity();
         line_start_index = end;
     };
 
     bool previous_collapsible_space = false;
     for (auto& item : items) {
         if (item.legacy_ignored) continue;
+        if (item.strut_event != inline_item_s::strut_event_e::none) {
+            if (baseline_model && std::isfinite(strut_ascent)) struts.event(engine, item);
+            continue;
+        }
         if (item.block_anchor_index != static_cast<size_t>(-1)) {
             const bool has_prefix = static_cast<int>(parent_box->children.size()) > line_start_index;
             // Use only already measured prefix metrics. Later atoms, text or wraps
@@ -1857,6 +1935,7 @@ float layout_inline_items(
             continue;
         }
         if (item.is_line_break) {
+            struts.apply(strut_extend);   // a forced break is content of every open box
             finish_line(true);
             previous_collapsible_space = false;
             continue;
@@ -1876,6 +1955,7 @@ float layout_inline_items(
             const float dx = cursor_x - normal_flow_margin_box(provisional).x;
             offset_box(provisional, dx, 0);
             parent_box->add_child(provisional);
+            struts.apply(strut_extend);
             cursor_x += provisional->margin_box.width;
             line_height = std::max(line_height, provisional->margin_box.height);
             previous_collapsible_space = false;
@@ -1912,6 +1992,7 @@ float layout_inline_items(
             fragment->border_box  = fragment->content_box;
             fragment->margin_box  = fragment->content_box;
             parent_box->add_child(fragment);
+            struts.apply(strut_extend);
             if (result->records_boxes) result->paint_order.push_back(fragment);
             cursor_x += metrics.width;
             line_height = std::max(line_height, metrics.height);
@@ -1922,6 +2003,7 @@ float layout_inline_items(
     }
 
     if (static_cast<int>(parent_box->children.size()) > line_start_index) {
+        struts.apply(strut_extend, false);   // an inline box without content belongs to the last line that has content
         finish_line(false);
     }
 
@@ -1936,9 +2018,20 @@ static void collect_inline_element(
     const StyleLookup* styles,
     aether_node_s* element,
     const BoxStyleSnapshot& style,
-    std::pmr::vector<inline_item_s>& output, inline_capitalization_context_s& context)
+    std::pmr::vector<inline_item_s>& output, inline_capitalization_context_s& context,
+    aether_node_s* enclosing_element, const BoxStyleSnapshot* enclosing_style)
 {
     retain_unit_admission(output, element, style, !transparent_unit_inline(style));
+    // LH-02b: an inline box whose font / line-height differ from the enclosing box has its own strut
+    // (CSS 2.1 10.8.1), also when it holds no text of its own (an icon, nothing, only nested spans).
+    const bool own_strut = enclosing_style && layout_baseline_model(engine) && !is_out_of_flow(style) &&
+        style.display == AETHER_DISPLAY_INLINE &&
+        (style.font_size != enclosing_style->font_size ||
+         style.line_height != enclosing_style->line_height ||
+         std::memcmp(style.font_family.data(), enclosing_style->font_family.data(), style.font_family.size()) != 0 ||
+         layout_used_line_height(engine, element, style) != layout_used_line_height(engine, enclosing_element, *enclosing_style));
+    if (own_strut)
+        output.push_back(inline_item_s::strut_marker(element, style, inline_item_s::strut_event_e::open, output.get_allocator().resource()));
     // Keep this fact before recursive flattening erases the inline boundaries.
     // Values other than a provable zero conservatively select the legacy path.
     const auto nonzero = [](aether_css_length value) { return value.value != 0.f; };
@@ -1976,11 +2069,13 @@ static void collect_inline_element(
             } else {
                 // Nested positioned/block content keeps its existing flattened
                 // output and geometry; only capitalization is isolated here.
-                collect_inline_element(engine, styles, node, child_style, output, child_context);
+                collect_inline_element(engine, styles, node, child_style, output, child_context, element, &style);
             }
             if (block && !isolated) context.starts_word = true;
         }
     }
+    if (own_strut)
+        output.push_back(inline_item_s::strut_marker(element, style, inline_item_s::strut_event_e::close, output.get_allocator().resource()));
 }
 
 /* ── CollectTextItems ──────────────────────────────────────────────── */
@@ -2073,7 +2168,7 @@ static inline_node_role_e append_inline_node(
         output.push_back(inline_item_s::atomic(node, child_style));
         context.starts_word = true;
     } else {
-        collect_inline_element(engine, styles, node, child_style, output, context);
+        collect_inline_element(engine, styles, node, child_style, output, context, parent, &parent_style);
     }
     return inline_node_role_e::inline_content;
 }
@@ -2121,7 +2216,7 @@ static intrinsic_widths_s measure_inline_items_intrinsic_widths(
         if (request.maximum) maximum_fragments.push_back({kind, widths.max_content});
     };
     for (const auto& item : items) {
-        if (item.legacy_ignored) continue;
+        if (item.legacy_ignored || item.strut_event != inline_item_s::strut_event_e::none) continue;
         if (item.is_line_break) {
             append(aether_inline_fragment_kind_e::forced_break, {});
             continue;
@@ -2401,7 +2496,7 @@ static float measure_inline_items_height(
     };
 
     for (const auto& item : items) {
-        if (item.legacy_ignored) continue;
+        if (item.legacy_ignored || item.strut_event != inline_item_s::strut_event_e::none) continue;
         if (item.is_line_break) {
             finish_line(true);
             previous_collapsible_space = false;

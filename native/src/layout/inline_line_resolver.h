@@ -48,6 +48,11 @@ public:
             descent_ = std::max(descent_, fragment.height - fragment.baseline);
         }
     }
+    // LH-02b: an inline box's strut (it adds no fragment, so an otherwise empty line stays empty).
+    void extend(float ascent, float descent) {
+        ascent_ = std::max(ascent_, ascent);
+        descent_ = std::max(descent_, descent);
+    }
     inline_line_summary close(inline_line_end end) const {
         inline_line_summary out;
         out.physical_width = physical_;

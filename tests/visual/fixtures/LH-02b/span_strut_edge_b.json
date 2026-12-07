@@ -1,0 +1,17 @@
+{
+  "viewports": [
+    [
+      420,
+      2400
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "elements:missing:#s*",
+      "reason": "plain inline elements have no layout box (INL-01); strut effect is checked on the ids that do"
+    }
+  ]
+}
