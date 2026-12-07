@@ -83,6 +83,18 @@ private:
 
 // Flow-construction state only: offsets refer to the explicit flow content origin.
 // Node identities are pinned by the result assets; never retain a box/style pointer.
+// A set of adjoining vertical margins: the largest positive and the most negative member. Collapsing a set is
+// pos + neg (CSS 2.1 8.3.1); keeping both members makes collapsing associative over partitions, which a single
+// pre-collapsed float is not for mixed signs ({30,-10} then -4 is 20, not 16).
+struct margin_set_s {
+    float pos = 0.f, neg = 0.f;
+    margin_set_s() = default;
+    explicit margin_set_s(float value) : pos(value > 0.f ? value : 0.f), neg(value < 0.f ? value : 0.f) {}
+    void add(float value) { if (value > pos) pos = value; if (value < neg) neg = value; }
+    void add(const margin_set_s& other) { add(other.pos); add(other.neg); }
+    float collapsed() const { return pos + neg; }
+};
+
 struct block_static_anchor_s {
     aether_node_s* node = nullptr;
     aether_node_s* cursor_owner = nullptr;
@@ -129,6 +141,11 @@ struct aether_layout_box_s {
     // They begin as the specified margins and may be collapsed through children.
     float collapsed_margin_before = 0.f;
     float collapsed_margin_after = 0.f;
+    // G5: the margin sets behind the two floats above (flow loop only).
+    margin_set_s margin_before_set, margin_after_set;
+    // G5: an empty block whose top and bottom margins adjoin (and adjoin its children's, which are all such
+    // blocks themselves): its margins collapse through it with the surrounding sibling margins.
+    bool margins_collapse_through = false;
 
     // Only this box's relative inset; ancestor and placement translations are excluded.
     float own_relative_dx = 0.f;

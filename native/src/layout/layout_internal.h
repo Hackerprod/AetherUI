@@ -125,6 +125,33 @@ aether_layout_box_s* layout_element(
     // OOF inset span for intrinsic keywords only; percentages use containing_block.
     float intrinsic_available_width = NAN);
 
+// G5: what the block flow loop knows about the vertical margins at the two content edges of a block container.
+// Filled only when `valid` (the ordinary block-flow path); the text-owner and anonymous-flex early returns leave it invalid.
+struct flow_margin_result_s {
+    bool valid = false;
+    // Signed content extent from the content top to the end of the flow, including the margin that still trails the
+    // last block (unclamped: parent/child collapsing subtracts lead/trail and clamps once).
+    float extent = 0.f;
+    // Collapsed margin set between the parent's content top and the first separator (first non-through block or
+    // first non-empty line), including leading margin-through blocks. 0 when the first content is a line.
+    float lead = 0.f;
+    margin_set_s lead_set;
+    // Collapsed margin set trailing the last block (0 when the flow ends with a line).
+    float trail = 0.f;
+    margin_set_s trail_set;
+    // True when no separator exists at all: every in-flow child is a margin-through block (or there is none).
+    bool through = false;
+    // Collapsed margin set of the through chain (valid when `through`).
+    float through_margin = 0.f;
+    margin_set_s through_set;
+    // The first/last separator is a block-level box that does not take part in parent/child collapsing (table, ...).
+    bool lead_blocked = false;
+    bool trail_blocked = false;
+    // block_static_anchors recorded before the first separator keep their position (their static position is the
+    // parent's content edge); only the later ones move with the lead.
+    size_t lead_anchor_count = 0;
+};
+
 float layout_flow_children(
     const aether_layout_engine_s* engine,
     const StyleLookup* styles,
@@ -133,7 +160,8 @@ float layout_flow_children(
     aether_rectf content,
     percentage_height_s containing_height,
     const BoxStyleSnapshot& parent_style,
-    aether_layout_result_s* result);
+    aether_layout_result_s* result,
+    flow_margin_result_s* margins = nullptr);
 
 float layout_inline_items(
     const aether_layout_engine_s* engine,

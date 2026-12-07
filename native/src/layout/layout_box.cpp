@@ -84,6 +84,8 @@ aether_layout_box_s* clone_box_tree(aether_layout_result_s* destination, const a
     box->visual_identity = source->visual_identity;
     box->collapsed_margin_before = source->collapsed_margin_before;
     box->collapsed_margin_after = source->collapsed_margin_after;
+    box->margins_collapse_through = source->margins_collapse_through;
+    box->margin_before_set = source->margin_before_set; box->margin_after_set = source->margin_after_set;
     box->own_relative_dx = source->own_relative_dx; box->own_relative_dy = source->own_relative_dy;
     box->inline_line_top = source->inline_line_top;
     box->flex_baseline_item = source->flex_baseline_item;

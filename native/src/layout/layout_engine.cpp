@@ -537,6 +537,8 @@ float clamp_border_height(const aether_layout_engine_s* engine,
     return std::max(decorations, height);
 }
 
+static bool flow_box_takes_part_in_parent_collapse(const aether_layout_box_s* box);
+
 aether_layout_box_s* layout_element(
     const aether_layout_engine_s* engine,
     const StyleLookup* styles,
@@ -581,6 +583,8 @@ aether_layout_box_s* layout_element(
     if(box->is_initial_canvas) canvas=canvas_size(engine,element,style,padding,border,containing_block.width);
     box->collapsed_margin_before = margin.top;
     box->collapsed_margin_after = margin.bottom;
+    box->margin_before_set = margin_set_s(margin.top);
+    box->margin_after_set = margin_set_s(margin.bottom);
 
     const auto width_measures = layout_measures(styles, element);
     const auto is_keyword = [&](const char* property) {
@@ -725,6 +729,7 @@ aether_layout_box_s* layout_element(
     if (child_percentage_height) child_containing_height = *child_percentage_height;
 
     flex_placement_plan_s flex_placement;
+    flow_margin_result_s flow_margins;
     float content_height;
     // P0-04: min-height / max-height as content-box sizes, for a grid container with an auto height.
     float grid_min_content_height = NAN, grid_max_content_height = NAN;
@@ -764,7 +769,7 @@ aether_layout_box_s* layout_element(
         content_height = layout_flow_children(engine, styles, box, element,
                                               {content_x, content_y, content_width, child_containing_height},
                                               child_percentage_height,
-                                              style, result);
+                                              style, result, &flow_margins);
         // Chromium centers in-flow content inside form controls that carry it
         // (buttons): the line block floats in the middle of the control's definite
         // height instead of hugging the top — even when the line block is TALLER
@@ -780,48 +785,79 @@ aether_layout_box_s* layout_element(
     }
 
     // Parent/child collapsing is represented as an outward margin on this box and a
-    // consumed margin inside its content extent. The child is moved to the content edge;
-    // the enclosing block will subsequently position this box using the collapsed value.
-    // A grid container's items never collapse their margins through it (P0-04); its own margins still collapse
-    // with siblings/parent because the box itself is block-level.
-    if (!intrinsic_control && !box->is_initial_canvas && style.display == AETHER_DISPLAY_BLOCK && !style.grid) {
+    // consumed margin inside its content extent. The children are moved so the margin set that adjoins the
+    // content edge sits outside the box; the enclosing block will subsequently position this box using the
+    // collapsed value. A grid container's items never collapse their margins through it (P0-04); its own margins
+    // still collapse with siblings/parent because the box itself is block-level.
+    // G5: the margin sets come from the flow loop (leading/trailing margin-through blocks included), the extent is
+    // signed (negative margins), and every child/anchor moves by the same lead.
+    bool box_margins_collapse_through = false;
+    if (!intrinsic_control && !box->is_initial_canvas && style.display == AETHER_DISPLAY_BLOCK && !style.grid &&
+        flow_margins.valid) {
         // Flex items, positioned boxes and inline-block/atomic layout items
         // establish a BFC just as overflow containers do. This prevents child
         // margins from collapsing through an independently laid-out item.
         const bool has_bfc = is_independent_layout_item ||
                              style.overflow_x != AETHER_OVERFLOW_VISIBLE ||
                              style.overflow_y != AETHER_OVERFLOW_VISIBLE;
-        const auto first = box->children.empty() ? nullptr : box->children.front();
-        const auto last = box->children.empty() ? nullptr : box->children.back();
-        const bool first_is_block = first && first->kind == LAYOUT_BOX_ELEMENT && first->element &&
-            (first->style.display == AETHER_DISPLAY_BLOCK || (first->style.display == AETHER_DISPLAY_FLEX && !first->style.inline_flex));
-        const bool last_is_block = last && last->kind == LAYOUT_BOX_ELEMENT && last->element &&
-            (last->style.display == AETHER_DISPLAY_BLOCK || (last->style.display == AETHER_DISPLAY_FLEX && !last->style.inline_flex));
         const float specified_min_height = resolve_semantic_height(engine, style.min_height, containing_height, style, element, "min-height");
 
         aether_margin_adjacency_facts start_facts{};
         start_facts.has_border_or_padding_before = aether_box_has_before_decoration(padding, border);
-        start_facts.has_in_flow_content_before = !first_is_block;
+        start_facts.has_in_flow_content_before = flow_margins.lead_blocked;
         start_facts.establishes_block_formatting_context = has_bfc;
-        if (first_is_block && aether_parent_start_margin_adjoins_child(start_facts)) {
-            box->collapsed_margin_before = aether_collapse_adjoining_margins(margin.top, first->collapsed_margin_before);
-            const float dy = content_y - normal_flow_border_box(first).y;
-            offset_box(first, 0, dy);
-            for (auto& anchor : box->block_static_anchors) {
-                if (anchor.cursor_owner == first->element) anchor.block_offset += dy;
-            }
-            content_height = std::max(0.f, content_height - first->collapsed_margin_before);
-        }
-
         aether_margin_adjacency_facts end_facts{};
         end_facts.has_border_or_padding_after = aether_box_has_after_decoration(padding, border);
-        end_facts.has_in_flow_content_after = !last_is_block;
+        end_facts.has_in_flow_content_after = flow_margins.trail_blocked;
         end_facts.establishes_block_formatting_context = has_bfc;
         end_facts.has_definite_height = has_explicit_height;
         end_facts.has_positive_min_height = std::isfinite(specified_min_height) && specified_min_height > 0;
-        if (last_is_block && aether_parent_end_margin_adjoins_child(end_facts)) {
-            box->collapsed_margin_after = aether_collapse_adjoining_margins(margin.bottom, last->collapsed_margin_after);
-            content_height = std::max(0.f, content_height - last->collapsed_margin_after);
+
+        aether_margin_adjacency_facts through_facts{};
+        through_facts.has_border_or_padding_before = start_facts.has_border_or_padding_before;
+        through_facts.has_border_or_padding_after = end_facts.has_border_or_padding_after;
+        through_facts.establishes_block_formatting_context = has_bfc;
+        through_facts.has_definite_height = has_explicit_height;
+        through_facts.has_positive_min_height = end_facts.has_positive_min_height;
+
+        if (flow_margins.through && !intrinsic_height && aether_empty_block_margins_adjoin(through_facts)) {
+            // Margin-through block: its own margins collapse with the whole chain of its children's margins
+            // (collapse is idempotent over repeated members, so before/after both carry the chain).
+            box->margin_before_set.add(flow_margins.through_set);
+            box->margin_after_set.add(flow_margins.through_set);
+            box->collapsed_margin_before = box->margin_before_set.collapsed();
+            box->collapsed_margin_after = box->margin_after_set.collapsed();
+            content_height = 0.f;
+            box_margins_collapse_through = true;
+            // The chain's margins now belong to this box: its through children rest at the content edge.
+            for (auto* child : box->children)
+                if (child->margins_collapse_through) offset_box(child, 0, content_y - normal_flow_border_box(child).y);
+        } else {
+            float extent = flow_margins.extent;
+            if (aether_parent_start_margin_adjoins_child(start_facts)) {
+                box->margin_before_set.add(flow_margins.lead_set);
+                box->collapsed_margin_before = box->margin_before_set.collapsed();
+                if (flow_margins.lead != 0.f) {
+                    const float dy = -flow_margins.lead;
+                    // Margin-through blocks before the first separator sit at the content edge (their margins now
+                    // belong to this box); everything else moves up by the lead.
+                    bool leading = true;
+                    for (auto* child : box->children) {
+                        leading = leading && child->margins_collapse_through;
+                        if (leading) offset_box(child, 0, content_y - normal_flow_border_box(child).y);
+                        else offset_box(child, 0, dy);
+                    }
+                    for (size_t index = flow_margins.lead_anchor_count; index < box->block_static_anchors.size(); ++index)
+                        box->block_static_anchors[index].block_offset += dy;
+                    extent -= flow_margins.lead;
+                }
+            }
+            if (aether_parent_end_margin_adjoins_child(end_facts)) {
+                box->margin_after_set.add(flow_margins.trail_set);
+                box->collapsed_margin_after = box->margin_after_set.collapsed();
+                extent -= flow_margins.trail;
+            }
+            content_height = std::max(0.f, extent);
         }
     }
 
@@ -840,6 +876,7 @@ aether_layout_box_s* layout_element(
         : clamp_border_height(engine, style, border_height,
             containing_height.value_or(NAN), height_decorations, true, element);
 
+    box->margins_collapse_through = box_margins_collapse_through && border_height <= .001f;
     box->scroll_flow_height = content_height;
     box->scroll_base_height = viewport_overflow_override
         ? engine->viewport_height : definite_content_height;
@@ -1081,6 +1118,14 @@ static bool collect_anonymous_flex_text_items(
 
 /* ── LayoutFlowChildren ────────────────────────────────────────────── */
 
+// Block-level children whose vertical margins take part in parent/child collapsing. Tables and the other block-level
+// kinds stay outside (D11: table margins are left to a follow-up).
+static bool flow_box_takes_part_in_parent_collapse(const aether_layout_box_s* box) {
+    return box && box->kind == LAYOUT_BOX_ELEMENT && box->element &&
+        (box->style.display == AETHER_DISPLAY_BLOCK ||
+         (box->style.display == AETHER_DISPLAY_FLEX && !box->style.inline_flex));
+}
+
 float layout_flow_children(
     const aether_layout_engine_s* engine,
     const StyleLookup* styles,
@@ -1089,8 +1134,12 @@ float layout_flow_children(
     aether_rectf content,
     percentage_height_s containing_height,
     const BoxStyleSnapshot& parent_style,
-    aether_layout_result_s* result)
+    aether_layout_result_s* result,
+    flow_margin_result_s* margins)
 {
+    flow_margin_result_s local_margins;
+    if (!margins) margins = &local_margins;
+    *margins = flow_margin_result_s{};
     if (NativeTextAccess::owns(engine,parent)) {
         const auto measured=NativeTextAccess::measure(engine,parent,parent_style);
         if(!measured.run) return 0.f;
@@ -1112,8 +1161,14 @@ float layout_flow_children(
             content.x, content.y, content.width, content.height, containing_height, parent_style, result);
     }
     bool has_pending_margin = false;
-    float pending_margin = 0.f;
+    margin_set_s pending_set;
     aether_node_s* cursor_owner = nullptr;
+    // G5: margins adjoining the parent's content edges. `lead` is fixed by the first separator (non-through block
+    // or non-empty line); a flow without any separator is a margin-through chain.
+    bool lead_open = true, any_separator = false;
+    margin_set_s lead_set;
+    bool lead_blocked = false, trail_blocked = false;
+    size_t lead_anchor_count = 0;
 
     auto flush_inline = [&]() {
         if (b2_inline_policy(engine) && !inline_items.empty())
@@ -1136,10 +1191,11 @@ float layout_flow_children(
             inline_items.clear();
             return;
         }
+        const margin_set_s consumed_set = has_pending_margin ? pending_set : margin_set_s{};
         if (has_pending_margin) {
-            cursor_y += pending_margin;
+            cursor_y += pending_set.collapsed();
             has_pending_margin = false;
-            pending_margin = 0.f;
+            pending_set = margin_set_s{};
         }
         const float used = layout_inline_items(engine, styles, parent_box, inline_items,
                                                content.x, cursor_y, content.width,
@@ -1150,7 +1206,10 @@ float layout_flow_children(
         if (used > 0.f) {
             cursor_owner = nullptr;
             has_pending_margin = false;
-            pending_margin = 0.f;
+            pending_set = margin_set_s{};
+            any_separator = true;
+            if (lead_open) { lead_set = consumed_set; lead_blocked = false; lead_open = false; lead_anchor_count = 0; }
+            trail_blocked = false;
         }
         inline_items.clear();
     };
@@ -1163,7 +1222,7 @@ float layout_flow_children(
                  style.display == AETHER_DISPLAY_TABLE)) {
                 const size_t index = parent_box->block_static_anchors.size();
                 parent_box->block_static_anchors.push_back({node, cursor_owner, 0.f,
-                    cursor_y - content.y + (has_pending_margin ? pending_margin : 0.f)});
+                    cursor_y - content.y + (has_pending_margin ? pending_set.collapsed() : 0.f)});
                 // A marker never creates a run or flushes a pending block margin.
                 // Existing real runs retain their existing whitespace/flush behavior.
                 if (has_legacy_inline_content(inline_items)) inline_items.push_back(inline_item_s::block_anchor(index));
@@ -1173,7 +1232,6 @@ float layout_flow_children(
         }
         const auto role = append_inline_node(engine, styles, parent, parent_style, node, inline_items, context);
         if (role == inline_node_role_e::block_content) {
-            const auto child_style = get_style(styles, node);
                 flush_inline();
                 auto* child_box = layout_element(engine, styles, node,
                                                  {content.x, cursor_y, content.width, content.height}, containing_height,
@@ -1182,36 +1240,50 @@ float layout_flow_children(
                 // A pending margin exists only when no in-flow separator has been
                 // laid out since the preceding block. Inline content flushes it, so
                 // the remaining siblings are adjoining at this point.
-                const float collapsed_before = has_pending_margin
-                    ? aether_collapse_adjoining_margins(pending_margin, child_box->collapsed_margin_before)
-                    : child_box->collapsed_margin_before;
+                margin_set_s before_set = child_box->margin_before_set;
+                if (has_pending_margin) before_set.add(pending_set);
+                const float collapsed_before = before_set.collapsed();
                 const float border_y = cursor_y + collapsed_before;
                 offset_box(child_box, 0, border_y - normal_flow_border_box(child_box).y);
                 parent_box->add_child(child_box);
-                aether_margin_adjacency_facts empty_facts{};
-                empty_facts.has_in_flow_content_before = !child_box->children.empty();
-                empty_facts.has_in_flow_content_after = !child_box->children.empty();
-                const auto child_padding = resolve_padding_edges(engine, child_style.padding, content.width, child_style);
-                const auto child_border = resolve_border_edges(engine, child_style, content.width);
-                empty_facts.has_border_or_padding_before = aether_box_has_before_decoration(child_padding, child_border);
-                empty_facts.has_border_or_padding_after = aether_box_has_after_decoration(child_padding, child_border);
-                empty_facts.has_definite_height = std::isfinite(resolve_semantic_height(engine, child_style.height, containing_height, child_style, child_box->element, "height"));
-                const float child_min_height = resolve_semantic_height(engine, child_style.min_height, containing_height, child_style, child_box->element, "min-height");
-                empty_facts.has_positive_min_height = std::isfinite(child_min_height) && child_min_height > 0;
-                if (child_box->border_box.height <= .001f && aether_empty_block_margins_adjoin(empty_facts)) {
-                    pending_margin = aether_collapse_adjoining_margins(collapsed_before, child_box->collapsed_margin_after);
+                // G5: layout_element decides whether this block's margins collapse through it (empty block, no
+                // padding/border/height/BFC, all in-flow children margin-through themselves). Empty flex/grid/
+                // overflow/table blocks are never through; abspos children do not count.
+                if (child_box->margins_collapse_through) {
+                    pending_set = before_set;
+                    pending_set.add(child_box->margin_after_set);
                 } else {
                     const auto flow_border = normal_flow_border_box(child_box);
                     cursor_y = flow_border.y + flow_border.height;
                     cursor_owner = node;
-                    pending_margin = child_box->collapsed_margin_after;
+                    pending_set = child_box->margin_after_set;
+                    const bool takes_part = flow_box_takes_part_in_parent_collapse(child_box);
+                    any_separator = true;
+                    if (lead_open) {
+                        lead_set = before_set; lead_blocked = !takes_part; lead_open = false;
+                        lead_anchor_count = parent_box->block_static_anchors.size();
+                    }
+                    trail_blocked = !takes_part;
                 }
                 has_pending_margin = true;
         }
     }
 
     flush_inline();
-    return std::max(0.f, cursor_y - content.y + (has_pending_margin ? pending_margin : 0.f));
+    margins->valid = true;
+    margins->trail_set = has_pending_margin ? pending_set : margin_set_s{};
+    margins->trail = margins->trail_set.collapsed();
+    margins->extent = cursor_y - content.y + margins->trail;
+    // Without any separator the through chain's margin set is what adjoins the content top.
+    margins->lead_set = lead_open ? margins->trail_set : lead_set;
+    margins->lead = margins->lead_set.collapsed();
+    margins->lead_anchor_count = lead_open ? parent_box->block_static_anchors.size() : lead_anchor_count;
+    margins->through = !any_separator;
+    margins->through_margin = margins->trail;
+    margins->through_set = margins->trail_set;
+    margins->lead_blocked = lead_blocked;
+    margins->trail_blocked = trail_blocked && has_pending_margin;
+    return std::max(0.f, margins->extent);
 }
 
 // The phase-one path is deliberately sequence-wide. Unsupported content or a

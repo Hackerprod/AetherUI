@@ -109,8 +109,11 @@ static std::vector<Case> cases(){
         "#host{overflow:hidden;height:auto}#prev{margin-bottom:7px}#next{width:60px;height:10px;margin-top:5px}",
         add?std::vector<Expected>{{"prev",{0,0,80,30},true},{"next",{0,37,60,10},true},{"host",{0,0,300,47},true},{"item",{0,37,40,20}}}
            :std::vector<Expected>{{"prev",{0,0,80,30},true},{"next",{0,37,60,10},true},{"host",{0,0,300,47},true}}});
+    // G5a: the host's first child (prev, margin-top 5) collapses through the host, so EVERY following sibling and anchor moves up by
+    // that 5px (Chrome 159: host y=5, prev 5..35, margin 7 -> next 37 and after 47 in host-local space). The old numbers (next 42, after 52,
+    // inline text 42, item 62) kept the 5px on everything except the first child, which is the defect G5 fixes.
     const std::string collapse=host("<div id='before'></div>"+previous+item+"<div id='next'></div><div id='after'></div>");
-    out.push_back({"parent-collapse",collapse,"#prev{margin-top:5px;margin-bottom:7px}#next{width:60px;height:10px}#before,#after{position:absolute;width:10px;height:10px}",{{"before",{0,0,10,10}},{"item",{0,37,40,20}},{"after",{0,52,10,10}},{"prev",{0,0,80,30},true},{"next",{0,42,60,10},true}},false});
+    out.push_back({"parent-collapse",collapse,"#prev{margin-top:5px;margin-bottom:7px}#next{width:60px;height:10px}#before,#after{position:absolute;width:10px;height:10px}",{{"before",{0,0,10,10}},{"item",{0,37,40,20}},{"after",{0,47,10,10}},{"prev",{0,0,80,30},true},{"next",{0,37,60,10},true}},false});
     out.push_back({"empty-collapse",host("<div id='empty'></div>"+item),"#empty{margin-top:5px;margin-bottom:7px}",{{"item",{0,7,40,20}},{"empty",{0,0,300,0},true}},false});
     out.push_back({"parent-collapse-negative",host(previous+item),"#prev{margin-top:-5px;margin-bottom:7px}",{{"item",{0,37,40,20}},{"prev",{0,0,80,30},true}},false});
     out.push_back({"flow-button-center","<button id='host'><div id='before'></div><div id='prev'></div><div id='item'></div></button>","button{display:block}#host{height:100px;overflow:hidden}#prev{height:20px}#before{position:absolute;width:10px;height:10px}",{{"before",{0,40,10,10}},{"item",{0,60,40,20}},{"prev",{0,40,80,20},true},{"host",{0,0,300,100},true}},false});
@@ -122,7 +125,7 @@ static std::vector<Case> cases(){
     inl("inline-ignored-whitespace","   "+item,"",{0,0,40,20});
     inl("inline-atomic-prefix","<span id='atom'></span>"+item,"#atom{display:inline-block;width:15px;height:30px}",{0,30,40,20});
     inl("inline-centered","ab"+item+"cd","#host{text-align:center}",{0,20,40,20});
-    out.push_back({"causal-collapse-inline",host(previous+"ab"+item),"#prev{margin-top:5px;margin-bottom:7px}",{{"item",{0,62,40,20}},{"prev",{0,0,80,30},true}}});
+    out.push_back({"causal-collapse-inline",host(previous+"ab"+item),"#prev{margin-top:5px;margin-bottom:7px}",{{"item",{0,57,40,20}},{"prev",{0,0,80,30},true}}});
     inl("causal-later-tall-atom","ab"+item+"<span id='atom'></span>","#atom{display:inline-block;width:15px;height:30px}",{0,20,40,20});
     inl("causal-mixed-baselines","<span>UP</span><span>down</span>"+item,"#host{font-size:1px;line-height:1px}",{0,18,40,20});
     basic("inline-block-boundary","#item{display:inline-block}",{80,0,40,20},{0,0,80,30},true);
@@ -226,7 +229,7 @@ int main(){
         if(std::string(c.name)=="inline-both-sides"){text_rect(f,"ab",{0,0,20,10});text_rect(f,"cd",{20,0,20,10});}
         if(std::string(c.name)=="causal-later-tall-atom"){text_rect(f,"ab",{0,0,20,10});f.border("atom",{20,0,15,30},true);}
         if(std::string(c.name)=="causal-mixed-baselines"){text_rect(f,"UP",{0,0,20,10});text_rect(f,"down",{20,8,40,10});}
-        if(std::string(c.name)=="causal-collapse-inline")text_rect(f,"ab",{0,42,20,10},true);
+        if(std::string(c.name)=="causal-collapse-inline")text_rect(f,"ab",{0,37,20,10},true);
     }
     CHECK(matrix_scenarios==87);
     for(bool p:{false,true}){consumers(p);callback_nonparticipation(p);relayout(p);boundaries(p);}
