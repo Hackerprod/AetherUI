@@ -1,0 +1,21 @@
+{
+  "viewports": [
+    [
+      400,
+      400
+    ],
+    [
+      640,
+      400
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "pixels:edge-away:*",
+      "reason": "Rasterizer difference only, not geometry: the glyph ink of the generated-content icon sits on exactly the same pixel box in both images (measured for #i40: x10..45, y72..99 in Chrome and in the engine), but Chrome (Skia) adds a soft 1px fringe (edge pixels ~ rgb 230,238,247 then 53,114,189) where DirectWrite grayscale AA is crisp (full colour at the edge pixel). The harness has no text gate for generated-content text (the pseudo text is not in the text list), so the ink pixels are judged as flat pixels. Box geometry and widths are gated and pass."
+    }
+  ]
+}

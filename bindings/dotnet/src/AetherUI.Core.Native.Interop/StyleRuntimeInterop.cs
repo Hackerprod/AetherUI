@@ -37,6 +37,14 @@ public enum NativeStyleImpact : uint
     Inherited = 1 << 6,
 }
 
+/// <summary>One src entry of an @font-face face (aether_font_face_src_t). Kind 0 = url(), 1 = local().</summary>
+public sealed record NativeFontFaceSource(int Kind, string UrlOrName, string? Format, bool Supported);
+
+/// <summary>One face of the engine's @font-face table (aether_font_face_info_t). State: 0 unavailable, 1 loaded, 2 failed.</summary>
+public sealed record NativeFontFace(
+    uint FaceId, string Family, int WeightLo, int WeightHi, int Style, uint State, string? UnicodeRange,
+    IReadOnlyList<NativeFontFaceSource> Sources);
+
 public sealed record NativeComputedStyle(
     int Display, int FlexDirection, int JustifyContent, int AlignItems, int AlignSelf, float FlexGrow, float FlexShrink, NativeFlexBasis FlexBasis, bool FlexWrap, float Gap,
     int Position, NativeEdges Inset,
@@ -53,6 +61,12 @@ public sealed record NativeComputedStyle(
     int TransitionProperties, float TransitionDuration, float TransitionDelay, int TransitionTiming)
 {
     public int? ZIndex { get; init; }
+
+    /// <summary>
+    /// ABI 0.42 <c>font_used_family</c>: "@aether-face:&lt;id&gt;" or a family chosen from the font-family list.
+    /// Empty means <see cref="FontFamily"/> (the specified first family). Hosts must prefer it for measurement.
+    /// </summary>
+    public string FontUsedFamily { get; init; } = string.Empty;
 }
 
 public sealed record NativeStyleResolution(
@@ -91,6 +105,8 @@ public sealed unsafe class StyleRuntimeInterop : IDisposable
     private readonly Dictionary<IntPtr, NativeComputedStyle> _styles = [];
     private readonly Dictionary<IntPtr, int> _elementIndex = [];
     private List<IntPtr> _elements = [];
+    private FontProbeCallback? _fontProbeThunk;
+    private Func<string, bool>? _fontProbe;
 
     public StyleRuntimeInterop(float width, float height, float dpiScale)
     {
@@ -193,6 +209,92 @@ public sealed unsafe class StyleRuntimeInterop : IDisposable
             return ResolveUpdates(NativeMethods.StyleRuntimeResolveStateChanges(
                 _runtime, _document, (IntPtr)changedPointer, changed.Length, out var updates), updates);
         }
+    }
+
+    // ── @font-face (ABI 0.42) ───────────────────────────────────────────────────────────────
+
+    /// <summary>Changes whenever the set of effective @font-face faces changes.</summary>
+    public uint FontFaceTableVersion
+    {
+        get { ThrowIfDisposed(); return NativeMethods.StyleRuntimeFontFaceTableVersion(_runtime); }
+    }
+
+    /// <summary>Snapshot of the face table in cascade order (strings are copied; safe after the table changes).</summary>
+    public IReadOnlyList<NativeFontFace> GetFontFaces()
+    {
+        ThrowIfDisposed();
+        var count = NativeMethods.StyleRuntimeFontFaceCount(_runtime);
+        var faces = new List<NativeFontFace>((int)count);
+        var infoSize = Marshal.SizeOf<FontFaceInfoRaw>();
+        var srcSize = Marshal.SizeOf<FontFaceSrcRaw>();
+        var infoBuffer = Marshal.AllocHGlobal(infoSize);
+        var srcBuffer = Marshal.AllocHGlobal(srcSize);
+        try
+        {
+            for (uint index = 0; index < count; index++)
+            {
+                Marshal.StructureToPtr(new FontFaceInfoRaw { StructSize = (uint)infoSize }, infoBuffer, false);
+                Throw(NativeMethods.StyleRuntimeFontFaceGet(_runtime, index, infoBuffer));
+                var info = Marshal.PtrToStructure<FontFaceInfoRaw>(infoBuffer);
+                var sources = new List<NativeFontFaceSource>((int)info.SrcCount);
+                for (uint src = 0; src < info.SrcCount; src++)
+                {
+                    Marshal.StructureToPtr(new FontFaceSrcRaw { StructSize = (uint)srcSize }, srcBuffer, false);
+                    Throw(NativeMethods.StyleRuntimeFontFaceGetSrc(_runtime, index, src, srcBuffer));
+                    var raw = Marshal.PtrToStructure<FontFaceSrcRaw>(srcBuffer);
+                    sources.Add(new NativeFontFaceSource(raw.Kind, Marshal.PtrToStringUTF8(raw.UrlOrName) ?? string.Empty,
+                        raw.Format == IntPtr.Zero ? null : Marshal.PtrToStringUTF8(raw.Format), raw.Supported != 0));
+                }
+                faces.Add(new NativeFontFace(info.FaceId, Marshal.PtrToStringUTF8(info.Family) ?? string.Empty,
+                    info.WeightLo, info.WeightHi, info.Style, info.State,
+                    info.UnicodeRange == IntPtr.Zero ? null : Marshal.PtrToStringUTF8(info.UnicodeRange), sources));
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(infoBuffer);
+            Marshal.FreeHGlobal(srcBuffer);
+        }
+        return faces;
+    }
+
+    /// <summary>Reports a face's host load state (1 loaded, 2 failed, 0 reset). Invalidates computed styles like add_stylesheet:
+    /// set every face first, then resolve once. Never call from inside a measure callback.</summary>
+    public void SetFontFaceState(uint faceId, uint state)
+    {
+        ThrowIfDisposed();
+        Throw(NativeMethods.StyleRuntimeFontFaceSetState(_runtime, faceId, state));
+    }
+
+    /// <summary>
+    /// Installs (or, with null, removes) the host font probe: "is this family usable by the host?". The probe is invoked
+    /// synchronously from resolve and must not call into the runtime. Installing it again (also after the installed-font set
+    /// changed) drops the engine's cached answers and invalidates computed styles.
+    /// </summary>
+    public void SetFontProbe(Func<string, bool>? probe)
+    {
+        ThrowIfDisposed();
+        _fontProbe = probe;
+        if (probe is null)
+        {
+            NativeMethods.StyleRuntimeSetFontProbe(_runtime, null, IntPtr.Zero);
+            _fontProbeThunk = null;
+            return;
+        }
+
+        _fontProbeThunk ??= (family, _) =>
+        {
+            try
+            {
+                var name = Marshal.PtrToStringUTF8(family);
+                return name is not null && _fontProbe?.Invoke(name) == true ? 1 : 0;
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+        };
+        NativeMethods.StyleRuntimeSetFontProbe(_runtime, _fontProbeThunk, IntPtr.Zero);
     }
 
     /// <summary>Creates the frame-local style-map used by native layout without another CSS pass.</summary>
@@ -324,6 +426,27 @@ internal readonly record struct RuntimeEnvironment(
         float Width, float Height, float DpiScale, float RootFontSize,
         int ColorScheme, int PointerAccuracy, int MotionPreference);
 
+    /// <summary>aether_font_face_info_t.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FontFaceInfoRaw
+    {
+        public uint StructSize, FaceId;
+        public IntPtr Family;
+        public int WeightLo, WeightHi, Style;
+        public uint SrcCount, State;
+        public IntPtr UnicodeRange;
+    }
+
+    /// <summary>aether_font_face_src_t.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FontFaceSrcRaw
+    {
+        public uint StructSize;
+        public int Kind;
+        public IntPtr UrlOrName, Format;
+        public int Supported;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal readonly record struct LengthRaw(float Value, int Unit, float Percent, float Em, float Rem, float Vw, float Vh)
     {
@@ -454,8 +577,9 @@ internal readonly record struct FlexBasisRaw(int Kind, LengthRaw Length)
 
         public NativeComputedStyle ToPublic()
         {
-            string family;
+            string family, usedFamily;
             fixed (byte* p = FontFamily) family = Marshal.PtrToStringUTF8((IntPtr)p) ?? "Segoe UI";
+            fixed (byte* p = FontUsedFamily) usedFamily = Marshal.PtrToStringUTF8((IntPtr)p) ?? string.Empty;
             return new(Display, FlexDirection, JustifyContent, AlignItems, AlignSelf, FlexGrow, FlexShrink, FlexBasis.ToPublic(), FlexWrap != 0, Gap,
                 Position, Inset.ToPublic(),
                 Width.ToPublic(), Height.ToPublic(), MinWidth.ToPublic(), MinHeight.ToPublic(),
@@ -468,7 +592,7 @@ internal readonly record struct FlexBasisRaw(int Kind, LengthRaw Length)
                 family, FontSize, FontWeight, LineHeight, TextAlign, TextTransform, WhiteSpace,
                 OverflowX, OverflowY, Cursor, PointerEvents, Visible != 0,
                 TransitionProperties, TransitionDuration, TransitionDelay, TransitionTiming)
-            { ZIndex = ZIndexKind == 1 ? ZIndex : null };
+            { ZIndex = ZIndexKind == 1 ? ZIndex : null, FontUsedFamily = usedFamily };
         }
     }
 

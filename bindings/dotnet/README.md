@@ -264,6 +264,27 @@ Known gaps: Linux/Pango not converted; form controls keep their `max(1.1 fs, 1.2
 input); the UA `body` rule shadows an author `html { line-height; font-family }` (LH-03); atomic inline boxes are top-aligned instead of
 baseline-aligned and the strut is a minimum height, not an ascent/descent pair (LH-02).
 
+### `@font-face` ttf/otf on the Windows host (P0-09 phase 3, ABI 0.42)
+
+The engine parses `@font-face` into a face table and selects the face (CSS Fonts 4 matching); the host loads and registers the bytes. `UiDocumentHost` runs
+the face pump between loading a document and its first style resolution: it enumerates the table (`StyleRuntimeInterop.GetFontFaces`), loads the first
+`supported` src of each face (`data:` urls with a ttf/otf mime, `file:` urls, absolute paths, relative paths against `UiHostOptions.FontBasePath`; or any url through
+`UiHostOptions.FontResolver`; woff/woff2 entries and `local()` are never loaded, http(s) is not supported), registers it through `IFontFaceRegistry` and reports `loaded`/`failed`
+once per face (`font_face_set_state`), then resolves once. A renderer or measurer implementing `IFontFaceRegistry` opts in (`Direct2DRenderBackend` does; other hosts
+keep the first-family behaviour, no probe, no pump work).
+
+`Direct2DRenderBackend` keeps one `IDWriteFactory5` and one in-memory font set. Every face is registered under the private family `@aether-face:<face id>` at the fixed
+weight 400 / Normal / Normal and is always requested at 400/Normal (DirectWrite would embolden a face when a heavier weight than registered is requested and widen its advances; the engine
+already chose the face). Font bytes live in native memory, once per distinct source (key = path + size + write time, or the hash of a data: url), until the backend is disposed; rebuilding the
+set references the cached files. A face-table change clears the text-format cache, the face-metrics cache and the text-shadow mask cache. Text is measured and painted with the engine's
+`font_used_family` (`ComputedStyle.FontUsedFamily`, `EffectiveFontFamily`; draw commands already carry it in their font family), a name chosen from the `font-family` list through the host probe
+(`IFontFaceRegistry.IsFamilyInstalled`, system collection `FindFamilyName`). After the installed-font set changes call `UiDocumentHost.NotifyInstalledFontsChanged()` (drops the cached answers and installs the probe again).
+The probe is called synchronously from style resolution and must never call back into the runtime.
+
+Known differences: a glyph missing from a face falls to DirectWrite's system fallback (Segoe UI), Chrome falls to the next family of the list; variable fonts register their default instance only;
+`unicode-range` is stored by the engine but not applied; generic families (`monospace`, `sans-serif`, ...) map to DirectWrite defaults until phase 4; a face behind an `@media` that becomes active during
+a resolve is picked up by the next style pass.
+
 Scrollbar presses use the native input-part query with current styles and offsets.
 A selected thumb/track consumes through release, even at a limit or when its native
 owner cannot be projected; corner retains normal DOM routing without capturing.

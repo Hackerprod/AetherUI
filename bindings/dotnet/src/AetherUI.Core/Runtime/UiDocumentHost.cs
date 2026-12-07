@@ -110,6 +110,8 @@ public sealed partial class UiDocumentHost : IDisposable
         _nativeStyleRuntime = new StyleRuntimeInterop(_viewport.Width, _viewport.Height, _dpiScale);
         _transitionRuntime = new TransitionRuntimeInterop();
         _renderingInterop.SetTransitionRuntime(_transitionRuntime.Handle);
+        _fontRegistry = renderer as IFontFaceRegistry ?? textMeasurer as IFontFaceRegistry;
+        InstallFontProbe();
         _component.Invalidated += OnComponentInvalidated;
         if (_imageResolver is not null) _imageResolver.Changed += OnImageResourceChanged;
     }

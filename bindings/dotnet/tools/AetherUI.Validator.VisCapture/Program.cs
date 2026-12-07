@@ -86,7 +86,12 @@ internal static class Program
         using var backend = new Direct2DRenderBackend(window.Handle, w, h, o.Dpr, DriverType.Warp);
         var component = new AetherUI.Validator.RawHtmlFileComponent(html);
         using var host = new UiDocumentHost(component, backend, backend,
-            new UiHostOptions { Width = w, Height = h, ClearColor = new ColorRgba(1, 1, 1, 1) });
+            new UiHostOptions
+            {
+                Width = w, Height = h, ClearColor = new ColorRgba(1, 1, 1, 1),
+                // @font-face url() values in the page resolve against the HTML file's directory, like in Chrome.
+                FontBasePath = Path.GetDirectoryName(Path.GetFullPath(o.Html)),
+            });
         host.SetViewport(w, h, o.Dpr);
 
         var frames = 0;

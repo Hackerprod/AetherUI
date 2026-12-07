@@ -26,4 +26,14 @@ public sealed class UiHostOptions
     public ColorRgba ClearColor { get; init; } = ColorRgba.White;
     public IImageResourceResolver? ImageResolver { get; init; }
     public Action<UiDocumentHostMetrics>? MetricsSink { get; init; }
+    /// <summary>
+    /// Directory that relative @font-face <c>url()</c> values are resolved against (normally the directory of the HTML file).
+    /// Without it relative urls fail to load; absolute paths, <c>file:</c> and <c>data:</c> urls work either way.
+    /// </summary>
+    public string? FontBasePath { get; init; }
+    /// <summary>
+    /// Optional loader for @font-face urls: receives the url as written and returns the ttf/otf bytes, or null to fall back
+    /// to the built-in loader (data:, file:, paths). Called on the UI thread between loading a document and its first style resolution.
+    /// </summary>
+    public Func<string, byte[]?>? FontResolver { get; init; }
 }

@@ -1,0 +1,17 @@
+{
+  "viewports": [
+    [
+      400,
+      300
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "pixels:edge-away:*",
+      "reason": "Rasterizer difference at fractional glyph edges (sizes 16/24/32/48 px put the 0.05em/0.7em glyph edges on fractional pixels): Chrome (Skia) and DirectWrite anti-alias them differently (max delta 13..58 on one edge row/column). Box geometry and the 1em x 1em icon boxes are gated and pass; the harness has no text gate for generated-content text."
+    }
+  ]
+}

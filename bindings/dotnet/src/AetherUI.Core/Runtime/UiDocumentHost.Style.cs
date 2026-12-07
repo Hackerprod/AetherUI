@@ -120,6 +120,9 @@ public sealed partial class UiDocumentHost
         }
 
         var styleResolutionStart = Stopwatch.GetTimestamp();
+        // Load the faces of the document's @font-face rules before the first resolve; the engine drops its cached styles
+        // when a face state changes, so a pump forces the full-resolve branch below.
+        var faceTableChanged = PumpFontFacesIfChanged();
         NativeStyleImpact impact;
         var visibilityChanged = false;
         var stackingOrderChanged = false;
@@ -129,7 +132,7 @@ public sealed partial class UiDocumentHost
         var changedStates = Array.Empty<int>();
         var incrementalStateResolution = false;
         var attemptedIncrementalStateResolution = false;
-        if (_stateDirtyElements.Count > 0 && _computedStyles.Count > 0 && _nativeDom is not null)
+        if (!faceTableChanged && _stateDirtyElements.Count > 0 && _computedStyles.Count > 0 && _nativeDom is not null)
         {
             attemptedIncrementalStateResolution = true;
             var changedElements = _stateDirtyElements

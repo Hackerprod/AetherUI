@@ -264,6 +264,17 @@ public sealed class ComputedStyle
     public int TransitionTiming { get; set; }
 
     public string FontFamily { get; set; } = "Segoe UI";
+
+    /// <summary>
+    /// Family the engine chose for this element's text from the font-family list and the @font-face table
+    /// (ABI 0.42): "@aether-face:&lt;id&gt;" or a family name; empty when <see cref="FontFamily"/> applies.
+    /// A computed value, never inherited.
+    /// </summary>
+    public string FontUsedFamily { get; set; } = string.Empty;
+
+    /// <summary>The family a host measures and paints this element's text with: the used family when the engine
+    /// published one, else the specified first family.</summary>
+    public string EffectiveFontFamily => FontUsedFamily.Length > 0 ? FontUsedFamily : FontFamily;
     public float FontSize { get; set; } = 16;
     public FontWeight FontWeight { get; set; } = FontWeight.Normal;
     public float LineHeight { get; set; } = 1.25f;

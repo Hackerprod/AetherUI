@@ -73,6 +73,7 @@ public static class StyleRuntimeBridge
                     shadow.X, shadow.Y, shadow.Blur, shadow.Spread, ToColorRgba(shadow.Color), false))
                 .ToArray(),
             FontFamily = source.FontFamily,
+            FontUsedFamily = source.FontUsedFamily,
             FontSize = source.FontSize,
             FontWeight = (FontWeight)source.FontWeight,
             LineHeight = source.LineHeight,

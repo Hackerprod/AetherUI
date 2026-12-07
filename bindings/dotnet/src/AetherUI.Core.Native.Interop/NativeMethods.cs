@@ -10,6 +10,10 @@ internal delegate void StyleDiagnosticCallback(
     IntPtr message,
     IntPtr userData);
 
+/// <summary>aether_font_probe_fn: answers whether the host can use a family name. Must not call back into the runtime.</summary>
+[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+internal delegate int FontProbeCallback(IntPtr familyUtf8, IntPtr userData);
+
 [StructLayout(LayoutKind.Sequential)]
 public readonly record struct NativeTextMetrics(float Width, float Height, float Baseline);
 
@@ -385,6 +389,26 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(Lib, EntryPoint = "aether_style_runtime_clear_cache")]
     internal static partial void StyleRuntimeClearCache(IntPtr handle);
+
+    // ── @font-face (ABI 0.42) ───────────────────────────────────────
+
+    [LibraryImport(Lib, EntryPoint = "aether_style_runtime_font_face_table_version")]
+    internal static partial uint StyleRuntimeFontFaceTableVersion(IntPtr runtime);
+
+    [LibraryImport(Lib, EntryPoint = "aether_style_runtime_font_face_count")]
+    internal static partial uint StyleRuntimeFontFaceCount(IntPtr runtime);
+
+    [LibraryImport(Lib, EntryPoint = "aether_style_runtime_font_face_get")]
+    internal static partial int StyleRuntimeFontFaceGet(IntPtr runtime, uint index, IntPtr info);
+
+    [LibraryImport(Lib, EntryPoint = "aether_style_runtime_font_face_get_src")]
+    internal static partial int StyleRuntimeFontFaceGetSrc(IntPtr runtime, uint index, uint srcIndex, IntPtr src);
+
+    [LibraryImport(Lib, EntryPoint = "aether_style_runtime_font_face_set_state")]
+    internal static partial int StyleRuntimeFontFaceSetState(IntPtr runtime, uint faceId, uint state);
+
+    [LibraryImport(Lib, EntryPoint = "aether_style_runtime_set_font_probe")]
+    internal static partial void StyleRuntimeSetFontProbe(IntPtr runtime, FontProbeCallback? probe, IntPtr userData);
 
     [LibraryImport(Lib, EntryPoint = "aether_computed_style_copy")]
     internal static partial int ComputedStyleCopy(IntPtr handle, IntPtr destination);

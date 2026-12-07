@@ -18,6 +18,7 @@ using Vortice.DirectWrite;
 using Vortice.DXGI;
 using Vortice.Mathematics;
 using UiFontWeight = AetherUI.Css.FontWeight;
+using UiTextMetrics = AetherUI.Layout.TextMetrics;
 
 const int width = 960;
 const int height = 600;
@@ -54,6 +55,8 @@ VerifyViewportResizeCoalescing();
 Console.WriteLine("OK: viewport resize coalescing passed");
 VerifyChromeLineMetricsThroughBackend();
 Console.WriteLine("OK: DirectWrite host answers Chrome line metrics (LH-01) passed");
+VerifyFontFacesThroughDirectWrite();
+Console.WriteLine("OK: @font-face faces through DirectWrite (P0-09 phase 3) passed");
     VerifyIncrementalRenderMatchesFullFrame();
     VerifyIncrementalRenderMatchesFullFrameInsideScrolledContent();
     VerifyIncrementalPaintChangeStartsAtFirstChangedCommand();
@@ -569,6 +572,196 @@ static void VerifyChromeLineMetricsThroughBackend()
     if (MathF.Abs(oneLine.Height - 24f) > .01f)
     {
         throw new InvalidOperationException($"Unexpected single-line height {oneLine.Height}.");
+    }
+}
+
+static void VerifyFontFacesThroughDirectWrite()
+{
+    // Synthetic fonts (units-per-em 1000, rectangles): AetherSyn 400 A600 B500 C400 space300, AetherSyn 900 A700 B600 C500 space300,
+    // AetherIcons U+F00C 1000 U+F00D 800, AetherTall asc 1000 desc 400. Numbers match Chrome 159 loading the same files.
+    var fonts = Path.Combine(AppContext.BaseDirectory, "fonts");
+    byte[] Read(string name) => File.ReadAllBytes(Path.Combine(fonts, name));
+    using var window = HiddenWindow.Create();
+    using var backend = new Direct2DRenderBackend(window.Handle, 96, 64, 1, DriverType.Warp);
+    IFontFaceRegistry registry = backend;
+    ITextMeasurerLineHeight measurer = backend;
+    var registryForTests = backend.FontFaceRegistryForTests ?? throw new InvalidOperationException("IDWriteFactory5 registry unavailable");
+
+    void Prepare(string key, string file)
+    {
+        if (!registry.TryPrepareFont(key, () => Read(file))) throw new InvalidOperationException($"{file} was rejected");
+    }
+
+    Prepare("syn400", "aethersyn-400.ttf");
+    Prepare("syn900", "aethersyn-900.ttf");
+    Prepare("icons", "aethericons-900.ttf");
+    Prepare("tall", "aethertall-400.ttf");
+    var faceSet = new[]
+    {
+        new FontFaceRegistration(1, "syn400"), new FontFaceRegistration(2, "syn900"),
+        new FontFaceRegistration(3, "icons"), new FontFaceRegistration(4, "tall"),
+    };
+    registry.SetFaces(faceSet);
+
+    ComputedStyle Style(uint id, float size, UiFontWeight weight = UiFontWeight.Normal) => new()
+    {
+        FontFamily = "Arial", FontUsedFamily = FontFaceToken.Name(id), FontSize = size, FontWeight = weight,
+    };
+    UiTextMetrics Measure(uint id, string text, float size = 100, float used = -1, UiFontWeight weight = UiFontWeight.Normal) =>
+        measurer.MeasureText(text, Style(id, size, weight), used);
+    void Near(float actual, float expected, string what, float tolerance = .01f)
+    {
+        if (MathF.Abs(actual - expected) > tolerance) throw new InvalidOperationException($"{what}: expected {expected}, got {actual}");
+    }
+
+    // Advances (design units / 1000 * 100 px), face 400 versus 900.
+    Near(Measure(1, "AB C").Width, 180, "AetherSyn 400 'AB C'");
+    Near(Measure(2, "AB C").Width, 210, "AetherSyn 900 'AB C'");
+    Near(Measure(3, "\uF00C").Width, 100, "U+F00C advance");
+    Near(Measure(3, "\uF00D").Width, 80, "U+F00D advance");
+    Near(Measure(3, "\uF00C", 24).Width, 24, "U+F00C at 24px");
+    Near(Measure(3, "\uF00D", 24).Width, 19.2f, "U+F00D at 24px", .02f);
+
+    // No synthetic bold or italic: whatever weight the style carries (the engine chose the face already), the registered 400
+    // face keeps its advances (DirectWrite would otherwise embolden a 400 face for 600+ and widen it by ~2 %).
+    foreach (var weight in new[] { UiFontWeight.Light, UiFontWeight.Normal, (UiFontWeight)550, UiFontWeight.SemiBold, UiFontWeight.Bold, (UiFontWeight)900 })
+    {
+        Near(Measure(1, "AB", weight: weight).Width, 110, $"face 400 requested at {(int)weight}");
+        Near(Measure(2, "AB", weight: weight).Width, 130, $"face 900 requested at {(int)weight}");
+        Near(Measure(1, "ABABABABAB", 1000, weight: weight).Width, 5500, $"face 400 at 1000px requested at {(int)weight}");
+    }
+
+    // Line metrics of the token families (Chrome: round(A), round(D), pitch = used or A + D + gap).
+    var natural = Measure(1, "AB");
+    Near(natural.Height, 100, "1em face natural height");
+    Near(natural.Baseline, 80, "1em face baseline");
+    var lineHeightOne = Measure(3, "\uF00C", used: 100);
+    Near(lineHeightOne.Height, 100, "icon face line-height:1 is exactly 1em");
+    Near(lineHeightOne.Width, 100, "icon box width");
+    var tall = Measure(4, "A");
+    Near(tall.Height, 140, "tall face natural height (A 1000 + D 400)");
+    Near(tall.Baseline, 100, "tall face baseline");
+    var tallOne = Measure(4, "A", used: 100);
+    Near(tallOne.Height, 100, "tall face with line-height:1 keeps 1em");
+    Near(tallOne.Baseline, 80, "tall face line-height:1 baseline = A + floor((100 - 140) / 2)");
+    var empty = Measure(4, "", used: -1);
+    Near(empty.Width, 0, "empty text width");
+    Near(empty.Height, 140, "the strut of the tall face");
+
+    // Distinct tokens, and a family list of an unregistered token degrades to the default face instead of throwing.
+    var stale = measurer.MeasureText("AB", new ComputedStyle { FontFamily = "Arial", FontUsedFamily = FontFaceToken.Name(99), FontSize = 100 }, -1);
+    var segoe = measurer.MeasureText("AB", new ComputedStyle { FontFamily = "Segoe UI", FontSize = 100 }, -1);
+    Near(stale.Width, segoe.Width, "an unknown token uses Segoe UI like an unknown family");
+
+    // Installed-family probe.
+    if (!registry.IsFamilyInstalled("Arial") || !registry.IsFamilyInstalled("arial") || registry.IsFamilyInstalled("Definitely Not A Font") ||
+        registry.IsFamilyInstalled(FontFaceToken.Name(1)) || registry.IsFamilyInstalled(""))
+    {
+        throw new InvalidOperationException("Installed-family probe answered wrongly.");
+    }
+
+    registry.RefreshInstalledFonts();
+    if (!registry.IsFamilyInstalled("Arial")) throw new InvalidOperationException("Probe after a refresh must still find Arial.");
+
+    // Invalid font data is refused and not retained.
+    if (registry.TryPrepareFont("garbage", () => [1, 2, 3, 4, 5, 6, 7, 8]) || registry.TryPrepareFont("empty", () => []) ||
+        registry.TryPrepareFont("none", () => null) ||
+        registry.TryPrepareFont("woff2", () => [(byte)'w', (byte)'O', (byte)'F', (byte)'2', 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))
+    {
+        throw new InvalidOperationException("Invalid font bytes must be rejected.");
+    }
+
+    // Lifetime: bytes live in native memory once per source. 200 rebuilds over alternating face sets must not allocate font memory again
+    // and must not call the reader of a known key (a naive rebuild leaked 1608 copies over 201 rebuilds).
+    var bytesBefore = registryForTests.PreparedBytes;
+    var countBefore = registryForTests.PreparedFontCount;
+    var rebuildsBefore = registryForTests.RebuildCount;
+    var reads = 0;
+    for (var i = 0; i < 200; i++)
+    {
+        registry.TryPrepareFont("syn400", () => { reads++; return null; });
+        registry.SetFaces(i % 2 == 0
+            ? [new FontFaceRegistration(10u + (uint)i, "syn400"), new FontFaceRegistration(300, "icons")]
+            : [new FontFaceRegistration(10u + (uint)i, "syn900"), new FontFaceRegistration(300, "icons")]);
+    }
+
+    if (reads != 0 || registryForTests.PreparedBytes != bytesBefore || registryForTests.PreparedFontCount != countBefore ||
+        registryForTests.RebuildCount - rebuildsBefore != 200)
+    {
+        throw new InvalidOperationException($"Font memory grew across rebuilds: reads={reads}, bytes {bytesBefore}->{registryForTests.PreparedBytes}, files {countBefore}->{registryForTests.PreparedFontCount}.");
+    }
+
+    // An identical face list is not a rebuild.
+    var again = registryForTests.RebuildCount;
+    registry.SetFaces(registryForTests.Faces.ToArray());
+    if (registryForTests.RebuildCount != again) throw new InvalidOperationException("An unchanged face set must not rebuild.");
+    Near(Measure(300, "\uF00C").Width, 100, "a face registered after 200 rebuilds");
+    Near(Measure(209, "AB").Width, 130, "last rebuild (odd iteration) registers the 900 file under id 209");
+
+    // Cache clearing (text formats and text-shadow masks): the same id now names another file.
+    registry.SetFaces([new FontFaceRegistration(1, "syn400")]);
+    Near(Measure(1, "AB").Width, 110, "id 1 = 400 file");
+    var clears = backend.FontFaceCacheClears;
+    registry.SetFaces([new FontFaceRegistration(1, "syn900")]);
+    if (backend.FontFaceCacheClears != clears + 1) throw new InvalidOperationException("A face-table change must clear the caches.");
+    Near(Measure(1, "AB").Width, 130, "id 1 = 900 file after the change (a cached text format would still say 110)");
+
+    var shadow = new DrawTextShadowCommand("AB", new RectF(4, 4, 90, 40), FontFaceToken.Name(1), 20,
+        UiFontWeight.Normal, TextAlign.Start, new BoxShadow(1, 1, 2, 0, new ColorRgba(0, 0, 0, 1), false), Wrap: false);
+    var list = new DisplayList([shadow]);
+    backend.RenderAndCaptureBackBufferForDiagnostics(list, ColorRgba.White);
+    backend.RenderAndCaptureBackBufferForDiagnostics(list, ColorRgba.White);
+    if (backend.LastTextShadowCacheHits != 1) throw new InvalidOperationException($"Expected a text-shadow mask cache hit, got {backend.LastTextShadowCacheHits}.");
+    registry.SetFaces([new FontFaceRegistration(1, "syn400")]);
+    backend.RenderAndCaptureBackBufferForDiagnostics(list, ColorRgba.White);
+    if (backend.LastTextShadowCacheHits != 0) throw new InvalidOperationException("The text-shadow mask cache must be cleared with the face table.");
+
+    // End to end through UiDocumentHost, the native engine and DirectWrite: CSS selection (550 -> 900 face) and icon boxes.
+    registry.SetFaces([]);
+    using var hostWindow = HiddenWindow.Create(400, 800);
+    using var hostBackend = new Direct2DRenderBackend(hostWindow.Handle, 400, 800, 1, DriverType.Warp);
+    var css = """
+        @font-face{font-family:AetherSyn;font-weight:400;src:url(aethersyn-400.ttf) format("truetype")}
+        @font-face{font-family:AetherSyn;font-weight:900;src:url(data:font/ttf;base64,__B64__) format("truetype")}
+        @font-face{font-family:AetherIcons;font-weight:900;src:url(aethericons-900.ttf)}
+        html,body{margin:0;background:#fff}
+        .t{display:inline-block;font-family:AetherSyn;font-size:100px;line-height:1;white-space:pre}
+        .b{display:block}
+        .fas{display:inline-block;font-family:AetherIcons;font-weight:900;font-style:normal;font-size:100px;line-height:1}
+        .c::before{content:"\f00c"}
+        .x{--fa:"\f00d"}.x::before{content:var(--fa)}
+        """.Replace("__B64__", Convert.ToBase64String(Read("aethersyn-900.ttf")));
+    var html = "<style>" + css + "</style><body>" +
+        string.Concat(new[] { 300, 400, 500, 550, 600, 700, 900 }.Select(w => $"<div class='b'><div id='w{w}' class='t' style='font-weight:{w}'>AB</div></div>")) +
+        "<div class='b'><div id='list' class='t' style='font-family:Nope,AetherSyn'>AB</div></div>" +
+        "<div class='b'><i id='ic' class='fas c'></i></div><div class='b'><i id='ix' class='fas x'></i></div></body>";
+    using var host = new UiDocumentHost(new RawMarkupComponent(html), hostBackend, hostBackend,
+        new UiHostOptions { Width = 400, Height = 800, FontBasePath = fonts });
+    host.SetViewport(400, 800, 1);
+    host.Render();
+    var layout = host.Layout ?? throw new InvalidOperationException("no layout");
+    (float W, float H) Box(string id)
+    {
+        var b = layout.FindPrimaryBox(host.Document!.GetElementById(id)!)!.BorderBox;
+        return (b.Width, b.Height);
+    }
+
+    foreach (var (id, expected) in new[] { ("w300", 110f), ("w400", 110f), ("w500", 110f), ("w550", 130f), ("w600", 130f), ("w700", 130f), ("w900", 130f), ("list", 110f) })
+    {
+        var (w, h) = Box(id);
+        Near(w, expected, $"#{id} width (face selected by the engine, no synthetic bold)");
+        Near(h, 100, $"#{id} height");
+    }
+
+    var icon = Box("ic");
+    var times = Box("ix");
+    Near(icon.W, 100, "icon U+F00C box width");
+    Near(icon.H, 100, "icon U+F00C line-height:1 box height");
+    Near(times.W, 80, "icon U+F00D (via var()) box width");
+    Near(times.H, 100, "icon U+F00D box height");
+    if (!layout.Root.DescendantsAndSelf().Any(static b => b.Text is { Length: > 0 }))
+    {
+        throw new InvalidOperationException("The host painted no text boxes.");
     }
 }
 

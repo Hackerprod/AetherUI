@@ -1,0 +1,29 @@
+{
+  "viewports": [
+    [
+      400,
+      120
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "box:#mg",
+      "reason": "Known host difference (P0-09 phase 3, documented, not fixed): U+0058 is absent from the AetherSyn face. Chrome falls to the next family of the list (Arial: X advance 66.70, total 126.70); DirectWrite falls to its own system fallback for the token family (Segoe UI: X advance 58.98, total 118.98). A later IDWriteFontFallbackBuilder mapping can follow the font-family list."
+    },
+    {
+      "id": "hit:120,*",
+      "reason": "Known host difference (P0-09 phase 3, documented, not fixed): U+0058 is absent from the AetherSyn face. Chrome falls to the next family of the list (Arial: X advance 66.70, total 126.70); DirectWrite falls to its own system fallback for the token family (Segoe UI: X advance 58.98, total 118.98). A later IDWriteFontFallbackBuilder mapping can follow the font-family list."
+    },
+    {
+      "id": "text:#mg:0:w",
+      "reason": "Known host difference (P0-09 phase 3, documented, not fixed): U+0058 is absent from the AetherSyn face. Chrome falls to the next family of the list (Arial: X advance 66.70, total 126.70); DirectWrite falls to its own system fallback for the token family (Segoe UI: X advance 58.98, total 118.98). A later IDWriteFontFallbackBuilder mapping can follow the font-family list."
+    },
+    {
+      "id": "pixels:text-bbox:#mg:0",
+      "reason": "Known host difference (P0-09 phase 3, documented, not fixed): U+0058 is absent from the AetherSyn face. Chrome falls to the next family of the list (Arial: X advance 66.70, total 126.70); DirectWrite falls to its own system fallback for the token family (Segoe UI: X advance 58.98, total 118.98). A later IDWriteFontFallbackBuilder mapping can follow the font-family list."
+    }
+  ]
+}

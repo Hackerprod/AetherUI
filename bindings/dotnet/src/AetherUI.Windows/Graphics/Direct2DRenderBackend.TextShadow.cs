@@ -48,7 +48,8 @@ public sealed partial class Direct2DRenderBackend
         {
             target.Target = mask.Bitmap;
             BeginDrawSegment(target);
-            Direct2DTextShadowPainter.RenderGlyphMask(target, _writeFactory, command, mask, _dpiScale);
+            Direct2DTextShadowPainter.RenderGlyphMask(target, _writeFactory, command, mask, _dpiScale,
+                TokenCollection(command.FontFamily));
             var result = EndDrawSegment(target);
             if (result.Failure)
             {

@@ -23,6 +23,8 @@ public sealed partial class Direct2DRenderBackend : ITextMeasurerLineHeight
     private DirectWriteFaceMetrics ResolveFaceMetrics(string family, UiFontWeight weight)
     {
         family = string.IsNullOrWhiteSpace(family) ? "Segoe UI" : family;
+        if (FontFaceToken.IsToken(family) && TokenCollection(family) is null) family = "Segoe UI";
+        weight = EffectiveWeight(family, weight);
         var key = new FaceMetricsKey(family, weight);
         if (_faceMetrics.TryGetValue(key, out var cached))
         {
@@ -56,14 +58,14 @@ public sealed partial class Direct2DRenderBackend : ITextMeasurerLineHeight
         ArgumentNullException.ThrowIfNull(style);
 
         var size = float.IsFinite(style.FontSize) && style.FontSize > 0 ? style.FontSize : 16f;
-        var line = ResolveFaceMetrics(style.FontFamily, style.FontWeight).Line(size, usedLineHeight);
+        var line = ResolveFaceMetrics(style.EffectiveFontFamily, style.FontWeight).Line(size, usedLineHeight);
         if (text.Length == 0)
         {
             return new UiTextMetrics(0, line.Pitch, line.Baseline);
         }
 
         var width = float.IsFinite(maxWidth) && maxWidth > 0 ? maxWidth : 1_000_000f;
-        var format = GetTextFormat(style.FontFamily, size, style.FontWeight, UiTextAlign.Start, wrap: false, verticalCenter: false);
+        var format = GetTextFormat(style.EffectiveFontFamily, size, style.FontWeight, UiTextAlign.Start, wrap: false, verticalCenter: false);
         using var layout = _writeFactory.CreateTextLayout(text, format, width, MathF.Max(256f, line.Pitch * 4f));
         var lines = new LineMetrics[1];
         layout.GetLineMetrics(lines, out var lineCount);

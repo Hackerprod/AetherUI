@@ -1,3 +1,4 @@
+using AetherUI.Layout;
 using System.Numerics;
 using AetherUI.Primitives;
 using AetherUI.Rendering;
@@ -68,7 +69,8 @@ internal static class Direct2DTextShadowPainter
         IDWriteFactory2 writeFactory,
         DrawTextShadowCommand command,
         GlyphMask mask,
-        float dpiScale)
+        float dpiScale,
+        IDWriteFontCollection? tokenCollection = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(writeFactory);
@@ -84,13 +86,15 @@ internal static class Direct2DTextShadowPainter
         target.Transform = Matrix3x2.Identity;
         target.Clear(new Color4(0, 0, 0, 0));
 
-        var format = CreateFormat(writeFactory, command);
+        var format = CreateFormat(writeFactory, command, tokenCollection);
         using (format)
         using (var layout = writeFactory.CreateTextLayout(command.Text, format, rectangle.Width, rectangle.Height))
         using (var brush = target.CreateSolidColorBrush(new Color4(1, 1, 1, 1)))
         {
             var overflow = verticalPadding - padding;
-            var face = DirectWriteFaceMetrics.TryResolve(writeFactory, null, command.FontFamily, command.FontWeight);
+            var face = tokenCollection is null
+                ? DirectWriteFaceMetrics.TryResolve(writeFactory, null, command.FontFamily, command.FontWeight)
+                : DirectWriteFaceMetrics.TryResolve(writeFactory, tokenCollection, command.FontFamily, AetherUI.Css.FontWeight.Normal);
             if (face is { } resolved && resolved.TryGetUniformSpacing(
                     command.Text, command.Wrap, ValidSize(command.FontSize), rectangle.Height, out var lineHeight, out var baseline))
             {
@@ -135,16 +139,20 @@ internal static class Direct2DTextShadowPainter
             CompositeMode.SourceOver);
     }
 
-    private static IDWriteTextFormat CreateFormat(IDWriteFactory2 factory, DrawTextShadowCommand command)
+    private static IDWriteTextFormat CreateFormat(
+        IDWriteFactory2 factory, DrawTextShadowCommand command, IDWriteFontCollection? tokenCollection)
     {
         var family = string.IsNullOrWhiteSpace(command.FontFamily) ? "Segoe UI" : command.FontFamily;
         var size = float.IsFinite(command.FontSize) && command.FontSize > 0 ? command.FontSize : 16f;
-        var format = factory.CreateTextFormat(
-            family,
-            (FontWeight)(ushort)command.FontWeight,
-            FontStyle.Normal,
-            FontStretch.Normal,
-            size);
+        var format = tokenCollection is not null
+            // @font-face token: registered at weight 400 and always requested at 400/Normal (no synthetic bold).
+            ? factory.CreateTextFormat(family, tokenCollection, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, size)
+            : factory.CreateTextFormat(
+                FontFaceToken.IsToken(family) ? "Segoe UI" : family,
+                (FontWeight)(ushort)command.FontWeight,
+                FontStyle.Normal,
+                FontStretch.Normal,
+                size);
         format.TextAlignment = command.Alignment switch
         {
             AetherUI.Css.TextAlign.Center => TextAlignment.Center,

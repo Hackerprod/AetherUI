@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+@font-face{font-family:"Aether Icons";font-weight:900;font-style:normal;src:url(../../fonts/aethericons-900.ttf) format("truetype")}
+html,body{margin:0;padding:0;background-color:#ffffff;color:#000000;font-family:Arial;font-size:16px;font-weight:400;line-height:normal}
+.row{display:block;height:64px;margin:0 0 4px 8px}
+.lbl{display:inline-block;font-family:Arial;font-size:16px;line-height:1.25;margin-left:8px;color:#202020}
+.fas{font-family:"Aether Icons";font-weight:900;font-style:normal;display:inline-block;line-height:1;color:#1a5fb4}
+.fa-check::before{content:"\f00c"}
+.fa-times{--fa:"\f00d"}
+.fa-times::before{content:var(--fa)}
+.fa-esc::before{content:'\f00c'}
+.dot{display:inline-block;margin-left:8px}
+.dot::before{content:"";display:block;width:8px;height:8px;background-color:#e01b24}
+</style></head><body>
+<div class="row"><i id="i20" class="fas fa-check" style="font-size:20px"></i><div class="lbl">check 20</div></div>
+<div class="row"><i id="i40" class="fas fa-check" style="font-size:40px"></i><div class="lbl">check 40</div></div>
+<div class="row"><i id="x40" class="fas fa-times" style="font-size:40px"></i><div class="lbl">times var() 40</div></div>
+<div class="row"><i id="e60" class="fas fa-esc" style="font-size:60px"></i><div class="lbl">single quotes 60</div></div>
+<div class="row"><i id="r20" class="fas fa-check" style="font-size:20px;transform:rotate(45deg)"></i><div class="lbl">rotated 20</div><div id="d1" class="dot"></div></div>
+</body></html>

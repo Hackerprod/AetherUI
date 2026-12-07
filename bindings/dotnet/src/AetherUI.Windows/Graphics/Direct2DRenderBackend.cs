@@ -142,9 +142,12 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
         IDWriteFactory2? writeFactory = null;
         try
         {
-            writeFactory = DWrite.DWriteCreateFactory<IDWriteFactory2>();
+            // One factory for everything. IDWriteFactory5 (in-memory font sets, @font-face) when the OS has it (Windows 10 1809+).
+            try { writeFactory = DWrite.DWriteCreateFactory<IDWriteFactory5>(); }
+            catch (Exception) { writeFactory = DWrite.DWriteCreateFactory<IDWriteFactory2>(); }
             _d2dFactory = d2dFactory;
             _writeFactory = writeFactory;
+            CreateFontFaceRegistry();
             CreateDeviceResources();
         }
         catch
@@ -634,18 +637,33 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
     {
         family = string.IsNullOrWhiteSpace(family) ? "Segoe UI" : family;
         fontSize = float.IsFinite(fontSize) && fontSize > 0 ? fontSize : 16f;
+        var tokenCollection = TokenCollection(family);
+        if (FontFaceToken.IsToken(family) && tokenCollection is null)
+        {
+            family = "Segoe UI"; // a token whose face set is gone (stale display list): draw with the default face
+        }
+
+        weight = EffectiveWeight(family, weight);
         var key = new TextFormatKey(family, fontSize, weight, alignment, wrap, verticalCenter);
         if (_textFormats.TryGetValue(key, out var cached))
         {
             return cached;
         }
 
-        var format = _writeFactory.CreateTextFormat(
-            family,
-            (DWriteFontWeight)(ushort)weight,
-            Vortice.DirectWrite.FontStyle.Normal,
-            FontStretch.Normal,
-            fontSize);
+        var format = tokenCollection is null
+            ? _writeFactory.CreateTextFormat(
+                family,
+                (DWriteFontWeight)(ushort)weight,
+                Vortice.DirectWrite.FontStyle.Normal,
+                FontStretch.Normal,
+                fontSize)
+            : _writeFactory.CreateTextFormat(
+                family,
+                tokenCollection,
+                DWriteFontWeight.Normal,
+                Vortice.DirectWrite.FontStyle.Normal,
+                FontStretch.Normal,
+                fontSize);
         format.TextAlignment = alignment switch
         {
             UiTextAlign.Center => DWriteTextAlignment.Center,
@@ -1202,6 +1220,8 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
 
         _textFormats.Clear();
         _faceMetrics.Clear();
+        _fontFaces?.Dispose();
+        _fontFaces = null;
         _writeFactory.Dispose();
         _d2dFactory.Dispose();
         _disposed = true;
