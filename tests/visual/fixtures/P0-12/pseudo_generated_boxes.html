@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-12 pseudo_generated_boxes</title><style>
+html,body{margin:0;background:#ffffff;color:#202020}
+html{font-family:Arial;font-size:14px;line-height:20px}
+.sw{position:relative;display:block;width:44px;height:24px;margin:8px 10px;background:#9ca3af}
+.sw::before{content:"";position:absolute;left:2px;top:2px;width:20px;height:20px;background:#ffffff}
+.sw.on{background:#2563eb}.sw.on::before{left:22px}
+.sw::after{content:"";position:absolute;right:0;bottom:0;width:6px;height:6px;background:#ef4444}
+.bar{display:block;margin:8px 10px;height:20px;background:#e5e7eb}
+.bar::before{content:"";display:inline-block;width:30px;height:20px;background:#22c55e;vertical-align:top}
+.bar::after{content:"";display:inline-block;width:30px;height:20px;background:#3b82f6;vertical-align:top}
+.lab{display:flex;gap:6px;margin:8px 10px;align-items:center}
+.lab::before{content:"";display:block;width:12px;height:12px;background:#f59e0b}
+.nc::before{content:none}
+.dn::after{content:"";display:none}
+</style></head><body>
+<div class="sw" id="s1"></div><div class="sw on" id="s2"></div>
+<div class="bar" id="bar"></div>
+<div class="lab" id="lab"><div id="lt" style="width:40px;height:12px;background:#9ca3af"></div></div>
+<div class="lab nc" id="nc"><div id="nt" style="width:40px;height:12px;background:#9ca3af"></div></div>
+</body></html>

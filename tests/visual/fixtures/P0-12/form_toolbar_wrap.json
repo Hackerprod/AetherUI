@@ -1,0 +1,29 @@
+{
+ "viewports": [
+  [
+   360,
+   640
+  ],
+  [
+   768,
+   800
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "style:#b1:display",
+   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
+  },
+  {
+   "id": "style:#b2:display",
+   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
+  },
+  {
+   "id": "style:#b3:display",
+   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
+  }
+ ]
+}

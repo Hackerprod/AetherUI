@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-12 pointer_events_overlay</title><style>
+html,body{margin:0;background:#ffffff;color:#202020}
+html{font-family:Arial;font-size:14px;line-height:20px}
+#base{position:absolute;left:10px;top:10px;width:200px;height:100px;background:#e5e7eb}
+#ov{position:absolute;left:30px;top:30px;width:200px;height:100px;background:#3b82f6;pointer-events:none;opacity:0.5}
+#ov2{position:absolute;left:60px;top:60px;width:100px;height:60px;background:#ef4444}
+#ov2c{position:absolute;left:10px;top:10px;width:40px;height:20px;background:#22c55e;pointer-events:auto}
+#ov3{position:absolute;left:230px;top:20px;width:80px;height:80px;background:#f59e0b;pointer-events:none}
+#ov3c{position:absolute;left:10px;top:10px;width:40px;height:40px;background:#8b5cf6;pointer-events:auto}
+</style></head><body>
+<div id="base"></div><div id="ov"></div><div id="ov2"><div id="ov2c"></div></div><div id="ov3"><div id="ov3c"></div></div>
+</body></html>

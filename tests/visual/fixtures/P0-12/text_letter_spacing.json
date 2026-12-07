@@ -1,0 +1,41 @@
+{
+ "viewports": [
+  [
+   360,
+   160
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "text:#c:0:w",
+   "reason": "Engine gap (P1-11): letter-spacing is cascaded and exposed in the computed style but has no effect on text measurement or painting (line width and ink are those of letter-spacing:normal)"
+  },
+  {
+   "id": "text:#h:0:w",
+   "reason": "Engine gap (P1-11): letter-spacing is cascaded and exposed in the computed style but has no effect on text measurement or painting (line width and ink are those of letter-spacing:normal)"
+  },
+  {
+   "id": "text:#b:0:w",
+   "reason": "Engine gap (P1-11): letter-spacing is cascaded and exposed in the computed style but has no effect on text measurement or painting (line width and ink are those of letter-spacing:normal)"
+  },
+  {
+   "id": "pixels:text-bbox:#b:0",
+   "reason": "Engine gap (P1-11): letter-spacing is cascaded and exposed in the computed style but has no effect on text measurement or painting (line width and ink are those of letter-spacing:normal)"
+  },
+  {
+   "id": "pixels:text-bbox:#c:0",
+   "reason": "Engine gap (P1-11): letter-spacing is cascaded and exposed in the computed style but has no effect on text measurement or painting (line width and ink are those of letter-spacing:normal)"
+  },
+  {
+   "id": "pixels:text-bbox:#h:0",
+   "reason": "Engine gap (P1-11): letter-spacing is cascaded and exposed in the computed style but has no effect on text measurement or painting (line width and ink are those of letter-spacing:normal)"
+  },
+  {
+   "id": "pixels:flat:#h",
+   "reason": "Engine gap (P1-11): letter-spacing is cascaded and exposed in the computed style but has no effect on text measurement or painting (line width and ink are those of letter-spacing:normal)"
+  }
+ ]
+}

@@ -1,0 +1,41 @@
+{
+ "viewports": [
+  [
+   300,
+   160
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "pixels:flat:html",
+   "reason": "Engine gap (existing backlog G3, shadow spread on radius-0 boxes): the spread ring of a box with border-radius 0 gets rounded outer corners (Direct2DBoxShadowPainter inflates the radii by the spread); Chrome keeps square corners. Only the corner pixels differ"
+  },
+  {
+   "id": "pixels:edge-away:html",
+   "reason": "Engine gap (existing backlog G3, shadow spread on radius-0 boxes): the spread ring of a box with border-radius 0 gets rounded outer corners (Direct2DBoxShadowPainter inflates the radii by the spread); Chrome keeps square corners. Only the corner pixels differ"
+  },
+  {
+   "id": "pixels:edge-away:#c",
+   "reason": "VIS-03 rasterizer difference, not a layout gap: anti-aliased arc pixels lie away from any axis-aligned box edge, which the harness edge gate treats as deviations (max channel delta 64/255); geometry and flat fills equal"
+  },
+  {
+   "id": "pixels:edge-away:#d",
+   "reason": "VIS-03 rasterizer difference, not a layout gap: anti-aliased arc pixels lie away from any axis-aligned box edge, which the harness edge gate treats as deviations (max channel delta 64/255); geometry and flat fills equal"
+  },
+  {
+   "id": "pixels:edge-away:#e",
+   "reason": "VIS-03 rasterizer difference, not a layout gap: anti-aliased arc pixels lie away from any axis-aligned box edge, which the harness edge gate treats as deviations (max channel delta 64/255); geometry and flat fills equal"
+  },
+  {
+   "id": "pixels:edge-away:#m",
+   "reason": "VIS-03 rasterizer difference, not a layout gap: anti-aliased arc pixels lie away from any axis-aligned box edge, which the harness edge gate treats as deviations (max channel delta 64/255); geometry and flat fills equal"
+  },
+  {
+   "id": "pixels:edge-safety",
+   "reason": "VIS-03 rasterizer difference, not a layout gap: anti-aliased arc pixels lie away from any axis-aligned box edge, which the harness edge gate treats as deviations (max channel delta 64/255); geometry and flat fills equal"
+  }
+ ]
+}

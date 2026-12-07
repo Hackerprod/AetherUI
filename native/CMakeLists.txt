@@ -2778,3 +2778,68 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
 endif()
+
+# P0-12: formerly unregistered engine-logic tests. They use internal
+# (non-exported) core symbols, so they link a private object copy of the core
+# sources (same idea as aether_background_image_test_core, but with flags that
+# MSVC accepts). They rely on assert()/#error NDEBUG, hence -UNDEBUG.
+if(AETHERUI_BUILD_TESTS)
+    get_target_property(p0_12_core_sources aether_core SOURCES)
+    add_library(aether_p0_12_test_core OBJECT ${p0_12_core_sources})
+    target_include_directories(aether_p0_12_test_core PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_p0_12_test_core PRIVATE AETHER_EXPORTS)
+    if(MSVC)
+        set(p0_12_test_options /UNDEBUG)
+    else()
+        set(p0_12_test_options -ffp-contract=off -UNDEBUG)
+    endif()
+    foreach(p0_12_test
+            text_request contextual_math contextual_math_state h4_layout
+            typography_same_stage typography_same_stage_runtime)
+        string(REPLACE "_" "-" p0_12_name "${p0_12_test}")
+        add_executable(aether_${p0_12_test}_test tests/test_${p0_12_test}.cpp
+            $<TARGET_OBJECTS:aether_p0_12_test_core>)
+        target_include_directories(aether_${p0_12_test}_test PRIVATE include src src/rendering/preparation/include)
+        target_compile_definitions(aether_${p0_12_test}_test PRIVATE AETHER_EXPORTS)
+        target_compile_options(aether_${p0_12_test}_test PRIVATE ${p0_12_test_options})
+        target_link_libraries(aether_${p0_12_test}_test PRIVATE Threads::Threads)
+        if(p0_12_test STREQUAL "text_request")
+            target_sources(aether_${p0_12_test}_test PRIVATE src/rendering/text/text_request.cpp)
+        endif()
+        add_test(NAME aether.${p0_12_name} COMMAND aether_${p0_12_test}_test)
+    endforeach()
+
+    # The coverage test #includes style_runtime_core.cpp itself, so it links
+    # the core objects without that translation unit.
+    add_executable(aether_typography_same_stage_coverage_test tests/test_typography_same_stage_coverage.cpp
+        $<FILTER:$<TARGET_OBJECTS:aether_p0_12_test_core>,EXCLUDE,style_runtime_core>)
+    target_include_directories(aether_typography_same_stage_coverage_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_typography_same_stage_coverage_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_typography_same_stage_coverage_test PRIVATE ${p0_12_test_options})
+    target_link_libraries(aether_typography_same_stage_coverage_test PRIVATE Threads::Threads)
+    add_test(NAME aether.typography-same-stage-coverage COMMAND aether_typography_same_stage_coverage_test)
+
+    # Compile-fail guards: every write through a frozen metadata reference must
+    # be rejected by the compiler (see the header of the source file). A case
+    # passes only if the compiler reports a real error (not a missing include),
+    # so a broken toolchain cannot pass it by accident.
+    foreach(p0_12_neg RANGE 1 8)
+        if(MSVC)
+            add_test(NAME aether.frozen-runtime-metadata-negative-${p0_12_neg}
+                COMMAND ${CMAKE_CXX_COMPILER} /nologo /std:c++20 /EHsc /Zs /utf-8
+                    /DFROZEN_METADATA_NEGATIVE=${p0_12_neg}
+                    /I${CMAKE_CURRENT_SOURCE_DIR}/include /I${CMAKE_CURRENT_SOURCE_DIR}/src
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/frozen_runtime_metadata_negative.cpp)
+            set_tests_properties(aether.frozen-runtime-metadata-negative-${p0_12_neg} PROPERTIES
+                PASS_REGULAR_EXPRESSION "error C[23][0-9][0-9][0-9]")
+        else()
+            add_test(NAME aether.frozen-runtime-metadata-negative-${p0_12_neg}
+                COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -fsyntax-only
+                    -DFROZEN_METADATA_NEGATIVE=${p0_12_neg}
+                    -I${CMAKE_CURRENT_SOURCE_DIR}/include -I${CMAKE_CURRENT_SOURCE_DIR}/src
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/frozen_runtime_metadata_negative.cpp)
+            set_tests_properties(aether.frozen-runtime-metadata-negative-${p0_12_neg} PROPERTIES
+                PASS_REGULAR_EXPRESSION "frozen_runtime_metadata_negative.cpp:[0-9]+:[0-9]+: error: ")
+        endif()
+    endforeach()
+endif()

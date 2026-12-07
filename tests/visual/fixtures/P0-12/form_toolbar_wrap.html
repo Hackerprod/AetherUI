@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-12 form_toolbar_wrap</title><style>
+html,body{margin:0;background:#ffffff;color:#202020}
+html{font-family:Arial;font-size:14px;line-height:20px}
+*{box-sizing:border-box}
+.bar{display:flex;flex-wrap:wrap;gap:8px 12px;padding:12px;background:#f3f4f6;align-items:center}
+.btn{height:32px;border:1px solid #6b7280;border-radius:4px;background:#ffffff;color:#202020;font-family:Arial;font-size:14px;line-height:20px;padding:0 10px}
+.w1{width:96px}.w2{width:120px}.w3{width:140px}
+.sp{margin-left:auto}
+.sel{flex:1 1 160px;min-width:160px;max-width:240px;height:32px;background:#e5e7eb;border:1px solid #9ca3af;border-radius:4px}
+.tag{display:block;height:24px;padding:0 8px;background:#dbeafe;color:#1e40af;font-size:12px;line-height:24px;border-radius:12px}
+</style></head><body>
+<div class="bar" id="bar">
+<button class="btn w1" id="b1" type="button">Refresh</button>
+<button class="btn w2" id="b2" type="button">Export all</button>
+<div class="sel" id="s1"></div>
+<button class="btn w3 sp" id="b3" type="button">Create new</button>
+<div class="tag" id="t1">beta</div>
+<div class="tag" id="t2">internal</div>
+</div>
+</body></html>

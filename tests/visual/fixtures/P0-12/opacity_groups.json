@@ -1,0 +1,25 @@
+{
+ "viewports": [
+  [
+   360,
+   220
+  ],
+  [
+   768,
+   220
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "pixels:flat:#o1c",
+   "reason": "Engine gap (backlog OPAC-01): opacity is not applied as a group: a child that overlaps its opacity<1 parent is blended with the parent pixels instead of being composited inside the isolated group first (Chrome); only the overlap area differs"
+  },
+  {
+   "id": "pixels:flat:#o2c",
+   "reason": "Engine gap (backlog OPAC-01): opacity is not applied as a group: a child that overlaps its opacity<1 parent is blended with the parent pixels instead of being composited inside the isolated group first (Chrome); only the overlap area differs"
+  }
+ ]
+}

@@ -160,6 +160,8 @@ Fixture rules (from the validation):
    The tool rebuild stamp (`vis_env.tool_sources_hash`) now covers every `*.cs` of `AetherUI.Core`, `AetherUI.Core.Native.Interop` and `AetherUI.Windows`.
    `fixed_overlay_in_main` is a strict xfail: `position:fixed` inside an overflow/scroll ancestor (P0-11b); `position:sticky` is dropped as an unknown keyword (P1-07).
 
+11. Regression guard fixtures (P0-12, `fixtures/P0-12`). Fixtures must not depend on a machine setting (no `prefers-reduced-motion`, `prefers-color-scheme`, `pointer`/`hover` media features: the host and Chrome may disagree). Strict xfails whose reason starts with `VIS-03` are harness limitations, not engine gaps: the word records of a `text-transform` run (Chrome reports source text, the engine the transformed words) and the value text inside form controls are not compared, and anti-aliased arcs / rotated edges away from axis-aligned box edges fail the edge gate. VIS-03 is the backlog item that fixes the harness (case-folded word compare, curved/rotated edge gate); remove the xfails when it lands.
+
 ## Synthetic fonts (P0-08/P0-09)
 
 `fonts/*.ttf` are tiny TrueType fonts of filled rectangles with known advances (units-per-em 1000): `aethersyn-400/900` (A 600/700, B 500/600, C 400/500, space 300),

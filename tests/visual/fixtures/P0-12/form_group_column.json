@@ -1,0 +1,73 @@
+{
+ "viewports": [
+  [
+   360,
+   640
+  ],
+  [
+   768,
+   800
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "style:#l1:display",
+   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
+  },
+  {
+   "id": "style:#a:display",
+   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
+  },
+  {
+   "id": "style:#h1:display",
+   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
+  },
+  {
+   "id": "style:#l2:display",
+   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
+  },
+  {
+   "id": "style:#h:display",
+   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
+  },
+  {
+   "id": "style:#l3:display",
+   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
+  },
+  {
+   "id": "style:#pt:display",
+   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
+  },
+  {
+   "id": "style:#b:display",
+   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
+  },
+  {
+   "id": "style:#a:overflowX",
+   "reason": "Engine gap (P1-02 control UA sheet): input has no overflow:clip default (Chrome computed overflow clip); no layout or paint effect here"
+  },
+  {
+   "id": "style:#a:overflowY",
+   "reason": "Engine gap (P1-02 control UA sheet): input has no overflow:clip default (Chrome computed overflow clip); no layout or paint effect here"
+  },
+  {
+   "id": "style:#h:overflowX",
+   "reason": "Engine gap (P1-02 control UA sheet): input has no overflow:clip default (Chrome computed overflow clip); no layout or paint effect here"
+  },
+  {
+   "id": "style:#h:overflowY",
+   "reason": "Engine gap (P1-02 control UA sheet): input has no overflow:clip default (Chrome computed overflow clip); no layout or paint effect here"
+  },
+  {
+   "id": "style:#pt:overflowX",
+   "reason": "Engine gap (P1-02 control UA sheet): input has no overflow:clip default (Chrome computed overflow clip); no layout or paint effect here"
+  },
+  {
+   "id": "style:#pt:overflowY",
+   "reason": "Engine gap (P1-02 control UA sheet): input has no overflow:clip default (Chrome computed overflow clip); no layout or paint effect here"
+  }
+ ]
+}

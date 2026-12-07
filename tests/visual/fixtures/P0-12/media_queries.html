@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-12 media_queries</title><style>
+html,body{margin:0;background:#ffffff;color:#202020}
+html{font-family:Arial;font-size:14px;line-height:20px}
+.l{display:flex;gap:4px;margin:0 0 6px 10px;height:16px}
+.l>div{width:24px;height:16px;background:#d1d5db}
+@media (min-width:640px){#m1{background:#ef4444}}
+@media (max-width:767px){#m2{background:#22c55e}}
+@media (min-width:640px) and (max-width:1023px){#m3{background:#3b82f6}}
+@media not all and (min-width:640px){#m4{background:#f59e0b}}
+@media (min-width:1024px),(max-width:400px){#m7{background:#8b5cf6}}
+@media screen and (min-width:768px){#m8{background:#ec4899}}
+@media (min-width:640px){@media (min-width:0px){#m9{background:#ef4444}}}
+@media (width:768px){#m10{background:#14b8a6}}
+@media (min-width:1280px){#m11{width:60px}}
+@media (min-width:40em){#m12{background:#ef4444}}
+@media (min-width:640px){.rr{display:none}}
+</style></head><body>
+<div class="l" id="a"><div id="m1"></div><div id="m2"></div><div id="m3"></div><div id="m4"></div><div id="m7"></div><div id="m8"></div><div id="m10"></div><div id="m11"></div><div id="m12"></div><div class="rr" id="m13"></div></div>
+</body></html>

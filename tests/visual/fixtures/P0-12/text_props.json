@@ -1,0 +1,29 @@
+{
+ "viewports": [
+  [
+   360,
+   420
+  ],
+  [
+   768,
+   420
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "text:#a:0:words",
+   "reason": "VIS-03 harness limitation, not an engine gap: Chrome's DOM word records carry the source text, the engine reports the text-transformed words; widths and lines are equal"
+  },
+  {
+   "id": "text:#b:0:words",
+   "reason": "VIS-03 harness limitation, not an engine gap: Chrome's DOM word records carry the source text, the engine reports the text-transformed words; widths and lines are equal"
+  },
+  {
+   "id": "text:#g:0:words",
+   "reason": "VIS-03 harness limitation, not an engine gap: Chrome's DOM word records carry the source text, the engine reports the text-transformed words; widths and lines are equal"
+  }
+ ]
+}

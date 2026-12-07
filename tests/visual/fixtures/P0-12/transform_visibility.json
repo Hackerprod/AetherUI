@@ -1,0 +1,76 @@
+{
+ "viewports": [
+  [
+   400,
+   220
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "hit:120,110",
+   "reason": "Engine gap (existing backlog G1): hit testing ignores CSS transforms (both LayoutResult.HitTest and the host pointer path test the untransformed layout box); Chrome hits the painted, transformed box"
+  },
+  {
+   "id": "hit:320,110",
+   "reason": "Engine gap (existing backlog G1): hit testing ignores CSS transforms (both LayoutResult.HitTest and the host pointer path test the untransformed layout box); Chrome hits the painted, transformed box"
+  },
+  {
+   "id": "pixels:edge-away:#c",
+   "reason": "Rasterizer/harness: anti-aliased edges of a rotated or skewed box lie away from the axis-aligned box edges, which the edge gate treats as deviations (max channel delta 25/255); flat fills and boxes equal"
+  },
+  {
+   "id": "pixels:edge-away:#e",
+   "reason": "Rasterizer/harness: anti-aliased edges of a rotated or skewed box lie away from the axis-aligned box edges, which the edge gate treats as deviations (max channel delta 25/255); flat fills and boxes equal"
+  }
+ ],
+ "hit": "native",
+ "hit_points": [
+  [
+   40,
+   30
+  ],
+  [
+   130,
+   40
+  ],
+  [
+   210,
+   30
+  ],
+  [
+   320,
+   40
+  ],
+  [
+   30,
+   120
+  ],
+  [
+   120,
+   120
+  ],
+  [
+   220,
+   120
+  ],
+  [
+   320,
+   110
+  ],
+  [
+   30,
+   180
+  ],
+  [
+   100,
+   180
+  ],
+  [
+   170,
+   180
+  ]
+ ]
+}

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-12 form_group_column</title><style>
+html,body{margin:0;background:#ffffff;color:#202020}
+html{font-family:Arial;font-size:14px;line-height:20px}
+*{box-sizing:border-box}
+.form{display:flex;flex-direction:column;gap:16px;padding:16px;background:#f3f4f6}
+.group{display:flex;flex-direction:column;gap:4px}
+.group label{font-weight:bold;color:#333333}
+.group input{width:100%;height:36px;border:1px solid #888888;border-radius:4px;padding:0 8px;background:#ffffff;color:#202020;font-family:Arial;font-size:14px;line-height:20px}
+.group .hint{font-size:12px;line-height:16px;color:#6b7280}
+.fs{border:1px solid #9ca3af;border-radius:6px;padding:12px;background:#ffffff}
+.fs .title{font-weight:bold;margin-bottom:8px;color:#111827}
+.inline{display:flex;gap:8px}
+.inline .group{flex:1 1 0%;min-width:0}
+.btn{align-self:flex-start;height:36px;padding:0 20px;border:0;border-radius:4px;background:#16a34a;color:#ffffff;font-family:Arial;font-size:14px;line-height:20px}
+</style></head><body>
+<form class="form" id="f">
+<div class="group" id="g1"><label id="l1" for="a">Display name</label><input id="a" type="text"><span class="hint" id="h1">Shown to other users</span></div>
+<div class="fs" id="fs"><div class="title" id="t">Network</div>
+<div class="inline" id="in"><div class="group" id="g2"><label id="l2" for="h">Host</label><input id="h" type="text"></div><div class="group" id="g3"><label id="l3" for="pt">Port</label><input id="pt" type="text"></div></div></div>
+<button class="btn" id="b" type="submit">Apply</button>
+</form>
+</body></html>

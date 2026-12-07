@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-12 selectors_attr_escape</title><style>
+html,body{margin:0;background:#ffffff;color:#202020}
+html{font-family:Arial;font-size:14px;line-height:20px}
+.l{display:flex;gap:4px;margin:0 0 6px 10px;height:16px}
+:where(.l)>div{width:24px;height:16px;background:#d1d5db}
+#a1[data-v="foo"]{background:#ef4444}
+#a2[data-v~="b"]{background:#ef4444}
+#a3[data-l|="en"]{background:#ef4444}
+#a4[data-v^="pre"]{background:#ef4444}
+#a5[data-v$="suf"]{background:#ef4444}
+#a6[data-v*="mid"]{background:#ef4444}
+#a7[data-v="FOO" i]{background:#ef4444}
+#a8[data-x]{background:#ef4444}
+#a9[data-v="foo bar"]{background:#ef4444}
+#b1[data-v^=""]{background:#ef4444}
+#b2[data-v="foo"][data-w="x"]{background:#22c55e}
+#b3:not([data-v]){background:#22c55e}
+.md\:flex{background:#3b82f6}
+.w-\[100px\]{width:48px}
+.sm\:w-1\/2{background:#8b5cf6}
+.\32xl\:p-4{background:#f59e0b}
+.group\/item{background:#22c55e}
+.bg-\[\#ff0000\]{background:#ff0000}
+.-mt-1{margin-top:-2px}
+</style></head><body>
+<div class="l" id="a"><div id="a1" data-v="foo"></div><div id="a2" data-v="a b c"></div><div id="a3" data-l="en-US"></div><div id="a4" data-v="prefix"></div><div id="a5" data-v="xsuf"></div><div id="a6" data-v="amidb"></div><div id="a7" data-v="foo"></div><div id="a8" data-x></div><div id="a9" data-v="foo bar"></div></div>
+<div class="l" id="b"><div id="b1" data-v="foo"></div><div id="b2" data-v="foo" data-w="x"></div><div id="b3"></div><div id="b4" data-v="foo"></div></div>
+<div class="l" id="c"><div class="md:flex" id="c1"></div><div class="w-[100px]" id="c2"></div><div class="sm:w-1/2" id="c3"></div><div class="2xl:p-4" id="c4"></div><div class="group/item" id="c5"></div><div class="bg-[#ff0000]" id="c6"></div><div class="-mt-1" id="c7"></div></div>
+</body></html>

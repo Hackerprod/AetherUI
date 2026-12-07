@@ -1,0 +1,450 @@
+{
+ "dpr": 1,
+ "elements": [
+  {
+   "h": 56,
+   "hasText": true,
+   "key": "body",
+   "ph": 56,
+   "pw": 768,
+   "px": 0,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "body",
+   "w": 768,
+   "x": 0,
+   "y": 0
+  },
+  {
+   "h": 56,
+   "hasText": true,
+   "key": "#bar",
+   "ph": 56,
+   "pw": 768,
+   "px": 0,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     243,
+     244,
+     246,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "flex",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 768,
+   "x": 0,
+   "y": 0
+  },
+  {
+   "h": 32,
+   "hasText": true,
+   "key": "#b1",
+   "ph": 32,
+   "pw": 96,
+   "px": 12,
+   "py": 12,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "button",
+   "w": 96,
+   "x": 12,
+   "y": 12
+  },
+  {
+   "h": 32,
+   "hasText": true,
+   "key": "#b2",
+   "ph": 32,
+   "pw": 120,
+   "px": 120,
+   "py": 12,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "button",
+   "w": 120,
+   "x": 120,
+   "y": 12
+  },
+  {
+   "h": 32,
+   "hasText": false,
+   "key": "#s1",
+   "ph": 32,
+   "pw": 233.28125,
+   "px": 252,
+   "py": 12,
+   "style": {
+    "backgroundColor": [
+     229,
+     231,
+     235,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 233.28125,
+   "x": 252,
+   "y": 12
+  },
+  {
+   "h": 32,
+   "hasText": true,
+   "key": "#b3",
+   "ph": 32,
+   "pw": 140,
+   "px": 497.28125,
+   "py": 12,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "button",
+   "w": 140,
+   "x": 497.28125,
+   "y": 12
+  },
+  {
+   "h": 24,
+   "hasText": true,
+   "key": "#t1",
+   "ph": 24,
+   "pw": 39.359375,
+   "px": 649.28125,
+   "py": 16,
+   "style": {
+    "backgroundColor": [
+     219,
+     234,
+     254,
+     1
+    ],
+    "color": [
+     30,
+     64,
+     175,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 39.359375,
+   "x": 649.28125,
+   "y": 16
+  },
+  {
+   "h": 24,
+   "hasText": true,
+   "key": "#t2",
+   "ph": 24,
+   "pw": 55.359375,
+   "px": 700.640625,
+   "py": 16,
+   "style": {
+    "backgroundColor": [
+     219,
+     234,
+     254,
+     1
+    ],
+    "color": [
+     30,
+     64,
+     175,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 55.359375,
+   "x": 700.640625,
+   "y": 16
+  }
+ ],
+ "fonts": {},
+ "hits": [
+  {
+   "key": "html",
+   "x": 76,
+   "y": 80
+  },
+  {
+   "key": "html",
+   "x": 230,
+   "y": 80
+  },
+  {
+   "key": "html",
+   "x": 384,
+   "y": 80
+  },
+  {
+   "key": "html",
+   "x": 537,
+   "y": 80
+  },
+  {
+   "key": "html",
+   "x": 691,
+   "y": 80
+  },
+  {
+   "key": "html",
+   "x": 76,
+   "y": 240
+  },
+  {
+   "key": "html",
+   "x": 230,
+   "y": 240
+  },
+  {
+   "key": "html",
+   "x": 384,
+   "y": 240
+  },
+  {
+   "key": "html",
+   "x": 537,
+   "y": 240
+  },
+  {
+   "key": "html",
+   "x": 691,
+   "y": 240
+  },
+  {
+   "key": "html",
+   "x": 76,
+   "y": 400
+  },
+  {
+   "key": "html",
+   "x": 230,
+   "y": 400
+  },
+  {
+   "key": "html",
+   "x": 384,
+   "y": 400
+  },
+  {
+   "key": "html",
+   "x": 537,
+   "y": 400
+  },
+  {
+   "key": "html",
+   "x": 691,
+   "y": 400
+  },
+  {
+   "key": "html",
+   "x": 76,
+   "y": 560
+  },
+  {
+   "key": "html",
+   "x": 230,
+   "y": 560
+  },
+  {
+   "key": "html",
+   "x": 384,
+   "y": 560
+  },
+  {
+   "key": "html",
+   "x": 537,
+   "y": 560
+  },
+  {
+   "key": "html",
+   "x": 691,
+   "y": 560
+  },
+  {
+   "key": "html",
+   "x": 76,
+   "y": 720
+  },
+  {
+   "key": "html",
+   "x": 230,
+   "y": 720
+  },
+  {
+   "key": "html",
+   "x": 384,
+   "y": 720
+  },
+  {
+   "key": "html",
+   "x": 537,
+   "y": 720
+  },
+  {
+   "key": "html",
+   "x": 691,
+   "y": 720
+  }
+ ],
+ "ih": 800,
+ "iw": 768,
+ "ok": true,
+ "text": [
+  {
+   "h": 16,
+   "owner": "#b1",
+   "text": "Refresh",
+   "w": 49.03125,
+   "x": 35.484375,
+   "y": 20
+  },
+  {
+   "h": 16,
+   "owner": "#b2",
+   "text": "Export",
+   "w": 40.46875,
+   "x": 150.8125,
+   "y": 20
+  },
+  {
+   "h": 16,
+   "owner": "#b2",
+   "text": "all",
+   "w": 14.015625,
+   "x": 195.15625,
+   "y": 20
+  },
+  {
+   "h": 16,
+   "owner": "#b3",
+   "text": "Create",
+   "w": 42.03125,
+   "x": 531.484375,
+   "y": 20
+  },
+  {
+   "h": 16,
+   "owner": "#b3",
+   "text": "new",
+   "w": 25.6875,
+   "x": 577.390625,
+   "y": 20
+  },
+  {
+   "h": 14,
+   "owner": "#t1",
+   "text": "beta",
+   "w": 23.359375,
+   "x": 657.28125,
+   "y": 21
+  },
+  {
+   "h": 14,
+   "owner": "#t2",
+   "text": "internal",
+   "w": 39.359375,
+   "x": 708.640625,
+   "y": 21
+  }
+ ]
+}

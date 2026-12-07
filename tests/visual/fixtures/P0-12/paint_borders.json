@@ -1,0 +1,25 @@
+{
+ "viewports": [
+  [
+   400,
+   160
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "pixels:flat:#b",
+   "reason": "Engine gap (existing backlog: border corner joins): per-side borders of different width/colour meet with a mitre in Chrome, the engine paints square overlapping edges; only the corner pixels differ"
+  },
+  {
+   "id": "pixels:edge-away:#b",
+   "reason": "Engine gap (existing backlog: border corner joins): per-side borders of different width/colour meet with a mitre in Chrome, the engine paints square overlapping edges; only the corner pixels differ"
+  },
+  {
+   "id": "pixels:flat:#c",
+   "reason": "Engine gap (existing backlog: border corner joins): per-side borders of different width/colour meet with a mitre in Chrome, the engine paints square overlapping edges; only the corner pixels differ"
+  }
+ ]
+}

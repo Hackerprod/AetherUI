@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-12 flex_matrix</title><style>
+html,body{margin:0;background:#ffffff;color:#202020}
+html{font-family:Arial;font-size:14px;line-height:20px}
+*{box-sizing:border-box}
+.r{display:flex;width:300px;height:30px;margin:0 0 8px 10px;background:#e5e7eb}
+.r>div{height:30px}
+.a{background:#ef4444}.b{background:#22c55e}.c{background:#3b82f6}.d{background:#f59e0b}
+#r1>div{flex:1 1 0%}
+#r1 .b{flex-grow:2}
+#r2 .a{flex:0 0 100px}#r2 .b{flex:1 1 0%}#r2 .c{flex:0 0 50px}
+#r3>div{flex:0 1 150px}
+#r3 .b{flex-shrink:3}
+#r4>div{flex:1 1 auto;width:50px}#r4 .b{width:100px}
+#r5 .a{width:60px;flex-grow:1;max-width:90px}#r5 .b{width:60px;flex-grow:1;min-width:150px}#r5 .c{width:40px}
+#r6{flex-direction:row-reverse;gap:10px;justify-content:flex-start}#r6>div{width:50px}
+#r7{flex-wrap:wrap;gap:6px 10px;height:auto;padding:4px}#r7>div{width:90px;height:20px}
+#r8{justify-content:space-between;align-items:flex-end}#r8>div{width:40px}#r8 .b{height:20px}#r8 .c{height:10px}
+#r9{justify-content:center;gap:5px}#r9>div{width:40px}
+#r10{align-items:center}#r10>div{width:50px;height:10px}#r10 .b{align-self:flex-end}#r10 .c{align-self:stretch;height:auto}
+#r11>div{width:40px}#r11 .a{order:3}#r11 .b{order:1}#r11 .c{order:2}#r11 .d{order:-1}
+#r12{justify-content:flex-end}#r12>div{width:50px}#r12 .a{margin-right:auto}
+.col{display:flex;flex-direction:column;width:300px;height:120px;margin:0 0 8px 10px;background:#e5e7eb}
+.col>div{width:60px}
+#c1 .a{height:20px}#c1 .b{flex:1 1 0%}#c1 .c{height:30px}
+#c2{flex-direction:column-reverse;gap:6px}#c2>div{height:20px}
+#c3{align-items:center}#c3>div{height:20px}#c3 .b{width:100px}#c3 .c{align-self:stretch;width:auto}
+</style></head><body>
+<div class="r" id="r1"><div class="a" id="x1"></div><div class="b" id="x2"></div><div class="c" id="x3"></div></div>
+<div class="r" id="r2"><div class="a" id="x4"></div><div class="b" id="x5"></div><div class="c" id="x6"></div></div>
+<div class="r" id="r3"><div class="a" id="x7"></div><div class="b" id="x8"></div><div class="c" id="x9"></div></div>
+<div class="r" id="r4"><div class="a" id="x10"></div><div class="b" id="x11"></div><div class="c" id="x12"></div></div>
+<div class="r" id="r5"><div class="a" id="x13"></div><div class="b" id="x14"></div><div class="c" id="x15"></div></div>
+<div class="r" id="r6"><div class="a" id="x16"></div><div class="b" id="x17"></div><div class="c" id="x18"></div></div>
+<div class="r" id="r7"><div class="a" id="x19"></div><div class="b" id="x20"></div><div class="c" id="x21"></div><div class="d" id="x22"></div></div>
+<div class="r" id="r8"><div class="a" id="x23"></div><div class="b" id="x24"></div><div class="c" id="x25"></div></div>
+<div class="r" id="r9"><div class="a" id="x26"></div><div class="b" id="x27"></div><div class="c" id="x28"></div></div>
+<div class="r" id="r10"><div class="a" id="x29"></div><div class="b" id="x30"></div><div class="c" id="x31"></div></div>
+<div class="r" id="r11"><div class="a" id="x32"></div><div class="b" id="x33"></div><div class="c" id="x34"></div><div class="d" id="x35"></div></div>
+<div class="r" id="r12"><div class="a" id="x36"></div><div class="b" id="x37"></div></div>
+<div class="col" id="c1"><div class="a" id="y1"></div><div class="b" id="y2"></div><div class="c" id="y3"></div></div>
+<div class="col" id="c2"><div class="a" id="y4"></div><div class="b" id="y5"></div><div class="c" id="y6"></div></div>
+<div class="col" id="c3"><div class="a" id="y7"></div><div class="b" id="y8"></div><div class="c" id="y9"></div></div>
+</body></html>

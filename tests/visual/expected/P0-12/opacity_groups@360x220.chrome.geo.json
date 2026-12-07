@@ -1,0 +1,457 @@
+{
+ "dpr": 1,
+ "elements": [
+  {
+   "h": 0,
+   "hasText": false,
+   "key": "body",
+   "ph": 0,
+   "pw": 360,
+   "px": 0,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "body",
+   "w": 360,
+   "x": 0,
+   "y": 0
+  },
+  {
+   "h": 200,
+   "hasText": false,
+   "key": "#bg",
+   "ph": 200,
+   "pw": 360,
+   "px": 0,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     229,
+     231,
+     235,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "absolute"
+   },
+   "tag": "div",
+   "w": 360,
+   "x": 0,
+   "y": 0
+  },
+  {
+   "h": 60,
+   "hasText": false,
+   "key": "#o1",
+   "ph": 60,
+   "pw": 100,
+   "px": 10,
+   "py": 10,
+   "style": {
+    "backgroundColor": [
+     239,
+     68,
+     68,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 0.5,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "absolute"
+   },
+   "tag": "div",
+   "w": 100,
+   "x": 10,
+   "y": 10
+  },
+  {
+   "h": 60,
+   "hasText": false,
+   "key": "#o1c",
+   "ph": 60,
+   "pw": 80,
+   "px": 60,
+   "py": 30,
+   "style": {
+    "backgroundColor": [
+     59,
+     130,
+     246,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "absolute"
+   },
+   "tag": "div",
+   "w": 80,
+   "x": 60,
+   "y": 30
+  },
+  {
+   "h": 60,
+   "hasText": false,
+   "key": "#o2",
+   "ph": 60,
+   "pw": 100,
+   "px": 160,
+   "py": 10,
+   "style": {
+    "backgroundColor": [
+     34,
+     197,
+     94,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 0.5,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "absolute"
+   },
+   "tag": "div",
+   "w": 100,
+   "x": 160,
+   "y": 10
+  },
+  {
+   "h": 60,
+   "hasText": false,
+   "key": "#o2c",
+   "ph": 60,
+   "pw": 60,
+   "px": 190,
+   "py": 30,
+   "style": {
+    "backgroundColor": [
+     245,
+     158,
+     11,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 0.5,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "absolute"
+   },
+   "tag": "div",
+   "w": 60,
+   "x": 190,
+   "y": 30
+  },
+  {
+   "h": 60,
+   "hasText": false,
+   "key": "#o3",
+   "ph": 60,
+   "pw": 100,
+   "px": 10,
+   "py": 110,
+   "style": {
+    "backgroundColor": [
+     139,
+     92,
+     246,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 0.25,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "absolute"
+   },
+   "tag": "div",
+   "w": 100,
+   "x": 10,
+   "y": 110
+  },
+  {
+   "h": 60,
+   "hasText": false,
+   "key": "#o4",
+   "ph": 60,
+   "pw": 100,
+   "px": 130,
+   "py": 110,
+   "style": {
+    "backgroundColor": [
+     20,
+     184,
+     166,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 0,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "absolute"
+   },
+   "tag": "div",
+   "w": 100,
+   "x": 130,
+   "y": 110
+  },
+  {
+   "h": 60,
+   "hasText": false,
+   "key": "#o5",
+   "ph": 60,
+   "pw": 100,
+   "px": 250,
+   "py": 110,
+   "style": {
+    "backgroundColor": [
+     17,
+     24,
+     39,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "absolute"
+   },
+   "tag": "div",
+   "w": 100,
+   "x": 250,
+   "y": 110
+  },
+  {
+   "h": 60,
+   "hasText": false,
+   "key": "#o6",
+   "ph": 60,
+   "pw": 100,
+   "px": 260,
+   "py": 20,
+   "style": {
+    "backgroundColor": [
+     236,
+     72,
+     153,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 0.4,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "absolute"
+   },
+   "tag": "div",
+   "w": 100,
+   "x": 260,
+   "y": 20
+  }
+ ],
+ "fonts": {},
+ "hits": [
+  {
+   "key": "#o1",
+   "x": 36,
+   "y": 22
+  },
+  {
+   "key": "#o1",
+   "x": 108,
+   "y": 22
+  },
+  {
+   "key": "#o2",
+   "x": 180,
+   "y": 22
+  },
+  {
+   "key": "#o2",
+   "x": 252,
+   "y": 22
+  },
+  {
+   "key": "#o6",
+   "x": 324,
+   "y": 22
+  },
+  {
+   "key": "#o1",
+   "x": 36,
+   "y": 66
+  },
+  {
+   "key": "#o1c",
+   "x": 108,
+   "y": 66
+  },
+  {
+   "key": "#o2",
+   "x": 180,
+   "y": 66
+  },
+  {
+   "key": "#o2",
+   "x": 252,
+   "y": 66
+  },
+  {
+   "key": "#o6",
+   "x": 324,
+   "y": 66
+  },
+  {
+   "key": "#o3",
+   "x": 36,
+   "y": 110
+  },
+  {
+   "key": "#o3",
+   "x": 108,
+   "y": 110
+  },
+  {
+   "key": "#o4",
+   "x": 180,
+   "y": 110
+  },
+  {
+   "key": "#o5",
+   "x": 252,
+   "y": 110
+  },
+  {
+   "key": "#o5",
+   "x": 324,
+   "y": 110
+  },
+  {
+   "key": "#o3",
+   "x": 36,
+   "y": 154
+  },
+  {
+   "key": "#o3",
+   "x": 108,
+   "y": 154
+  },
+  {
+   "key": "#o4",
+   "x": 180,
+   "y": 154
+  },
+  {
+   "key": "#o5",
+   "x": 252,
+   "y": 154
+  },
+  {
+   "key": "#o5",
+   "x": 324,
+   "y": 154
+  },
+  {
+   "key": "#bg",
+   "x": 36,
+   "y": 198
+  },
+  {
+   "key": "#bg",
+   "x": 108,
+   "y": 198
+  },
+  {
+   "key": "#bg",
+   "x": 180,
+   "y": 198
+  },
+  {
+   "key": "#bg",
+   "x": 252,
+   "y": 198
+  },
+  {
+   "key": "#bg",
+   "x": 324,
+   "y": 198
+  }
+ ],
+ "ih": 220,
+ "iw": 360,
+ "ok": true,
+ "text": []
+}

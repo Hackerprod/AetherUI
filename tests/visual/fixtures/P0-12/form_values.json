@@ -1,0 +1,57 @@
+{
+ "viewports": [
+  [
+   360,
+   640
+  ],
+  [
+   768,
+   800
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "style:#l1:display",
+   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
+  },
+  {
+   "id": "style:#u:display",
+   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
+  },
+  {
+   "id": "style:#l2:display",
+   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
+  },
+  {
+   "id": "style:#e:display",
+   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
+  },
+  {
+   "id": "style:#u:overflowX",
+   "reason": "Engine gap (P1-02 control UA sheet): input has no overflow:clip default (Chrome computed overflow clip); no layout or paint effect here"
+  },
+  {
+   "id": "style:#u:overflowY",
+   "reason": "Engine gap (P1-02 control UA sheet): input has no overflow:clip default (Chrome computed overflow clip); no layout or paint effect here"
+  },
+  {
+   "id": "style:#e:overflowX",
+   "reason": "Engine gap (P1-02 control UA sheet): input has no overflow:clip default (Chrome computed overflow clip); no layout or paint effect here"
+  },
+  {
+   "id": "style:#e:overflowY",
+   "reason": "Engine gap (P1-02 control UA sheet): input has no overflow:clip default (Chrome computed overflow clip); no layout or paint effect here"
+  },
+  {
+   "id": "pixels:edge-away:#u",
+   "reason": "VIS-03 harness limitation (no text gate inside form controls): the value text of an input is painted by the engine but is not part of the harness text records, so its anti-aliased glyph pixels are reported as edge pixels away from any box edge; geometry equal"
+  },
+  {
+   "id": "pixels:edge-away:#e",
+   "reason": "VIS-03 harness limitation (no text gate inside form controls): the value text of an input is painted by the engine but is not part of the harness text records, so its anti-aliased glyph pixels are reported as edge pixels away from any box edge; geometry equal"
+  }
+ ]
+}

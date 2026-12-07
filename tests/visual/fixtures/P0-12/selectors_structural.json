@@ -1,0 +1,49 @@
+{
+ "viewports": [
+  [
+   360,
+   640
+  ],
+  [
+   768,
+   640
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "style:#e3:backgroundColor",
+   "reason": "Engine gap (backlog SEL-03): :nth-last-child() is not supported (rule dropped; test_selector_structure guards the drop), Chrome matches"
+  },
+  {
+   "id": "pixels:flat:#e3",
+   "reason": "Engine gap (backlog SEL-03): :nth-last-child() not supported"
+  },
+  {
+   "id": "style:#j1:backgroundColor",
+   "reason": "Engine gap (backlog SEL-04): :has() takes no leading combinator, :has(> x) is rejected and the rule dropped (test_has_relative_anchor G17a), Chrome matches"
+  },
+  {
+   "id": "pixels:flat:#j1",
+   "reason": "Engine gap (backlog SEL-04): :has(> x) not supported"
+  },
+  {
+   "id": "style:#j3:backgroundColor",
+   "reason": "Engine gap (backlog SEL-04): :has(> x) not supported"
+  },
+  {
+   "id": "pixels:flat:#j3",
+   "reason": "Engine gap (backlog SEL-04): :has(> x) not supported"
+  },
+  {
+   "id": "style:#kk2:backgroundColor",
+   "reason": "Engine gap (backlog SEL-02): an unknown vendor pseudo-element in a selector list must drop the WHOLE rule (Chromium); the engine drops only the invalid selector and still applies .k2"
+  },
+  {
+   "id": "pixels:flat:#kk2",
+   "reason": "Engine gap (backlog SEL-02): see style:#kk2:backgroundColor"
+  }
+ ]
+}

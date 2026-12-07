@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-12 form_states_attr</title><style>
+html,body{margin:0;background:#ffffff;color:#202020}
+html{font-family:Arial;font-size:14px;line-height:20px}
+*{box-sizing:border-box}
+.f{padding:12px;display:flex;flex-direction:column;gap:8px}
+.in{color:#202020;display:block;width:200px;height:32px;border:1px solid #888888;border-radius:4px;background:#ffffff;padding:0 8px}
+.in[disabled]{background:#e5e7eb;border-color:#d1d5db}
+.in[aria-invalid="true"]{border-color:#dc2626;background:#fef2f2}
+.in[readonly]{background:#f3f4f6}
+.btn{display:block;width:100px;height:32px;border:0;border-radius:4px;background:#2563eb;color:#ffffff;font-family:Arial;font-size:14px;line-height:20px}
+.btn[disabled]{background:#9ca3af}
+.btn.is-busy{background:#16a34a}
+.ck{display:block;width:16px;height:16px;margin:0}
+.ck[checked]{outline:2px solid #2563eb}
+.row{display:flex;gap:8px;align-items:center}
+.row label{color:#374151}
+[hidden]{display:none}
+.hid{display:block;height:16px;background:#ef4444}
+.vis{display:block;height:16px;background:#22c55e}
+</style></head><body>
+<form class="f" id="f">
+<input class="in" id="i1" type="text">
+<input class="in" id="i2" type="text" disabled>
+<input class="in" id="i3" type="text" aria-invalid="true">
+<input class="in" id="i4" type="text" readonly>
+<button class="btn" id="b1" type="button">Save</button>
+<button class="btn" id="b2" type="button" disabled>Wait</button>
+<button class="btn is-busy" id="b3" type="button">Busy</button>
+<div id="note" style="color:#374151">Fields with a red border need attention before saving</div>
+<div class="hid" id="h1" hidden></div><div class="vis" id="h2"></div>
+</form>
+</body></html>

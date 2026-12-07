@@ -1,0 +1,338 @@
+{
+ "dpr": 1,
+ "elements": [
+  {
+   "h": 100,
+   "hasText": true,
+   "key": "body",
+   "ph": 100,
+   "pw": 360,
+   "px": 0,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "body",
+   "w": 360,
+   "x": 0,
+   "y": 0
+  },
+  {
+   "h": 28,
+   "hasText": true,
+   "key": "#b",
+   "ph": 28,
+   "pw": 312,
+   "px": 10,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     243,
+     244,
+     246,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 312,
+   "x": 10,
+   "y": 0
+  },
+  {
+   "h": 24,
+   "hasText": true,
+   "key": "#c",
+   "ph": 24,
+   "pw": 312,
+   "px": 10,
+   "py": 38,
+   "style": {
+    "backgroundColor": [
+     243,
+     244,
+     246,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 312,
+   "x": 10,
+   "y": 38
+  },
+  {
+   "h": 28,
+   "hasText": true,
+   "key": "#h",
+   "ph": 28,
+   "pw": 312,
+   "px": 10,
+   "py": 72,
+   "style": {
+    "backgroundColor": [
+     243,
+     244,
+     246,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 312,
+   "x": 10,
+   "y": 72
+  }
+ ],
+ "fonts": {},
+ "hits": [
+  {
+   "key": "#b",
+   "x": 36,
+   "y": 16
+  },
+  {
+   "key": "#b",
+   "x": 108,
+   "y": 16
+  },
+  {
+   "key": "#b",
+   "x": 180,
+   "y": 16
+  },
+  {
+   "key": "#b",
+   "x": 252,
+   "y": 16
+  },
+  {
+   "key": "body",
+   "x": 324,
+   "y": 16
+  },
+  {
+   "key": "#c",
+   "x": 36,
+   "y": 48
+  },
+  {
+   "key": "#c",
+   "x": 108,
+   "y": 48
+  },
+  {
+   "key": "#c",
+   "x": 180,
+   "y": 48
+  },
+  {
+   "key": "#c",
+   "x": 252,
+   "y": 48
+  },
+  {
+   "key": "body",
+   "x": 324,
+   "y": 48
+  },
+  {
+   "key": "#h",
+   "x": 36,
+   "y": 80
+  },
+  {
+   "key": "#h",
+   "x": 108,
+   "y": 80
+  },
+  {
+   "key": "#h",
+   "x": 180,
+   "y": 80
+  },
+  {
+   "key": "#h",
+   "x": 252,
+   "y": 80
+  },
+  {
+   "key": "body",
+   "x": 324,
+   "y": 80
+  },
+  {
+   "key": "html",
+   "x": 36,
+   "y": 112
+  },
+  {
+   "key": "html",
+   "x": 108,
+   "y": 112
+  },
+  {
+   "key": "html",
+   "x": 180,
+   "y": 112
+  },
+  {
+   "key": "html",
+   "x": 252,
+   "y": 112
+  },
+  {
+   "key": "html",
+   "x": 324,
+   "y": 112
+  },
+  {
+   "key": "html",
+   "x": 36,
+   "y": 144
+  },
+  {
+   "key": "html",
+   "x": 108,
+   "y": 144
+  },
+  {
+   "key": "html",
+   "x": 180,
+   "y": 144
+  },
+  {
+   "key": "html",
+   "x": 252,
+   "y": 144
+  },
+  {
+   "key": "html",
+   "x": 324,
+   "y": 144
+  }
+ ],
+ "ih": 160,
+ "iw": 360,
+ "ok": true,
+ "text": [
+  {
+   "h": 16,
+   "owner": "#b",
+   "text": "capitalize",
+   "w": 78.375,
+   "x": 16,
+   "y": 6
+  },
+  {
+   "h": 16,
+   "owner": "#b",
+   "text": "each",
+   "w": 38.375,
+   "x": 100.25,
+   "y": 6
+  },
+  {
+   "h": 16,
+   "owner": "#b",
+   "text": "word",
+   "w": 38.359375,
+   "x": 144.5,
+   "y": 6
+  },
+  {
+   "h": 14,
+   "owner": "#c",
+   "text": "spaced",
+   "w": 45.90625,
+   "x": 16,
+   "y": 43
+  },
+  {
+   "h": 14,
+   "owner": "#c",
+   "text": "small",
+   "w": 34.015625,
+   "x": 66.421875,
+   "y": 43
+  },
+  {
+   "h": 14,
+   "owner": "#c",
+   "text": "label",
+   "w": 31.375,
+   "x": 104.953125,
+   "y": 43
+  },
+  {
+   "h": 16,
+   "owner": "#h",
+   "text": "tight",
+   "w": 21.46875,
+   "x": 16,
+   "y": 78
+  },
+  {
+   "h": 16,
+   "owner": "#h",
+   "text": "tracking",
+   "w": 41.03125,
+   "x": 40.34375,
+   "y": 78
+  },
+  {
+   "h": 16,
+   "owner": "#h",
+   "text": "text",
+   "w": 18.578125,
+   "x": 84.25,
+   "y": 78
+  }
+ ]
+}

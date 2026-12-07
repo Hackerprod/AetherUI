@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-12 transform_visibility</title><style>
+html,body{margin:0;background:#ffffff;color:#202020}
+html{font-family:Arial;font-size:14px;line-height:20px}
+.t{position:absolute;width:60px;height:40px}
+#a{left:10px;top:10px;background:#ef4444;transform:translate(20px,10px)}
+#b{left:100px;top:10px;background:#22c55e;transform:scale(1.5)}
+#c{left:200px;top:20px;background:#3b82f6;transform:rotate(30deg)}
+#d{left:300px;top:20px;background:#f59e0b;transform:scale(.5);transform-origin:0 0}
+#e{left:10px;top:100px;background:#8b5cf6;transform:skewX(20deg)}
+#f{left:100px;top:100px;background:#ec4899;transform:matrix(1,0,0,1,15,15)}
+#g{left:200px;top:100px;background:#14b8a6;visibility:hidden}
+#h{left:300px;top:100px;background:#111827;transform:translate(-50%,-50%) rotate(45deg);width:40px;height:40px}
+#v{position:absolute;left:10px;top:170px;width:200px;height:20px;background:#e5e7eb;display:flex}
+#v1{width:40px;height:20px;background:#ef4444;visibility:hidden}
+#v2{width:40px;height:20px;background:#22c55e}
+#v3{width:40px;height:20px;background:#3b82f6;visibility:visible}
+#vp{visibility:hidden;display:flex}
+</style></head><body>
+<div class="t" id="a"></div><div class="t" id="b"></div><div class="t" id="c"></div><div class="t" id="d"></div>
+<div class="t" id="e"></div><div class="t" id="f"></div><div class="t" id="g"></div><div class="t" id="h"></div>
+<div id="v"><div id="vp"><div id="v1"></div><div id="v3"></div></div><div id="v2"></div></div>
+</body></html>

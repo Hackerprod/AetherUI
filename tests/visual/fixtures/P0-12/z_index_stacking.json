@@ -1,0 +1,56 @@
+{
+ "viewports": [
+  [
+   360,
+   300
+  ],
+  [
+   768,
+   300
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "pixels:flat:#f",
+   "reason": "Engine gap (backlog ZIDX-01): a z-index:-1 child of a positioned parent that is NOT a stacking context must paint below the parent background (it belongs to the root stacking context negative layer); the engine paints it above"
+  }
+ ],
+ "hit": "native",
+ "hit_points": [
+  [
+   60,
+   50
+  ],
+  [
+   100,
+   70
+  ],
+  [
+   140,
+   40
+  ],
+  [
+   165,
+   60
+  ],
+  [
+   30,
+   150
+  ],
+  [
+   170,
+   130
+  ],
+  [
+   210,
+   240
+  ],
+  [
+   250,
+   250
+  ]
+ ]
+}

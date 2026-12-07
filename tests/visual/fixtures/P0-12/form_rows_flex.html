@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-12 form_rows_flex</title><style>
+html,body{margin:0;background:#ffffff;color:#202020}
+html{font-family:Arial;font-size:14px;line-height:20px}
+*{box-sizing:border-box}
+.form{padding:16px;background:#f3f4f6}
+.row{display:flex;gap:12px;align-items:center;margin-bottom:12px}
+.row label{flex:0 0 96px;width:96px;color:#333333;font-weight:bold}
+.row input{flex:1 1 0%;min-width:0;height:36px;border:1px solid #888888;border-radius:4px;padding:0 8px;background:#ffffff;color:#202020;font-family:Arial;font-size:14px;line-height:20px}
+.row .short{flex:0 0 80px}
+.actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.btn{width:80px;height:36px;padding:0 16px;border:1px solid #2563eb;border-radius:4px;background:#2563eb;color:#ffffff;font-family:Arial;font-size:14px;line-height:20px}
+.btn.ghost{background:#ffffff;color:#2563eb}
+</style></head><body>
+<form class="form" id="f">
+<div class="row" id="r1"><label id="l1" for="u">Name</label><input id="u" type="text"></div>
+<div class="row" id="r2"><label id="l2" for="e">Email</label><input id="e" type="text"></div>
+<div class="row" id="r3"><label id="l3" for="p">Port</label><input id="p" class="short" type="text"><input id="q" type="text"></div>
+<div class="actions" id="act"><button id="b1" class="btn ghost" type="button">Cancel</button><button id="b2" class="btn" type="submit">Save</button></div>
+</form>
+</body></html>

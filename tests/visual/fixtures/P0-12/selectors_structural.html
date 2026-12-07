@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-12 selectors_structural</title><style>
+html,body{margin:0;background:#ffffff;color:#202020}
+html{font-family:Arial;font-size:14px;line-height:20px}
+.l{display:flex;gap:4px;margin:0 0 6px 10px;height:16px}
+.c{width:6px;height:6px;background:#111111}
+.l>*{width:24px;height:16px;background:#d1d5db;display:block}
+.hit{background:#ef4444!important}
+#a>:nth-child(-n+3){background:#ef4444}
+#b>:nth-child(2n+1){background:#22c55e}
+#c>:nth-child(even){background:#3b82f6}
+#d>:first-child{background:#ef4444}#d>:last-child{background:#22c55e}
+#e>:nth-last-child(2){background:#f59e0b}
+#f>:nth-child(3n+2):not(:last-child){background:#8b5cf6}
+#g>:empty{background:#ec4899}
+#h :is(.x,.y){background:#ef4444}
+#i :where(.x){background:#22c55e}
+#j>div:has(>.c){background:#3b82f6}
+#k>.p~.q{background:#ef4444}
+#k2>.p+.q{background:#22c55e}
+#m>.nav-link.active{background:#ef4444}
+#n .wiz-dotitem[data-state="current"] .wiz-dot{background:#22c55e}
+#o>[aria-current="true"]{background:#3b82f6}
+#p>:not([hidden])~:not([hidden]){margin-left:12px}
+#q>*:first-child:last-child{background:#f59e0b}
+#r>:nth-child(n+4){background:#ef4444}
+#r2>:nth-child(odd):not(:first-child){background:#8b5cf6}
+#s1{background:#d1d5db;margin:0 0 6px 10px;width:60px;height:16px}
+:root #s1{background:#22c55e}
+.k2::-moz-placeholder,.k2{background:#ef4444}
+.k3:unknown-pseudo{background:#ef4444}
+.k4{background:#22c55e}
+@media not all and (min-width:640px){.k5{background:#ef4444}}
+@media not all and (max-width:10px){.k6{background:#22c55e}}
+.k7{background:#d1d5db;color:#ff0000;}
+.k7 + .k7{background:#3b82f6}
+</style></head><body>
+<div class="l" id="a"><div></div><div></div><div></div><div></div><div></div></div>
+<div class="l" id="b"><div></div><div></div><div></div><div></div><div></div></div>
+<div class="l" id="c"><div></div><div></div><div></div><div></div><div></div></div>
+<div class="l" id="d"><div></div><div></div><div></div><div></div></div>
+<div class="l" id="e"><div></div><div></div><div id="e3"></div><div></div></div>
+<div class="l" id="f"><div></div><div></div><div></div><div></div><div></div><div></div></div>
+<div class="l" id="g"><div></div><div> </div><div></div><div><div class="c"></div></div></div>
+<div class="l" id="h"><div class="x"></div><div class="y"></div><div class="z"></div></div>
+<div class="l" id="i"><div class="x"></div><div class="y"></div></div>
+<div class="l" id="j"><div id="j1"><div class="c"></div></div><div></div><div id="j3"><div class="c"></div></div></div>
+<div class="l" id="k"><div class="q"></div><div class="p"></div><div class="z"></div><div class="q"></div></div>
+<div class="l" id="k2"><div class="q"></div><div class="p"></div><div class="q"></div><div class="q"></div></div>
+<div class="l" id="m"><div class="nav-link"></div><div class="nav-link active"></div><div class="active"></div></div>
+<div class="l" id="n"><div class="wiz-dotitem" data-state="done"><div class="wiz-dot"></div></div><div class="wiz-dotitem" data-state="current"><div class="wiz-dot"></div></div><div class="wiz-dotitem"><div class="wiz-dot"></div></div></div>
+<div class="l" id="o"><div aria-current="true"></div><div aria-current="false"></div><div></div></div>
+<div class="l" id="p"><div></div><div hidden></div><div></div><div></div></div>
+<div class="l" id="q"><div></div></div>
+<div class="l" id="r"><div></div><div></div><div></div><div></div><div></div></div>
+<div class="l" id="r2"><div></div><div></div><div></div><div></div><div></div></div>
+<div id="s1"></div>
+<div class="l" id="kk"><div class="k2" id="kk2"></div><div class="k3" id="kk3"></div><div class="k4" id="kk4"></div><div class="k5" id="kk5"></div><div class="k6" id="kk6"></div></div>
+<div class="l" id="kk7"><div class="k7"></div><div class="k7"></div></div>
+</body></html>

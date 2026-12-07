@@ -1,0 +1,730 @@
+{
+ "dpr": 1,
+ "elements": [
+  {
+   "h": 294,
+   "hasText": true,
+   "key": "body",
+   "ph": 294,
+   "pw": 768,
+   "px": 0,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "body",
+   "w": 768,
+   "x": 0,
+   "y": 0
+  },
+  {
+   "h": 294,
+   "hasText": true,
+   "key": "#f",
+   "ph": 294,
+   "pw": 768,
+   "px": 0,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     243,
+     244,
+     246,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "flex",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "form",
+   "w": 768,
+   "x": 0,
+   "y": 0
+  },
+  {
+   "h": 80,
+   "hasText": true,
+   "key": "#g1",
+   "ph": 80,
+   "pw": 736,
+   "px": 16,
+   "py": 16,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "flex",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 736,
+   "x": 16,
+   "y": 16
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#l1",
+   "ph": 20,
+   "pw": 736,
+   "px": 16,
+   "py": 16,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     51,
+     51,
+     51,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "label",
+   "w": 736,
+   "x": 16,
+   "y": 16
+  },
+  {
+   "h": 36,
+   "hasText": false,
+   "key": "#a",
+   "ph": 36,
+   "pw": 736,
+   "px": 16,
+   "py": 40,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "clip",
+    "overflowY": "clip",
+    "position": "static"
+   },
+   "tag": "input",
+   "w": 736,
+   "x": 16,
+   "y": 40
+  },
+  {
+   "h": 16,
+   "hasText": true,
+   "key": "#h1",
+   "ph": 16,
+   "pw": 736,
+   "px": 16,
+   "py": 80,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     107,
+     114,
+     128,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "span",
+   "w": 736,
+   "x": 16,
+   "y": 80
+  },
+  {
+   "h": 114,
+   "hasText": true,
+   "key": "#fs",
+   "ph": 114,
+   "pw": 736,
+   "px": 16,
+   "py": 112,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 736,
+   "x": 16,
+   "y": 112
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#t",
+   "ph": 20,
+   "pw": 710,
+   "px": 29,
+   "py": 125,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     17,
+     24,
+     39,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 710,
+   "x": 29,
+   "y": 125
+  },
+  {
+   "h": 60,
+   "hasText": true,
+   "key": "#in",
+   "ph": 60,
+   "pw": 710,
+   "px": 29,
+   "py": 153,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "flex",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 710,
+   "x": 29,
+   "y": 153
+  },
+  {
+   "h": 60,
+   "hasText": true,
+   "key": "#g2",
+   "ph": 60,
+   "pw": 351,
+   "px": 29,
+   "py": 153,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "flex",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 351,
+   "x": 29,
+   "y": 153
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#l2",
+   "ph": 20,
+   "pw": 351,
+   "px": 29,
+   "py": 153,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     51,
+     51,
+     51,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "label",
+   "w": 351,
+   "x": 29,
+   "y": 153
+  },
+  {
+   "h": 36,
+   "hasText": false,
+   "key": "#h",
+   "ph": 36,
+   "pw": 351,
+   "px": 29,
+   "py": 177,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "clip",
+    "overflowY": "clip",
+    "position": "static"
+   },
+   "tag": "input",
+   "w": 351,
+   "x": 29,
+   "y": 177
+  },
+  {
+   "h": 60,
+   "hasText": true,
+   "key": "#g3",
+   "ph": 60,
+   "pw": 351,
+   "px": 388,
+   "py": 153,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "flex",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 351,
+   "x": 388,
+   "y": 153
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#l3",
+   "ph": 20,
+   "pw": 351,
+   "px": 388,
+   "py": 153,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     51,
+     51,
+     51,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "label",
+   "w": 351,
+   "x": 388,
+   "y": 153
+  },
+  {
+   "h": 36,
+   "hasText": false,
+   "key": "#pt",
+   "ph": 36,
+   "pw": 351,
+   "px": 388,
+   "py": 177,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "clip",
+    "overflowY": "clip",
+    "position": "static"
+   },
+   "tag": "input",
+   "w": 351,
+   "x": 388,
+   "y": 177
+  },
+  {
+   "h": 36,
+   "hasText": true,
+   "key": "#b",
+   "ph": 36,
+   "pw": 75.03125,
+   "px": 16,
+   "py": 242,
+   "style": {
+    "backgroundColor": [
+     22,
+     163,
+     74,
+     1
+    ],
+    "color": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "button",
+   "w": 75.03125,
+   "x": 16,
+   "y": 242
+  }
+ ],
+ "fonts": {},
+ "hits": [
+  {
+   "key": "#h1",
+   "x": 76,
+   "y": 80
+  },
+  {
+   "key": "#h1",
+   "x": 230,
+   "y": 80
+  },
+  {
+   "key": "#h1",
+   "x": 384,
+   "y": 80
+  },
+  {
+   "key": "#h1",
+   "x": 537,
+   "y": 80
+  },
+  {
+   "key": "#h1",
+   "x": 691,
+   "y": 80
+  },
+  {
+   "key": "#f",
+   "x": 76,
+   "y": 240
+  },
+  {
+   "key": "#f",
+   "x": 230,
+   "y": 240
+  },
+  {
+   "key": "#f",
+   "x": 384,
+   "y": 240
+  },
+  {
+   "key": "#f",
+   "x": 537,
+   "y": 240
+  },
+  {
+   "key": "#f",
+   "x": 691,
+   "y": 240
+  },
+  {
+   "key": "html",
+   "x": 76,
+   "y": 400
+  },
+  {
+   "key": "html",
+   "x": 230,
+   "y": 400
+  },
+  {
+   "key": "html",
+   "x": 384,
+   "y": 400
+  },
+  {
+   "key": "html",
+   "x": 537,
+   "y": 400
+  },
+  {
+   "key": "html",
+   "x": 691,
+   "y": 400
+  },
+  {
+   "key": "html",
+   "x": 76,
+   "y": 560
+  },
+  {
+   "key": "html",
+   "x": 230,
+   "y": 560
+  },
+  {
+   "key": "html",
+   "x": 384,
+   "y": 560
+  },
+  {
+   "key": "html",
+   "x": 537,
+   "y": 560
+  },
+  {
+   "key": "html",
+   "x": 691,
+   "y": 560
+  },
+  {
+   "key": "html",
+   "x": 76,
+   "y": 720
+  },
+  {
+   "key": "html",
+   "x": 230,
+   "y": 720
+  },
+  {
+   "key": "html",
+   "x": 384,
+   "y": 720
+  },
+  {
+   "key": "html",
+   "x": 537,
+   "y": 720
+  },
+  {
+   "key": "html",
+   "x": 691,
+   "y": 720
+  }
+ ],
+ "ih": 800,
+ "iw": 768,
+ "ok": true,
+ "text": [
+  {
+   "h": 16,
+   "owner": "#l1",
+   "text": "Display",
+   "w": 49.8125,
+   "x": 16,
+   "y": 18
+  },
+  {
+   "h": 16,
+   "owner": "#l1",
+   "text": "name",
+   "w": 36.578125,
+   "x": 69.6875,
+   "y": 18
+  },
+  {
+   "h": 14,
+   "owner": "#h1",
+   "text": "Shown",
+   "w": 36.703125,
+   "x": 16,
+   "y": 81
+  },
+  {
+   "h": 14,
+   "owner": "#h1",
+   "text": "to",
+   "w": 10.03125,
+   "x": 56.015625,
+   "y": 81
+  },
+  {
+   "h": 14,
+   "owner": "#h1",
+   "text": "other",
+   "w": 27.359375,
+   "x": 69.359375,
+   "y": 81
+  },
+  {
+   "h": 14,
+   "owner": "#h1",
+   "text": "users",
+   "w": 29.359375,
+   "x": 100.046875,
+   "y": 81
+  },
+  {
+   "h": 16,
+   "owner": "#t",
+   "text": "Network",
+   "w": 55.234375,
+   "x": 29,
+   "y": 127
+  },
+  {
+   "h": 16,
+   "owner": "#l2",
+   "text": "Host",
+   "w": 31.125,
+   "x": 29,
+   "y": 155
+  },
+  {
+   "h": 16,
+   "owner": "#l3",
+   "text": "Port",
+   "w": 28,
+   "x": 388,
+   "y": 155
+  },
+  {
+   "h": 16,
+   "owner": "#b",
+   "text": "Apply",
+   "w": 35.03125,
+   "x": 36,
+   "y": 252
+  }
+ ]
+}

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-12 cascade_important_auto</title><style>
+html,body{margin:0;background:#ffffff;color:#202020}
+html{font-family:Arial;font-size:14px;line-height:20px}
+.l{display:flex;gap:4px;margin:0 0 6px 10px;height:16px}
+:where(.l)>div{width:24px;height:16px;background:#d1d5db}
+#a1{background:#ef4444!important}
+#a1.x{background:#22c55e}
+.u{background:#22c55e!important}
+#a2.u{background:#3b82f6}
+#a3{background:#ef4444}
+#a3{background:#22c55e}
+div#a4{background:#3b82f6}
+.s .y{background:#ef4444}
+.y{background:#22c55e}
+#a5{background:#ef4444!important;background:#22c55e}
+#a6{width:30px!important}
+#a6{width:10px}
+.w{margin:10px auto;width:120px;height:20px;background:#3b82f6}
+.bb{width:120px;padding:10px;border:5px solid #111827;background:#e5e7eb}
+.cb{box-sizing:content-box;width:100px;padding:10px;border:5px solid #111827;background:#e5e7eb}
+.fx{display:flex;width:300px;background:#e5e7eb;height:30px}
+.fx>div{width:40px;height:20px;background:#ef4444}
+#fm1{margin:auto}
+#fm2{margin-left:auto}
+#fm3{margin-top:auto;margin-bottom:auto}
+.abs{position:relative;width:200px;height:50px;background:#e5e7eb;margin-left:10px;margin-bottom:6px}
+.abs>div{position:absolute;background:#22c55e;width:40px;height:20px}
+#p1{left:0;right:0;margin:0 auto}
+#p2{left:0;right:0;top:0;bottom:0;margin:auto;background:#3b82f6}
+#p3{inset:5px 5px auto auto;background:#ef4444}
+</style></head><body>
+<div class="l"><div id="a1" class="x"></div><div id="a2" class="u"></div><div id="a3"></div><div id="a4"></div><div class="s"><div class="y" id="a5y"></div></div><div id="a5"></div><div id="a6"></div></div>
+<div class="w" id="w1"></div>
+<div style="margin-left:10px"><div class="bb" id="bb"></div><div class="cb" id="cb" style="margin-top:6px"></div></div>
+<div class="fx" id="fx1" style="margin:6px 0 0 10px"><div id="fm1"></div></div>
+<div class="fx" id="fx2" style="margin:6px 0 0 10px"><div id="fm2"></div></div>
+<div class="fx" id="fx3" style="margin:6px 0 0 10px"><div id="fm3"></div></div>
+<div class="abs" id="ab1"><div id="p1"></div></div>
+<div class="abs" id="ab2"><div id="p2"></div></div>
+<div class="abs" id="ab3"><div id="p3"></div></div>
+</body></html>
