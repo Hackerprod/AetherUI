@@ -96,6 +96,7 @@ struct MeasureScalarValues {
     aether::css::GradientEvidence background_gradient = aether::css::GradientEvidence::unproven;
     int32_t word_break = 0;     // P0-06, appended last so positional initialisers extend naturally
     int32_t overflow_wrap = 0;
+    int32_t text_overflow = 0;  // P0-07, not inherited
 };
 struct MeasureBackgroundPosition { aether_css_length x{}, y{}; };
 struct MeasureBackgroundSize { int32_t kind = 0; aether_css_length x{}, y{}; };

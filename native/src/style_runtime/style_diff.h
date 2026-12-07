@@ -118,6 +118,7 @@ AETHER_STYLE_PAYLOAD_POLICIES(AETHER_PAYLOAD_POLICY)
     X(background_gradient) \
     X(word_break) \
     X(overflow_wrap) \
+    X(text_overflow) \
     X(row_gap) \
     X(column_gap) \
     X(background_positions) \
@@ -153,6 +154,7 @@ AETHER_SIDECAR_POLICY(writing_mode, value, 7, true)
 AETHER_SIDECAR_POLICY(background_gradient, value, 2, false)
 AETHER_SIDECAR_POLICY(word_break, value, 81, true)
 AETHER_SIDECAR_POLICY(overflow_wrap, value, 81, true)
+AETHER_SIDECAR_POLICY(text_overflow, value, 7, false)
 AETHER_SIDECAR_POLICY(row_gap, value, 17, false)
 AETHER_SIDECAR_POLICY(column_gap, value, 17, false)
 AETHER_SIDECAR_POLICY(background_positions, metadata, 0, false)
@@ -273,6 +275,7 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"row-gap", DependencyPercentagePolicy::gap, PropertyStatePolicy::stored},
     {"text-align", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"text-fill-color", DependencyPercentagePolicy::metadata, PropertyStatePolicy::alias},
+    {"text-overflow", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"text-shadow", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"text-transform", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"top", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},

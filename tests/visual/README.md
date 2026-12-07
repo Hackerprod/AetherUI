@@ -100,7 +100,7 @@ engine text ink is about 4 to 8 % heavier than Chrome's.
 
 Strict xfail: every deviation must be covered by an entry (`*` is the only wildcard; `[` and `]` are literal) and every applicable entry must
 match at least one deviation, otherwise the run fails (the entry is stale: remove it). Finding ids: `elements:missing|extra:<key>`, `box:<key>`,
-`style:<key>:<prop>`, `hit:<x>,<y>`, `text:<owner>:lines|missing|extra`, `text:<owner>:<n>:words|x|y|w`, `size`, `pixels:alpha`, `pixels:flat:<key>`,
+`style:<key>:<prop>`, `hit:<x>,<y>`, `text:<owner>:lines|missing|extra`, `text:<owner>:<n>:words|x|y|w|ellipsis`, `size`, `pixels:alpha`, `pixels:flat:<key>`,
 `pixels:edge-away:<key>`, `pixels:edge-safety`, `pixels:text-bbox:<owner>:<n>`, `pixels:text-ink`. Never loosen a tolerance to hide an engine gap.
 
 Fixture rules (from the validation):
@@ -135,10 +135,27 @@ Fixture rules (from the validation):
    element has no layout box in the engine (INL-01), so give every one an id starting with `s` and strict-xfail `elements:missing:#s*` / `text:#s*:missing`. Since P0-05 `display:inline-flex` is an atomic inline box (fixtures `P0-05/*`), shrink-to-fit sizes an atom with `width:auto` (min(max-content, max(min-content, line width))) and, with the same opt-in, the collapsible space between two adjacent atoms is kept. Children of an inline-flex (flex items) report the specified `display` instead of the blockified one: strict-xfail `style:#id:display` (see `P0-05/chip_basic`). Not supported yet, keep them out of fixtures or strict-xfail them with the reason (`LH-02/ib_gaps`): `vertical-align` other than
    baseline, an `<img>` with default display, `last baseline`, `align-items:baseline` in column flex / grid (start), `wrap-reverse`. Since P0-05b flex rows honour `align-items|self:baseline` (first baseline, Chrome line metrics only), `justify-content:space-around|space-evenly` and `align-content` on `flex-wrap` containers (`fixtures/P0-05b`; use `display:block` items, bare text in a flex container needs the anonymous-item text xfail). Since LAY-01 `order` (stable sort, with `row-reverse` / `wrap`), `width|min-width|max-width|flex-basis: min-content|max-content|fit-content` and a declaration the engine does not support (it is dropped at parse time, the rest of the page lays out) are covered by `fixtures/LAY-01`; the host reads every computed style through `aether_computed_style_copy`, which never fails for private measure state.
 
+9. `text-overflow: ellipsis` (P0-07, `fixtures/P0-07`). Chrome lists EVERY word of an ellipsized line in its DOM word rects (also those under the clip); the engine reports the
+   kept prefix, a text box `U+2026` owned by the container and then the hidden words with their real geometry. The harness therefore (a) strips the engine's `U+2026` records and the
+   hidden tail of that line before the owner/line comparison, (b) replaces the `words`, `x` and `w` gates of such a line by: the kept prefix (whitespace stripped) must be a prefix of
+   Chrome's line, and the ellipsis must end inside the container's content box (a single kept cluster may overhang, Chrome always keeps the first cluster), and (c) fails
+   `text:<owner>:<n>:ellipsis` when the engine ellipsizes a line that fits in Chrome, or, with the Chrome-side flag, when Chrome ellipsizes a line the engine paints whole. The flag
+   (`ellipsis:true` and `cr` = content right edge on the element record) is emitted ONLY into a fresh dump and only for an element that really truncates (`text-overflow` contains
+   `ellipsis`, `overflow-x` is not `visible`, `scrollWidth > clientWidth`); checked-in expected files are never rewritten for other items, and without the flag the comparison falls
+   back to the border-box right edge. Ellipsis owner rule: keep the text DIRECTLY in the box that carries the declarations. The engine has no layout box for a plain inline
+   `<span>`, so the ellipsis box is owned by the block container, and a hit on the ellipsis of span-wrapped text returns the span in Chrome but the container in the engine.
+   Arial rows follow the same 3.5px margin exception as P0-06 (widths picked with the Chrome prefix widths of `work/P0-07/tools/aw.py`).
+   Known divergences, documented and not fixed: `text-overflow:"..."` and `fade` are dropped at parse time (Chrome renders them); `direction:rtl` is not ellipsized (the engine has no RTL
+   inline layout, Chrome puts the ellipsis at the inline-start); an absolutely positioned child after an ellipsized line takes the `U+2026` box as the last text box of the container
+   for its static position; selection / copy would see the extra `U+2026` token (the engine has no selection API); an atomic inline box that does not fit wraps even under
+   `white-space:nowrap` (pre-existing, so a hidden atom is only reachable when it still fits the line but not the room left for the ellipsis, `ellipsis_synth#chip16`); a table cell is
+   ellipsized only when its final width is narrower than its text, which today never happens (table layout is untouched, P1-10).
+
 ## Synthetic fonts (P0-08/P0-09)
 
 `fonts/*.ttf` are tiny TrueType fonts of filled rectangles with known advances (units-per-em 1000): `aethersyn-400/900` (A 600/700, B 500/600, C 400/500, space 300),
-`aethericons-900` (U+F00C advance 1000, U+F00D 800), `aethertall-400` (natural height 1.4em). They are original work (CC0, licence in the name table), generated by
+`aethericons-900` (U+F00C advance 1000, U+F00D 800), `aethertall-400` (natural height 1.4em), and since P0-07 `aethersyn-ell-400` (family `AetherSynEll`: the `aethersyn-400` metrics plus U+2026 with advance 500, so the ellipsis
+width is exact; `aethersyn-400` itself has no U+2026 and stays untouched, existing fixtures and tests reference it). They are original work (CC0, licence in the name table), generated by
 `fonts/make_synthetic_fonts.py` with `SOURCE_DATE_EPOCH` pinned and `fonttools==4.69.1` so the bytes are reproducible (`pip install --target <dir> fonttools==4.69.1`, then
 `python fonts/make_synthetic_fonts.py --pylib <dir>`); CI uses the committed files and needs no Python packages for them. Icon fixtures put the glyph on `display:inline-block;line-height:1`
 boxes, which are exactly `font-size` tall; the harness has no text gate for generated-content glyph pixels (strict xfail `pixels:edge-away:*` documents the rasterizer difference).
@@ -153,6 +170,7 @@ the geometry JSON is LF/UTF-8 without BOM.
 
 ## Self-test (`--self-test`)
 
-Unit checks of the gates, then four end-to-end runs (identical page passes; Chrome page with a block shifted 3 px fails on `#a`; 2/255 colour error fails on
+Unit checks of the gates (including the P0-07 ellipsis line: accepted, spurious ellipsis rejected with and without the Chrome flag, missing ellipsis rejected, wrong prefix,
+ellipsis past the content edge, `U+2026`-only owner ignored), then four end-to-end runs (identical page passes; Chrome page with a block shifted 3 px fails on `#a`; 2/255 colour error fails on
 `#a`; 1/255 passes), strict-xfail through the full pipeline, an ABI-mismatch simulation (a copy of the DLL whose `aether_abi_version()` is patched one minor
 lower must exit 2, never 77) and the skip policy (nonexistent `CHROME_PATH`: 77, with `AETHER_VISUAL_REQUIRE=1`: 2).

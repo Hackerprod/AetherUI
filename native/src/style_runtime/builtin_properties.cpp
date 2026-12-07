@@ -1325,6 +1325,35 @@ void builtin_properties_register(style_property_registry_s* reg) {
             }, {"overflow-wrap"});
     }
 
+    // P0-07: text-overflow. Non-inherited, sidecar only. Accepts one or two keywords from {clip, ellipsis}; the
+    // computed value is the END value (the engine is ltr only). The <string> and fade forms fail parse() and are
+    // dropped (previous cascade value stays), so nothing can fail layout or aether_computed_style_copy.
+    reg->register_property("text-overflow", false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "clip",
+        [](const char* source, std::string& out) {
+            static const char* const kw[] = {"clip", "ellipsis"};
+            if (!source) return false;
+            const std::string text = str_trim(source);
+            if (text.empty()) return false;
+            const auto split = text.find_first_of(" \t\r\n\f");
+            if (split == std::string::npos) return bi_try_keyword(text.c_str(), kw, 2, out);
+            const std::string head = text.substr(0, split);
+            const std::string tail = str_trim(text.substr(split).c_str());
+            std::string first, last;
+            if (tail.empty() || tail.find_first_of(" \t\r\n\f") != std::string::npos) return false;
+            if (!bi_try_keyword(head.c_str(), kw, 2, first)) return false;
+            if (!bi_try_keyword(tail.c_str(), kw, 2, last)) return false;
+            out = last;
+            return true;
+        }, [](aether_computed_style_t*, const std::string&) {});
+    reg->definitions.back().css_wide = bi_origin_css_wide;
+    reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
+        if (context.measures) context.measures->set_text_overflow(value == "ellipsis" ? 1 : 0);
+    };
+    reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView,
+                                                const MeasuresReadView* parent) {
+        if (context.measures) context.measures->set_text_overflow(parent ? parent->text_overflow() : 0);
+    };
+
     // order
     reg->register_property("order", false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "0",
         [](const char* source, std::string& out) {

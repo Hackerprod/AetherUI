@@ -59,7 +59,12 @@ function dump(){
   // x,y,w,h = layout box (transforms disabled, what the engine's LayoutBox reports); px,py,pw,ph = painted bounds (transforms applied)
   const st=d.createElement('style');st.textContent='*,*::before,*::after{transform:none!important;translate:none!important;rotate:none!important;scale:none!important}';
   d.head.appendChild(st);
-  refs.forEach((e,i)=>{const r=e.getBoundingClientRect();const o=out.elements[i];o.x=r.x;o.y=r.y;o.w=r.width;o.h=r.height;});
+  refs.forEach((e,i)=>{const r=e.getBoundingClientRect();const o=out.elements[i];o.x=r.x;o.y=r.y;o.w=r.width;o.h=r.height;
+    // P0-07: an element whose text Chrome really ellipsizes. The key exists ONLY then (and only in a fresh dump, never in
+    // an expected file written before this item), so every pre-existing record is byte identical. `cr` = content right edge.
+    const cs=win.getComputedStyle(e);
+    if(/ellipsis/.test(cs.textOverflow)&&cs.overflowX!=='visible'&&e.scrollWidth>e.clientWidth){
+      o.ellipsis=true;o.cr=r.x+r.width-(parseFloat(cs.borderRightWidth)||0)-(parseFloat(cs.paddingRight)||0);}});
   st.remove();
   for(const [e,key] of keys){
     for(const n of e.childNodes){

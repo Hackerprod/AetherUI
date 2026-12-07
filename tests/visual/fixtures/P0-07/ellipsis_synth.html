@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-07 ellipsis_synth</title><style>
+@font-face{font-family:AetherSynEll;font-weight:400;src:url(../../fonts/aethersyn-ell-400.ttf) format("truetype")}
+html,body{margin:0;padding:0;background-color:#ffffff;color:#000000;font-family:Arial;font-size:16px;font-weight:400;line-height:normal}
+.col{display:flex;flex-direction:column;align-items:flex-start}
+.col>div{margin:0 0 6px 0}
+.t{font-family:AetherSynEll;font-size:10px;line-height:12px;width:100px;background-color:#e0e8f4;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#003060}
+.chip{display:inline-block;width:10px;height:10px;background-color:#ff8888;vertical-align:baseline}
+.fx{display:flex;width:200px;background-color:#e8f4e0}
+</style></head><body>
+<!-- P0-07: Chrome 159 ellipsizes every row the way the engine must. Synthetic font (A=6 B=5 C=4 space=3, U+2026=5 at 10px): integer advances, so every cut decision is exact on both sides. Text sits directly inside its box wherever the hit grid could cross the ellipsis (Chrome returns the inline owner for span-wrapped text). -->
+<div class="col">
+<div id="a30" class="t">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</div>
+<div id="a16" class="t">AAAAAAAAAAAAAAAA</div>
+<div id="a17" class="t">AAAAAAAAAAAAAAAAA</div>
+<div id="a20_120" class="t" style="width:120px">AAAAAAAAAAAAAAAAAAAA</div>
+<div id="a20_119" class="t" style="width:119px">AAAAAAAAAAAAAAAAAAAA</div>
+<div id="words" class="t" style="width:40px">AAA BBB CCC AAA BBB CCC AAA</div>
+<div id="aaabbb" class="t" style="width:27px">AAA BBB</div>
+<div id="chip10" class="t" style="width:40px">AAA <i id="c10" class="chip"></i>BBB</div>
+<div id="chip16" class="t" style="width:40px">AAA <i id="c16" class="chip" style="width:16px"></i>BBB</div>
+<div id="chip60" class="t" style="width:40px"><i id="c60" class="chip" style="width:60px"></i>BBB</div>
+<div id="min4" class="t" style="width:4px">AAAA</div>
+<div id="min9" class="t" style="width:9px">AAAA</div>
+<div id="pad" class="t" style="padding:0 10px">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</div>
+<div id="pre" class="t" style="white-space:pre">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAA</div>
+<div id="wrap" class="t" style="width:40px;white-space:normal">AAAAAAAAAAAA BBB</div>
+<div id="visible" class="t" style="overflow:visible">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</div>
+<div id="center" class="t" style="text-align:center">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</div>
+<div id="right" class="t" style="text-align:right">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</div>
+<div id="center_fit" class="t" style="text-align:center">AAA</div>
+<div id="clip" class="t" style="text-overflow:clip">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</div>
+<div id="big" class="t" style="width:41px;font-size:20px">AAAAAAAAAA</div>
+<div id="prewrap" class="t" style="white-space:pre-wrap">AAAAAAAAAAAAAAAA   </div>
+<div id="fx" class="fx"><div id="fx_item" class="t" style="flex:1 1 120px;min-width:0;width:auto">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</div><div id="fx_side" style="width:50px;height:12px;background-color:#c8e0b0"></div></div>
+<div id="fx_text" class="t fx" style="width:100px">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</div>
+</div></body></html>

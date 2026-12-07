@@ -39,12 +39,14 @@ inline float text_width(const std::string& s) {
     }
     return width;
 }
-inline aether_text_metrics_t host(const char* text, const aether_computed_style_t*, float used, float, void*) {
+inline aether_text_metrics_t host(const char* text, const aether_computed_style_t* style, float used, float, void*) {
     const std::string s = text ? text : "";
+    // P0-07: advances scale with font-size/10 (every P0-06 row is 10px, so scale == 1 there; heights stay put).
+    const float scale = style && style->font_size > 0.f ? style->font_size / 10.f : 1.f;
     if (host_logging()) host_log().push_back(s);
     const float height = used > 0.f ? used : 12.f;
     const float baseline = std::floor((height - 12.f) / 2.f) + 9.f;
-    return {text_width(s), height, baseline};
+    return {text_width(s) * scale, height, baseline};
 }
 inline std::string u8(std::initializer_list<uint32_t> cps) {
     std::string out;

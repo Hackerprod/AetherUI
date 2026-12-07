@@ -49,6 +49,8 @@ struct measure_state_s {
     // overflow_wrap 0 normal, 1 break-word, 2 anywhere.
     int32_t word_break = 0;
     int32_t overflow_wrap = 0;
+    // P0-07: text-overflow (0 clip, 1 ellipsis). NOT inherited: a child state starts at 0.
+    int32_t text_overflow = 0;
     std::shared_ptr<const document_measure_context_s> document;
     float parent_font_size = 16, self_font_size = 16;
     measure_line_height_s line_height;
@@ -99,6 +101,7 @@ struct measure_property_delta_s {
     std::optional<int32_t> writing_mode;
     std::optional<int32_t> word_break;
     std::optional<int32_t> overflow_wrap;
+    std::optional<int32_t> text_overflow;
     std::optional<aether::css::GradientEvidence> background_gradient;
     std::optional<float> self_font_size;
     std::optional<measure_line_height_s> line_height;
@@ -153,6 +156,9 @@ public:
     }
     int32_t overflow_wrap() const noexcept {
         return delta_ && delta_->overflow_wrap ? *delta_->overflow_wrap : base_->overflow_wrap;
+    }
+    int32_t text_overflow() const noexcept {
+        return delta_ && delta_->text_overflow ? *delta_->text_overflow : base_->text_overflow;
     }
     bool direction_rtl() const noexcept {
         return delta_ && delta_->direction_rtl ? *delta_->direction_rtl : base_->direction_rtl;
@@ -244,6 +250,9 @@ public:
     }
     void set_overflow_wrap(int32_t value) noexcept {
         if (target_) target_->overflow_wrap = value; else delta_->overflow_wrap = value;
+    }
+    void set_text_overflow(int32_t value) noexcept {
+        if (target_) target_->text_overflow = value; else delta_->text_overflow = value;
     }
     void set_direction_rtl(bool value) noexcept {
         if (target_) target_->direction_rtl = value; else delta_->direction_rtl = value;

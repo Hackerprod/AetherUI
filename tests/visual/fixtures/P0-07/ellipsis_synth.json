@@ -1,0 +1,17 @@
+{
+  "viewports": [
+    [
+      420,
+      580
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "text:#fx_text:missing",
+      "reason": "bare text directly inside a flex container belongs to an anonymous flex item: the engine reports it under no element (known P0-05b gap), Chrome lists it under #fx_text. The row asserts that the declarations on the flex CONTAINER do not ellipsize (Chrome row 14); the pixel gates still compare the painted text"
+    }
+  ]
+}

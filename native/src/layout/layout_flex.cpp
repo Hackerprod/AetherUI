@@ -86,6 +86,7 @@ static aether_node_s* create_anonymous_flex_item(
         auto values = parent_measures->scalars();
         values.row_gap = values.column_gap = aether_css_length_zero();
         values.flex_order = 0; // Anonymous flex items do not inherit order.
+        values.text_overflow = 0; // P0-07: non-inherited; the anonymous item is overflow:visible anyway.
         const auto positions = parent_measures->background_positions();
         const auto sizes = parent_measures->background_sizes();
         const auto dependencies = parent_measures->property_dependencies();

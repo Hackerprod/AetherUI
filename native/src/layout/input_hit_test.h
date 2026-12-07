@@ -10,7 +10,7 @@ struct layout_input_hit_t {
 inline layout_input_hit_t layout_hit_test_input(const aether_layout_result_s* layout,
     const aether_layout_box_s* box, const StyleLookup& styles, BoxStylePolicy policy, float x, float y,
     aether_scroll_offset_fn offsets, void* data) {
-    if (!box || (layout && layout->assets && !layout->assets->structure_valid()) || !layout_box_input_alive(box) || !layout_box_unmap_visual(box, x, y)) return {};
+    if (!box || (layout && layout->assets && !layout->assets->structure_valid()) || !layout_box_input_alive(box) || box->ellipsis_hidden || !layout_box_unmap_visual(box, x, y)) return {};
     const auto style_view = layout_box_style(box, styles, policy);
     const auto& style = style_view.scalars();
     if (style.display == AETHER_DISPLAY_NONE) return {};

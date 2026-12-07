@@ -384,6 +384,7 @@ static void paint_box(aether_display_list_builder_s* builder,
                       const paint_context_s& parent_ctx,
                       std::vector<aether_paint_command_t>& cmds)
 {
+    if (box->ellipsis_hidden) return;   // P0-07: cut off by text-overflow, before any chunk/clip push
     const auto view = style_for_box(builder, box);
     const auto& style = view.scalars();
     if (style.display == AETHER_DISPLAY_NONE) return;

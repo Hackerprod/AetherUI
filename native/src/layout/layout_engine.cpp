@@ -329,6 +329,8 @@ struct line_range {
     int end;
     float width;
     bool ends_with_forced_break;
+    float top = 0.f;     // P0-07: line top and shared ascent, for the ellipsis box
+    float ascent = 0.f;
 };
 
 static bool is_whitespace_fragment(const aether_layout_box_s* box) {
@@ -1096,6 +1098,8 @@ static bool uses_source_unit_resolver(const aether_layout_engine_s* engine,
     };
     const auto mode = parent_style.white_space;
     if (b2 && mode != AETHER_WHITE_SPACE_NORMAL && mode != AETHER_WHITE_SPACE_NOWRAP) return reject();
+    // P0-07: the bridge cannot cut text or add an ellipsis box, so a bridged layout must never silently drop text-overflow.
+    if (b2 && parent_style.text_overflow() != 0) return reject();
     // PRE_WRAP is admitted only for intrinsic widths. Its hanging/geometry
     // resolver stays unchanged; HTML newlines separated by markup remain two breaks.
     if (!(intrinsic_width && mode == AETHER_WHITE_SPACE_PRE_WRAP) &&
@@ -2122,6 +2126,115 @@ static float resolve_hanging_inline_lines(
     return total_height;
 }
 
+// ── P0-07 text-overflow: ellipsis ───────────────────────────────────────────────────────────────────────────
+// A post-pass over the boxes of ONE finished line (all three line builders end in it). Pure geometry over the boxes
+// already built plus fit_prefix and one host measure of U+2026 (lazy: lines that fit make no extra host call).
+// Cut boxes stay in `children` with their real geometry (scrollable extent, enumeration) but carry
+// `ellipsis_hidden`; a text box "…" in the container's style is inserted after the last kept box.
+struct ellipsis_pass_s {
+    bool measured = false;
+    aether::rendering::text::Measurement ellipsis{};
+    tb::break_budget budget;
+};
+// Float noise / per-token vs whole-run sums of shrink-to-fit boxes must not produce an ellipsis (equality fits).
+static constexpr float ellipsis_tolerance = 0.01f;
+
+static bool text_overflow_applies(const aether_layout_engine_s* engine, const BoxStyleSnapshot& parent_style,
+                                  float available_width) {
+    // direction:rtl is skipped (no RTL inline layout: the ellipsis would belong at the inline-start edge).
+    return parent_style.text_overflow() == 1 && layout_box_clips(parent_style) && !parent_style.direction_rtl() && !engine->html_ltr_bridge() &&
+        std::isfinite(available_width);
+}
+static bool is_space_only_text(const aether_layout_box_s* box) {
+    if (!box || box->kind != LAYOUT_BOX_TEXT || box->text.empty()) return false;
+    return std::all_of(box->text.begin(), box->text.end(), [](char c) { return c == ' ' || c == '\t'; });
+}
+// Trailing collapsible spaces and the hanging spaces of pre-wrap take no part in the overflow test (Chrome);
+// `pre` spaces do count.
+static bool is_hanging_space_box(const aether_layout_box_s* box) {
+    return is_space_only_text(box) && box->style.white_space != AETHER_WHITE_SPACE_PRE;
+}
+
+static int apply_text_overflow_line(const aether_layout_engine_s* engine, aether_layout_result_s* result,
+    aether_layout_box_s* parent_box, const BoxStyleSnapshot& parent_style, int first, int end,
+    float limit_x, float line_top, float ascent, ellipsis_pass_s& pass)
+{
+    auto& kids = parent_box->children;
+    if (first < 0 || end > static_cast<int>(kids.size()) || first >= end) return 0;
+    int last = end - 1;
+    while (last >= first && is_hanging_space_box(kids[last])) --last;
+    if (last < first) return 0;
+    const auto right_of = [](const aether_layout_box_s* box) { return box->margin_box.x + box->margin_box.width; };
+    float extent = -std::numeric_limits<float>::infinity();
+    for (int i = first; i <= last; ++i) extent = std::max(extent, right_of(kids[i]));
+    if (!(extent > limit_x + ellipsis_tolerance)) return 0;
+
+    if (!pass.measured) {
+        pass.ellipsis = engine_measure_text_transport(engine, "\xE2\x80\xA6", &parent_style, 0.f, parent_box->element);
+        pass.measured = true;
+    }
+    const auto ellipsis = pass.ellipsis.metrics;
+    const float space = limit_x - ellipsis.width;
+    int cut = -1;
+    for (int i = first; i <= last; ++i)
+        if (right_of(kids[i]) > space + ellipsis_tolerance) { cut = i; break; }
+    if (cut < 0) return 0;
+
+    auto* cut_box = kids[cut];
+    int kept_end = cut;                 // exclusive end of the fully kept boxes
+    float ellipsis_x = cut_box->margin_box.x;
+    if (cut_box->kind == LAYOUT_BOX_TEXT && !is_space_only_text(cut_box)) {
+        std::vector<uint32_t> ends;
+        tb::cluster_ends(cut_box->text, ends);
+        if (!ends.empty()) {
+            const float original_x = cut_box->content_box.x, original_width = cut_box->content_box.width;
+            const float average = original_width / static_cast<float>(ends.size());
+            const auto measure = [&](std::string_view piece) {
+                const std::string owned(piece);
+                return engine_measure_text_transport(engine, owned.c_str(), &cut_box->style, 0.f, cut_box->element).metrics.width;
+            };
+            auto fit = tb::fit_prefix(measure, cut_box->text, std::span<const uint32_t>(ends), 0,
+                                      space + ellipsis_tolerance - original_x, average, &pass.budget);
+            if (fit.clusters == 0 && cut == first) {
+                // The first cluster of a line is always kept; the ellipsis follows it and is clipped by the box.
+                fit.clusters = 1;
+                fit.width = pass.budget.take_call() ? measure(std::string_view(cut_box->text).substr(0, ends[0])) : average;
+            }
+            if (fit.clusters >= ends.size()) {
+                kept_end = cut + 1;
+                ellipsis_x = right_of(cut_box);
+            } else if (fit.clusters > 0) {
+                cut_box->text.resize(ends[fit.clusters - 1]);
+                cut_box->native_text = {};
+                if (!cut_box->scroll_proxy.valid)
+                    cut_box->scroll_proxy = {double(original_x), double(original_x) + original_width, original_x, true};
+                cut_box->content_box.width = fit.width;
+                cut_box->padding_box.width = cut_box->border_box.width = cut_box->margin_box.width = fit.width;
+                kept_end = cut + 1;
+                ellipsis_x = original_x + fit.width;
+            }
+        }
+    } else if (cut == first) {
+        kept_end = cut + 1;
+        ellipsis_x = right_of(cut_box);
+    }
+
+    auto* box = result->create_box();
+    box->kind = LAYOUT_BOX_TEXT;
+    box->element = parent_box->element;
+    box->style = parent_style;
+    box->presentation_owner = parent_box->element ? parent_box->element->anonymous_flex_owner : nullptr;
+    box->text = "\xE2\x80\xA6";
+    box->content_box = {ellipsis_x, line_top + std::max(0.f, ascent - ellipsis.baseline), ellipsis.width, ellipsis.height};
+    box->padding_box = box->border_box = box->margin_box = box->content_box;
+    if (kept_end > first) box->inline_line_top = kids[kept_end - 1]->inline_line_top;
+    else if (cut < end) box->inline_line_top = kids[cut]->inline_line_top;
+    for (int i = kept_end; i < end; ++i) kids[i]->ellipsis_hidden = true;
+    kids.insert(kids.begin() + kept_end, box);
+    if (result->records_boxes) result->paint_order.push_back(box);
+    return 1;
+}
+
 static float layout_resolved_inline_items(
     const aether_layout_engine_s* engine, const StyleLookup* styles,
     aether_layout_box_s* parent_box, const std::pmr::vector<inline_item_s>& items,
@@ -2153,8 +2266,11 @@ static float layout_resolved_inline_items(
         result->paint_order.resize(paint_start);
         return fragment;
     };
+    const bool ellipsize = text_overflow_applies(engine, parent_style, available_width);
+    ellipsis_pass_s ellipsis_pass;
     auto emit = [&](const std::pmr::vector<measured_inline_fragment>& line, const inline_line_summary& summary,
                     float y, inline_line_end end,B2InlineResult* output=nullptr) {
+        const int first_child = static_cast<int>(parent_box->children.size());
         float x = start_x;
         const int align = parent_style.text_align;
         if (align == AETHER_TEXT_ALIGN_CENTER)
@@ -2242,6 +2358,9 @@ static float layout_resolved_inline_items(
             parent_box->add_child(box);
             x += width;
         }
+        if (ellipsize)
+            (void)apply_text_overflow_line(engine, result, parent_box, parent_style, first_child,
+                static_cast<int>(parent_box->children.size()), start_x + available_width, start_y + y, summary.ascent, ellipsis_pass);
     };
     if (source_units)
         return resolve_source_inline_lines(engine, items, parent_style.white_space,
@@ -2336,7 +2455,7 @@ float layout_inline_items(
             }
             if (has_aligned_atom)
                 for (int index = line_start_index; index < end; ++index) parent_box->children[index]->inline_line_top = cursor_y;
-            line_widths.push_back({line_start_index, end, width, force_advance});
+            line_widths.push_back({line_start_index, end, width, force_advance, cursor_y, ascent});
             cursor_y += line_height;
         }
         cursor_x = start_x;
@@ -2466,6 +2585,13 @@ float layout_inline_items(
     }
 
     apply_line_alignment(parent_box, line_widths, available_width, parent_style.text_align);
+    if (text_overflow_applies(engine, parent_style, available_width)) {
+        // Reverse order: inserting the ellipsis box shifts only the indices of later lines.
+        ellipsis_pass_s ellipsis_pass;
+        for (size_t i = line_widths.size(); i-- > 0;)
+            (void)apply_text_overflow_line(engine, result, parent_box, parent_style, line_widths[i].start, line_widths[i].end,
+                start_x + available_width, line_widths[i].top, line_widths[i].ascent, ellipsis_pass);
+    }
     return line_widths.empty() ? 0.f : std::max(0.f, cursor_y - start_y);
 }
 

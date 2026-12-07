@@ -67,6 +67,46 @@ def unit_tests() -> None:
     r, _ = vc.compare_pixels(base, a, geo(20), tol)
     check("unit: translucent engine output fails pixels:alpha", any(f.id == "pixels:alpha" for f in r.findings))
 
+    # P0-07: ellipsis lines. Chrome lists EVERY word of an ellipsized line (also the ones under the clip); the engine reports the kept
+    # prefix, a "…" box owned by the container, then the hidden words with their real geometry.
+    def word(owner, text, x, w, y=0.0, h=12.0):
+        return {"owner": owner, "text": text, "x": x, "y": y, "w": w, "h": h}
+
+    def chrome_ell(cr=100.0, flag=True, width=100.0):
+        el = {"key": "#a", "x": 0, "y": 0, "w": width, "h": 12}
+        if flag:
+            el.update({"ellipsis": True, "cr": cr})
+        return {"elements": [el], "text": [word("#a", "The", 0, 20), word("#a", "quick", 24, 30), word("#a", "brown", 58, 36), word("#a", "fox", 98, 20)]}
+
+    def engine_ell(prefix="b", ell_x=64.0, tail=True, ell=True):
+        text = [word("#a", "The", 0, 20), word("#a", "quick", 24, 30)]
+        if prefix:
+            text.append(word("#a", prefix, 58, 6))
+        if ell:
+            text.append(word("#a", "…", ell_x, 5))
+        if tail:
+            text += [word("#a", "fox", 98, 20)]
+        return {"text": text}
+
+    def ids(chrome, engine):
+        return sorted(f.id for f in vc.compare_text(chrome, engine, tol).findings)
+    check("unit: ellipsis line (kept prefix + hidden tail) passes", ids(chrome_ell(), engine_ell()) == [])
+    check("unit: ellipsis line passes without the flag (checked-in expected files)", ids(chrome_ell(flag=False), engine_ell()) == [])
+    check("unit: spurious ellipsis (Chrome line fits) fails", ids(chrome_ell(cr=300.0, width=300.0), engine_ell()) == ["text:#a:0:ellipsis"],
+          str(ids(chrome_ell(cr=300.0, width=300.0), engine_ell())))
+    check("unit: spurious ellipsis fails without the flag", ids(chrome_ell(flag=False, width=300.0), engine_ell()) == ["text:#a:0:ellipsis"])
+    check("unit: missing ellipsis (Chrome ellipsizes, engine paints the whole line) fails",
+          ids(chrome_ell(), {"text": chrome_ell()["text"]}) == ["text:#a:0:ellipsis"], str(ids(chrome_ell(), {"text": chrome_ell()["text"]})))
+    check("unit: kept prefix that is not a prefix of Chrome's line fails words", ids(chrome_ell(), engine_ell(prefix="x")) == ["text:#a:0:words"])
+    check("unit: ellipsis beyond the content edge fails w", ids(chrome_ell(), engine_ell(ell_x=130.0)) == ["text:#a:0:w"])
+    check("unit: an ellipsis-only owner is ignored (no text:<owner>:extra)",
+          ids({"elements": [], "text": []}, {"text": [word("#b", "…", 0, 5)]}) == [])
+    check("unit: an owner reduced to the ellipsis box (its words are hidden under the clip) is not 'missing'",
+          ids({"elements": [], "text": [word("#b", "BBB", 60, 15)]}, {"text": [word("#b", "…", 60, 5), word("#b", "BBB", 60, 15)]}) == [])
+    check("unit: a line without ellipsis keeps the normal gates", ids({"elements": [], "text": chrome_ell()["text"]}, {"text": chrome_ell()["text"][:3]}) == ["text:#a:0:words"])
+    # a Chrome line that is NOT ellipsized does not get the new gate
+    check("unit: a fitting plain line still passes", ids({"elements": [], "text": chrome_ell()["text"]}, {"text": chrome_ell()["text"]}) == [])
+
     f1, f2 = vc.Finding("box:body>div[2]", "x"), vc.Finding("style:#a:color", "y")
     unexp, exp, xp = vc.apply_xfail([f1, f2], [{"id": "box:body>div[2]", "reason": "r"}], "1x1")
     check("unit: xfail covers only the listed finding ('[' is literal)", [f.id for f in unexp] == ["style:#a:color"] and len(exp) == 1 and not xp)

@@ -141,12 +141,46 @@ def group_lines(words: list[dict]) -> dict[str, list[dict]]:
     return out
 
 
+ELLIPSIS = "…"
+
+
+def split_engine_ellipsis(words: list[dict]) -> tuple[list[dict], dict[str, list[tuple[float, float]]]]:
+    """P0-07. The engine reports a text box "..." (U+2026, owner = the container) after the kept prefix of an ellipsized
+    line, then the hidden words of that line with their real geometry. Returns the records without the "..." boxes and
+    without the hidden tail, and per owner the (line centre y, right edge of the ellipsis) of every ellipsized line."""
+    kept: list[dict] = []
+    cuts: dict[str, list[tuple[float, float]]] = {}
+    for wd in words:
+        owner_cuts = cuts.get(wd["owner"], [])
+        cy = wd["y"] + wd["h"] / 2
+        if str(wd["text"]).strip() == ELLIPSIS:
+            cuts.setdefault(wd["owner"], []).append((cy, wd["x"] + wd["w"]))
+            continue
+        if any(abs(cy - c) <= max(2.0, 0.5 * wd["h"]) for c, _ in owner_cuts):
+            continue  # hidden by the ellipsis (same line, after it)
+        kept.append(wd)
+    return kept, cuts
+
+
+def _squash(text: str) -> str:
+    return "".join(str(text).split())
+
+
+def _clusters(text: str) -> int:
+    import unicodedata
+    return sum(1 for ch in text if not unicodedata.combining(ch) and ch not in "‍️")
+
+
 def compare_text(chrome: dict, aether: dict, tol: dict) -> Result:
     res = Result()
     g = tol["geometry"]
-    cl, al = group_lines(chrome["text"]), group_lines(aether["text"])
+    engine_words, cuts = split_engine_ellipsis(aether["text"])
+    elements = {e["key"]: e for e in chrome.get("elements", [])}
+    cl, al = group_lines(chrome["text"]), group_lines(engine_words)
     for owner in cl:
-        if owner not in al:
+        # an owner whose only engine record is the ellipsis (first atom kept, or the first word cut away entirely) keeps its hidden words
+        # under the clip in Chrome: nothing to compare, the ellipsis box itself is gated by the pixel text gates
+        if owner not in al and owner not in cuts:
             res.findings.append(Finding(f"text:{owner}:missing", "Chrome has text lines, the engine has none"))
     for owner in al:
         if owner not in cl:
@@ -158,7 +192,32 @@ def compare_text(chrome: dict, aether: dict, tol: dict) -> Result:
         if len(clines) != len(alines):
             res.findings.append(Finding(f"text:{owner}:lines", f"line count chrome={len(clines)} engine={len(alines)}"))
             continue
+        owner_el = elements.get(owner)
+        right = None
+        if owner_el is not None:
+            right = owner_el.get("cr", owner_el["x"] + owner_el["w"])
         for i, (c, a) in enumerate(zip(clines, alines)):
+            ell = [x1 for cy, x1 in cuts.get(owner, []) if abs(cy - a["cy"]) <= max(2.0, 0.5 * (a["bottom"] - a["top"]))]
+            if ell:
+                # ellipsized engine line: Chrome still lists every word of the line (also those under the clip), so the gate is
+                # "the kept prefix is a prefix of Chrome's line", the line must really overflow in Chrome (without the flag the
+                # border box is the reference), and the ellipsis must end inside the container (a single kept cluster may overhang).
+                if right is not None and c["x1"] <= right + 0.5:
+                    res.findings.append(Finding(f"text:{owner}:{i}:ellipsis", f"engine ellipsizes a line that fits in Chrome (line end {c['x1']:.2f} <= {right:.2f})"))
+                    continue
+                if not _squash(c["text"]).startswith(_squash(a["text"])):
+                    res.findings.append(Finding(f"text:{owner}:{i}:words", f"chrome='{c['text']}' engine kept prefix='{a['text']}'"))
+                    continue
+                if abs(a["cy"] - c["cy"]) > g["line_xy"]:
+                    res.findings.append(Finding(f"text:{owner}:{i}:y", f"line centre y chrome={c['cy']:.2f} engine={a['cy']:.2f}"))
+                if abs(a["x0"] - c["x0"]) > g["line_xy"]:
+                    res.findings.append(Finding(f"text:{owner}:{i}:x", f"line x chrome={c['x0']:.2f} engine={a['x0']:.2f}"))
+                if right is not None and ell[0] > right + 0.5 and _clusters(_squash(a["text"])) > 1:
+                    res.findings.append(Finding(f"text:{owner}:{i}:w", f"ellipsis ends at {ell[0]:.2f}, beyond the content edge {right:.2f}"))
+                continue
+            if owner_el is not None and owner_el.get("ellipsis") and c["x1"] > right + 0.5:
+                res.findings.append(Finding(f"text:{owner}:{i}:ellipsis", f"Chrome ellipsizes this line (ends at {c['x1']:.2f} > {right:.2f}), the engine does not"))
+                continue
             if c["text"] != a["text"]:
                 res.findings.append(Finding(f"text:{owner}:{i}:words", f"chrome='{c['text']}' engine='{a['text']}'"))
                 continue

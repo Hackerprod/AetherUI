@@ -1,0 +1,21 @@
+{
+  "viewports": [
+    [
+      560,
+      620
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "elements:missing:#s_mix",
+      "reason": "plain inline elements have no layout box (INL-01); the span's words are laid out and ellipsized as part of #mixed and gated through the pixel and text gates"
+    },
+    {
+      "id": "text:#s_mix:missing",
+      "reason": "plain inline elements have no layout box (INL-01), their text is owned by the enclosing block in the engine"
+    }
+  ]
+}

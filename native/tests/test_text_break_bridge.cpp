@@ -44,7 +44,8 @@ int main(int argc, char** argv) {
     expect(control == AETHER_OK, "control page is accepted (status " + std::to_string(control) + ")");
     if (control != AETHER_OK) return 1;   // nothing below is meaningful without an accepted control
     for (const char* declaration : {"overflow-wrap:break-word", "overflow-wrap:anywhere", "word-wrap:break-word",
-                                    "word-break:break-all", "word-break:keep-all", "word-break:break-word"}) {
+                                    "word-break:break-all", "word-break:keep-all", "word-break:break-word",
+                                    "text-overflow:ellipsis"}) {   // P0-07: the bridge cannot cut text or add an ellipsis box either
         const auto on_body = create(std::string("body{") + declaration + "}", body, options);
         expect(on_body != AETHER_OK, std::string("body{") + declaration + "} is rejected (status " + std::to_string(on_body) + ")");
         const auto on_paragraph = create(std::string("p{") + declaration + "}", body, options);

@@ -1396,6 +1396,13 @@ if(AETHERUI_BUILD_TESTS)
     target_compile_definitions(aether_adjacent_cache_runtime_test PRIVATE AETHER_EXPORTS)
     add_test(NAME aether.adjacent-cache-runtime COMMAND aether_adjacent_cache_runtime_test)
 
+    # Reusable payload capture (semantic measure fields, ownership, stamps). Unregistered since before P0-06 (its
+    # edits were never run); P0-07 registers it and extends it for text_overflow.
+    add_executable(aether_reusable_payload_test tests/test_reusable_payload.cpp $<TARGET_OBJECTS:aether_rule_index_test_core>)
+    target_include_directories(aether_reusable_payload_test PRIVATE include)
+    target_compile_definitions(aether_reusable_payload_test PRIVATE AETHER_EXPORTS)
+    add_test(NAME aether.reusable-payload COMMAND aether_reusable_payload_test)
+
     # Opt-in public-ABI benchmark, compilable unchanged against base/candidate.
     add_executable(aether_rule_index_runtime_benchmark EXCLUDE_FROM_ALL
         tests/benchmark_rule_index_runtime.cpp)
@@ -1827,6 +1834,12 @@ if(AETHERUI_BUILD_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
 
+    # P0-07: text-overflow: ellipsis (layout through all three line builders; parse test is registered with the style runtime tests).
+    add_executable(aether_text_overflow_layout_test tests/test_text_overflow_layout.cpp)
+    target_include_directories(aether_text_overflow_layout_test PRIVATE src)
+    target_link_libraries(aether_text_overflow_layout_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.text-overflow-layout COMMAND aether_text_overflow_layout_test)
+
     add_executable(aether_flex_baseline_test tests/test_flex_baseline.cpp)
     target_include_directories(aether_flex_baseline_test PRIVATE src)
     target_link_libraries(aether_flex_baseline_test PRIVATE AetherUI::Core)
@@ -1945,6 +1958,12 @@ if(AETHERUI_BUILD_TESTS)
     target_include_directories(aether_text_break_parse_test PRIVATE include src)
     target_compile_definitions(aether_text_break_parse_test PRIVATE AETHER_EXPORTS)
     add_test(NAME aether.text-break-parse COMMAND aether_text_break_parse_test)
+    # P0-07: text-overflow parsing / cascade / non-inheritance reads the private measure sidecar.
+    add_executable(aether_text_overflow_parse_test tests/test_text_overflow_parse.cpp
+        $<TARGET_OBJECTS:aether_flex_text_test_core>)
+    target_include_directories(aether_text_overflow_parse_test PRIVATE include src)
+    target_compile_definitions(aether_text_overflow_parse_test PRIVATE AETHER_EXPORTS)
+    add_test(NAME aether.text-overflow-parse COMMAND aether_text_overflow_parse_test)
     add_executable(aether_style_semantic_diff_test tests/test_style_semantic_diff.cpp src/css/frozen_c_string.cpp)
     target_link_libraries(aether_style_semantic_diff_test PRIVATE AetherUI::Core)
     add_test(NAME aether.style-semantic-diff COMMAND aether_style_semantic_diff_test)

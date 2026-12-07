@@ -157,6 +157,10 @@ struct aether_layout_box_s {
     // P0-05b: a flex item of the FIRST line of a horizontal-tb row container that participates in baseline
     // alignment (the container's own baseline then comes from it, CSS Flexbox 8.5). Never set for grid/column.
     bool flex_baseline_item = false;
+    // P0-07: a box (text fragment or atomic inline box with its whole subtree) cut off by `text-overflow: ellipsis`.
+    // It keeps its real geometry (scrollable extent and DOM-like enumeration still see the full line) but is never
+    // painted and never hit-tested. Internal: not part of any public header.
+    bool ellipsis_hidden = false;
 
     aether_thicknessf used_border{};
     aether_rectf margin_box{};
@@ -454,7 +458,7 @@ private:
     static aether_node_s* hit_test_recursive(aether_layout_box_s* box, float x, float y,
                                               const StyleLookup& styles, BoxStylePolicy policy,
                                               aether_scroll_offset_fn offsets, void* data) {
-        if (!layout_box_input_alive(box) || !layout_box_unmap_visual(box, x, y)) return nullptr;
+        if (!layout_box_input_alive(box) || box->ellipsis_hidden || !layout_box_unmap_visual(box, x, y)) return nullptr;
         const auto style_view = layout_box_style(box, styles, policy);
         const auto& style = style_view.scalars();
         if (style.display == AETHER_DISPLAY_NONE) return nullptr;

@@ -55,6 +55,11 @@ public:
         const auto& scalars = measures_->scalars();
         return static_cast<uint8_t>((scalars.word_break & 3) | ((scalars.overflow_wrap & 3) << 2));
     }
+    // P0-07: text-overflow (0 clip, 1 ellipsis); 0 when no sidecar exists. Not inherited.
+    uint8_t text_overflow() const noexcept {
+        return measures_ ? static_cast<uint8_t>(measures_->scalars().text_overflow & 1) : uint8_t(0);
+    }
+    bool direction_rtl() const noexcept { return measures_ && measures_->scalars().direction_rtl; }
     const FrozenMeasuresRef& measures_owner() const noexcept { return measures_; }
     ComputedStyleReadView view() const noexcept { return style_->view().with_scalars(*this); }
     const StyleScalars& scalars() const noexcept { return *this; }

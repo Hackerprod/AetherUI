@@ -23,6 +23,7 @@ public:
     int32_t writing_mode() const;
     int32_t word_break() const;
     int32_t overflow_wrap() const;
+    int32_t text_overflow() const;
     aether::css::GradientEvidence background_gradient() const;
     aether::css::intrinsic_size_keyword intrinsic_keyword(const std::string& name) const;
     aether::css::grid_style_ref grid() const;

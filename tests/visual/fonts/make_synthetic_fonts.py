@@ -6,6 +6,8 @@ Every glyph is a filled rectangle; advances are known so that widths can be asse
   aethersyn-900.ttf    weight 900  asc 800 desc 200                       space 300, A 700, B 600, C 500
   aethericons-900.ttf  weight 900  asc 800 desc 200                       space 250, U+F00C 1000, U+F00D 800
   aethertall-400.ttf   weight 400  asc 1000 desc 400 (natural height 1.4em) space 300, A 600
+  aethersyn-ell-400.ttf  family AetherSynEll (P0-07)  weight 400  asc 800 desc 200  space 300, A 600, B 500, C 400,
+                       U+2026 HORIZONTAL ELLIPSIS 500 (so text-overflow fixtures have an exact, host independent ellipsis)
 
 Reproducible: SOURCE_DATE_EPOCH is pinned before fontTools is imported and the tool versions are pinned
 (fonttools==4.69.1). Usage (the generated files are committed, CI does not need Python):
@@ -64,3 +66,6 @@ make("aethersyn-400.ttf", "AetherSyn", 400, {0x20: 300, 0x41: 600, 0x42: 500, 0x
 make("aethersyn-900.ttf", "AetherSyn", 900, {0x20: 300, 0x41: 700, 0x42: 600, 0x43: 500})
 make("aethericons-900.ttf", "AetherIcons", 900, {0x20: 250, 0xF00C: 1000, 0xF00D: 800})
 make("aethertall-400.ttf", "AetherTall", 400, {0x20: 300, 0x41: 600}, asc=1000, desc=400)
+# P0-07: the P0-06 metrics plus a glyph for U+2026. A DISTINCT family name: aethersyn-400.ttf / -900 are referenced by
+# existing fixtures and tests and must stay byte identical, and two 400 files must not share one family.
+make("aethersyn-ell-400.ttf", "AetherSynEll", 400, {0x20: 300, 0x41: 600, 0x42: 500, 0x43: 400, 0x2026: 500})
