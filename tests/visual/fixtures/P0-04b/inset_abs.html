@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-04b inset_abs</title>
+<style>
+*,::before,::after{box-sizing:border-box;border-width:0;border-style:solid}
+html,body{margin:0;background:#fff;color:#000;font-family:Arial;line-height:20px;font-size:16px}
+.cb{position:relative;width:300px;height:200px;background:#eee;margin:0 0 10px 0}
+.pb{position:relative;width:300px;height:100px;padding:10px;background:#eee;margin:0 0 10px 0}
+.a{position:absolute;width:50px;height:20px;background:#7fb0ff}
+#a1{left:min(10%,30px);top:max(10%,50px)}
+#a2{right:clamp(10px,10%,30px);bottom:min(50%,60px);background:#ffb070}
+#a3{width:auto;left:max(0px,10%);right:max(0px,10%);top:5px;background:#b8e0a0}
+#a4{width:min(100%,50px);height:min(100%,500px);left:min(10%,5px);top:max(10%,5px);background:#c8a0e8}
+#a5{inset:min(10%,20px);width:auto;height:auto;background:#e8d070}
+#a6{width:clamp(50px,50%,300px);height:min(50%,100px);left:0;top:0;background:#f09090}
+.rel{position:relative;width:50px;height:20px;background:#80d0d0;left:min(10%,30px);top:max(10%,10px)}
+</style></head><body>
+<div id="c1" class="cb"><div id="a1" class="a"></div><div id="a2" class="a"></div><div id="a3" class="a"></div></div>
+<div id="c2" class="pb"><div id="a4" class="a"></div></div>
+<div id="c3" class="cb"><div id="a5" class="a"></div></div>
+<div id="c4" class="cb"><div id="a6" class="a"></div></div>
+<div id="c5" class="cb" style="background:#fff"><div id="r1" class="rel"></div></div>
+</body></html>

@@ -1,7 +1,8 @@
-// P0-04b: percentage-bearing min()/max()/clamp()/calc() on sizing and margin properties (phase 1: inline axis).
+// P0-04b: percentage-bearing min()/max()/clamp()/calc() on sizing, margin, inset and gap properties.
 // Public C API only (style runtime -> style map -> layout). Expected numbers are the Chrome 159 measurements
 // recorded in work/P0-04b/proposal.md section 2, re-based to the 900x600 test viewport (10vw = 90).
 #include <aether/aether.h>
+#include <aether/aether_contextual_style.h>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -243,14 +244,101 @@ void invalid_declarations() {
         expect_box(std::string("unrepresentable width:") + overflow + " acts as auto", std::string("#c{width:400px}#k{height:20px;width:100px;width:") + overflow + "}",
                    markup, "k", 0, ANY, 400, 20);
     }
-    // phase gating: the block axis and inset are not admitted yet (declaration dropped), margins and widths are.
-    // (percentage math on the other properties is added by the second commit of P0-04b)
     // A resolvable-at-parse tree that fails at layout never fails the layout call: it acts as auto / 0.
     Page overflow("#c{width:400px}#k{height:20px;width:calc(100% * 1e37)}", markup);
     const auto r = overflow.box("k");   // box() requires status OK
     require(std::isfinite(r.width) && r.width >= 0, "overflowing percent math lays out as auto");
     Page margin("#c{width:400px}#k{height:20px;margin-left:calc(100% * 1e37);width:100px}", markup);
     require(near(margin.box("k").x, 0), "overflowing percent margin lays out as 0");
+}
+
+// <div id=c><div id=k><div id=i></div></div></div>: c is a block of width 400 (height `ch`), k carries the math,
+// the inner box i gives k its content height.
+void in_height(const std::string& name, const std::string& container_css, const std::string& child_css, int inner,
+               float expected_height) {
+    expect_box(name, "#c{width:400px;" + container_css + "}#k{" + child_css + "}#i{height:" + std::to_string(inner) + "px}",
+               "<div id='c'><div id='k'><div id='i'></div></div></div>", "k", 0, 0, 400, expected_height);
+}
+
+void block_axis() {
+    const std::string h300 = "height:300px";
+    in_height("height:min(50%,100px) of 300", h300, "height:min(50%,100px)", 0, 100);
+    in_height("height:max(50%,20px) of 300", h300, "height:max(50%,20px)", 0, 150);
+    in_height("min-height:clamp(10px,50%,100px) of 300", h300, "min-height:clamp(10px,50%,100px)", 30, 100);
+    in_height("max-height:max(10%,40px) of 300", h300, "max-height:max(10%,40px)", 200, 40);
+    in_height("height:calc(100% - 20px) of 300", h300, "height:calc(100% - 20px)", 0, 280);
+    // An auto containing height makes the whole percentage expression auto / 0 / none (it is not evaluated with 0%).
+    in_height("auto parent: height:min(50%,100px)", "", "height:min(50%,100px)", 30, 30);
+    in_height("auto parent: height:max(50%,20px)", "", "height:max(50%,20px)", 30, 30);
+    in_height("auto parent: min-height:clamp(10px,50%,100px)", "", "min-height:clamp(10px,50%,100px)", 30, 30);
+    in_height("auto parent: max-height:max(10%,40px)", "", "max-height:max(10%,40px)", 200, 200);
+    in_height("auto parent: height:max(10%,5px) is auto, not 5px", "", "height:max(10%,5px)", 0, 0);
+    // percent basis is the content box of the containing block
+    expect_box("height basis is the content box", "#c{width:400px;height:200px;padding:20px 0;box-sizing:border-box}#k{height:min(100%,1000px)}#i{height:5px}",
+               "<div id='c'><div id='k'><div id='i'></div></div></div>", "k", 0, 20, 400, 160);
+    // dpi 2: px literals scale, percentages follow the (scaled) container
+    expect_box("dpi 2: height:max(10%,30px)", "#c{width:400px;height:300px}#k{height:max(10%,30px)}#i{height:0px}",
+               "<div id='c'><div id='k'><div id='i'></div></div></div>", "k", 0, 0, 800, 60, 2);
+    // flex
+    const std::string markup = "<div id='c'><div id='k'></div><div id='b'></div></div>";
+    expect_box("row flex h100: height:min(50%,30px)", "#c{display:flex;width:400px;height:100px;align-items:flex-start}#k{width:50px;height:min(50%,30px)}", markup, "k", 0, 0, 50, 30);
+    expect_box("row flex h100: height:max(80%,10px)", "#c{display:flex;width:400px;height:100px;align-items:flex-start}#k{width:50px;height:max(80%,10px)}", markup, "k", 0, 0, 50, 80);
+    expect_box("column flex auto height: height:min(50%,30px) is auto", "#c{display:flex;flex-direction:column;width:400px}#k{height:min(50%,30px)}", markup, "k", 0, 0, 400, 0);
+    expect_box("column flex h300: flex:0 0 clamp(40px,50%,100px)", "#c{display:flex;flex-direction:column;width:400px;height:300px}#k{flex:0 0 clamp(40px,50%,100px)}", markup, "k", 0, 0, 400, 100);
+    // grid: percent basis is the grid area
+    expect_box("grid 1fr h300: width:min(100%,150px);height:max(50%,20px)", "#c{display:grid;grid-template-columns:1fr;width:400px;height:300px}#k{width:min(100%,150px);height:max(50%,20px)}",
+               "<div id='c'><div id='k'></div></div>", "k", 0, 0, 150, 150);
+}
+
+void inset() {
+    const std::string cb = "#c{width:400px;height:300px;position:relative}#k{position:absolute;";
+    const std::string markup = "<div id='c'><div id='k'></div></div>";
+    expect_box("left:min(10%,30px);top:max(10%,50px)", cb + "width:50px;height:20px;left:min(10%,30px);top:max(10%,50px)}", markup, "k", 30, 50, 50, 20);
+    expect_box("right:clamp(10px,10%,30px);bottom:min(50%,60px)", cb + "width:50px;height:20px;right:clamp(10px,10%,30px);bottom:min(50%,60px)}", markup, "k", 320, 220, 50, 20);
+    expect_box("left:max(0px,10%);right:max(0px,10%)", cb + "height:20px;left:max(0px,10%);right:max(0px,10%)}", markup, "k", 40, ANY, 320, 20);
+    expect_box("top/bottom both math", cb + "width:50px;top:max(0px,10%);bottom:max(0px,10%)}", markup, "k", ANY, 30, 50, 240);
+    expect_box("padding-box basis", "#c{width:400px;height:100px;padding:10px;position:relative}#k{position:absolute;width:min(100%,50px);height:min(100%,500px);left:min(10%,5px);top:max(10%,5px)}",
+               markup, "k", 5, 12, 50, 120);
+    expect_box("inset:min(10%,20px) in 400x200", "#c{width:400px;height:200px;position:relative}#k{position:absolute;inset:min(10%,20px)}", markup, "k", 20, 20, 360, 160);
+    expect_box("inset:min(10%,20px) auto", "#c{width:400px;height:200px;position:relative}#k{position:absolute;width:50px;height:10px;inset:min(10%,20px) auto}", markup, "k", ANY, 20, 50, 10);
+    expect_box("abs width:clamp(50px,50%,300px);height:min(50%,100px)", cb + "width:clamp(50px,50%,300px);height:min(50%,100px)}", markup, "k", ANY, ANY, 200, 100);
+    expect_box("relative left:min(10%,30px);top:max(10%,10px)", "#c{width:400px;height:300px}#k{position:relative;width:50px;height:20px;left:min(10%,30px);top:max(10%,10px)}", markup, "k", 30, 30, 50, 20);
+    expect_box("relative with auto containing height: top:max(10%,5px) is auto", "#c{width:400px}#k{position:relative;width:50px;height:20px;top:max(10%,5px)}", markup, "k", 0, 0, 50, 20);
+    expect_box("dpi 2: left:max(10px,2%)", cb + "width:50px;height:20px;left:max(10px,2%)}", markup, "k", 20, ANY, 100, 40, 2);
+}
+
+void gaps() {
+    const std::string two = "<div id='c'><div id='k'></div><div id='b'></div></div>";
+    const std::string items = "#k,#b{width:50px;height:20px}";
+    expect_box("flex gap:min(5%,10px)", "#c{display:flex;width:400px;gap:min(5%,10px)}" + items, two, "b", 60, 0, 50, 20);
+    expect_box("flex column-gap:min(5%,30px)", "#c{display:flex;width:400px;column-gap:min(5%,30px)}" + items, two, "b", 70, 0, 50, 20);
+    expect_box("flex column-gap:max(2%,10px)", "#c{display:flex;width:400px;column-gap:max(2%,10px)}" + items, two, "b", 60, 0, 50, 20);
+    expect_box("percentage-free gap:min(10px,5vw)", "#c{display:flex;width:400px;gap:min(10px,5vw)}" + items, two, "b", 60, 0, 50, 20);
+    expect_box("gap two values", "#c{display:flex;width:400px;gap:min(5%,10px) max(10%,5px)}" + items, two, "b", 90, 0, 50, 20);
+    expect_box("grid column-gap:max(1%,12px)", "#c{display:grid;grid-template-columns:1fr 1fr;width:400px;column-gap:max(1%,12px)}#k,#b{height:20px}", two, "b", 206, 0, 194, 20);
+    expect_box("grid gap:min(5%,10px)", "#c{display:grid;grid-template-columns:1fr 1fr;width:400px;gap:min(5%,10px)}#k,#b{height:20px}", two, "b", 205, 0, 195, 20);
+    const std::string wrap = "#c{display:flex;flex-wrap:wrap;width:400px;";
+    const std::string rows = "}#k,#b{width:400px;height:20px;flex:none}";
+    expect_box("wrap row-gap:max(10%,5px) with height 200", wrap + "height:200px;align-content:flex-start;row-gap:max(10%,5px)" + rows, two, "b", 0, 40, 400, 20);
+    expect_box("wrap row-gap:max(10%,5px) with auto height: percent is 0", wrap + "row-gap:max(10%,5px)" + rows, two, "b", 0, 25, 400, 20);
+    expect_box("wrap row-gap auto height container", wrap + "row-gap:max(10%,5px)" + rows, two, "c", 0, 0, 400, 45);
+    // inherit / initial / clearing, and invalid values keep the earlier declaration
+    expect_box("column-gap:inherit takes the parent's tree", "#c{display:flex;width:400px;column-gap:min(5%,10px)}#m{display:flex;width:300px;column-gap:inherit}#k,#b{width:50px;height:20px}",
+               "<div id='c'><div id='m'><div id='k'></div><div id='b'></div></div></div>", "b", 60, 0, 50, 20);
+    expect_box("later flat gap clears the tree", "#c{display:flex;width:400px;column-gap:min(5%,10px);column-gap:4px}" + items, two, "b", 54, 0, 50, 20);
+    expect_box("invalid gap math is dropped", "#c{display:flex;width:400px;column-gap:6px;column-gap:min(5%,)}" + items, two, "b", 56, 0, 50, 20);
+    expect_box("function other than min/max/clamp/calc is dropped", "#c{display:flex;width:400px;column-gap:6px;column-gap:abs(5%)}" + items, two, "b", 56, 0, 50, 20);
+    expect_box("negative gap math clamps to 0", "#c{display:flex;width:400px;column-gap:calc(5% - 30px)}" + items, two, "b", 50, 0, 50, 20);
+    // The stored length is a finite 0px placeholder: the contextual metrics never expose NaN.
+    Page page("#c{display:flex;width:400px;gap:min(5%,10px)}" + items, two);
+    aether_computed_style_handle_t handle = aether_style_map_get(page.map, page.node("c"));
+    float line_height = 0; aether_css_length row{}, column{};
+    uint64_t generation = 0, document = 0, node = 0;
+    require(aether_computed_style_contextual_metrics(handle, &line_height, &row, &column, &generation, &document, &node) == AETHER_OK, "contextual metrics");
+    require(std::isfinite(row.value) && std::isfinite(column.value) && row.value == 0 && column.value == 0, "gap tree placeholder is a finite 0px");
+    Style* holder = nullptr;
+    (void)page.style_copy("c", holder);
+    delete holder;
 }
 
 void host_copy() {
@@ -264,6 +352,12 @@ void host_copy() {
     require(s.width.unit == AETHER_CSS_UNIT_AUTO && s.max_width.unit == AETHER_CSS_UNIT_AUTO,
             "tree-bearing width/max-width read as the neutral initial value (auto) in the host copy");
     require(s.margin.top.unit == AETHER_CSS_UNIT_PX && s.margin.top.value == 0 && s.margin.left.value == 0, "tree-bearing margin reads 0");
+    delete holder;
+    Page more("#c{width:400px;height:300px;position:relative}#k{position:absolute;height:min(50%,100px);min-height:max(1px,2%);max-height:min(100%,50px);top:max(1px,2%);left:min(1%,3px);right:min(1%,3px);bottom:max(1px,1%)}",
+              "<div id='c'><div id='k'></div></div>");
+    const auto t = more.style_copy("k", holder);
+    const aether_css_length block[] = {t.height, t.min_height, t.max_height, t.inset.top, t.inset.left, t.inset.right, t.inset.bottom};
+    for (const auto& l : block) require(std::isfinite(l.value) && l.unit == AETHER_CSS_UNIT_AUTO, "block-axis/inset trees read as auto in the host copy");
     delete holder;
     const auto m = page.style_copy("m", holder);
     require(m.width.unit == AETHER_CSS_UNIT_LINEAR && near(m.width.value, -32) && near(m.width.linear_percent, 100),
@@ -305,6 +399,9 @@ int main() {
     inline_axis_blocks();
     dpi_scale();
     margins();
+    block_axis();
+    inset();
+    gaps();
     flex_and_grid();
     absolute_and_intrinsic();
     cascade_and_inheritance();

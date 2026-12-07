@@ -18,7 +18,10 @@ int main(){style_property_registry_init();size_t checks=0;
  const std::string value=R"(c\61 lc(10p\78  + 2%) calc(3px + 1%))";
  for(long n=0;n<3000;++n){fail_after=n;try{bool ok=h4::value("gap",value);fail_after=-1;assert(ok);done=true;break;}catch(const std::bad_alloc&){fail_after=-1;++oom;}}
  assert(done&&oom>0);
- std::string retained="unchanged";assert(!gap_length_source("calc(1px + min(2px,3px))",retained)&&retained=="unchanged");
+ // P0-04b: the engine gap parser (gap_length_source) now admits min()/max()/clamp() (percentage-bearing gap math);
+// the H9 isolated-capture gate above still rejects them through h4::gap_length (check() lists), and an unknown function is still refused.
+ std::string retained="unchanged";assert(!gap_length_source("calc(1px + abs(2px))",retained)&&retained=="unchanged");
+ std::string admitted;assert(gap_length_source("calc(1px + min(2px,3px))",admitted)&&admitted=="calc(1px + min(2px,3px))");
  assert(!h4::gap_length(std::string(17000,' ')+"calc(1px + 2%)"));checks+=2;
  std::cout<<"H9 gate OOM="<<oom<<"\n";
  std::cout<<"H9 gate checks="<<checks<<"\n";

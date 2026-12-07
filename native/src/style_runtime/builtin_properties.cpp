@@ -77,11 +77,17 @@ static bool bi_try_non_negative_length(const char* src, std::string& out) {
     return false;
 }
 
+static bool bi_contextual_length(const std::string& value, aether::css::math_tree& tree);
 static bool bi_try_gap_length(const char* source, std::string& out) {
     if (!source) return false;
     std::string normalized;
-    return gap_length_source(str_trim(source), normalized) &&
-        bi_try_non_negative_length(normalized.c_str(), out);
+    if (!gap_length_source(str_trim(source), normalized)) return false;
+    if (bi_try_non_negative_length(normalized.c_str(), out)) return true;
+    // P0-04b: min()/max()/clamp()/calc() the flat form cannot hold (percentage-bearing or vmin/vmax); the value is
+    // resolved by the contextual route and clamped to >= 0 at layout.
+    aether::css::math_tree tree;
+    if (!bi_contextual_length(normalized, tree)) return false;
+    out = normalized; return true;
 }
 
 
@@ -169,7 +175,8 @@ static bool bi_is_sizing_math_property(const std::string& name) {
 // property's percentage basis. Properties not listed here keep the percentage-free-only rule (declaration dropped).
 static bool bi_percent_math_property(const std::string& name) {
     static const char* const names[] = {"width", "min-width", "max-width",
-        "margin-top", "margin-right", "margin-bottom", "margin-left"};
+        "margin-top", "margin-right", "margin-bottom", "margin-left",
+        "height", "min-height", "max-height", "top", "right", "bottom", "left"};
     for (const char* candidate : names) if (name == candidate) return true;
     return false;
 }
@@ -1235,7 +1242,8 @@ void builtin_properties_register(style_property_registry_s* reg) {
     reg->register_property("row-gap", false, STYLE_IMPACT_LAYOUT, "0",
         bi_try_gap_length,
         [](aether_computed_style_t* st, const std::string& v) {
-            aether_css_length l; aether::css::try_parse_length(v.c_str(), &l, true);
+            aether_css_length l = aether_css_length_zero();
+            if (!aether::css::try_parse_length(v.c_str(), &l, true)) return;   // math the flat form cannot hold: contextual route only
             st->gap = aether_css_length_resolve(l, 0.0f, 16.0f, 16.0f, 1920.0f, 1080.0f);
         });
 
@@ -1243,7 +1251,8 @@ void builtin_properties_register(style_property_registry_s* reg) {
     reg->register_property("column-gap", false, STYLE_IMPACT_LAYOUT, "0",
         bi_try_gap_length,
         [](aether_computed_style_t* st, const std::string& v) {
-            aether_css_length l; aether::css::try_parse_length(v.c_str(), &l, true);
+            aether_css_length l = aether_css_length_zero();
+            if (!aether::css::try_parse_length(v.c_str(), &l, true)) return;   // math the flat form cannot hold: contextual route only
             st->gap = aether_css_length_resolve(l, 0.0f, 16.0f, 16.0f, 1920.0f, 1080.0f);
         });
 
@@ -2444,7 +2453,36 @@ void builtin_properties_register(style_property_registry_s* reg) {
             }
             if (name == "row-gap" || name == "column-gap") {
                 aether_css_length parsed;
-                if (aether::css::try_parse_length(value.c_str(), &parsed, true)) {
+                aether::css::math_tree gap_tree;
+                const bool flat_gap = aether::css::try_parse_length(value.c_str(), &parsed, true);
+                if (!flat_gap && bi_contextual_length(str_trim(value), gap_tree)) {
+                    // P0-04b: gap math. The tree (percent basis: the content box, indefinite = 0) lives under the
+                    // property name; the stored length is a finite 0px placeholder so no NaN reaches the host or the diff.
+                    const auto inputs = m.read().inputs();
+                    const auto computed = aether::css::compute_contextual_math(gap_tree, inputs.self_font_size,
+                        inputs.root_font_size, inputs.viewport_width, inputs.viewport_height, inputs.dpi_scale);
+                    double used = 0, probe = 0;
+                    const bool percent = aether::css::math_has_percentage(gap_tree);
+                    if (!aether::css::resolve_contextual_math(computed, 0, used) ||
+                        (percent && !aether::css::resolve_contextual_math(computed, 1, probe)))
+                        throw std::overflow_error("Non-finite computed CSS math");
+                    auto placeholder = aether_css_length_zero();
+                    if (percent) {
+                        const auto deps = aether::css::math_dependencies(gap_tree);
+                        m.set_tree(name, computed);
+                        m.set_property_dependencies(((deps & 1) ? MEASURE_PERCENTAGE : 0) | ((deps & 2) ? MEASURE_SELF_FONT : 0) |
+                            ((deps & 4) ? MEASURE_ROOT_FONT : 0) | ((deps & 8) ? MEASURE_VIEWPORT : 0));
+                        used = 0;
+                    } else {
+                        m.set_tree(name, {});
+                        placeholder.value = static_cast<float>(std::max(0., used));
+                    }
+                    if (name == "row-gap") m.set_row_gap(placeholder); else m.set_column_gap(placeholder);
+                    c.style->gap = percent ? 0.f : placeholder.value;
+                    return;
+                }
+                m.set_tree(name, {});
+                if (flat_gap) {
                     const auto computed = measure_compute_length(parsed, m.read().inputs());
                     if (name == "row-gap") m.set_row_gap(computed); else m.set_column_gap(computed);
                     if (legacy) {
@@ -2474,8 +2512,8 @@ void builtin_properties_register(style_property_registry_s* reg) {
                     c.measures->set_tree(name, pm ? pm->contextual_tree(name) : aether::css::math_tree{});
             } else if (name == "font-size") { c.style->font_size = parent.font_size; c.measures->set_self_font_size(parent.font_size); }
             else if (name == "line-height") { c.style->line_height = parent.line_height; if (pm) c.measures->set_line_height(pm->line_height()); }
-            else if (pm && name == "row-gap") c.measures->set_row_gap(pm->row_gap());
-            else if (pm && name == "column-gap") c.measures->set_column_gap(pm->column_gap());
+            else if (pm && name == "row-gap") { c.measures->set_row_gap(pm->row_gap()); c.measures->set_tree(name, pm->contextual_tree(name)); }
+            else if (pm && name == "column-gap") { c.measures->set_column_gap(pm->column_gap()); c.measures->set_tree(name, pm->contextual_tree(name)); }
             uint32_t inherited_dependencies = MEASURE_PARENT;
             if (pm) {
                 inherited_dependencies |= pm->dependency(name) & MEASURE_PERCENTAGE;

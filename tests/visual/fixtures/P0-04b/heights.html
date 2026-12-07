@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-04b heights</title>
+<style>
+*,::before,::after{box-sizing:border-box;border-width:0;border-style:solid}
+html,body{margin:0;background:#fff;color:#000;font-family:Arial;line-height:20px;font-size:16px}
+.row{display:flex;margin-bottom:10px}
+.col{width:80px;margin-right:10px;background:#eee}
+.def{height:300px}
+.in{width:40px;background:#7fb0ff}
+.h1{height:min(50%,100px)}
+.h2{height:max(50%,20px)}
+.h3{min-height:clamp(10px,50%,100px)}
+.h4{max-height:max(10%,40px)}
+.h5{height:calc(100% - 20px)}
+.h6{height:max(10%,5px)}
+</style></head><body>
+<div class="row">
+<div id="d1" class="col def"><div id="a1" class="in h1"></div></div>
+<div id="d2" class="col def"><div id="a2" class="in h2" style="background:#ffb070"></div></div>
+<div id="d3" class="col def"><div id="a3" class="in h3" style="background:#b8e0a0;height:30px"></div></div>
+<div id="d4" class="col def"><div id="a4" class="in h4" style="background:#c8a0e8;height:200px"></div></div>
+<div id="d5" class="col def"><div id="a5" class="in h5" style="background:#e8d070"></div></div>
+</div>
+<div class="row" style="align-items:flex-start">
+<div id="u1" class="col"><div id="b1" class="in h1" style="height:min(50%,100px);padding-top:30px"></div></div>
+<div id="u2" class="col"><div id="b2" class="in h2" style="background:#ffb070;padding-top:30px"></div></div>
+<div id="u3" class="col"><div id="b3" class="in h3" style="background:#b8e0a0;padding-top:30px"></div></div>
+<div id="u4" class="col"><div id="b4" class="in h4" style="background:#c8a0e8;height:150px"></div></div>
+<div id="u5" class="col"><div id="b5" class="in h6" style="background:#e8d070"></div></div>
+</div>
+</body></html>

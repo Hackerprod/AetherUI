@@ -24,6 +24,8 @@
 #include "table_layout.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -410,6 +412,15 @@ inline float layout_used_gap(const StyleLookup* styles, aether_node_s* element,
     const BoxStyleSnapshot& style, bool row, float basis, bool definite) {
     const auto measures = layout_measures(styles, element);
     if (!measures) return std::max(0.f, style.gap);
+    // P0-04b: a gap math tree (min()/max()/clamp()/calc() with a percentage) resolves against the content box;
+    // an indefinite basis contributes 0 to the percent term (the rest of the expression is still evaluated). Any
+    // failure acts as 0: a style value never fails the layout call.
+    if (const auto tree = measures->contextual_tree(row ? "row-gap" : "column-gap")) {
+        double used = 0.;
+        if (!aether::css::resolve_contextual_math(tree, (definite && std::isfinite(basis)) ? basis : 0.f, used) ||
+            !std::isfinite(used) || used > std::numeric_limits<float>::max()) return 0.f;
+        return std::max(0.f, static_cast<float>(used));
+    }
     const auto value = row ? measures->row_gap() : measures->column_gap();
     auto result = measure_resolve_used_length(value, basis, definite,
         layout_measure_has_percentage(measures, row ? "row-gap" : "column-gap", value));

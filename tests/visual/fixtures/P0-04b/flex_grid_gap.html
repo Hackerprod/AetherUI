@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-04b flex_grid_gap</title>
+<style>
+*,::before,::after{box-sizing:border-box;border-width:0;border-style:solid}
+html,body{margin:0;background:#fff;color:#000;font-family:Arial;line-height:20px;font-size:16px}
+.f{display:flex;width:300px;margin-bottom:10px;background:#eee}
+.i{width:50px;height:20px;background:#7fb0ff}
+.i2{width:50px;height:20px;background:#ffb070}
+.g1{gap:min(5%,10px)}
+.g2{column-gap:min(5%,30px)}
+.g3{column-gap:max(2%,10px)}
+.g4{gap:min(10px,5vw)}
+.w{flex-wrap:wrap;height:200px;align-content:flex-start;row-gap:max(10%,5px)}
+.w .i,.w .i2{width:300px;flex:none}
+.wa{flex-wrap:wrap;row-gap:max(10%,5px)}
+.wa .i,.wa .i2{width:300px;flex:none}
+.gr{display:grid;grid-template-columns:1fr 1fr;width:300px;margin-bottom:10px;background:#eee}
+.gr .i,.gr .i2{width:auto}
+.gc{column-gap:max(1%,12px)}
+.gp{gap:min(5%,10px)}
+.fm{display:flex;width:300px;background:#eee;margin-bottom:10px}
+.fm .m{flex:1 1 0;max-width:min(30%,60px);height:20px;background:#b8e0a0}
+.gi{display:grid;grid-template-columns:150px 1fr;width:300px;background:#eee}
+.gi .x{width:min(100%,100px);height:20px;background:#c8a0e8}
+.gi .y{width:min(100%,400px);height:20px;background:#e8d070}
+</style></head><body>
+<div id="f1" class="f g1"><div id="f1a" class="i"></div><div id="f1b" class="i2"></div></div>
+<div id="f2" class="f g2"><div id="f2a" class="i"></div><div id="f2b" class="i2"></div></div>
+<div id="f3" class="f g3"><div id="f3a" class="i"></div><div id="f3b" class="i2"></div></div>
+<div id="f4" class="f g4"><div id="f4a" class="i"></div><div id="f4b" class="i2"></div></div>
+<div id="w1" class="f w"><div id="w1a" class="i"></div><div id="w1b" class="i2"></div></div>
+<div id="w2" class="f wa"><div id="w2a" class="i"></div><div id="w2b" class="i2"></div></div>
+<div id="gr1" class="gr gc"><div id="gr1a" class="i"></div><div id="gr1b" class="i2"></div></div>
+<div id="gr2" class="gr gp"><div id="gr2a" class="i"></div><div id="gr2b" class="i2"></div></div>
+<div id="fm" class="fm"><div id="fm1" class="m"></div><div id="fm2" class="m" style="background:#ffb070"></div></div>
+<div id="gi" class="gi"><div id="gi1" class="x"></div><div id="gi2" class="y"></div></div>
+</body></html>

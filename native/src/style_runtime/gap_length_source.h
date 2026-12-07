@@ -25,8 +25,9 @@ inline bool gap_length_source(const std::string& source, std::string& output) {
             std::string id;
             if (!identifier(t.begin, t.end - 1, id)) return false;
             for (char& c : id) if (c >= 'A' && c <= 'Z') c += 32;
-            if (id != "calc") return false;
-            result += "calc(";
+            // P0-04b: min()/max()/clamp() reach the contextual math parser; any other function is rejected here.
+            if (id != "calc" && id != "min" && id != "max" && id != "clamp") return false;
+            result += id + "(";
         } else if (t.serialization == css_variable_serialization::dimension) {
             std::string unit;
             if (!identifier(t.numeric_end, t.end, unit)) return false;
