@@ -1116,6 +1116,11 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_viewport_units_test PRIVATE AetherUI::Core)
     add_test(NAME aether.viewport-units COMMAND aether_viewport_units_test)
 
+    # GAP-01: flat computed gap resolves rem/em/vw/vh/dpi like the contextual sidecar (was 16px / 1920x1080).
+    add_executable(aether_gap_units_test tests/test_gap_units.cpp)
+    target_link_libraries(aether_gap_units_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.gap-units COMMAND aether_gap_units_test)
+
     # P0-04b: percentage-bearing min()/max()/clamp()/calc() on sizing, margin, inset and gap.
     add_executable(aether_p04b_sizing_math_test tests/test_p04b_sizing_math.cpp)
     target_link_libraries(aether_p04b_sizing_math_test PRIVATE AetherUI::Core)

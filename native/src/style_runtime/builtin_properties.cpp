@@ -2576,16 +2576,10 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 if (flat_gap) {
                     const auto computed = measure_compute_length(parsed, m.read().inputs());
                     if (name == "row-gap") m.set_row_gap(computed); else m.set_column_gap(computed);
-                    if (legacy) {
-                        legacy(c.style, value);
-                        // Ciclo 16 (M7, Rev 3; n5 B3): la proyección plana de gap es el px legado;
-                        // llevarla a físico con dpi_scale, igual que el bucle hace con los campos
-                        // con field() (:2125). A escala 1 es identidad. Ningún gate compara el gap
-                        // plano (layout_used_gap usa measures cuando existen, layout_internal.h:347).
-                        // El *= va guardado por if (legacy): el legacy es no-nulo por registro para
-                        // estas dos propiedades, pero sin él multiplicaría un valor heredado/rancio.
-                        c.style->gap *= m.read().inputs().dpi_scale;
-                    }
+                    // GAP-01: the flat projection is the computed physical px (em/rem/vw/vh/dpi resolved by the same inputs as the
+                    // sidecar; LINEAR = its px part; percentage = 0, the exact value lives in the sidecar). The legacy apply resolved
+                    // against a hard-coded 16px / 1920x1080 and is only used by the non-flat fallthrough below.
+                    c.style->gap = computed.unit == AETHER_CSS_UNIT_PERCENT ? 0.f : computed.value;
                 } else if (legacy) legacy(c.style, value);
                 return;
             }

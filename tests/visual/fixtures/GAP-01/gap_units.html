@@ -1,0 +1,25 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>gap units</title><style>
+html{font-size:15px;font-family:Arial;color:#000;background:#fff}body{margin:0}
+.r{display:flex;width:400px;margin-bottom:4px}.r i{display:block;width:10px;height:10px;background:#00f}.r.c10 i{font-size:10px}
+#m{display:grid;grid-template-columns:10px 10px;gap:1.5rem 2em;width:200px;font-size:20px}#m i{display:block;width:10px;height:10px;background:#00f}
+</style></head><body>
+<div class="r " id="a" style="gap:1.5rem"><i id="a1"></i><i id="a2"></i></div>
+<div class="r " id="b" style="gap:2em"><i id="b1"></i><i id="b2"></i></div>
+<div class="r " id="c" style="gap:2em;font-size:20px"><i id="c1"></i><i id="c2"></i></div>
+<div class="r " id="d" style="gap:10%"><i id="d1"></i><i id="d2"></i></div>
+<div class="r " id="e" style="gap:10vw"><i id="e1"></i><i id="e2"></i></div>
+<div class="r " id="f" style="gap:5vh"><i id="f1"></i><i id="f2"></i></div>
+<div class="r " id="g" style="gap:calc(1rem + 2px)"><i id="g1"></i><i id="g2"></i></div>
+<div class="r " id="h" style="gap:calc(1em + 2px);font-size:20px"><i id="h1"></i><i id="h2"></i></div>
+<div class="r c10" id="i" style="font-size:20px;gap:1em"><i id="i1"></i><i id="i2"></i></div>
+<div class="r " id="j" style="gap:1rem 2rem;flex-wrap:wrap;width:15px"><i id="j1"></i><i id="j2"></i><i id="j3"></i></div>
+<div class="r " id="k" style="font-size:2rem;gap:1em"><i id="k1"></i><i id="k2"></i></div>
+<div class="r " id="l" style="gap:5dvh"><i id="l1"></i><i id="l2"></i></div>
+<div class="r " id="n" style="gap:max(1rem,10px)"><i id="n1"></i><i id="n2"></i></div>
+<div class="r " id="o" style="gap:calc(10% + 1rem)"><i id="o1"></i><i id="o2"></i></div>
+<div class="r " id="p" style="gap:min(2em,1rem);font-size:20px"><i id="p1"></i><i id="p2"></i></div>
+<div class="r " id="q" style="gap:50%;width:100px"><i id="q1"></i><i id="q2"></i></div>
+<div class="r " id="r" style="gap:1.5rem;font-size:30px;padding:1em"><i id="r1"></i><i id="r2"></i></div>
+<div class="r " id="s" style="font-size:20px;column-gap:1em;row-gap:2rem;flex-wrap:wrap;width:15px"><i id="s1"></i><i id="s2"></i><i id="s3"></i></div>
+<div id="m"><i id="m1"></i><i id="m2"></i><i id="m3"></i><i id="m4"></i></div>
+</body></html>
