@@ -194,6 +194,22 @@ def tool_sources_hash() -> str:
     return h.hexdigest()
 
 
+def use_prebuilt_tool(dll: Path, work: Path, dll_info: dict) -> Path:
+    """Read-only variant of build_tool for parallel shards (VIS-02): the tool was built once by `--build-tool-only` (ctest fixture
+    aether.visual-build). Nothing in <work>/bin is written, so concurrent shards cannot race on dotnet's obj dirs or on the DLL copy."""
+    out_dir = work / "bin"
+    exe = out_dir / "AetherUI.Validator.VisCapture.exe"
+    stamp_file = work / "bin.stamp"
+    stamp = json.dumps({"dll": dll_info["sha256"], "src": tool_sources_hash()})
+    if not (exe.is_file() and stamp_file.is_file()):
+        skip_or_fail(f"--prebuilt: capture tool not built in {out_dir} (the aether.visual-build setup did not run or was skipped)")
+    if stamp_file.read_text() != stamp:
+        raise SetupError(f"--prebuilt: {out_dir} was built from other sources or another DLL than {dll}; run --build-tool-only first")
+    if sha256(out_dir / "aether_core.dll") != dll_info["sha256"]:
+        raise SetupError(f"--prebuilt: {out_dir / 'aether_core.dll'} is not the DLL under test")
+    return exe
+
+
 def build_tool(dotnet: str, dll: Path, work: Path, dll_info: dict) -> Path:
     """Build the capture tool into a private directory against the DLL under test and force-copy that DLL next to it."""
     out_dir = work / "bin"
@@ -240,8 +256,8 @@ def run_tool_json(cmd: list[str], work: Path, tag: str, timeout: float = 120) ->
     return rc, data
 
 
-def tool_abi_check(exe: Path, work: Path, dll_info: dict) -> dict:
-    rc, data = run_tool_json([str(exe), "--print-abi"], work, "print-abi")
+def tool_abi_check(exe: Path, work: Path, dll_info: dict, tag: str = "print-abi") -> dict:
+    rc, data = run_tool_json([str(exe), "--print-abi"], work, tag)
     if rc != 0 or not data.get("ok"):
         raise SetupError(f"capture tool ABI/DLL check failed (exit {rc}): {data.get('error')}\n  abi: {data.get('abi')}", 2)
     module = (data.get("abi") or {}).get("module")

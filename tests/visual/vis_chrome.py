@@ -110,8 +110,9 @@ const p=document.createElement('pre');p.id='geo';p.textContent=JSON.stringify({o
 class Chrome:
     def __init__(self, exe: Path, work: Path):
         self.exe = exe
-        self.work = work
         self.run_id = uuid.uuid4().hex[:10]
+        # wrappers/logs of this process live in a private directory: shards run in parallel on one --work-dir (VIS-02)
+        self.work = work / "runs" / self.run_id
         self.prefix = f"aethervis_{self.run_id}_"
         self.counter = 0
         self.profiles: list[Path] = []
@@ -143,9 +144,11 @@ class Chrome:
                     ok = False
                     last = f"timeout after {LAUNCH_TIMEOUT}s"
                     kill_tree(p.pid)  # this tree only; never by image name and never after a normal exit (PID reuse)
-            self.sweep()
             if ok:
+                # normal exit: the process tree is gone, only drop this profile (the PowerShell/CIM sweep costs seconds per launch)
+                self._remove_profiles([profile])
                 return
+            self.sweep()
         raise SetupError(f"Chrome launch failed twice ({tag}): {last}")
 
     def sweep(self) -> None:
@@ -159,7 +162,10 @@ class Chrome:
                            stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=60, check=False)
         except subprocess.TimeoutExpired:
             pass
-        for prof in self.profiles:
+        self._remove_profiles(list(self.profiles))
+
+    def _remove_profiles(self, profiles: list[Path]) -> None:
+        for prof in profiles:
             for _ in range(5):
                 shutil.rmtree(prof, ignore_errors=True)
                 if not prof.exists():

@@ -165,7 +165,13 @@ def prepare(args, need_cases: bool = True) -> dict:
     chrome_exe = vis_env.find_chrome(args.chrome)
     if chrome_exe is None and not args.use_expected:
         vis_env.skip_or_fail("Chrome not found (set CHROME_PATH or pass --chrome; or use --use-expected for the checked-in Chrome side)")
-    dotnet, dotnet_version = vis_env.find_dotnet()
+    prebuilt = getattr(args, "prebuilt", False)
+    if prebuilt:  # shards: no dotnet probing or building, nothing shared is written
+        dotnet = None
+        vf = Path(args.work_dir).resolve() / "dotnet-version.txt" if args.work_dir else None
+        dotnet_version = vf.read_text().strip() if vf and vf.is_file() else "prebuilt"
+    else:
+        dotnet, dotnet_version = vis_env.find_dotnet()
 
     cases = discover(args.item, args.fixture) if need_cases else []
     if need_cases and not cases:
@@ -182,8 +188,13 @@ def prepare(args, need_cases: bool = True) -> dict:
 
     work = Path(args.work_dir).resolve() if args.work_dir else REPO / "artifacts" / "visual"
     work.mkdir(parents=True, exist_ok=True)
-    exe = vis_env.build_tool(dotnet, dll, work, dll_info)
-    tool_info = vis_env.tool_abi_check(exe, work, dll_info)
+    if prebuilt:
+        exe = vis_env.use_prebuilt_tool(dll, work, dll_info)
+        tool_info = vis_env.tool_abi_check(exe, work / "runs", dll_info, f"print-abi-{os.getpid()}")
+    else:
+        exe = vis_env.build_tool(dotnet, dll, work, dll_info)
+        (work / "dotnet-version.txt").write_text(dotnet_version + "\n")
+        tool_info = vis_env.tool_abi_check(exe, work, dll_info)
 
     chrome = None
     chrome_ver = "n/a (--use-expected)"
@@ -198,6 +209,25 @@ def prepare(args, need_cases: bool = True) -> dict:
             stamp.write_text(chrome_ver + chr(10))
     return {"cases": cases, "dll": dll, "dll_info": dll_info, "work": work, "exe": exe, "tool_info": tool_info, "chrome": chrome,
             "chrome_ver": chrome_ver, "dotnet_version": dotnet_version, "warnings": warnings}
+
+
+def shard_items() -> list[str]:
+    """Fixture item directories (one ctest shard each, aether.visual.<ITEM>)."""
+    return sorted({h.parent.name for h in FIXTURES.glob("*/*.html")})
+
+
+def check_shards(registered: list[str]) -> int:
+    """aether.visual-fixtures: the registered shard list must equal the fixture directories (no Chrome, no render)."""
+    found = shard_items()
+    cases = discover(None, None)
+    n = sum(len(spec["viewports"]) for *_, spec in cases)
+    per = {i: sum(len(spec["viewports"]) for it, *_, spec in cases if it == i) for i in found}
+    print(f"{len(found)} fixture items, {len(cases)} fixtures, {n} cases; shards: " + ", ".join(f"{i}={per[i]}" for i in found))
+    missing, stale = sorted(set(found) - set(registered)), sorted(set(registered) - set(found))
+    if missing or stale:
+        print(f"ERROR: shard list out of date (re-run cmake configure). unregistered items: {missing}; shards without fixtures: {stale}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def run(args) -> int:
@@ -230,12 +260,13 @@ def run(args) -> int:
         d["xfail"] += len(r["xfail"])
     report = {"chrome": chrome_ver, "dotnet": dotnet_version, "dll": dll_info, "tool_abi": tool_info.get("abi"), "warnings": warnings,
               "items": items, "results": results, "seconds": round(time.time() - t_start, 1)}
-    write_json(work / "out" / "report.json", report)
+    report_name = "report.json" if not args.item else "report-" + args.item + ("-" + args.fixture if args.fixture else "") + ".json"
+    write_json(work / "out" / report_name, report)
     for wmsg in warnings:
         print(f"WARN  {wmsg}")
     print(f"\n{len(results) - len(failed)}/{len(results)} cases pass; per item: " + ", ".join(
         f"{k}: {v['cases'] - v['failed']}/{v['cases']} (xfail entries hit: {v['xfail']})" for k, v in sorted(items.items())))
-    print(f"native DLL {dll_info['path']} abi {dll_info['abi']} sha256 {dll_info['sha256'][:16]}; Chrome {chrome_ver}; report {work / 'out' / 'report.json'}")
+    print(f"native DLL {dll_info['path']} abi {dll_info['abi']} sha256 {dll_info['sha256'][:16]}; Chrome {chrome_ver}; report {work / 'out' / report_name}")
     return 1 if failed else 0
 
 
@@ -266,9 +297,18 @@ def main(argv=None) -> int:
     ap.add_argument("--ci", action="store_true", help="strict: --native-dll is mandatory")
     ap.add_argument("--update-expected", action="store_true", help="rewrite expected/ from the fresh Chrome capture (explicit only)")
     ap.add_argument("--use-expected", action="store_true", help="use the checked-in Chrome PNG/geometry instead of launching Chrome")
+    ap.add_argument("--build-tool-only", action="store_true", help="build the capture tool into <work-dir>/bin and exit (ctest setup fixture aether.visual-build)")
+    ap.add_argument("--prebuilt", action="store_true", help="use the tool built by --build-tool-only, write nothing shared (parallel shards)")
+    ap.add_argument("--check-shards", metavar="ITEMS", help="comma separated shard list registered in ctest; fails if it differs from tests/visual/fixtures/*")
     ap.add_argument("--self-test", action="store_true", help="run the harness self-tests (shift, colour, ABI, skip policy)")
     args = ap.parse_args(argv)
     try:
+        if args.check_shards is not None:
+            return check_shards([x for x in args.check_shards.split(",") if x])
+        if args.build_tool_only:
+            prepare(args, need_cases=False)
+            print("capture tool built")
+            return 0
         if args.self_test:
             import selftest
             return selftest.run(args)

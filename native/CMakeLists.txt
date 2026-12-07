@@ -181,14 +181,43 @@ if(AETHERUI_BUILD_TESTS)
     endif()
     if(WIN32 AND AETHER_VISUAL_PYTHON)
         set(AETHER_VISUAL_RUNNER "${CMAKE_CURRENT_SOURCE_DIR}/../tests/visual/run_visual.py")
+        set(AETHER_VISUAL_COMMON --ci --native-dll "$<TARGET_FILE:aether_core>" --work-dir "${CMAKE_BINARY_DIR}/visual")
+        # VIS-02: one shard per fixture item directory (aether.visual.<ITEM>), discovered at configure time (CONFIGURE_DEPENDS re-globs
+        # at build time, so a new item gets its shard on the next build). The capture tool is built once by the serial setup test
+        # aether.visual-build; shards run it read-only (--prebuilt), use their own Chrome profile (unique per process, never killed by
+        # image name), out/<ITEM>/ and report-<ITEM>.json, so they are safe under ctest -j.
+        file(GLOB AETHER_VISUAL_FIXTURE_HTML CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../tests/visual/fixtures/*/*.html")
+        set(AETHER_VISUAL_ITEMS "")
+        foreach(html IN LISTS AETHER_VISUAL_FIXTURE_HTML)
+            get_filename_component(dir "${html}" DIRECTORY)
+            get_filename_component(item "${dir}" NAME)
+            list(APPEND AETHER_VISUAL_ITEMS "${item}")
+        endforeach()
+        list(REMOVE_DUPLICATES AETHER_VISUAL_ITEMS)
+        list(SORT AETHER_VISUAL_ITEMS)
+        add_test(NAME aether.visual-build
+            COMMAND "${AETHER_VISUAL_PYTHON}" -I "${AETHER_VISUAL_RUNNER}" ${AETHER_VISUAL_COMMON} --build-tool-only)
+        set_tests_properties(aether.visual-build PROPERTIES
+            TIMEOUT 900 RUN_SERIAL TRUE SKIP_RETURN_CODE 77 LABELS "visual" FIXTURES_SETUP aether_visual_tool)
+        set(AETHER_VISUAL_SHARDS "")
+        foreach(item IN LISTS AETHER_VISUAL_ITEMS)
+            add_test(NAME aether.visual.${item}
+                COMMAND "${AETHER_VISUAL_PYTHON}" -I "${AETHER_VISUAL_RUNNER}" ${AETHER_VISUAL_COMMON} --prebuilt --item "${item}")
+            set_tests_properties(aether.visual.${item} PROPERTIES
+                TIMEOUT 400 SKIP_RETURN_CODE 77 LABELS "visual;visual-shard" FIXTURES_REQUIRED aether_visual_tool)
+            list(APPEND AETHER_VISUAL_SHARDS "${item}")
+        endforeach()
+        # aether.visual-fixtures (the pre-VIS-02 name): cheap aggregate that does not render; it fails if the shard list registered
+        # here differs from tests/visual/fixtures/* (stale configure), so the union of the shards is always the full fixture set.
+        # Run everything with `ctest -L visual-shard` (or -R "aether.visual\.").
+        string(REPLACE ";" "," AETHER_VISUAL_SHARD_CSV "${AETHER_VISUAL_SHARDS}")
         add_test(NAME aether.visual-fixtures
-            COMMAND "${AETHER_VISUAL_PYTHON}" -I "${AETHER_VISUAL_RUNNER}" --ci
-                --native-dll "$<TARGET_FILE:aether_core>" --work-dir "${CMAKE_BINARY_DIR}/visual")
+            COMMAND "${AETHER_VISUAL_PYTHON}" -I "${AETHER_VISUAL_RUNNER}" --check-shards "${AETHER_VISUAL_SHARD_CSV}")
+        set_tests_properties(aether.visual-fixtures PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS "visual")
         add_test(NAME aether.visual-selftest
-            COMMAND "${AETHER_VISUAL_PYTHON}" -I "${AETHER_VISUAL_RUNNER}" --self-test --ci
-                --native-dll "$<TARGET_FILE:aether_core>" --work-dir "${CMAKE_BINARY_DIR}/visual")
-        set_tests_properties(aether.visual-fixtures aether.visual-selftest PROPERTIES
-            TIMEOUT 900 RUN_SERIAL TRUE SKIP_RETURN_CODE 77 LABELS "visual")
+            COMMAND "${AETHER_VISUAL_PYTHON}" -I "${AETHER_VISUAL_RUNNER}" --self-test ${AETHER_VISUAL_COMMON} --prebuilt)
+        set_tests_properties(aether.visual-selftest PROPERTIES
+            TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS "visual" FIXTURES_REQUIRED aether_visual_tool)
     endif()
 
     add_executable(aether_smoke_test tests/test_smoke.cpp)
