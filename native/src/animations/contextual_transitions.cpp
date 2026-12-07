@@ -619,9 +619,13 @@ extern "C" {
                     box->scroll.scrollable_overflow_x = float(std::max(0.0, overflow));
                 }
                 if (y) {
-                    const double height = layout->root == box ? layout->viewport.height : content.height;
+                    const bool is_root = layout->root == box;
+                    const double height = is_root ? layout->viewport.height : content.height;
                     require_finite(height);
-                    const double overflow = double(bottom) - content.y - height;
+                    // G5b: the viewport scrolls the whole document (root margin box included), not only the content box.
+                    const double document_bottom = is_root
+                        ? std::max(double(bottom), double(box->margin_box.y) + box->margin_box.height) : double(bottom);
+                    const double overflow = is_root ? document_bottom - height : double(bottom) - content.y - height;
                     require_finite(overflow);
                     box->scroll.scrollable_overflow_y = float(std::max(0.0, overflow));
                 }

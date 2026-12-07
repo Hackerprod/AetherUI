@@ -372,6 +372,9 @@ aether_rectf normal_flow_margin_box(const aether_layout_box_s* box);
 // local to this moved subtree. Auto axes retain their static-position delta.
 // Legacy results retain full propagation; relative visual offsets are separate.
 void offset_box(aether_layout_box_s* box, float dx, float dy);
+// G5b: moves the root element's subtree down/up by dy after its collapsed top margin is known. Absolute and fixed
+// descendants whose containing block is the viewport and that have a vertical inset keep their position.
+void offset_root_box(aether_layout_box_s* box, float dy);
 
 bool is_auto_margin(aether_css_length value);
 

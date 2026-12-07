@@ -211,7 +211,8 @@ static void offset_rect(aether_rectf& r, float dx, float dy) {
 }
 
 static void offset_box_descendants(aether_layout_box_s* box, float dx, float dy,
-                                   bool local_fixed_container, uint64_t operation) {
+                                   bool local_fixed_container, uint64_t operation,
+                                   bool root_shift = false, bool positioned_ancestor = false) {
     auto* sink = box->owner ? box->owner->b2_translation_sink : nullptr;
     if (sink && box->owner->records_boxes) {
         sink->visit(box->owner);
@@ -242,8 +243,18 @@ static void offset_box_descendants(aether_layout_box_s* box, float dx, float dy,
     local_fixed_container = local_fixed_container ||
         (prepared && box->kind == LAYOUT_BOX_ELEMENT &&
          result->effective_fixed_container_nodes.count(box->element) != 0);
+    const bool child_positioned_ancestor = positioned_ancestor ||
+        (box->kind == LAYOUT_BOX_ELEMENT && box->style.position != AETHER_POSITION_STATIC);
     for (auto* child : box->children) {
         float child_dx = dx, child_dy = dy;
+        if (root_shift && child->kind == LAYOUT_BOX_ELEMENT) {
+            // Viewport-contained out-of-flow boxes with a vertical inset do not follow the root placement.
+            const bool viewport_fixed = child->style.position == AETHER_POSITION_FIXED && !local_fixed_container;
+            const bool viewport_absolute = child->style.position == AETHER_POSITION_ABSOLUTE && !child_positioned_ancestor;
+            if ((viewport_fixed || viewport_absolute) &&
+                (child->style.inset.top.unit != AETHER_CSS_UNIT_AUTO || child->style.inset.bottom.unit != AETHER_CSS_UNIT_AUTO))
+                child_dy = 0.f;
+        }
         if ((prepared || box->style.display == AETHER_DISPLAY_FLEX) &&
             !local_fixed_container && child->kind == LAYOUT_BOX_ELEMENT &&
             child->style.position == AETHER_POSITION_FIXED) {
@@ -253,7 +264,8 @@ static void offset_box_descendants(aether_layout_box_s* box, float dx, float dy,
                 child->style.inset.bottom.unit != AETHER_CSS_UNIT_AUTO) child_dy = 0.f;
         }
         if (child_dx != 0.f || child_dy != 0.f)
-            offset_box_descendants(child, child_dx, child_dy, local_fixed_container, operation);
+            offset_box_descendants(child, child_dx, child_dy, local_fixed_container, operation, root_shift,
+                                   child_positioned_ancestor);
     }
 }
 
@@ -262,6 +274,13 @@ void offset_box(aether_layout_box_s* box, float dx, float dy) {
     auto* sink = box->owner && box->owner->records_boxes ? box->owner->b2_translation_sink : nullptr;
     const uint64_t operation = sink ? sink->operation(box->owner) : 0;
     offset_box_descendants(box, dx, dy, false, operation);
+}
+
+void offset_root_box(aether_layout_box_s* box, float dy) {
+    if (dy == 0.f) return;
+    auto* sink = box->owner && box->owner->records_boxes ? box->owner->b2_translation_sink : nullptr;
+    const uint64_t operation = sink ? sink->operation(box->owner) : 0;
+    offset_box_descendants(box, 0.f, dy, false, operation, true, false);
 }
 
 aether_rectf normal_flow_border_box(const aether_layout_box_s* box) {
@@ -797,9 +816,14 @@ aether_layout_box_s* layout_element(
         // Flex items, positioned boxes and inline-block/atomic layout items
         // establish a BFC just as overflow containers do. This prevents child
         // margins from collapsing through an independently laid-out item.
-        const bool has_bfc = is_independent_layout_item ||
-                             style.overflow_x != AETHER_OVERFLOW_VISIBLE ||
-                             style.overflow_y != AETHER_OVERFLOW_VISIBLE;
+        // G5b: the root element is the initial BFC (an html root never collapses with its children), and an overflow
+        // that propagates to the viewport (viewport_overflow_override[2]) is not the root element's own, so a body
+        // whose overflow went to the viewport stays an ordinary block (Chrome: body{overflow:hidden} still collapses).
+        const bool overflow_propagated = viewport_overflow_override && viewport_overflow_override[2] != 0;
+        const bool html_root = viewport_overflow_override && element && element->tag_name == "html";
+        const bool has_bfc = is_independent_layout_item || html_root ||
+                             (!overflow_propagated &&
+                              (style.overflow_x != AETHER_OVERFLOW_VISIBLE || style.overflow_y != AETHER_OVERFLOW_VISIBLE));
         const float specified_min_height = resolve_semantic_height(engine, style.min_height, containing_height, style, element, "min-height");
 
         aether_margin_adjacency_facts start_facts{};
@@ -3235,13 +3259,30 @@ AETHER_API aether_status_t aether_layout_layout(
         void close() noexcept { if(sink) { result->b2_translation_sink=nullptr; sink->end(result); sink=nullptr; } }
         ~translation_scope_s() { close(); }
     } translation_scope{result, engine->html_ltr_bridge() ? engine->html_ltr_bridge()->b2_translation_sink() : nullptr};
-    const int32_t viewport_overflow[2] = {result->viewport_overflow_x, result->viewport_overflow_y};
+    // [2]: the root element's own overflow is the one that propagated to the viewport.
+    const int32_t viewport_overflow[3] = {result->viewport_overflow_x, result->viewport_overflow_y,
+                                          overflow_source == root_el ? 1 : 0};
     auto* root_box = layout_element(engine, styles, root_el,
                                     {0, 0, viewport_width, viewport_height}, viewport_height,
                                     0, true,
                                     0, false, 0, forced_height_kind_e::none, false, result,
                                     viewport_overflow);
     result->root = root_box;
+    // G5b: the body's margin collapses with its first/last in-flow child (html is the root BFC and does not collapse
+    // with it). layout_element placed the body border box at its own margin; move it to the collapsed margin and make
+    // the document extent contain the collapsed top and bottom margins.
+    // (The root's own relative offset is a visual translation and must survive: use the normal-flow margin box.)
+    if (normal_flow_margin_box(root_box).y != 0.f) offset_root_box(root_box, -normal_flow_margin_box(root_box).y);
+    if (root_box->scroll_completion_flags & LAYOUT_SCROLL_VALID) {
+        const auto flow_margin_box = normal_flow_margin_box(root_box);
+        const float document_bottom = flow_margin_box.y + flow_margin_box.height;
+        const float content_top = root_box->content_box.y;
+        if (std::isfinite(document_bottom) && std::isfinite(root_box->scroll_base_height)) {
+            root_box->scroll_flow_height = std::max(root_box->scroll_flow_height, document_bottom - content_top);
+            root_box->scroll_base_height = viewport_height - content_top;
+            layout_recompute_saved_scroll(root_box);
+        }
+    }
     layout_finalize_fixed_containers(engine, styles, result);
     if (!aether::style::structure_valid(version.get()) || !operation_guard.valid()) {
         translation_scope.close(); delete result; return AETHER_ERROR_INVALID_STATE;

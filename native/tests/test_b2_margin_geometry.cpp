@@ -100,9 +100,10 @@ int main(int argc,char** argv){
   run(doc("<p id='a'>A</p><p id='b'>B</p>","p{margin-left:5px;margin-right:7px;width:"+std::string(fixed?"180px":"auto")+"}#a{margin-bottom:"+bottom+"px}#b{margin-top:"+top+"px}"),viewport);
  }
  for(const auto& top:margins){const float t=std::stof(top);wanted={{"a",0,1.f+t,480},{"b",0,1.f+t+24.f+t,480}};run(doc("<p id='a'>A</p><p id='b'>B</p>","body{padding-top:1px}p{margin-top:"+top+"px}"));}
- // Preserve the existing root-body collapse model explicitly: the first
- // child is shifted to the root content edge after siblings are positioned.
- wanted={{"a",0,0,480},{"b",0,56,480}};
+ // G5b: the first child's 16px margin collapses through the body (html is the root BFC and does not collapse
+ // with it), so the body and its first child sit at the collapsed margin: Chrome 159 puts the first <p> at y=16
+ // (the old expectation 0 encoded the engine losing the collapsed top margin at the root). Sibling b stays at 56.
+ wanted={{"a",0,16,480},{"b",0,56,480}};
  run(doc("<p id='a'>A</p><p id='b'>B</p>","p{margin-top:16px}"));
  // First/last-child collapse through three ancestors, with a preceding sibling
  // causing another legitimate translation of every nested text occurrence.

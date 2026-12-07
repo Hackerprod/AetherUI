@@ -1,0 +1,33 @@
+{
+  "viewports": [
+    [
+      400,
+      300
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "box:body",
+      "reason": "Engine gap, not G5 (validator D10): the html element has no box, so html{margin,padding,border} are ignored: the body is placed at 20px/360px wide instead of Chrome's 35/330 (html margin 10 + padding 5 + body margin 20). Follow-up: give the root element its own box."
+    },
+    {
+      "id": "box:#c1",
+      "reason": "Engine gap, not G5 (validator D10): the html element has no box, so html{margin,padding,border} are ignored: the body is placed at 20px/360px wide instead of Chrome's 35/330 (html margin 10 + padding 5 + body margin 20). Follow-up: give the root element its own box."
+    },
+    {
+      "id": "pixels:flat:html",
+      "reason": "Engine gap, not G5 (validator D10): the html element has no box, so html{margin,padding,border} are ignored: the body is placed at 20px/360px wide instead of Chrome's 35/330 (html margin 10 + padding 5 + body margin 20). Follow-up: give the root element its own box."
+    },
+    {
+      "id": "pixels:flat:#c1",
+      "reason": "Engine gap, not G5 (validator D10): the html element has no box, so html{margin,padding,border} are ignored: the body is placed at 20px/360px wide instead of Chrome's 35/330 (html margin 10 + padding 5 + body margin 20). Follow-up: give the root element its own box."
+    },
+    {
+      "id": "pixels:edge-safety",
+      "reason": "Engine gap, not G5 (validator D10): the html element has no box, so html{margin,padding,border} are ignored: the body is placed at 20px/360px wide instead of Chrome's 35/330 (html margin 10 + padding 5 + body margin 20). Follow-up: give the root element its own box."
+    }
+  ]
+}
