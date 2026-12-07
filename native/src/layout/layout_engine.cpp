@@ -203,6 +203,7 @@ static void offset_box_descendants(aether_layout_box_s* box, float dx, float dy,
     offset_rect(box->border_box, dx, dy);
     offset_rect(box->padding_box, dx, dy);
     offset_rect(box->content_box, dx, dy);
+    box->inline_line_top += dy;   // NaN stays NaN
     const auto* result = box->owner;
     const bool prepared = result && result->effective_context_enabled;
     local_fixed_container = local_fixed_container ||
@@ -247,6 +248,7 @@ static void apply_relative_visual_offset(aether_layout_box_s* box, float dx, flo
     offset_rect(box->border_box, dx, dy);
     offset_rect(box->padding_box, dx, dy);
     offset_rect(box->content_box, dx, dy);
+    box->inline_line_top += dy;
     for (auto* child : box->children) {
         float child_dx = dx, child_dy = dy;
         if (child->style.position == AETHER_POSITION_FIXED) {
@@ -1351,7 +1353,7 @@ template<class EmitLine>
 static float resolve_source_inline_lines(
     const aether_layout_engine_s* engine, const std::pmr::vector<inline_item_s>& items,
     int32_t mode, float available_width, float minimum_line_height, EmitLine emit_line,
-    bool final_pass=false,aether_node_s* block_owner=nullptr,float start_x=0,float start_y=0)
+    bool final_pass=false,aether_node_s* block_owner=nullptr,float start_x=0,float start_y=0,float strut_ascent=NAN)
 {
     auto collection = collect_source_units(engine,items,mode,block_owner);
     const auto& units=collection.units;
@@ -1360,7 +1362,7 @@ static float resolve_source_inline_lines(
         output->available_width=available_width;output->minimum_line_height=minimum_line_height;}
     const bool wrap = aether_white_space_allows_soft_wrap(mode);
     auto* resource=collection.units.get_allocator().resource();
-    inline_line_resolver resolver(available_width, minimum_line_height,resource);
+    inline_line_resolver resolver(available_width, minimum_line_height,resource,strut_ascent);
     std::pmr::vector<measured_inline_fragment> line(resource);
     measured_source_unit pending(resource);
     float total_height = 0.f;
@@ -1440,6 +1442,96 @@ static aether_inline_intrinsic_sizes_s measure_source_intrinsic_sizes(
     return result;
 }
 
+// LH-02: CSS 2.1 10.8.1 baseline of an atomic inline box, as the ascent above its margin-box top.
+// Hook for replaced boxes (img, svg, video, canvas, iframe, object): they have no line box of their
+// own, so their baseline is the bottom margin edge even when generated children or fallback text
+// exist. The engine lays out no such box yet; the first image/svg item overrides this predicate.
+static bool is_replaced_inline_box(const aether_layout_box_s* box) {
+    return box->is_atomic_control || box->is_initial_canvas;
+}
+enum class baseline_result_e { none, found, unsupported };
+static baseline_result_e box_baseline_y(const aether_layout_engine_s* engine, const aether_layout_box_s* box,
+                                        bool first, float& y);
+static bool is_scroll_container(const aether_layout_box_s* box) {
+    const auto scrolls = [](int32_t o) { return o != AETHER_OVERFLOW_VISIBLE && o != AETHER_OVERFLOW_CLIP; };
+    return scrolls(box->style.overflow_x) || scrolls(box->style.overflow_y);
+}
+// false: the atom has no derivable baseline (unsupported inner display kind): keep top alignment.
+static bool atomic_inline_baseline(const aether_layout_engine_s* engine, const aether_layout_box_s* box, float& ascent) {
+    const float bottom = box->margin_box.height;
+    ascent = bottom;
+    if (is_replaced_inline_box(box) || is_scroll_container(box)) return true;
+    float y = 0.f;
+    switch (box_baseline_y(engine, box, false, y)) {
+    case baseline_result_e::found: ascent = y - box->margin_box.y; return true;
+    case baseline_result_e::none: return true;
+    case baseline_result_e::unsupported: return false;
+    }
+    return false;
+}
+// Baseline (absolute y) of one in-flow element child. `first` selects the first line box
+// (flex items) instead of the last (block containers).
+static baseline_result_e element_baseline_y(const aether_layout_engine_s* engine, const aether_layout_box_s* child,
+                                            bool first, float& y) {
+    if (child->style.display == AETHER_DISPLAY_INLINE_BLOCK || child->is_atomic_control || child->is_initial_canvas) {
+        float a = 0.f;
+        if (!atomic_inline_baseline(engine, child, a)) return baseline_result_e::unsupported;
+        y = child->margin_box.y + a;
+        return baseline_result_e::found;
+    }
+    switch (child->style.display) {
+    case AETHER_DISPLAY_TABLE: case AETHER_DISPLAY_TABLE_ROW: case AETHER_DISPLAY_TABLE_CELL:
+    case AETHER_DISPLAY_TABLE_ROW_GROUP: case AETHER_DISPLAY_TABLE_HEADER_GROUP:
+    case AETHER_DISPLAY_TABLE_FOOTER_GROUP: case AETHER_DISPLAY_TABLE_CAPTION:
+        return baseline_result_e::unsupported;   // table baselines are not derived: top alignment
+    default: break;
+    }
+    if (is_scroll_container(child)) {
+        y = child->margin_box.y + child->margin_box.height;   // scroll container: bottom margin edge
+        return baseline_result_e::found;
+    }
+    return box_baseline_y(engine, child, first, y);
+}
+static baseline_result_e box_baseline_y(const aether_layout_engine_s* engine, const aether_layout_box_s* box,
+                                        bool first, float& y) {
+    if (box->style.display == AETHER_DISPLAY_FLEX && box->kind == LAYOUT_BOX_ELEMENT) {
+        // Flex container: the baseline of its first in-flow item (item margin-box top plus the item's own
+        // first baseline; an item without one contributes its bottom margin edge).
+        for (const auto* item : box->children) {
+            if (item->kind == LAYOUT_BOX_TEXT) {
+                y = item->content_box.y + layout_fragment_metrics(engine, *item).baseline;
+                return baseline_result_e::found;
+            }
+            if (item->kind != LAYOUT_BOX_ELEMENT || is_out_of_flow(item->style)) continue;
+            switch (item->style.display) {
+            case AETHER_DISPLAY_NONE: case AETHER_DISPLAY_LINE_BREAK: case AETHER_DISPLAY_CONTENTS: continue;
+            default: break;
+            }
+            const auto result = element_baseline_y(engine, item, true, y);
+            if (result == baseline_result_e::none) { y = item->margin_box.y + item->margin_box.height; return baseline_result_e::found; }
+            return result;
+        }
+        return baseline_result_e::none;
+    }
+    const auto count = static_cast<std::ptrdiff_t>(box->children.size());
+    for (std::ptrdiff_t n = 0; n < count; ++n) {
+        const auto* child = box->children[static_cast<size_t>(first ? n : count - 1 - n)];
+        if (child->kind == LAYOUT_BOX_TEXT) {
+            y = child->content_box.y + layout_fragment_metrics(engine, *child).baseline;
+            return baseline_result_e::found;
+        }
+        if (child->kind != LAYOUT_BOX_ELEMENT || is_out_of_flow(child->style)) continue;
+        switch (child->style.display) {
+        case AETHER_DISPLAY_NONE: case AETHER_DISPLAY_LINE_BREAK: case AETHER_DISPLAY_CONTENTS:
+        case AETHER_DISPLAY_INLINE: continue;
+        default: break;
+        }
+        const auto result = element_baseline_y(engine, child, first, y);
+        if (result != baseline_result_e::none) return result;   // an empty block child is skipped
+    }
+    return baseline_result_e::none;
+}
+
 // Shared streaming adapter for height measurement and final geometry. It only
 // buffers the current line and the next indivisible unit. Token strings stay
 // individual, and immutable item indexes survive every vector reallocation.
@@ -1448,9 +1540,9 @@ template<class MeasureAtomic, class EmitLine>
 static float resolve_hanging_inline_lines(
     const aether_layout_engine_s* engine, const std::pmr::vector<inline_item_s>& items,
     float available_width, float minimum_line_height,
-    MeasureAtomic measure_atomic, EmitLine emit_line)
+    MeasureAtomic measure_atomic, EmitLine emit_line, float strut_ascent = NAN)
 {
-    inline_line_resolver resolver(available_width, minimum_line_height);
+    inline_line_resolver resolver(available_width, minimum_line_height, std::pmr::get_default_resource(), strut_ascent);
     std::pmr::vector<measured_inline_fragment> line, unit;
     float total_height = 0.f, unit_width = 0.f;
     bool previous_collapsible = false;
@@ -1535,7 +1627,8 @@ static float layout_resolved_inline_items(
     percentage_height_s containing_height, const BoxStyleSnapshot& parent_style,
     aether_layout_result_s* result, bool source_units = false)
 {
-    const float minimum = std::max(layout_line_strut(engine, parent_box->element, parent_style), 1.f);
+    float strut_ascent = NAN;
+    const float minimum = std::max(layout_line_strut_pair(engine, parent_box->element, parent_style, strut_ascent), 1.f);
     auto atomic = [&](size_t index, float y) {
         const auto& item = items[index];
         const size_t paint_start = result->paint_order.size();
@@ -1544,6 +1637,12 @@ static float layout_resolved_inline_items(
             start_y + y, false, 0, false, 0, forced_height_kind_e::none, true, result);
         measured_inline_fragment fragment{index, {},
             {box->margin_box.width, box->margin_box.height, 0.f, false, false, item.style.white_space}, box, {}};
+        float atom_ascent = 0.f;
+        if (layout_baseline_model(engine) && !box->is_atomic_control && !box->is_initial_canvas &&
+            atomic_inline_baseline(engine, box, atom_ascent)) {
+            fragment.metrics.aligned = true;
+            fragment.metrics.baseline = atom_ascent;
+        }
         // Text prefixes are emitted when their baseline/alignment is known.
         // Keep the public paint-order index in DOM order despite measuring an
         // atom before closing its prefix. The already-built tree is not replayed.
@@ -1564,6 +1663,10 @@ static float layout_resolved_inline_items(
         if(output)output->lines.push_back({start_y+y+summary.ascent,x,summary.alignment_width,summary.height,start_y+y,
             end==inline_line_end::forced?aether::rendering::html_ltr::B2LineEnd::forced:
             end==inline_line_end::soft?aether::rendering::html_ltr::B2LineEnd::soft:aether::rendering::html_ltr::B2LineEnd::paragraph});
+        // LH-02 D2: out-of-flow siblings keep the line-top static position when the line holds a
+        // baseline-aligned atom (the text below it is shifted down by the shared baseline).
+        const bool line_has_aligned_atom = std::any_of(line.begin(), line.end(),
+            [](const measured_inline_fragment& fragment) { return fragment.metrics.aligned; });
         int gaps = 0;
         for (size_t i = summary.justify_begin; i < summary.justify_end; ++i)
             if (line[i].metrics.whitespace) gaps += static_cast<int>(line[i].text.size());
@@ -1596,7 +1699,9 @@ static float layout_resolved_inline_items(
                 width += extra * static_cast<float>(fragment.text.size());
             if (box) {
                 const auto normal = normal_flow_margin_box(box);
-                offset_box(box, x - normal.x, start_y + y - normal.y);
+                offset_box(box, x - normal.x, start_y + y - normal.y +
+                    (fragment.metrics.aligned ? summary.ascent - fragment.metrics.baseline : 0.f));
+                if (line_has_aligned_atom) box->inline_line_top = start_y + y;
                 result->paint_order.insert(result->paint_order.end(),
                     fragment.atomic_paint_order.begin(), fragment.atomic_paint_order.end());
             } else {
@@ -1610,6 +1715,7 @@ static float layout_resolved_inline_items(
                 box->content_box = {x, start_y + y + std::max(0.f, summary.ascent - fragment.metrics.baseline),
                     width, fragment.metrics.height};
                 box->padding_box = box->border_box = box->margin_box = box->content_box;
+                if (line_has_aligned_atom) box->inline_line_top = start_y + y;
                 if (summary.hanging_width > 0.f) {
                     const auto& rect = box->content_box;
                     box->scroll_proxy = {std::clamp(double(rect.x), line_left, line_right),
@@ -1636,8 +1742,8 @@ static float layout_resolved_inline_items(
     };
     if (source_units)
         return resolve_source_inline_lines(engine, items, parent_style.white_space,
-            available_width, minimum, emit,result->records_boxes,parent_box->element,start_x,start_y);
-    return resolve_hanging_inline_lines(engine, items, available_width, minimum, atomic, emit);
+            available_width, minimum, emit,result->records_boxes,parent_box->element,start_x,start_y,strut_ascent);
+    return resolve_hanging_inline_lines(engine, items, available_width, minimum, atomic, emit, strut_ascent);
 }
 
 /* ── LayoutInlineItems ─────────────────────────────────────────────── */
@@ -1660,11 +1766,41 @@ float layout_inline_items(
             start_x, start_y, available_width, available_height, containing_height, parent_style, result);
     float cursor_x = start_x;
     float cursor_y = start_y;
-    const float minimum_line_height = std::max(layout_line_strut(engine, parent_box->element, parent_style), 1.f);
+    float strut_ascent = NAN;
+    const float minimum_line_height = std::max(layout_line_strut_pair(engine, parent_box->element, parent_style, strut_ascent), 1.f);
+    const bool baseline_model = layout_baseline_model(engine);
     float line_height = minimum_line_height;
     float prefix_ascent = 0.f, prefix_descent = -std::numeric_limits<float>::infinity();
     int line_start_index = static_cast<int>(parent_box->children.size());
     std::vector<line_range> line_widths;
+
+    // LH-02: a child that is an atomic inline box with a usable baseline (the aligned model only).
+    const auto aligned_atom = [&](const aether_layout_box_s* child, float& atom_ascent) {
+        return baseline_model && child->kind == LAYOUT_BOX_ELEMENT && !child->is_atomic_control &&
+            !child->is_initial_canvas && atomic_inline_baseline(engine, child, atom_ascent);
+    };
+    // Ascent/descent of the children [line_start_index, end): the strut pair (aligned model) plus
+    // every text fragment and every baseline-aligned atom.
+    const auto line_extent = [&](int end, float& ascent, float& descent, bool* has_aligned_atom) {
+        ascent = 0.f;
+        descent = -std::numeric_limits<float>::infinity();
+        if (baseline_model && std::isfinite(strut_ascent)) { ascent = strut_ascent; descent = minimum_line_height - strut_ascent; }
+        for (int index = line_start_index; index < end; ++index) {
+            auto* child = parent_box->children[index];
+            if (child->kind != LAYOUT_BOX_TEXT) {
+                float a = 0.f;
+                if (aligned_atom(child, a)) {
+                    ascent = std::max(ascent, a);
+                    descent = std::max(descent, child->margin_box.height - a);
+                    if (has_aligned_atom) *has_aligned_atom = true;
+                }
+                continue;
+            }
+            const auto metrics = layout_fragment_metrics(engine, *child);
+            ascent = std::max(ascent, metrics.baseline);
+            descent = std::max(descent, metrics.height - metrics.baseline);
+        }
+    };
 
     auto finish_line = [&](bool force_advance) {
         int end = static_cast<int>(parent_box->children.size());
@@ -1672,24 +1808,25 @@ float layout_inline_items(
         if (end > line_start_index || force_advance) {
             // CSS inline layout aligns glyph runs to a shared baseline. Top-aligning every run
             // makes smaller inline text float upward beside larger text.
-            float ascent = 0.f;
-            float descent = -std::numeric_limits<float>::infinity();
-            for (int index = line_start_index; index < end; ++index) {
-                auto* child = parent_box->children[index];
-                if (child->kind != LAYOUT_BOX_TEXT) continue;
-                const auto metrics = layout_fragment_metrics(engine, *child);
-                ascent = std::max(ascent, metrics.baseline);
-                descent = std::max(descent, metrics.height - metrics.baseline);
-            }
+            float ascent = 0.f, descent = 0.f;
+            bool has_aligned_atom = false;
+            line_extent(end, ascent, descent, &has_aligned_atom);
             line_height = std::max(line_height, ascent + descent);
             if (ascent > 0.f) {
                 for (int index = line_start_index; index < end; ++index) {
                     auto* child = parent_box->children[index];
-                    if (child->kind != LAYOUT_BOX_TEXT) continue;
+                    if (child->kind != LAYOUT_BOX_TEXT) {
+                        float atom_ascent = 0.f;
+                        if (aligned_atom(child, atom_ascent))
+                            offset_box(child, 0.f, std::max(0.f, ascent - atom_ascent));
+                        continue;
+                    }
                     const auto metrics = layout_fragment_metrics(engine, *child);
                     offset_box(child, 0.f, std::max(0.f, ascent - metrics.baseline));
                 }
             }
+            if (has_aligned_atom)
+                for (int index = line_start_index; index < end; ++index) parent_box->children[index]->inline_line_top = cursor_y;
             line_widths.push_back({line_start_index, end, width, force_advance});
             cursor_y += line_height;
         }
@@ -1707,8 +1844,15 @@ float layout_inline_items(
             // Use only already measured prefix metrics. Later atoms, text or wraps
             // cannot change this hypothetical block insertion point.
             auto& anchor = parent_box->block_static_anchors[item.block_anchor_index];
-            anchor.block_offset += cursor_y - start_y +
-                (has_prefix ? std::max(line_height, prefix_ascent + prefix_descent) : 0.f);
+            float prefix_height = has_prefix ? std::max(line_height, prefix_ascent + prefix_descent) : 0.f;
+            if (has_prefix && baseline_model) {
+                // LH-02 D2: the line the block follows is as tall as the resolved line (strut
+                // pair and baseline-aligned atoms), not just the raw fragment heights.
+                float ascent = 0.f, descent = 0.f;
+                line_extent(static_cast<int>(parent_box->children.size()), ascent, descent, nullptr);
+                prefix_height = std::max(line_height, ascent + descent);
+            }
+            anchor.block_offset += cursor_y - start_y + prefix_height;
             if (has_prefix || cursor_y != start_y) anchor.cursor_owner = nullptr;
             continue;
         }

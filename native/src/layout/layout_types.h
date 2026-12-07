@@ -131,6 +131,10 @@ struct aether_layout_box_s {
     // Only this box's relative inset; ancestor and placement translations are excluded.
     float own_relative_dx = 0.f;
     float own_relative_dy = 0.f;
+    // LH-02: top of the line box this fragment/atom sits on, set only on lines that hold a baseline-aligned
+    // atomic inline box (NaN otherwise). Translates with the box geometry; used as the static position of
+    // out-of-flow siblings, which stay at the line top while the in-flow content shifts to the baseline.
+    float inline_line_top = NAN;
 
     aether_thicknessf used_border{};
     aether_rectf margin_box{};

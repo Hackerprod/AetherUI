@@ -350,6 +350,21 @@ inline float layout_line_strut(const aether_layout_engine_s* engine, aether_node
         return engine_measure_text(engine, "", &style, 0.f, element).height;
     return layout_used_line_height(engine, element, style);
 }
+// LH-02: the Chrome-style inline model (strut as ascent/descent pair, baseline-aligned atomic
+// inline boxes) is only used when the contextual measurer opted into Chrome line metrics.
+inline bool layout_baseline_model(const aether_layout_engine_s* engine) {
+    return engine && !engine->html_ltr_bridge() && engine->contextual_text_measurer &&
+        (engine->text_measure_options & AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE);
+}
+// Returns the strut height; ascent receives the strut ascent (NaN when the model is off).
+inline float layout_line_strut_pair(const aether_layout_engine_s* engine, aether_node_s* element,
+                                    const BoxStyleSnapshot& style, float& ascent) {
+    ascent = NAN;
+    if (!layout_baseline_model(engine)) return layout_line_strut(engine, element, style);
+    const auto m = engine_measure_text(engine, "", &style, 0.f, element);
+    ascent = m.baseline;
+    return m.height;
+}
 inline float layout_used_gap(const StyleLookup* styles, aether_node_s* element,
     const BoxStyleSnapshot& style, bool row, float basis, bool definite) {
     const auto measures = layout_measures(styles, element);

@@ -68,6 +68,7 @@ internal static class Program
         ("LH-01: Chrome line metrics for Arial/Segoe/Times/Inter/FA/Consolas", LineHeightTests.ChromeLineMetricsMatchChrome),
         ("LH-01: contextual measurer receives used line-height through the native engine", LineHeightTests.ContextualMeasurerReceivesUsedLineHeight),
         ("LH-01: a normal strut is measured by the host", LineHeightTests.NormalStrutIsMeasuredByTheHost),
+        ("LH-02: atomic inline boxes are aligned on the baseline (opted-in host)", LineHeightTests.AtomicInlineBoxIsAlignedOnTheBaseline),
         ("RegistrationApp first frame lays out via the native engine", RegistrationFirstFrameTests.Run),
         ("Native style runtime replaces DOM on markup rebuild", NativeStyleRuntimeRebuildReplacesDom),
         ("Native style runtime paints body shorthand gradients", NativeStyleRuntimePaintsBodyShorthandGradient),

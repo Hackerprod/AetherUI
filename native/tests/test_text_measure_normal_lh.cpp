@@ -143,7 +143,10 @@ int main() {
         { fixture f(css.c_str(), kWrap, true); f.run(); EQ(f.height("c"), 72.f); }
         // atomic child forces the legacy inline path (layout_inline_items / measure_inline_height).
         const char* atomic = "<div id='c'>Hello Hello Hello<span style='display:inline-block;width:0;height:0'></span></div>";
-        { fixture f(css.c_str(), atomic, true); f.run(); EQ(f.height("c"), 72.f); }
+        // LH-02: Chrome measures 95 (real Arial, not only this double): the last line's strut ascent is 47 > L = 24
+        // and the atom sits on the baseline, so the line is 47 + 0 tall. The earlier 72 pinned the pre-LH-02
+        // top-aligned engine (known gap (b) of the LH-01 validation).
+        { fixture f(css.c_str(), atomic, true); f.run(); EQ(f.height("c"), 95.f); }
     }
     { // the same through a doubled fixed answer {24, 47} (host answers independent of used)
       fixture f("#c{font-size:100px;width:300px}", kWrap, true);
@@ -157,7 +160,10 @@ int main() {
         { fixture f("#c{font-size:16px;width:200px}", ib, true); f.run(); EQ(f.height("c"), 18.f); REQUIRE(f.log.empty_calls >= 1);
           for (float u : f.log.empty_used) EQ(u, -1.f); }
         { fixture f("#c{font-size:16px;width:200px}", ib, false); f.run(); EQ(f.height("c"), 19.2f); REQUIRE(f.log.empty_calls == 0); }
-        { fixture f("#c{font-size:16px;width:200px;line-height:24px}", ib, true); f.run(); EQ(f.height("c"), 24.f); REQUIRE(f.log.empty_calls == 0); }
+        { fixture f("#c{font-size:16px;width:200px;line-height:24px}", ib, true); f.run(); EQ(f.height("c"), 24.f);
+          // LH-02: with the opt-in the strut is an (ascent, descent) pair for every line-height, so an explicit
+          // 24px line-height also asks the host once (the used value) for the strut baseline.
+          REQUIRE(f.log.empty_calls >= 1); for (float u : f.log.empty_used) EQ(u, 24.f); }
     }
     // text plus an inline-block shorter than the line: line = 18 (strut and fragment), 19.2 unopted.
     {

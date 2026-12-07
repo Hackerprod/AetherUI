@@ -17,6 +17,7 @@ struct inline_line_metrics {
     bool text = true;
     bool whitespace = false;
     int32_t white_space = AETHER_WHITE_SPACE_NORMAL;
+    bool aligned = false; // atomic inline box aligned on the baseline (LH-02): baseline = ascent above its margin-box top
 };
 struct inline_line_summary {
     float physical_width = 0.f, hanging_width = 0.f, alignment_width = 0.f;
@@ -25,10 +26,12 @@ struct inline_line_summary {
 };
 class inline_line_resolver {
     float available_, minimum_, physical_ = 0.f, height_, ascent_ = 0.f, descent_ = -std::numeric_limits<float>::infinity();
+    float strut_ascent_ = std::numeric_limits<float>::quiet_NaN();
     std::pmr::vector<inline_line_metrics> fragments_;
 public:
-    inline_line_resolver(float available, float minimum,std::pmr::memory_resource* resource=std::pmr::get_default_resource())
-        : available_(available), minimum_(minimum), height_(minimum),fragments_(resource) {}
+    inline_line_resolver(float available, float minimum,std::pmr::memory_resource* resource=std::pmr::get_default_resource(),
+                         float strut_ascent = std::numeric_limits<float>::quiet_NaN())
+        : available_(available), minimum_(minimum), height_(minimum),strut_ascent_(strut_ascent),fragments_(resource) { reset(); }
     bool empty() const { return fragments_.empty(); }
     float physical_width() const { return physical_; }
     bool needs_break(float unit_width, bool opportunity) const {
@@ -40,7 +43,7 @@ public:
         fragments_.push_back(fragment);
         physical_ = next;
         height_ = std::max(height_, fragment.height);
-        if (fragment.text) {
+        if (fragment.text || fragment.aligned) {
             ascent_ = std::max(ascent_, fragment.baseline);
             descent_ = std::max(descent_, fragment.height - fragment.baseline);
         }
@@ -85,5 +88,6 @@ public:
     }
     void reset() {
         fragments_.clear(); physical_ = 0.f; height_ = minimum_; ascent_ = 0.f; descent_ = -std::numeric_limits<float>::infinity();
+        if (std::isfinite(strut_ascent_)) { ascent_ = strut_ascent_; descent_ = minimum_ - strut_ascent_; }
     }
 };

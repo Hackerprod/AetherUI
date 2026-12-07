@@ -106,6 +106,10 @@ Fixture rules (from the validation):
 6. Prefer integer coordinates unless the fractional case is the point (`VIS-01/flex_rem`). Content taller than the viewport is fine (`--hide-scrollbars`).
 7. Tailwind-like pages: include the preflight `*{border-width:0;border-style:solid}` if the page relies on it (the engine does not apply the CSS initial
    `medium` border width, see `VIS-01/border_default_width`).
+8. Atomic inline boxes (`display:inline-block`, `<button>`, `<a>` blocks) are aligned on the line baseline since LH-02 (strut as ascent/descent pair, baseline of the
+   last line box / first flex item / bottom margin edge for empty, scroll-container and replaced boxes), so icon rows with `line-height` 1.5 / 24px / normal are
+   exact (`fixtures/LH-02`). Not supported yet, keep them out of fixtures or strict-xfail them with the reason (`LH-02/ib_gaps`): `vertical-align` other than
+   baseline, a text-less inline span with its own font-size/line-height, `inline-flex`, whitespace between two adjacent atoms, an `<img>` with default display.
 
 ## Expected files
 

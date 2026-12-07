@@ -111,9 +111,12 @@ void layout_positioned_children(
                         candidate->kind == LAYOUT_BOX_TEXT && candidate->element == parent;
                     if (is_previous_element || is_parent_text) {
                         const auto flow_margin = normal_flow_margin_box(candidate);
+                        // LH-02: on a line with a baseline-aligned atom the static position is the line top.
+                        const float flow_y = std::isfinite(candidate->inline_line_top)
+                            ? candidate->inline_line_top - candidate->own_relative_dy : flow_margin.y;
                         return aether_rectf{
                             flow_margin.x + flow_margin.width,
-                            flow_margin.y,
+                            flow_y,
                             0.f, 0.f,
                         };
                     }

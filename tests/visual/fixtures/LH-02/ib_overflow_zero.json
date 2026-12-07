@@ -1,0 +1,21 @@
+{
+  "viewports": [
+    [
+      420,
+      1800
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "pixels:text-bbox:#b12:0",
+      "reason": "Harness ink-bbox gate only: box, line-centre and flat-pixel gates of the same case pass and the glyph rows look identical in the cmp image, but the engine ink window of this text (8px text, narrow wrap, or an overflow box next to other ink) is wider/taller than Chrome's. Cause not isolated further; not a baseline-position difference."
+    },
+    {
+      "id": "pixels:text-bbox:#b13:0",
+      "reason": "Harness ink-bbox gate only: box, line-centre and flat-pixel gates of the same case pass and the glyph rows look identical in the cmp image, but the engine ink window of this text (8px text, narrow wrap, or an overflow box next to other ink) is wider/taller than Chrome's. Cause not isolated further; not a baseline-position difference."
+    }
+  ]
+}

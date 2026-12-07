@@ -137,6 +137,59 @@ internal static class LineHeightTests
         Require(empty >= 1, "a `normal` inline formatting context asks the host for its strut (empty text)");
     }
 
+    // LH-02: an opted-in host (the strut for "" is a baseline pair) gets baseline-aligned atomic inline boxes.
+    // Chrome 159, Arial 16px: Hello [inline-block 20x16] x in a 1.5 line is 24 tall with the box 1px down; a
+    // 32px box makes the line 39 (32 + strut descent 7) with the box at 0; a 100px/24px line followed by a
+    // zero-size atom is 95. A host that did not opt in keeps the top-aligned geometry (24 / 0).
+    internal static void AtomicInlineBoxIsAlignedOnTheBaseline()
+    {
+        (float Height, float Top) Atom(string css, string html, bool opted)
+        {
+            var host = new ArialHost();
+            using var doc = NativeDomDocument.Parse(
+                $"<!doctype html><html><body><div id='p'><div id='c'>{html}</div></div></body></html>");
+            using var runtime = new StyleRuntimeInterop(800, 600, 1);
+            runtime.Load(doc, "", "html,body,div,span{display:block;margin:0;padding:0}body{line-height:normal}" + css);
+            var count = doc.EnumerateElementHandles().Count();
+            _ = runtime.Resolve(new int[count], 800, 600, 1);
+            var handles = doc.EnumerateElementHandles().ToArray();
+            using var map = runtime.CreateResolvedStyleMap(doc);
+            using var engine = opted
+                ? new NativeLayoutInterop((_, _, _) => default, host.Measure)
+                : new NativeLayoutInterop((t, s, _) => host.Measure(t, s, -1f, 0f));
+            using var layout = engine.Layout(doc, map, 800, 600, _ => default);
+            NativeLayoutBox? paragraph = null, atom = null;
+            void Walk(NativeLayoutBox b)
+            {
+                var id = doc.GetAttributes(b.Element).FirstOrDefault(a => a.Key == "id").Value;
+                if (id == "c") paragraph ??= b;
+                if (id == "b") atom ??= b;
+                for (var i = 0; i < b.ChildCount; i++) Walk(layout.GetChild(b, i));
+            }
+
+            Walk(layout.Root);
+            return (paragraph!.Value.BorderBox.Height, atom!.Value.BorderBox.Y - paragraph.Value.BorderBox.Y);
+        }
+
+        void Case(string css, string html, bool opted, float height, float top, string what)
+        {
+            var (h, t) = Atom(css, html, opted);
+            Require(MathF.Abs(h - height) < .01f && MathF.Abs(t - top) < .01f,
+                $"{what}: expected height {height} / top {top}, got {h} / {t}");
+        }
+
+        const string small = "Hello <span id='b' style='display:inline-block;width:20px;height:16px'></span> x";
+        const string tall = "Hello <span id='b' style='display:inline-block;width:20px;height:32px'></span> x";
+        const string line = "#c{font-size:16px;width:300px;line-height:1.5}";
+        Case(line, small, true, 24, 1, "opted 16px atom in a 1.5 line");
+        Case(line, tall, true, 39, 0, "opted 32px atom in a 1.5 line");
+        Case(line, small, false, 24, 0, "non-opted host stays top aligned (16px)");
+        Case(line, tall, false, 32, 0, "non-opted host stays top aligned (32px)");
+        Case("#c{font-size:100px;width:300px;line-height:24px}",
+            "Hello Hello Hello<span id='b' style='display:inline-block;width:0;height:0'></span>", true, 95, 95,
+            "opted 100px/24px zero atom: the strut ascent (47) exceeds the line height");
+    }
+
     private static void Require(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);

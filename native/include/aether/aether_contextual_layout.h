@@ -25,6 +25,15 @@ AETHER_API void aether_display_list_builder_set_contextual_text_measurer(aether_
  * percentage) arrive as the used CSS px value, and a measurer may return height == used with a baseline outside
  * [0, height] (negative descent is honoured like CSS half-leading). Without the bit nothing changes: `normal`
  * arrives as 1.2 x font-size. Ignored while a layout is in progress; unknown bits are dropped.
+ * The bit also selects the Chrome inline model (LH-02, engine only, no ABI change): the measurer's answer for ""
+ * is the parent's strut as an (ascent = baseline, descent = height - baseline) pair for EVERY line-height (not
+ * just `normal`), so its baseline must be A + floor((L - (A + D)) / 2) for integer A, D (CSS half-leading) and
+ * its height the used line height L; atomic inline boxes (inline-block, <button>, ...) are then aligned on the
+ * line baseline (baseline = last in-flow line box, first item of a block flex container, bottom margin edge for
+ * empty/scroll-container/replaced boxes) and the line is max(ascent) + max(descent) of the strut and every box.
+ * <input> and the initial canvas stay top aligned; vertical-align is not parsed (baseline only). The model is off
+ * for hosts that did not opt in and while the html_ltr/native-text bridge is active (those keep the previous
+ * top-aligned atomic geometry).
  * The display-list builder callback is never opted in (it only uses the width). */
 #define AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE UINT32_C(1)
 #define AETHER_TEXT_MEASURE_OPTIONS_KNOWN AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE

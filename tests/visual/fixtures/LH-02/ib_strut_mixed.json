@@ -1,0 +1,65 @@
+{
+  "viewports": [
+    [
+      420,
+      1000
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "elements:missing:#s0",
+      "reason": "Inline spans have no layout box in the engine (flattened), so Chrome's span box and text lines have no counterpart (pre-existing; the strut effect is checked on the paragraph boxes)."
+    },
+    {
+      "id": "elements:missing:#s1",
+      "reason": "Inline spans have no layout box in the engine (flattened), so Chrome's span box and text lines have no counterpart (pre-existing; the strut effect is checked on the paragraph boxes)."
+    },
+    {
+      "id": "elements:missing:#s2",
+      "reason": "Inline spans have no layout box in the engine (flattened), so Chrome's span box and text lines have no counterpart (pre-existing; the strut effect is checked on the paragraph boxes)."
+    },
+    {
+      "id": "elements:missing:#s3",
+      "reason": "Inline spans have no layout box in the engine (flattened), so Chrome's span box and text lines have no counterpart (pre-existing; the strut effect is checked on the paragraph boxes)."
+    },
+    {
+      "id": "elements:missing:#s4",
+      "reason": "Inline spans have no layout box in the engine (flattened), so Chrome's span box and text lines have no counterpart (pre-existing; the strut effect is checked on the paragraph boxes)."
+    },
+    {
+      "id": "elements:missing:#s5",
+      "reason": "Inline spans have no layout box in the engine (flattened), so Chrome's span box and text lines have no counterpart (pre-existing; the strut effect is checked on the paragraph boxes)."
+    },
+    {
+      "id": "text:#s0:missing",
+      "reason": "Inline spans have no layout box in the engine (flattened), so Chrome's span box and text lines have no counterpart (pre-existing; the strut effect is checked on the paragraph boxes)."
+    },
+    {
+      "id": "text:#s1:missing",
+      "reason": "Inline spans have no layout box in the engine (flattened), so Chrome's span box and text lines have no counterpart (pre-existing; the strut effect is checked on the paragraph boxes)."
+    },
+    {
+      "id": "text:#s2:missing",
+      "reason": "Inline spans have no layout box in the engine (flattened), so Chrome's span box and text lines have no counterpart (pre-existing; the strut effect is checked on the paragraph boxes)."
+    },
+    {
+      "id": "text:#s3:missing",
+      "reason": "Inline spans have no layout box in the engine (flattened), so Chrome's span box and text lines have no counterpart (pre-existing; the strut effect is checked on the paragraph boxes)."
+    },
+    {
+      "id": "text:#s4:missing",
+      "reason": "Inline spans have no layout box in the engine (flattened), so Chrome's span box and text lines have no counterpart (pre-existing; the strut effect is checked on the paragraph boxes)."
+    },
+    {
+      "id": "text:#s5:missing",
+      "reason": "Inline spans have no layout box in the engine (flattened), so Chrome's span box and text lines have no counterpart (pre-existing; the strut effect is checked on the paragraph boxes)."
+    },
+    {
+      "id": "text:#m6:lines",
+      "reason": "Chrome merges 100px glyph rects of 24px-spaced lines into one `line` (line centres closer than the harness merge distance), the engine reports the 3 real lines; heights and the atom y (95) match."
+    }
+  ]
+}

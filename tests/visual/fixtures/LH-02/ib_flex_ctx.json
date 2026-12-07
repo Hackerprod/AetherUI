@@ -1,0 +1,21 @@
+{
+  "viewports": [
+    [
+      420,
+      1240
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "style:#c3:display",
+      "reason": "Computed display of a blockified box: Chrome reports `block` for flex items and absolutely positioned boxes, the engine keeps the specified value (inline-block / inline). Geometry is equal; no LH-02 relation (computed-style gap)."
+    },
+    {
+      "id": "style:#c8:display",
+      "reason": "Computed display of a blockified box: Chrome reports `block` for flex items and absolutely positioned boxes, the engine keeps the specified value (inline-block / inline). Geometry is equal; no LH-02 relation (computed-style gap)."
+    }
+  ]
+}

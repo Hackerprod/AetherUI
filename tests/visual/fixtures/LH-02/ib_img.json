@@ -1,0 +1,85 @@
+{
+  "viewports": [
+    [
+      420,
+      800
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "style:#b0:overflowX",
+      "reason": "Chrome's UA stylesheet gives <img> overflow:clip, the engine has no UA rule for img (computed-style gap, images item)."
+    },
+    {
+      "id": "style:#b0:overflowY",
+      "reason": "Chrome's UA stylesheet gives <img> overflow:clip, the engine has no UA rule for img (computed-style gap, images item)."
+    },
+    {
+      "id": "style:#b1:overflowX",
+      "reason": "Chrome's UA stylesheet gives <img> overflow:clip, the engine has no UA rule for img (computed-style gap, images item)."
+    },
+    {
+      "id": "style:#b1:overflowY",
+      "reason": "Chrome's UA stylesheet gives <img> overflow:clip, the engine has no UA rule for img (computed-style gap, images item)."
+    },
+    {
+      "id": "style:#b2:overflowX",
+      "reason": "Chrome's UA stylesheet gives <img> overflow:clip, the engine has no UA rule for img (computed-style gap, images item)."
+    },
+    {
+      "id": "style:#b2:overflowY",
+      "reason": "Chrome's UA stylesheet gives <img> overflow:clip, the engine has no UA rule for img (computed-style gap, images item)."
+    },
+    {
+      "id": "style:#b3:overflowX",
+      "reason": "Chrome's UA stylesheet gives <img> overflow:clip, the engine has no UA rule for img (computed-style gap, images item)."
+    },
+    {
+      "id": "style:#b3:overflowY",
+      "reason": "Chrome's UA stylesheet gives <img> overflow:clip, the engine has no UA rule for img (computed-style gap, images item)."
+    },
+    {
+      "id": "style:#b4:overflowX",
+      "reason": "Chrome's UA stylesheet gives <img> overflow:clip, the engine has no UA rule for img (computed-style gap, images item)."
+    },
+    {
+      "id": "style:#b4:overflowY",
+      "reason": "Chrome's UA stylesheet gives <img> overflow:clip, the engine has no UA rule for img (computed-style gap, images item)."
+    },
+    {
+      "id": "style:#b5:overflowX",
+      "reason": "Chrome's UA stylesheet gives <img> overflow:clip, the engine has no UA rule for img (computed-style gap, images item)."
+    },
+    {
+      "id": "style:#b5:overflowY",
+      "reason": "Chrome's UA stylesheet gives <img> overflow:clip, the engine has no UA rule for img (computed-style gap, images item)."
+    },
+    {
+      "id": "style:#b6:overflowX",
+      "reason": "Chrome's UA stylesheet gives <img> overflow:clip, the engine has no UA rule for img (computed-style gap, images item)."
+    },
+    {
+      "id": "style:#b6:overflowY",
+      "reason": "Chrome's UA stylesheet gives <img> overflow:clip, the engine has no UA rule for img (computed-style gap, images item)."
+    },
+    {
+      "id": "style:#b7:overflowX",
+      "reason": "Chrome's UA stylesheet gives <img> overflow:clip, the engine has no UA rule for img (computed-style gap, images item)."
+    },
+    {
+      "id": "style:#b7:overflowY",
+      "reason": "Chrome's UA stylesheet gives <img> overflow:clip, the engine has no UA rule for img (computed-style gap, images item)."
+    },
+    {
+      "id": "pixels:edge-away:#b3",
+      "reason": "Anti-aliasing of the inner border/padding edge of a fractionally positioned atom (x = 40.9): the harness edge gate only knows border-box edges. Box geometry is exact (box_maxd 0)."
+    },
+    {
+      "id": "pixels:edge-away:#b7",
+      "reason": "Anti-aliasing of the inner border/padding edge of a fractionally positioned atom (x = 40.9): the harness edge gate only knows border-box edges. Box geometry is exact (box_maxd 0)."
+    }
+  ]
+}

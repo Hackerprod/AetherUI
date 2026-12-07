@@ -1,0 +1,21 @@
+{
+  "viewports": [
+    [
+      420,
+      2000
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "pixels:edge-away:#b16",
+      "reason": "Anti-aliasing of the inner border/padding edge of a fractionally positioned atom (x = 40.9): the harness edge gate only knows border-box edges. Box geometry is exact (box_maxd 0)."
+    },
+    {
+      "id": "pixels:edge-away:#b19",
+      "reason": "Anti-aliasing of the inner border/padding edge of a fractionally positioned atom (x = 40.9): the harness edge gate only knows border-box edges. Box geometry is exact (box_maxd 0)."
+    }
+  ]
+}
