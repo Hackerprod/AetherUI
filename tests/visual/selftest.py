@@ -107,6 +107,38 @@ def unit_tests() -> None:
     # a Chrome line that is NOT ellipsized does not get the new gate
     check("unit: a fitting plain line still passes", ids({"elements": [], "text": chrome_ell()["text"]}, {"text": chrome_ell()["text"]}) == [])
 
+    # P0-11: scroll metrics are compared only when BOTH sides carry them; scrollbar masking; native hit source; rebuild stamp.
+    def scroller(sh, oy, with_metrics=True, overflow="auto"):
+        e = geo(20)["elements"][0]
+        e["style"] = {**e["style"], "overflowY": overflow}
+        if with_metrics:
+            e.update(sw=100, sh=sh, cw=100, ch=60, ox=0, oy=oy)
+        return {"elements": [e], "text": [], "hits": [], "hitsNative": []}
+    check("unit: equal scroll metrics pass", not vc.compare_geometry(scroller(300, 0), scroller(300, 0), tol).findings)
+    ids = sorted(f.id for f in vc.compare_geometry(scroller(300, 0), scroller(60, 0), tol).findings)
+    check("unit: scrollHeight mismatch fails scroll:#a:sh", ids == ["scroll:#a:sh"], str(ids))
+    ids = sorted(f.id for f in vc.compare_geometry(scroller(300, 120), scroller(300, 0), tol).findings)
+    check("unit: scroll offset mismatch fails scroll:#a:oy", ids == ["scroll:#a:oy"], str(ids))
+    check("unit: 1 px scrollHeight difference passes", not vc.compare_geometry(scroller(300, 0), scroller(300.9, 0), tol).findings)
+    check("unit: old expected file (no metric keys) is not compared", not vc.compare_geometry(scroller(0, 0, with_metrics=False), scroller(300, 0), tol).findings)
+    check("unit: a non-scroller (overflow visible) is not compared",
+          not vc.compare_geometry(scroller(300, 0, overflow="visible"), scroller(60, 0, overflow="visible"), tol).findings)
+    c_doc, a_doc = {**scroller(300, 0), "doc": {"sw": 100, "sh": 700}}, {**scroller(300, 0), "doc": {"sw": 100, "sh": 500}}
+    check("unit: document scroll height mismatch fails scroll:doc:sh", [f.id for f in vc.compare_geometry(c_doc, a_doc, tol).findings] == ["scroll:doc:sh"])
+    ch_hit, en = {**scroller(300, 0), "hits": [{"x": 5, "y": 5, "key": "#a"}]}, scroller(300, 0)
+    en.update(hits=[{"x": 5, "y": 5, "key": "#a"}], hitsNative=[{"x": 5, "y": 5, "key": "#b"}])
+    check("unit: default hit source is the managed hit test", not vc.compare_geometry(ch_hit, en, tol).findings)
+    check("unit: hit source hitsNative gates the native hit test", [f.id for f in vc.compare_geometry(ch_hit, en, tol, "hitsNative").findings] == ["hit:5,5"])
+    base_img = img(20, (255, 0, 0))
+    thumb = rgba(base_img).copy()
+    thumb[30:60, 100:104, :3] = (10, 10, 10)
+    r, _ = vc.compare_pixels(base_img, thumb, geo(20), tol)
+    check("unit: an unmasked engine scrollbar thumb is a pixel finding", any(f.id.startswith("pixels:") for f in r.findings))
+    r, _ = vc.compare_pixels(base_img, thumb, geo(20), tol, [{"x": 98, "y": 28, "w": 8, "h": 34}])
+    check("unit: a masked scrollbar rect is ignored", not r.findings, str([f.id for f in r.findings]))
+    check("unit: the tool rebuild stamp covers AetherUI.Core sources",
+          any(p.name == "UiDocumentHost.cs" for p in vis_env._binding_sources()))
+
     f1, f2 = vc.Finding("box:body>div[2]", "x"), vc.Finding("style:#a:color", "y")
     unexp, exp, xp = vc.apply_xfail([f1, f2], [{"id": "box:body>div[2]", "reason": "r"}], "1x1")
     check("unit: xfail covers only the listed finding ('[' is literal)", [f.id for f in unexp] == ["style:#a:color"] and len(exp) == 1 and not xp)

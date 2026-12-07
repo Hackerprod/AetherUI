@@ -1,0 +1,29 @@
+{
+  "viewports": [
+    [
+      600,
+      500
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "scroll_metrics": true,
+  "hit": "native",
+  "scroll": {
+    "main": [
+      0,
+      200
+    ]
+  },
+  "hit_points": [
+    [
+      300,
+      100
+    ],
+    [
+      300,
+      300
+    ]
+  ]
+}

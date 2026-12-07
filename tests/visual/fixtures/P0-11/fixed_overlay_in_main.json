@@ -1,0 +1,43 @@
+{
+  "viewports": [
+    [
+      600,
+      500
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "scroll_metrics": true,
+  "hit": "native",
+  "scroll": {
+    "main": [
+      0,
+      200
+    ]
+  },
+  "hit_points": [
+    [
+      300,
+      100
+    ],
+    [
+      300,
+      300
+    ]
+  ],
+  "xfail": [
+    {
+      "id": "hit:*",
+      "reason": "position:fixed inside an overflow/scroll ancestor is translated by the ancestor scroll offset and clipped by it in paint and hit test (Chrome: it escapes both); tracked as P0-11b"
+    },
+    {
+      "id": "pixels:flat:#ov",
+      "reason": "position:fixed inside an overflow/scroll ancestor is translated by the ancestor scroll offset and clipped by it in paint and hit test (Chrome: it escapes both); tracked as P0-11b"
+    },
+    {
+      "id": "pixels:edge-safety",
+      "reason": "position:fixed inside an overflow/scroll ancestor is translated by the ancestor scroll offset and clipped by it in paint and hit test (Chrome: it escapes both); tracked as P0-11b"
+    }
+  ]
+}

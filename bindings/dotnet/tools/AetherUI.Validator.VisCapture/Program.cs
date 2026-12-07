@@ -98,6 +98,23 @@ internal static class Program
         do { host.Render(); frames++; } while ((host.NeedsRender || host.HasActiveTransitions) && frames < 8);
         if (host.NeedsRender || host.HasActiveTransitions) return Fail(3, $"render did not settle after {frames} frames");
 
+        // P0-11: programmatic scroll offsets ("id=x,y;id=x,y", applied in order, outer containers first), then settle again so the
+        // frame is produced by the host's incremental scroll render path.
+        if (o.Scroll is not null)
+        {
+            var document = host.Document ?? throw new InvalidOperationException("no document after render");
+            foreach (var entry in o.Scroll.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var eq = entry.IndexOf('=');
+                var xy = entry[(eq + 1)..].Split(',');
+                var target = document.GetElementById(entry[..eq]) ?? throw new InvalidOperationException("scroll target not found: " + entry[..eq]);
+                host.SetScrollOffset(target, new ScrollOffset(
+                    float.Parse(xy[0], CultureInfo.InvariantCulture), float.Parse(xy[1], CultureInfo.InvariantCulture)));
+                do { host.Render(); frames++; } while ((host.NeedsRender || host.HasActiveTransitions) && frames < 24);
+            }
+            if (host.NeedsRender || host.HasActiveTransitions) return Fail(3, $"render did not settle after scrolling ({frames} frames)");
+        }
+
         backend.BeginDiagnosticCapture(new CaptureRequest(1, w, h, o.Dpr));
         host.Render();
         var frame = backend.TakeDiagnosticCapture(1);
@@ -110,7 +127,8 @@ internal static class Program
 
         var elements = new List<object>();
         var keys = new Dictionary<ElementNode, string>();
-        Walk(body, "body", layout, elements, keys);
+        var scrollbars = new List<object>();
+        Walk(host, body, "body", layout, elements, keys, scrollbars, 0f, 0f);
 
         var text = new List<object>();
         foreach (var box in layout.Root.DescendantsAndSelf())
@@ -118,42 +136,94 @@ internal static class Program
             if (box.Kind != LayoutBoxKind.Text || box.Text is null) continue;
             if (!keys.TryGetValue(box.Element, out var owner)) continue;
             var b = box.BorderBox;
-            text.Add(new { owner, text = box.Text, x = b.X, y = b.Y, w = b.Width, h = b.Height });
+            var (tx, ty) = ScrollShift(host, layout, box.Element, includeSelf: true);
+            text.Add(new { owner, text = box.Text, x = b.X - tx, y = b.Y - ty, w = b.Width, h = b.Height });
         }
 
         var hits = new List<object>();
+        var hitsNative = new List<object>();
+        var points = new List<(float X, float Y)>();
         for (var iy = 0; iy < FixedGrid; iy++)
             for (var ix = 0; ix < FixedGrid; ix++)
-            {
                 // integer points; the harness skips points within 1 px of a box edge (engine HitTest is edge-inclusive, Chrome is half-open and fuzzy at fractions)
-                float x = MathF.Floor(w * (ix * 2 + 1) / (FixedGrid * 2f)), y = MathF.Floor(h * (iy * 2 + 1) / (FixedGrid * 2f));
-                var hit = layout.HitTest(new PointF(x, y));
-                hits.Add(new { x, y, key = hit is not null && keys.TryGetValue(hit, out var k) ? k : "html" });
+                points.Add((MathF.Floor(w * (ix * 2 + 1) / (FixedGrid * 2f)), MathF.Floor(h * (iy * 2 + 1) / (FixedGrid * 2f))));
+        if (o.Points is not null)
+            foreach (var pair in o.Points.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var xy = pair.Split(',');
+                points.Add((float.Parse(xy[0], CultureInfo.InvariantCulture), float.Parse(xy[1], CultureInfo.InvariantCulture)));
             }
+        foreach (var (x, y) in points)
+        {
+            // `hits`: the managed LayoutResult.HitTest (no clip, no scroll offsets; what every pre-P0-11 fixture is tuned to).
+            var hit = layout.HitTest(new PointF(x, y));
+            hits.Add(new { x, y, key = hit is not null && keys.TryGetValue(hit, out var k) ? k : "html" });
+            // `hitsNative`: the host's real pointer hit test (native, clip- and scroll-aware); gated only by fixtures with "hit": "native".
+            var nativeHit = host.ElementFromPoint(new PointF(x, y));
+            hitsNative.Add(new { x, y, key = nativeHit is not null && keys.TryGetValue(nativeHit, out var nk) ? nk : "html" });
+        }
+
+        // document scroll size: the viewport root (body) base is the viewport height; Chrome's documentElement.scrollHeight is max(viewport, content)
+        var rootBox = layout.FindPrimaryBox(body);
+        var docSize = new
+        {
+            sw = Math.Max(w, (rootBox?.PaddingBox.Width ?? w) + (rootBox?.ScrollableOverflowX ?? 0f)),
+            sh = Math.Max(h, h + (rootBox?.ScrollableOverflowY ?? 0f)),
+        };
 
         var abi = Abi();
         File.WriteAllText(o.OutJson, JsonSerializer.Serialize(new
         {
             ok = true, width = w, height = h, dpr = o.Dpr, dpiAwarenessSet = dpiOk, frames, abi,
             overflowX = layout.ViewportOverflowX.ToString(), overflowY = layout.ViewportOverflowY.ToString(),
-            elements, text, hits,
+            elements, text, hits, hitsNative, doc = docSize, scrollbars,
         }, Json));
         Console.WriteLine(JsonSerializer.Serialize(new { ok = true, width = w, height = h, elements = elements.Count, text = text.Count, abi }, Json));
         return 0;
     }
 
-    private static void Walk(ElementNode e, string path, LayoutResult layout, List<object> output, Dictionary<ElementNode, string> keys)
+    // Sum of the scroll offsets that move an element's painted box relative to its layout position: every ancestor (and the element
+    // itself for its text content). Stops below a position:fixed element (fixed is not moved by ancestor scrolling; the nested
+    // fixed-in-scroller escape is P0-11b).
+    private static (float X, float Y) ScrollShift(UiDocumentHost host, LayoutResult layout, ElementNode element, bool includeSelf)
+    {
+        float x = 0, y = 0;
+        for (var cur = includeSelf ? element : element.Parent as ElementNode; cur is not null; cur = cur.Parent as ElementNode)
+        {
+            var offset = host.GetScrollOffset(cur);
+            x += offset.X; y += offset.Y;
+            if (layout.FindPrimaryBox(cur)?.Style.Position == PositionKind.Fixed) break;
+        }
+        return (x, y);
+    }
+
+    private static void Walk(UiDocumentHost host, ElementNode e, string path, LayoutResult layout, List<object> output, Dictionary<ElementNode, string> keys,
+                             List<object> scrollbars, float shiftX, float shiftY)
     {
         var id = e.Id;
         var key = string.IsNullOrEmpty(id) ? path : "#" + id;
         var box = layout.FindPrimaryBox(e);
+        var childX = shiftX; var childY = shiftY;
         if (box is not null)
         {
             keys[e] = key;
-            var b = box.BorderBox; var s = box.Style;
+            var s = box.Style;
+            // Chrome getBoundingClientRect is scroll-shifted; the engine layout box is not. A fixed box ignores ancestor scrolling.
+            var (sx, sy) = s.Position == PositionKind.Fixed ? (0f, 0f) : (shiftX, shiftY);
+            var b = box.BorderBox; var pb = box.PaddingBox;
+            var offset = host.GetScrollOffset(e);
+            if (s.Position == PositionKind.Fixed) { childX = 0; childY = 0; }
+            childX += offset.X; childY += offset.Y;
+            var bar = host.GetScrollbarGeometry(e);
+            foreach (var (visible, rect) in new[] { (bar.HorizontalVisible, bar.HorizontalTrack), (bar.VerticalVisible, bar.VerticalTrack) })
+                if (visible) scrollbars.Add(new { x = rect.X, y = rect.Y, w = rect.Width, h = rect.Height });
+            if (bar.Corner.Width > 0 && bar.Corner.Height > 0) scrollbars.Add(new { x = bar.Corner.X, y = bar.Corner.Y, w = bar.Corner.Width, h = bar.Corner.Height });
             output.Add(new
             {
-                key, tag = e.TagName, x = b.X, y = b.Y, w = b.Width, h = b.Height,
+                key, tag = e.TagName, x = b.X - sx, y = b.Y - sy, w = b.Width, h = b.Height,
+                // P0-11 scroll metrics (compared by the harness only when the Chrome side has them): scrollWidth/Height = padding box + overflow
+                sw = pb.Width + box.ScrollableOverflowX, sh = pb.Height + box.ScrollableOverflowY,
+                cw = pb.Width, ch = pb.Height, ox = offset.X, oy = offset.Y,
                 style = new
                 {
                     display = DisplayName(s.Display), position = s.Position.ToString().ToLowerInvariant(),
@@ -166,7 +236,7 @@ internal static class Program
         foreach (var child in e.Children)
         {
             if (child is not ElementNode ce) continue;
-            Walk(ce, $"{path}>{ce.TagName}[{index}]", layout, output, keys);
+            Walk(host, ce, $"{path}>{ce.TagName}[{index}]", layout, output, keys, scrollbars, childX, childY);
             index++;
         }
     }
@@ -184,11 +254,11 @@ internal static class Program
     private static double[] Rgba(ColorRgba c) =>
         [Math.Round(c.R * 255.0, 3), Math.Round(c.G * 255.0, 3), Math.Round(c.B * 255.0, 3), Math.Round(c.A, 4)];
 
-    private sealed record Options(bool PrintAbi, string Html, int Width, int Height, string OutPng, string OutJson, float Dpr)
+    private sealed record Options(bool PrintAbi, string Html, int Width, int Height, string OutPng, string OutJson, float Dpr, string? Scroll = null, string? Points = null)
     {
         public static Options? Parse(string[] args)
         {
-            string? html = null, png = null, json = null; int w = 0, h = 0; float dpr = 1; var printAbi = false;
+            string? html = null, png = null, json = null, scroll = null, points = null; int w = 0, h = 0; float dpr = 1; var printAbi = false;
             for (var i = 0; i < args.Length; i++)
             {
                 string Next() => i + 1 < args.Length ? args[++i] : throw new ArgumentException("missing value for " + args[i]);
@@ -201,13 +271,15 @@ internal static class Program
                     case "--out-png": png = Next(); break;
                     case "--out-json": json = Next(); break;
                     case "--dpr": dpr = float.Parse(Next(), CultureInfo.InvariantCulture); break;
+                    case "--scroll": scroll = Next(); break;
+                    case "--points": points = Next(); break;
                     case "--driver": if (!Next().Equals("warp", StringComparison.OrdinalIgnoreCase)) return null; break;
                     default: return null;
                 }
             }
             if (printAbi) return new Options(true, "", 0, 0, "", "", 1);
             if (html is null || png is null || json is null || w < 16 || h < 16 || w > 8192 || h > 8192 || dpr <= 0) return null;
-            return new Options(false, html, w, h, png, json, dpr);
+            return new Options(false, html, w, h, png, json, dpr, scroll, points);
         }
     }
 }

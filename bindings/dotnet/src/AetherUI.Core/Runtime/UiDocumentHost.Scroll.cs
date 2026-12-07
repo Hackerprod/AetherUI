@@ -267,6 +267,15 @@ public sealed partial class UiDocumentHost
         return axis == ScrollAxis.Horizontal ? offset.X : offset.Y;
     }
 
+    /// <summary>Overlay scrollbar geometry of a laid-out element in viewport space (current offsets and ancestor scrolling applied).</summary>
+    public ScrollbarGeometry GetScrollbarGeometry(ElementNode element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ThrowIfDisposed();
+        EnsureVisualTree();
+        return _layout?.FindPrimaryBox(element) is { } box ? ScrollbarGeometryForPointer(box) : default;
+    }
+
     private ScrollbarGeometry ScrollbarGeometryForPointer(LayoutBox box) =>
         TranslateScrollbarGeometry(
             _layoutInterop.GetScrollbarGeometryAtOffset(box, ScrollOffsetFor(box.Element)),

@@ -151,6 +151,15 @@ Fixture rules (from the validation):
    `white-space:nowrap` (pre-existing, so a hidden atom is only reachable when it still fits the line but not the room left for the ellipsis, `ellipsis_synth#chip16`); a table cell is
    ellipsized only when its final width is narrower than its text, which today never happens (table layout is untouched, P1-10).
 
+10. Scrolling (P0-11, `fixtures/P0-11`). Optional fixture keys: `"scroll": {"<id>": [x, y]}` (offsets applied on both sides before the screenshot AND the DOM dump; Chrome `scrollLeft/Top`, engine `UiDocumentHost.SetScrollOffset` then a settle loop through the incremental scroll render path), `"scroll_metrics": true` (implied by `scroll`),
+   `"hit_points": [[x, y], ...]` (extra hit-test points appended to the 5x5 grid) and `"hit": "native"`. Chrome-side scroll keys exist ONLY for fixtures that declare scroll metrics (`sw sh cw ch ox oy` per element, `doc` = documentElement scroll size), so pre-existing expected files are
+   untouched, and the gates (`scroll:<key>:<metric>`, `scroll:doc:<metric>`, +-1 px, non-visible/clip overflow elements other than `body`) run only when both sides carry the keys. Engine boxes and text below a scrolled ancestor are reported scroll-shifted like Chrome's `getBoundingClientRect` (a `position:fixed` box is not shifted).
+   Hit test: the default remains the managed `LayoutResult.HitTest` (no clip, no offsets; ten older fixtures are tuned to it); `"hit": "native"` gates `hitsNative` (the host pointer path, `UiDocumentHost.ElementFromPoint`, clip- and scroll-aware) instead.
+   Overlay scrollbars: the engine paints a 4 px thumb (Chrome runs `--hide-scrollbars`); the capture tool reports every visible scrollbar track and corner and the engine pixels inside those rects are replaced by Chrome's before comparing (no layout width is taken by either side).
+   Keep fractional viewport-unit heights (`70vh` of 1024 = 716.8) out of pixel fixtures: everything below such a pane sits on a fractional edge (anti-aliased rows, edge-safety gate); `.NET` `AetherUI.Tests` covers them numerically. Do not put text in clipped panes that overlaps other text (text gates cannot see the clip).
+   The tool rebuild stamp (`vis_env.tool_sources_hash`) now covers every `*.cs` of `AetherUI.Core`, `AetherUI.Core.Native.Interop` and `AetherUI.Windows`.
+   `fixed_overlay_in_main` is a strict xfail: `position:fixed` inside an overflow/scroll ancestor (P0-11b); `position:sticky` is dropped as an unknown keyword (P1-07).
+
 ## Synthetic fonts (P0-08/P0-09)
 
 `fonts/*.ttf` are tiny TrueType fonts of filled rectangles with known advances (units-per-em 1000): `aethersyn-400/900` (A 600/700, B 500/600, C 400/500, space 300),

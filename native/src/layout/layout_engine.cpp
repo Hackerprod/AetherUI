@@ -913,7 +913,8 @@ aether_layout_box_s* layout_element(
         ? viewport_overflow_override[1] : style.overflow_y;
     box->scroll_completion_flags = LAYOUT_SCROLL_VALID |
         (aether_overflow_is_scroll_container(overflow_x) ? LAYOUT_SCROLL_X : 0) |
-        (aether_overflow_is_scroll_container(overflow_y) ? LAYOUT_SCROLL_Y : 0);
+        (aether_overflow_is_scroll_container(overflow_y) ? LAYOUT_SCROLL_Y : 0) |
+        (viewport_overflow_override ? LAYOUT_SCROLL_VIEWPORT : 0);
     element_completion_s completion{box, margin, padding, border,
                                     containing_block, containing_height, std::move(flex_placement)};
     const aether_rectf natural_border{border_x, border_y, border_width, border_height};
@@ -985,6 +986,15 @@ void layout_complete_element(const aether_layout_engine_s* engine,
             box->scroll_completion_flags |= LAYOUT_SCROLL_TABLE_CELL;
             result->has_finalized_table_cells = true;
         }
+    }
+    else if ((box->scroll_completion_flags & LAYOUT_SCROLL_Y) &&
+             !(box->scroll_completion_flags & LAYOUT_SCROLL_VIEWPORT)) {
+        // A y-scroll container with an auto (or otherwise non-definite) height, or whose used height was
+        // moved by min/max-height, scrolls against the used content height. The guard keeps the
+        // already-exact base of definite boxes bit-identical.
+        const float base = box->scroll_base_height;
+        if (!std::isfinite(base) || std::fabs(base - final_content.height) > .001f)
+            box->scroll_base_height = final_content.height;
     }
     layout_recompute_saved_scroll(box);
 

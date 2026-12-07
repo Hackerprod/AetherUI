@@ -424,6 +424,17 @@ public sealed partial class UiDocumentHost
         return true;
     }
 
+    /// <summary>
+    /// Element under a viewport point using the same native, clip- and scroll-offset-aware hit test the pointer events use
+    /// (the managed <c>LayoutResult.HitTest</c> ignores clips and offsets). Null when nothing is hit.
+    /// </summary>
+    public ElementNode? ElementFromPoint(PointF point)
+    {
+        ThrowIfDisposed();
+        EnsureVisualTree();
+        return HitTest(point);
+    }
+
     private ElementNode? HitTest(PointF point)
     {
         if (_nativeLayout is not null && _nativeDom is not null)

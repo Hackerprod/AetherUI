@@ -1,10 +1,4 @@
 {
   "viewports": [[600, 800]],
-  "fonts": ["Arial"],
-  "xfail": [
-    {
-      "id": "pixels:flat:#g1t",
-      "reason": "Scrollbar painting: the pane is an overflow:auto scroll container with 500px of content in a 300px track; the engine paints its overlay scrollbar thumb (a 4-5px strip at the right edge inside #g1a) while Chrome runs with --hide-scrollbars. Geometry (boxes, scroll sizes) is gated and equal; this is the same renderer difference for every scroll container, unrelated to grid."
-    }
-  ]
+  "fonts": ["Arial"]
 }

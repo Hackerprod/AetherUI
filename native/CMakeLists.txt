@@ -1099,6 +1099,10 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_scroll_metrics_test PRIVATE AetherUI::Core)
     add_test(NAME aether.scroll-metrics COMMAND aether_scroll_metrics_test)
 
+    add_executable(aether_scroll_max_height_test tests/test_scroll_max_height.cpp)
+    target_link_libraries(aether_scroll_max_height_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.scroll-max-height COMMAND aether_scroll_max_height_test)
+
     add_executable(aether_scroll_model_test tests/test_scroll_model.cpp)
     target_link_libraries(aether_scroll_model_test PRIVATE AetherUI::Core)
     add_test(NAME aether.scroll-model COMMAND aether_scroll_model_test)

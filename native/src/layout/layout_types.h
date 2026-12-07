@@ -45,6 +45,8 @@ enum layout_scroll_completion_flag : uint8_t {
     LAYOUT_SCROLL_X = 2,
     LAYOUT_SCROLL_Y = 4,
     LAYOUT_SCROLL_TABLE_CELL = 8,
+    // Viewport root (laid out with viewport_overflow_override): keeps the viewport height as base.
+    LAYOUT_SCROLL_VIEWPORT = 16,
 };
 
 struct aether_layout_result_s;

@@ -185,8 +185,23 @@ def kill_tree(pid: int) -> None:
                    stdin=subprocess.DEVNULL, timeout=60, check=False)
 
 
+def _binding_sources() -> list[Path]:
+    """P0-11: every managed source the capture tool compiles in (UiDocumentHost and friends live in AetherUI.Core), so a change there
+    rebuilds the tool instead of leaving a stale one for --prebuilt shards. Sorted, bin/obj skipped."""
+    src = REPO / "bindings" / "dotnet" / "src"
+    out: list[Path] = []
+    for proj in ("AetherUI.Core", "AetherUI.Core.Native.Interop", "AetherUI.Windows"):
+        for p in sorted((src / proj).rglob("*.cs")):
+            if not {"bin", "obj"} & set(p.relative_to(src).parts):
+                out.append(p)
+    return out
+
+
 def tool_sources_hash() -> str:
     h = hashlib.sha256()
+    for p in _binding_sources():
+        h.update(p.relative_to(REPO).as_posix().encode())
+        h.update(p.read_bytes())
     for p in sorted(TOOL_PROJECT.parent.glob("*.cs")) + [TOOL_PROJECT, REPO / "bindings" / "dotnet" / "tools" / "AetherUI.Validator" / "RawHtmlFileComponent.cs",
                                                           REPO / "bindings" / "dotnet" / "src" / "AetherUI.Windows" / "Properties" / "AssemblyInfo.cs"]:
         h.update(p.name.encode())
@@ -266,11 +281,16 @@ def tool_abi_check(exe: Path, work: Path, dll_info: dict, tag: str = "print-abi"
     return data
 
 
-def aether_capture(exe: Path, html: Path, w: int, h: int, out_png: Path, out_json: Path, work: Path, tag: str) -> dict:
+def aether_capture(exe: Path, html: Path, w: int, h: int, out_png: Path, out_json: Path, work: Path, tag: str,
+                   scroll: dict | None = None, points: list | None = None) -> dict:
     out_png.parent.mkdir(parents=True, exist_ok=True)
     for p in (out_png, out_json):
         p.unlink(missing_ok=True)
     cmd = [str(exe), "--html", str(html), "--width", str(w), "--height", str(h), "--out-png", str(out_png), "--out-json", str(out_json)]
+    if scroll:
+        cmd += ["--scroll", ";".join(f"{k}={v[0]},{v[1]}" for k, v in scroll.items())]
+    if points:
+        cmd += ["--points", ";".join(f"{p[0]},{p[1]}" for p in points)]
     rc, data = run_tool_json(cmd, work, tag)
     if rc == 5:
         raise SetupError(f"capture tool: ABI mismatch or native load failure: {data.get('error')}")

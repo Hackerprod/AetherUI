@@ -3,6 +3,7 @@
 Every deviation becomes a Finding with a stable id, so a fixture json can list it as a strict xfail:
   elements:missing:<key>  elements:extra:<key>  box:<key>  style:<key>:<prop>  hit:<x>,<y>
   text:<owner>:missing|extra|lines  text:<owner>:<n>:words|x|y|w
+  scroll:<key>:sw|sh|cw|ch|ox|oy  scroll:doc:sw|sh  (P0-11, only when BOTH sides carry the metric keys)
   size  pixels:alpha  pixels:flat:<key>  pixels:edge-away:<key>  pixels:edge-safety  pixels:text-bbox:<owner>:<n>  pixels:text-ink
 """
 from __future__ import annotations
@@ -49,7 +50,13 @@ def load_tolerances(default_path: Path, fixture: dict) -> dict:
 
 # ------------------------------------------------------------------------------------------------ geometry / style / hit
 
-def compare_geometry(chrome: dict, aether: dict, tol: dict) -> Result:
+SCROLL_KEYS = ("sw", "sh", "cw", "ch", "ox", "oy")
+NOT_SCROLLER = ("visible", "clip")
+
+
+def compare_geometry(chrome: dict, aether: dict, tol: dict, hit_source: str = "hits") -> Result:
+    """hit_source: "hits" (managed LayoutResult.HitTest, the default every pre-P0-11 fixture is tuned to) or "hitsNative"
+    (the host's native, clip- and scroll-aware hit test; fixtures opt in with "hit": "native")."""
     res = Result()
     g = tol["geometry"]
     c_el = {e["key"]: e for e in chrome["elements"]}
@@ -76,6 +83,17 @@ def compare_geometry(chrome: dict, aether: dict, tol: dict) -> Result:
             bad = _style_differs(prop, cs[prop], as_[prop], tol["color"], g)
             if bad:
                 res.findings.append(Finding(f"style:{k}:{prop}", f"chrome={cs[prop]} engine={as_[prop]}"))
+        # P0-11 scroll metrics: only when both sides carry them (checked-in expected files of older items have none) and only
+        # for scroll containers (body/html are the viewport, covered by `doc`).
+        if "sw" in c and "sw" in a and k != "body" and not (cs["overflowX"] in NOT_SCROLLER and cs["overflowY"] in NOT_SCROLLER):
+            lim = g.get("scroll", 1.0)
+            for m in SCROLL_KEYS:
+                if abs(a[m] - c[m]) > lim:
+                    res.findings.append(Finding(f"scroll:{k}:{m}", f"chrome={c[m]} engine={a[m]:.2f} limit={lim}"))
+    if isinstance(chrome.get("doc"), dict) and isinstance(aether.get("doc"), dict):
+        for m in ("sw", "sh"):
+            if abs(aether["doc"][m] - chrome["doc"][m]) > g.get("scroll", 1.0):
+                res.findings.append(Finding(f"scroll:doc:{m}", f"chrome={chrome['doc'][m]} engine={aether['doc'][m]:.2f}"))
     c_hit = {(h["x"], h["y"]): h["key"] for h in chrome["hits"]}
     edges = []  # (x0, y0, x1, y1) of every Chrome box, layout and painted
     for e in chrome["elements"]:
@@ -86,7 +104,7 @@ def compare_geometry(chrome: dict, aether: dict, tol: dict) -> Result:
         return any(((abs(x - x0) <= 1 or abs(x - x1) <= 1) and y0 - 1 <= y <= y1 + 1) or
                    ((abs(y - y0) <= 1 or abs(y - y1) <= 1) and x0 - 1 <= x <= x1 + 1) for x0, y0, x1, y1 in edges)
     checked = 0
-    for h in aether["hits"]:
+    for h in aether[hit_source]:
         want = c_hit.get((h["x"], h["y"]))
         if want is None or ambiguous(h["x"], h["y"]):
             continue
@@ -245,8 +263,22 @@ def _rect_slice(x0, y0, x1, y1, w, h):
     return (slice(max(0, int(math.floor(y0))), min(h, int(math.ceil(y1)))), slice(max(0, int(math.floor(x0))), min(w, int(math.ceil(x1)))))
 
 
-def compare_pixels(chrome_rgb: np.ndarray, aether_rgba: np.ndarray, chrome_geo: dict, tol: dict) -> tuple[Result, np.ndarray]:
-    """Returns (result, diff_rgb_image)."""
+def mask_scrollbars(chrome_rgb: np.ndarray, aether_rgba: np.ndarray, rects: list[dict]) -> np.ndarray:
+    """P0-11: the engine paints a 4 px overlay thumb, Chrome runs with --hide-scrollbars. Inside the engine's scrollbar rects the
+    engine pixels are replaced by Chrome's, so neither side is judged there (a scrollbar has no layout effect in either)."""
+    out = aether_rgba.copy()
+    h, w = chrome_rgb.shape[:2]
+    for r in rects:
+        ys, xs = _rect_slice(r["x"], r["y"], r["x"] + r["w"], r["y"] + r["h"], w, h)
+        out[ys, xs, :3] = chrome_rgb[ys, xs]
+    return out
+
+
+def compare_pixels(chrome_rgb: np.ndarray, aether_rgba: np.ndarray, chrome_geo: dict, tol: dict,
+                   mask_rects: list[dict] | None = None) -> tuple[Result, np.ndarray]:
+    """Returns (result, diff_rgb_image). mask_rects = engine overlay scrollbar rects, ignored on both sides."""
+    if mask_rects and aether_rgba.shape[:2] == chrome_rgb.shape[:2]:
+        aether_rgba = mask_scrollbars(chrome_rgb, aether_rgba, mask_rects)
     res = Result()
     pt = tol["pixels"]
     h, w = chrome_rgb.shape[:2]

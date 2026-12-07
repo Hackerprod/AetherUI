@@ -105,6 +105,7 @@ internal static class Program
         ("Overflow scroll always shows chrome", OverflowScrollAlwaysShowsChrome),
         ("One axis visible computes auto on the other axis", OneAxisVisibleComputesAuto),
         ("Native scroll metrics are bidirectional and resize-aware", NativeScrollMetricsAreBidirectionalAndResizeAware),
+        ("Viewport resize re-resolves vh/dvh/media, also with a pending hover state", ViewportResizeReResolvesViewportUnits),
         ("Native scrollbar chrome supports two-axis pointer interaction and chaining", NativeScrollbarChromeSupportsTwoAxisInteractionAndChaining),
         ("Native hover paint impact skips layout", NativeHoverPaintImpactSkipsLayout),
         ("Native catalog hover paint impact skips layout", NativeCatalogHoverPaintImpactSkipsLayout),
@@ -2255,6 +2256,63 @@ internal static class Program
     }
 
 
+    private static void ViewportResizeReResolvesViewportUnits()
+    {
+        var rows = string.Concat(Enumerable.Repeat("<div class=\"row\"></div>", 40));
+        var markup = """
+            <style>
+              html, body { margin: 0; }
+              body { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; }
+              #hdr { height: 64px; flex-shrink: 0; }
+              #hdr:hover { background: #fee2e2; }
+              @media (max-width: 800px) { #hdr { height: 40px; } }
+              #main { flex: 1 1 0%; min-width: 0; overflow-y: auto; }
+              #pane { max-height: 70vh; overflow: auto; }
+              .row { height: 30px; }
+            </style>
+            <body><div id="hdr"></div><div id="main"><div id="pane">
+            """ + rows + "</div></div></body>";
+
+        using var renderer = new RecordingRenderer();
+        using var host = new UiDocumentHost(new RawMarkupComponent(markup), new ApproximateTextMeasurer(), renderer, new UiHostOptions());
+        host.SetViewport(1280, 720, 1);
+        host.Render();
+        RectF Border(string id) => Assert.NotNull(host.Layout?.FindPrimaryBox(Assert.NotNull(host.Document?.GetElementById(id)))).BorderBox;
+        Assert.Equal(656f, Border("main").Height);
+        Assert.True(MathF.Abs(Border("pane").Height - 504f) < .01f, "pane max-height 70vh at 720");
+        var pane = Assert.NotNull(host.Layout?.FindPrimaryBox(Assert.NotNull(host.Document?.GetElementById("pane"))));
+        // B1: an auto-height pane clamped by max-height has a real scroll range (1200 content - 504).
+        Assert.True(MathF.Abs(pane.ScrollableOverflowY - 696f) < .01f, "max-height pane scroll range");
+
+        Assert.Same(Assert.NotNull(host.Document?.GetElementById("hdr")), host.ElementFromPoint(new PointF(10, 10)));
+        host.MouseWheelScrolled(new PointF(10, 10), -3);   // over the header: nothing scrolls
+        Assert.Equal(0f, host.GetScrollOffset(Assert.NotNull(host.Document?.GetElementById("main"))).Y);
+        host.MouseWheelScrolled(new PointF(100, 200), -10); // inside the pane: 10 notches x 48px
+        host.Render();
+        Assert.Equal(480f, host.GetScrollOffset(Assert.NotNull(host.Document?.GetElementById("pane"))).Y);
+        Assert.Equal(0f, host.GetScrollOffset(Assert.NotNull(host.Document?.GetElementById("main"))).Y);
+
+        // Same logical size again: no restyle.
+        host.ResetMetrics();
+        host.SetViewport(1280, 720, 1);
+        host.Render();
+        Assert.Equal(0L, host.Metrics.StyleResolutions);
+
+        host.SetViewport(768, 1024, 1);
+        host.Render();
+        Assert.Equal(40f, Border("hdr").Height);          // media query re-evaluated
+        Assert.Equal(984f, Border("main").Height);        // 100dvh re-resolved
+        Assert.True(MathF.Abs(Border("pane").Height - 716.8f) < .01f, "pane max-height 70vh at 1024");
+
+        // A pending hover state must not keep the old environment (the incremental state branch never applies it).
+        host.PointerMoved(new PointF(10, 10));
+        host.SetViewport(1280, 720, 1);
+        host.Render();
+        Assert.Equal(64f, Border("hdr").Height);
+        Assert.Equal(656f, Border("main").Height);
+        Assert.True(MathF.Abs(Border("pane").Height - 504f) < .01f, "pane max-height after resize with pending hover");
+    }
+
     private static void NativeScrollMetricsAreBidirectionalAndResizeAware()
     {
         const string markup = """
@@ -2287,7 +2345,15 @@ internal static class Program
         host.Render();
         var dpiAdjusted = Assert.NotNull(host.Layout?.FindPrimaryBox(Assert.NotNull(host.Document?.GetElementById("scroller"))));
         Assert.True(dpiAdjusted.ScrollableOverflowX > wide.ScrollableOverflowX);
-        Assert.Equal(wide.ScrollableOverflowY, dpiAdjusted.ScrollableOverflowY);
+        // P0-11 B3: a dpi change now re-resolves styles (before, the old environment was kept, so this used to be 140 = wide). The style
+        // runtime produces physical-pixel lengths for the environment dpi, so the range must equal a fresh host loaded at 1.5 dpi.
+        using var freshRenderer = new RecordingRenderer();
+        using var fresh = new UiDocumentHost(new RawMarkupComponent(markup), new ApproximateTextMeasurer(), freshRenderer, new UiHostOptions());
+        fresh.SetViewport(480, 240, 1.5f);
+        fresh.Render();
+        var freshBox = Assert.NotNull(fresh.Layout?.FindPrimaryBox(Assert.NotNull(fresh.Document?.GetElementById("scroller"))));
+        Assert.Equal(freshBox.ScrollableOverflowY, dpiAdjusted.ScrollableOverflowY);
+        Assert.Equal(freshBox.ScrollableOverflowX, dpiAdjusted.ScrollableOverflowX);
     }
 
     private static void NativeScrollbarChromeSupportsTwoAxisInteractionAndChaining()

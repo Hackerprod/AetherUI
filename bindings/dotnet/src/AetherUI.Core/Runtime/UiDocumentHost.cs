@@ -37,6 +37,8 @@ public sealed partial class UiDocumentHost : IDisposable
     private StyleMap? _styles;
     private SizeF _viewport;
     private float _dpiScale = 1;
+    // Set when the viewport size/dpi changed: the next style pass must be a full resolve (it passes the new environment).
+    private bool _styleEnvironmentDirty;
     private bool _markupDirty = true;
     private bool _displayListContainsPatchedChunks;
     private VisualInvalidation _invalidation = VisualInvalidation.Style;
@@ -194,9 +196,18 @@ public sealed partial class UiDocumentHost : IDisposable
         }
 
         CancelScrollbarDrag();
+        var logical = new SizeF(pixelWidth / dpiScale, pixelHeight / dpiScale);
+        // vh/dvh/vw and media queries resolve against the style environment, which is only handed to the engine by a FULL
+        // style resolve. Re-resolve when the logical size or the dpi really changed (WM_SIZE repeats the same size).
+        var environmentChanged = logical != _viewport || dpiScale != _dpiScale;
         _dpiScale = dpiScale;
-        _viewport = new SizeF(pixelWidth / dpiScale, pixelHeight / dpiScale);
+        _viewport = logical;
         _renderer.Resize(pixelWidth, pixelHeight, dpiScale);
+        if (environmentChanged)
+        {
+            _styleEnvironmentDirty = true;
+            _invalidation |= VisualInvalidation.Style;
+        }
         InvalidateLayout();
     }
 

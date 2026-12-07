@@ -29,6 +29,11 @@ WRAPPER = r"""<!doctype html><html><head><meta charset="utf-8"></head>
 <script>
 (function(){
 const fr=document.getElementById('f');
+const SCROLL=__SCROLL__,METRICS=__METRICS__,POINTS=__POINTS__;
+function applyScroll(){
+  const d=fr.contentDocument;
+  for(const id of Object.keys(SCROLL)){const e=d.getElementById(id);if(e){e.scrollLeft=SCROLL[id][0];e.scrollTop=SCROLL[id][1];}}
+}
 const SKIP=new Set(['SCRIPT','STYLE','LINK','META','TITLE','TEMPLATE','HEAD','NOSCRIPT','BASE']);
 function color(s){
   const n=(s.match(/-?[\d.]+(?:e-?\d+)?/g)||[]).map(Number);
@@ -94,23 +99,29 @@ function dump(){
       }
     }
   }
+  // P0-11: scroll metrics. Present ONLY when the fixture declares `scroll` / `scroll_metrics` (never in a pre-existing expected file).
+  if(METRICS){
+    refs.forEach((e,i)=>{const o=out.elements[i];o.sw=e.scrollWidth;o.sh=e.scrollHeight;o.cw=e.clientWidth;o.ch=e.clientHeight;o.ox=e.scrollLeft;o.oy=e.scrollTop;});
+    const de=d.documentElement;out.doc={sw:de.scrollWidth,sh:de.scrollHeight,ox:de.scrollLeft,oy:de.scrollTop};
+  }
   const W=win.innerWidth,H=win.innerHeight;
   for(let iy=0;iy<__GRID__;iy++)for(let ix=0;ix<__GRID__;ix++){
     const x=Math.floor(W*(ix*2+1)/(__GRID__*2)),y=Math.floor(H*(iy*2+1)/(__GRID__*2));
     const el=d.elementFromPoint(x,y);
     out.hits.push({x:x,y:y,key:(el&&keys.has(el))?keys.get(el):'html'});
   }
+  for(const p of POINTS){const el=d.elementFromPoint(p[0],p[1]);out.hits.push({x:p[0],y:p[1],key:(el&&keys.has(el))?keys.get(el):'html'});}
   return out;
 }
 function emit(o){const p=document.createElement('pre');p.id='geo';p.textContent=JSON.stringify(o);document.body.appendChild(p);}
 function go(){
-  try{const d=fr.contentDocument;(d.fonts&&d.fonts.ready?d.fonts.ready:Promise.resolve()).then(()=>{try{emit(dump())}catch(e){emit({ok:false,error:String(e)})}});}
+  try{const d=fr.contentDocument;(d.fonts&&d.fonts.ready?d.fonts.ready:Promise.resolve()).then(()=>{try{applyScroll();emit(dump())}catch(e){emit({ok:false,error:String(e)})}});}
   catch(e){emit({ok:false,error:String(e)});}
 }
 let done=false;function once(){if(done)return;done=true;go();}
 // the initial about:blank document is also 'complete': only the real load of the fixture counts
-fr.addEventListener('load',()=>{if(fr.contentWindow.location.href!=='about:blank')once();});
-if(fr.contentWindow.location.href!=='about:blank'&&fr.contentDocument.readyState==='complete')once();
+fr.addEventListener('load',()=>{if(fr.contentWindow.location.href!=='about:blank'){applyScroll();once();}});
+if(fr.contentWindow.location.href!=='about:blank'&&fr.contentDocument.readyState==='complete'){applyScroll();once();}
 })();
 </script></body></html>
 """
@@ -212,13 +223,18 @@ class Chrome:
         self._launch(["--virtual-time-budget=3000", "--dump-dom", page.as_uri()], dom, 400, 300, "fontprobe")
         return self._extract(dom)["fonts"]
 
-    def capture(self, html: Path, w: int, h: int, tag: str, out_png: Path) -> dict:
-        """Returns the geometry dict; writes the screenshot cropped to exactly WxH at out_png."""
+    def capture(self, html: Path, w: int, h: int, tag: str, out_png: Path, scroll: dict | None = None, metrics: bool = False,
+                points: list | None = None) -> dict:
+        """Returns the geometry dict; writes the screenshot cropped to exactly WxH at out_png.
+        P0-11: `scroll` = {element id: [x, y]} applied (scrollLeft/scrollTop) before the screenshot AND before the DOM dump (two launches);
+        `metrics` adds sw/sh/cw/ch/ox/oy per element and `doc`; `points` = extra hit-test points [[x, y], ...] appended to `hits`."""
         from PIL import Image
         wrapper = self.work / "wrappers" / f"{tag}.html"
         wrapper.parent.mkdir(parents=True, exist_ok=True)
         wrapper.write_text(WRAPPER.replace("__SRC__", html.resolve().as_uri()).replace("__W__", str(w)).replace("__H__", str(h))
-                           .replace("__GRID__", str(GRID)), encoding="utf-8")
+                           .replace("__GRID__", str(GRID)).replace("__SCROLL__", json.dumps(scroll or {}))
+                           .replace("__METRICS__", "true" if metrics else "false").replace("__POINTS__", json.dumps(points or [])),
+                           encoding="utf-8")
         shot = self.work / "wrappers" / f"{tag}.full.png"
         shot.unlink(missing_ok=True)
         self._launch([f"--screenshot={shot}", wrapper.as_uri()], None, w, h, tag + "-shot")

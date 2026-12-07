@@ -132,7 +132,7 @@ public sealed partial class UiDocumentHost
         var changedStates = Array.Empty<int>();
         var incrementalStateResolution = false;
         var attemptedIncrementalStateResolution = false;
-        if (!faceTableChanged && _stateDirtyElements.Count > 0 && _computedStyles.Count > 0 && _nativeDom is not null)
+        if (!faceTableChanged && !_styleEnvironmentDirty && _stateDirtyElements.Count > 0 && _computedStyles.Count > 0 && _nativeDom is not null)
         {
             attemptedIncrementalStateResolution = true;
             var changedElements = _stateDirtyElements
@@ -196,6 +196,7 @@ public sealed partial class UiDocumentHost
         }
 
         _stateDirtyElements.Clear();
+        if (!attemptedIncrementalStateResolution) _styleEnvironmentDirty = false;
         _paintChunkDirtyNodes.Clear();
         foreach (var pair in paintDirtyNodes)
         {
