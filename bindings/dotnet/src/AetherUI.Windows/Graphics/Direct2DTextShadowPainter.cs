@@ -91,6 +91,7 @@ internal static class Direct2DTextShadowPainter
         using (var layout = writeFactory.CreateTextLayout(command.Text, format, rectangle.Width, rectangle.Height))
         using (var brush = target.CreateSolidColorBrush(new Color4(1, 1, 1, 1)))
         {
+            Direct2DLetterSpacing.Apply(writeFactory, layout, command.Text.Length, command.LetterSpacing);
             var overflow = verticalPadding - padding;
             var face = tokenCollection is null
                 ? DirectWriteFaceMetrics.TryResolve(writeFactory, null, command.FontFamily, command.FontWeight)
@@ -105,7 +106,8 @@ internal static class Direct2DTextShadowPainter
                 overflow = 0f;
             }
 
-            var clip = new RawRectF(padding, verticalPadding - overflow, padding + rectangle.Width, verticalPadding + rectangle.Height + overflow);
+            var overhang = Direct2DLetterSpacing.ClipOverhang(command.LetterSpacing);
+            var clip = new RawRectF(padding - overhang, verticalPadding - overflow, padding + rectangle.Width + overhang, verticalPadding + rectangle.Height + overflow);
             target.PushAxisAlignedClip(clip, AntialiasMode.PerPrimitive);
             try
             {
@@ -269,7 +271,8 @@ internal readonly record struct TextShadowMaskKey(
     bool Wrap,
     int WidthBits,
     int HeightBits,
-    int DpiScaleBits)
+    int DpiScaleBits,
+    int LetterSpacingBits = 0)
 {
     internal static TextShadowMaskKey From(DrawTextShadowCommand command, float dpiScale) => new(
         command.Text,
@@ -280,7 +283,8 @@ internal readonly record struct TextShadowMaskKey(
         command.Wrap,
         BitConverter.SingleToInt32Bits(command.Rectangle.Width),
         BitConverter.SingleToInt32Bits(command.Rectangle.Height),
-        BitConverter.SingleToInt32Bits(dpiScale));
+        BitConverter.SingleToInt32Bits(dpiScale),
+        BitConverter.SingleToInt32Bits(command.LetterSpacing));   // TYP-01: the mask is laid out with the spacing
 }
 
 /// <summary>

@@ -7,15 +7,5 @@
  ],
  "fonts": [
   "Arial"
- ],
- "xfail": [
-  {
-   "id": "pixels:text-bbox:#b:0",
-   "reason": "Paint pending (TYP-01 commit 2): the engine now measures letter-spacing (geometry matches Chrome) but the host does not paint the spacing yet; ink differs"
-  },
-  {
-   "id": "pixels:text-bbox:#c:0",
-   "reason": "Paint pending (TYP-01 commit 2): the engine now measures letter-spacing (geometry matches Chrome) but the host does not paint the spacing yet; ink differs"
-  }
  ]
 }

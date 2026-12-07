@@ -60,6 +60,8 @@ Console.WriteLine("OK: @font-face faces through DirectWrite (P0-09 phase 3) pass
 VerifyGenericFamiliesThroughDirectWrite();
 Console.WriteLine("OK: generic family mapping and family lists through DirectWrite (P0-09 phase 4) passed");
 VerifyMeasureTextIgnoresLetterSpacing();
+VerifyLetterSpacingInk();
+Console.WriteLine("OK: letter-spacing ink through Direct2D (TYP-01: grows by n x ls, trailing spacing, negative overhang, gradient and shadow) passed");
 Console.WriteLine("OK: host MeasureText does not add letter-spacing (the engine does, TYP-01) passed");
     VerifyIncrementalRenderMatchesFullFrame();
     VerifyIncrementalRenderMatchesFullFrameInsideScrolledContent();
@@ -577,6 +579,63 @@ static void VerifyChromeLineMetricsThroughBackend()
     {
         throw new InvalidOperationException($"Unexpected single-line height {oneLine.Height}.");
     }
+}
+
+static (int Left, int Right, int Top, int Bottom) InkBounds(byte[] pixels, int w, int h)
+{
+    int left = w, right = -1, top = h, bottom = -1;
+    for (var y = 0; y < h; ++y)
+        for (var x = 0; x < w; ++x)
+        {
+            var o = ((y * w) + x) * 4;
+            // white background: any pixel that is clearly darker than 85% white in one channel is ink
+            if (pixels[o] > 217 && pixels[o + 1] > 217 && pixels[o + 2] > 217) continue;
+            left = Math.Min(left, x); right = Math.Max(right, x); top = Math.Min(top, y); bottom = Math.Max(bottom, y);
+        }
+    return (left, right, top, bottom);
+}
+
+static void VerifyLetterSpacingInk()
+{
+    // TYP-01: Arial 20px "HELLO" (5 clusters): the ink grows by (5 - 1) x spacing, the trailing spacing stays inside the right
+    // aligned box (ink ends |spacing| before the box edge) and negative spacing never clips the last glyph.
+    const int w = 260, h = 70;
+    using var window = HiddenWindow.Create(w, h);
+    using var backend = new Direct2DRenderBackend(window.Handle, w, h, 1f, DriverType.Warp);
+    var black = new ColorRgba(0, 0, 0, 1);
+    var gradient = new LinearGradient(1f, 0f, [new AetherUI.Primitives.GradientStop(black, 0f), new AetherUI.Primitives.GradientStop(black, 1f)]);
+    (int Left, int Right, int Top, int Bottom) Ink(Func<float, PaintCommand> make, float ls) =>
+        InkBounds(backend.RenderAndCaptureBackBufferForDiagnostics(new DisplayList([make(ls)]), ColorRgba.White), w, h);
+    void Near(string what, float actual, float expected, float tolerance = 1.5f)
+    {
+        if (MathF.Abs(actual - expected) > tolerance) throw new InvalidOperationException($"letter-spacing ink: {what}: {actual} != {expected} (+-{tolerance}).");
+    }
+    var left = new RectF(10, 10, 220, 30);
+    PaintCommand Text(float ls, TextAlign align = TextAlign.Start) =>
+        new DrawTextCommand("HELLO", left, "Arial", 20, UiFontWeight.Normal, align, black, false, ls);
+    PaintCommand Grad(float ls) => new DrawTextGradientCommand("HELLO", left, "Arial", 20, UiFontWeight.Normal, TextAlign.Start, gradient, 1f, ls);
+    PaintCommand Shadow(float ls) => new DrawTextShadowCommand("HELLO", left, "Arial", 20, UiFontWeight.Normal, TextAlign.Start,
+        new BoxShadow(0, 0, 0, 0, black, false), false, ls);
+    foreach (var (name, make) in new (string, Func<float, PaintCommand>)[] { ("text", ls => Text(ls)), ("gradient", Grad), ("shadow", Shadow) })
+    {
+        var zero = Ink(make, 0f);
+        var plus = Ink(make, 4f);
+        var minus = Ink(make, -1f);
+        Near($"{name} +4px width", plus.Right - plus.Left, zero.Right - zero.Left + 16);
+        Near($"{name} -1px width", minus.Right - minus.Left, zero.Right - zero.Left - 4);
+        Near($"{name} left edge is fixed", plus.Left, zero.Left, 1f);
+    }
+    // right aligned: the trailing spacing belongs to the line box, so the ink ends |spacing| before the box edge
+    var rz = Ink(ls => Text(ls, TextAlign.Right), 0f);
+    var r4 = Ink(ls => Text(ls, TextAlign.Right), 4f);
+    Near("right-aligned 4px ink right edge", r4.Right, rz.Right - 4, 1.5f);
+    // negative spacing, right aligned: the last glyph overhangs the box by |spacing| and must not be clipped by the box
+    var rn = Ink(ls => Text(ls, TextAlign.Right), -4f);
+    Near("right-aligned -4px overhang is painted", rn.Right, rz.Right + 4, 1.5f);
+    // HELLO has no ligature: the spacing is added exactly once between measure and paint
+    var measured = ((ITextMeasurerLineHeight)backend).MeasureText("HELLO", new ComputedStyle { FontFamily = "Arial", FontSize = 20, LetterSpacing = 4 }, -1).Width;
+    var plain = ((ITextMeasurerLineHeight)backend).MeasureText("HELLO", new ComputedStyle { FontFamily = "Arial", FontSize = 20 }, -1).Width;
+    Near("measure with ligatures off equals the plain width for a ligature-free word", measured, plain, .01f);
 }
 
 static void VerifyMeasureTextIgnoresLetterSpacing()

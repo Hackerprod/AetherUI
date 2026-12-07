@@ -252,6 +252,9 @@ public sealed class DisplayList
 public static class TextPaintExtent
 {
     /// <summary>Vertical paint allowance of a text command in CSS px (the historical 2px for wrapped text).</summary>
+    /// <summary>Horizontal ink overhang of negative letter-spacing (ABI 0.46): the last glyph exceeds the shrunken box by |spacing|.</summary>
+    public static float Overhang(float letterSpacing) => letterSpacing < 0f && float.IsFinite(letterSpacing) ? -letterSpacing : 0f;
+
     public static float Vertical(float fontSize, bool wrap) =>
         wrap ? 2f : MathF.Max(2f, float.IsFinite(fontSize) ? MathF.Ceiling(fontSize) : 2f);
 }
@@ -284,17 +287,17 @@ internal static class PaintCommandBounds
                 return true;
             case DrawTextCommand text:
                 // Single-line text is not clipped to its line box: glyphs may overflow it by up to one font size.
-                bounds = text.Rectangle.Inflate(2, TextPaintExtent.Vertical(text.FontSize, text.Wrap));
+                bounds = text.Rectangle.Inflate(2 + TextPaintExtent.Overhang(text.LetterSpacing), TextPaintExtent.Vertical(text.FontSize, text.Wrap));
                 return true;
             case DrawTextGradientCommand text:
-                bounds = text.Rectangle.Inflate(2, TextPaintExtent.Vertical(text.FontSize, false));
+                bounds = text.Rectangle.Inflate(2 + TextPaintExtent.Overhang(text.LetterSpacing), TextPaintExtent.Vertical(text.FontSize, false));
                 return true;
             case DrawTextShadowCommand textShadow:
             {
                 var blur = MathF.Max(0, textShadow.Shadow.BlurRadius) * 2 + 4;
                 bounds = textShadow.Rectangle
                     .Offset(textShadow.Shadow.OffsetX, textShadow.Shadow.OffsetY)
-                    .Inflate(blur, blur + (textShadow.Wrap ? 0f : TextPaintExtent.Vertical(textShadow.FontSize, false)));
+                    .Inflate(blur + TextPaintExtent.Overhang(textShadow.LetterSpacing), blur + (textShadow.Wrap ? 0f : TextPaintExtent.Vertical(textShadow.FontSize, false)));
                 return true;
             }
             case DrawBackgroundImageCommand image:

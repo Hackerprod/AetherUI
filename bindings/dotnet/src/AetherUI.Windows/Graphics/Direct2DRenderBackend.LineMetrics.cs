@@ -71,6 +71,9 @@ public sealed partial class Direct2DRenderBackend : ITextMeasurerLineHeight
         var width = float.IsFinite(maxWidth) && maxWidth > 0 ? maxWidth : 1_000_000f;
         var format = GetTextFormat(style.EffectiveFontFamily, size, style.FontWeight, UiTextAlign.Start, wrap: false, verticalCenter: false);
         using var layout = _writeFactory.CreateTextLayout(text, format, width, MathF.Max(256f, line.Pitch * 4f));
+        // TYP-01: letter-spacing is never added here (the engine does), but ligatures are off whenever it is set so the
+        // cluster count the engine multiplies equals the glyph clusters this layout (and the paint layout) produces.
+        if (Direct2DLetterSpacing.Active(style.LetterSpacing)) Direct2DLetterSpacing.DisableLigatures(_writeFactory, layout, text.Length);
         var lines = new LineMetrics[1];
         layout.GetLineMetrics(lines, out var lineCount);
         return new UiTextMetrics(

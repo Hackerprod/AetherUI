@@ -1,0 +1,330 @@
+{
+ "dpr": 1,
+ "elements": [
+  {
+   "h": 72,
+   "hasText": true,
+   "key": "body",
+   "ph": 72,
+   "pw": 200,
+   "px": 0,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "body",
+   "w": 200,
+   "x": 0,
+   "y": 0
+  },
+  {
+   "h": 12,
+   "hasText": true,
+   "key": "#l",
+   "ph": 12,
+   "pw": 100,
+   "px": 10,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     0,
+     48,
+     96,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 100,
+   "x": 10,
+   "y": 0
+  },
+  {
+   "h": 12,
+   "hasText": true,
+   "key": "#c",
+   "ph": 12,
+   "pw": 100,
+   "px": 10,
+   "py": 20,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     0,
+     48,
+     96,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 100,
+   "x": 10,
+   "y": 20
+  },
+  {
+   "h": 12,
+   "hasText": true,
+   "key": "#r",
+   "ph": 12,
+   "pw": 100,
+   "px": 10,
+   "py": 40,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     0,
+     48,
+     96,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 100,
+   "x": 10,
+   "y": 40
+  },
+  {
+   "h": 12,
+   "hasText": true,
+   "key": "#r0",
+   "ph": 12,
+   "pw": 100,
+   "px": 10,
+   "py": 60,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     0,
+     48,
+     96,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 100,
+   "x": 10,
+   "y": 60
+  }
+ ],
+ "fonts": {},
+ "hits": [
+  {
+   "key": "body",
+   "x": 20,
+   "y": 15
+  },
+  {
+   "key": "body",
+   "x": 60,
+   "y": 15
+  },
+  {
+   "key": "body",
+   "x": 100,
+   "y": 15
+  },
+  {
+   "key": "body",
+   "x": 140,
+   "y": 15
+  },
+  {
+   "key": "body",
+   "x": 180,
+   "y": 15
+  },
+  {
+   "key": "#r",
+   "x": 20,
+   "y": 45
+  },
+  {
+   "key": "#r",
+   "x": 60,
+   "y": 45
+  },
+  {
+   "key": "#r",
+   "x": 100,
+   "y": 45
+  },
+  {
+   "key": "body",
+   "x": 140,
+   "y": 45
+  },
+  {
+   "key": "body",
+   "x": 180,
+   "y": 45
+  },
+  {
+   "key": "html",
+   "x": 20,
+   "y": 75
+  },
+  {
+   "key": "html",
+   "x": 60,
+   "y": 75
+  },
+  {
+   "key": "html",
+   "x": 100,
+   "y": 75
+  },
+  {
+   "key": "html",
+   "x": 140,
+   "y": 75
+  },
+  {
+   "key": "html",
+   "x": 180,
+   "y": 75
+  },
+  {
+   "key": "html",
+   "x": 20,
+   "y": 105
+  },
+  {
+   "key": "html",
+   "x": 60,
+   "y": 105
+  },
+  {
+   "key": "html",
+   "x": 100,
+   "y": 105
+  },
+  {
+   "key": "html",
+   "x": 140,
+   "y": 105
+  },
+  {
+   "key": "html",
+   "x": 180,
+   "y": 105
+  },
+  {
+   "key": "html",
+   "x": 20,
+   "y": 135
+  },
+  {
+   "key": "html",
+   "x": 60,
+   "y": 135
+  },
+  {
+   "key": "html",
+   "x": 100,
+   "y": 135
+  },
+  {
+   "key": "html",
+   "x": 140,
+   "y": 135
+  },
+  {
+   "key": "html",
+   "x": 180,
+   "y": 135
+  }
+ ],
+ "ih": 150,
+ "iw": 200,
+ "ok": true,
+ "text": [
+  {
+   "h": 10,
+   "owner": "#l",
+   "text": "AB",
+   "w": 19,
+   "x": 10,
+   "y": 1
+  },
+  {
+   "h": 10,
+   "owner": "#c",
+   "text": "AB",
+   "w": 19,
+   "x": 50.5,
+   "y": 21
+  },
+  {
+   "h": 10,
+   "owner": "#r",
+   "text": "AB",
+   "w": 19,
+   "x": 91,
+   "y": 41
+  },
+  {
+   "h": 10,
+   "owner": "#r0",
+   "text": "AB",
+   "w": 11,
+   "x": 99,
+   "y": 61
+  }
+ ]
+}

@@ -1,0 +1,21 @@
+{
+ "viewports": [
+  [
+   300,
+   330
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "text:#a10:0:words",
+   "reason": "VIS-03 harness limitation, not an engine gap: Chrome's DOM word records carry the source text (aab), the engine reports the text-transformed words (AAB); widths and lines are equal"
+  },
+  {
+   "id": "text:#a7:0:words",
+   "reason": "VIS-03 harness limitation, not an engine gap: Chrome's DOM word record normalizes the no-break space to a plain space ('A B'), the engine reports the real U+00A0; line widths and positions are equal (and checked by the same row)"
+  }
+ ]
+}

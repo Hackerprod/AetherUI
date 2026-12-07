@@ -542,6 +542,7 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
             verticalCenter: false);
         var rectangle = ToRect(command.Rectangle);
         using var layout = _writeFactory.CreateTextLayout(command.Text, format, rectangle.Width, rectangle.Height);
+        Direct2DLetterSpacing.Apply(_writeFactory, layout, command.Text.Length, command.LetterSpacing);
         var clip = rectangle;
         if (ApplyLineSpacing(layout, command.Text, command.Wrap, command.FontFamily, command.FontSize,
                 command.FontWeight, command.Rectangle.Height))
@@ -552,6 +553,8 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
             clip = new Rect(rectangle.Left, rectangle.Top - overflow, rectangle.Width, rectangle.Height + (2 * overflow));
         }
 
+        var overhang = Direct2DLetterSpacing.ClipOverhang(command.LetterSpacing);
+        if (overhang > 0f) clip = new Rect(clip.Left - overhang, clip.Top, clip.Width + (2 * overhang), clip.Height);
         target.PushAxisAlignedClip(clip, AntialiasMode.PerPrimitive);
         try
         {
@@ -608,6 +611,7 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
 
         var textRect = ToRect(rect);
         using var layout = _writeFactory.CreateTextLayout(command.Text, format, textRect.Width, textRect.Height);
+        Direct2DLetterSpacing.Apply(_writeFactory, layout, command.Text.Length, command.LetterSpacing);
         var clip = textRect;
         if (ApplyLineSpacing(layout, command.Text, wrap: false, command.FontFamily, command.FontSize,
                 command.FontWeight, command.Rectangle.Height))
@@ -616,6 +620,8 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
             clip = new Rect(textRect.Left, textRect.Top - overflow, textRect.Width, textRect.Height + (2 * overflow));
         }
 
+        var gradientOverhang = Direct2DLetterSpacing.ClipOverhang(command.LetterSpacing);
+        if (gradientOverhang > 0f) clip = new Rect(clip.Left - gradientOverhang, clip.Top, clip.Width + (2 * gradientOverhang), clip.Height);
         target.PushAxisAlignedClip(clip, AntialiasMode.PerPrimitive);
         try
         {
