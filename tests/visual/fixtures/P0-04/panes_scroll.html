@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-04 panes_scroll</title>
+<style>
+html{font-size:16px}
+html,body{margin:0;background:#fff;color:#000;font-family:Arial;line-height:20px}
+.panes{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:8px;height:calc(100vh - 21rem);background:#dde6ff}
+.pane{min-height:0;overflow:auto;background:#7fb0ff;font-size:14px}
+.pane.o{background:#ffb070}
+.tall{height:500px;background:#9fd89f}
+.half{height:50%;background:#9fd89f}
+.stack{display:grid;width:400px;height:300px;grid-template-columns:1fr;background:#dde6ff;margin-top:12px}
+</style></head><body>
+<div id="g1" class="panes">
+<div id="g1a" class="pane"><div id="g1t" class="tall">scroll</div></div>
+<div id="g1b" class="pane o"><div id="g1h" class="half">half</div></div>
+</div>
+<div id="g2" class="stack"><div id="g2a" style="height:20px;background:#7fb0ff">a</div><div id="g2b" style="background:#ffb070">b</div></div>
+<div id="g3" class="stack" style="align-content:start"><div id="g3a" style="height:20px;background:#7fb0ff">a</div><div id="g3b" style="background:#ffb070">b</div></div>
+<div id="g4" class="stack" style="min-height:0;height:auto;min-height:200px;grid-template-rows:auto 1fr"><div id="g4a" style="height:30px;background:#7fb0ff">a</div><div id="g4b" style="background:#ffb070">b</div></div>
+</body></html>

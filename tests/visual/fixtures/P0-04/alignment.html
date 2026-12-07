@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-04 alignment</title>
+<style>
+html{font-size:16px}
+html,body{margin:0;background:#fff;color:#000;font-family:Arial;line-height:20px}
+.g{display:grid;background:#dde6ff;margin-bottom:12px}
+.g>div{background:#7fb0ff;font-size:14px}
+.g>div.o{background:#ffb070}
+.g>div.x{background:#9fd89f}
+</style></head><body>
+<div id="g1" class="g" style="width:500px;height:200px;grid-template-columns:100px 100px;grid-template-rows:60px 60px;justify-content:center;align-items:center;justify-items:center">
+<div id="g1a" style="width:40px;height:20px"></div><div id="g1b" class="o" style="width:40px;height:20px"></div><div id="g1c" class="x" style="width:40px;height:20px"></div></div>
+<div id="g2" class="g" style="width:500px;height:200px;grid-template-columns:100px 100px;grid-template-rows:60px 60px;justify-content:end;align-content:end">
+<div id="g2a" style="height:20px"></div><div id="g2b" class="o" style="width:40px"></div></div>
+<div id="g3" class="g" style="width:500px;height:200px;grid-template-columns:100px 100px;grid-template-rows:40px 40px;justify-content:space-between;align-content:space-around">
+<div id="g3a"></div><div id="g3b" class="o"></div><div id="g3c" class="x"></div><div id="g3d"></div></div>
+<div id="g4" class="g" style="width:300px;grid-template-columns:150px 150px;grid-template-rows:60px">
+<div id="g4a" style="width:30px;height:20px;align-self:end;justify-self:end"></div><div id="g4b" class="o" style="width:30px;height:20px;align-self:center;justify-self:center"></div></div>
+<div id="g5" class="g" style="width:300px;grid-template-columns:150px 150px;grid-template-rows:60px 60px">
+<div id="g5a" style="width:30px;height:20px;margin:auto"></div><div id="g5b" class="o" style="width:30px;height:20px;margin-left:auto"></div><div id="g5c" class="x" style="width:40px;height:20px;margin:5px auto"></div></div>
+<div id="g6" class="g" style="width:300px;grid-template-columns:20% 1fr;grid-template-rows:40px;place-items:center end">
+<div id="g6a" style="width:10px;height:10px"></div><div id="g6b" class="o" style="width:10px;height:10px"></div></div>
+<div id="g7" class="g" style="width:300px;grid-template-columns:repeat(2,100px);justify-content:space-around">
+<div id="g7a" style="height:10px"></div><div id="g7b" class="o" style="height:10px"></div></div>
+<div id="g8" class="g" style="width:300px;grid-template-columns:100px 1fr">
+<div id="g8a" style="width:100%;padding:10px;height:10px"></div><div id="g8b" class="o" style="max-width:50px;height:10px"></div></div>
+<div id="g9" class="g" style="width:300px;grid-template-columns:100px 100px">
+<div id="g9a" style="margin-top:10px;height:10px"></div><div id="g9b" class="o" style="height:30px"></div></div>
+<div id="g10" class="g" style="width:300px;grid-template-columns:repeat(2,50px);justify-content:space-evenly">
+<div id="g10a" style="height:10px"></div><div id="g10b" class="o" style="height:10px"></div></div>
+</body></html>

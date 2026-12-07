@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-04 sizing_text</title>
+<style>
+html{font-size:16px}
+html,body{margin:0;background:#fff;color:#000;font-family:Arial;line-height:20px}
+.g{display:grid;background:#dde6ff;margin-bottom:12px}
+.g>div{background:#7fb0ff;font-size:14px}
+.g>div.o{background:#ffb070}
+.g>div.x{background:#9fd89f}
+.nw{white-space:nowrap}
+</style></head><body>
+<div id="g1" class="g" style="width:300px;grid-template-columns:minmax(0,1fr) 100px">
+<div id="g1a" class="nw" style="overflow:hidden;text-overflow:ellipsis;min-width:0">A rather long label that must be cut with an ellipsis</div><div id="g1b" class="o">end</div></div>
+<div id="g2" class="g" style="width:300px;grid-template-columns:1fr 100px">
+<div id="g2a" class="nw" style="overflow:hidden">A rather long label that is clipped by overflow hidden</div><div id="g2b" class="o">end</div></div>
+<div id="g3" class="g" style="width:500px;grid-template-columns:auto 1fr auto;gap:10px">
+<div id="g3a" class="nw">Left</div><div id="g3b" class="o nw">Middle</div><div id="g3c" class="x nw">Right label</div></div>
+<div id="g4" class="g" style="width:300px;grid-template-columns:auto auto">
+<div id="g4a">short text</div><div id="g4b" class="o">a much longer piece of text that wraps onto several lines in its track</div></div>
+<div id="g5" class="g" style="width:400px;grid-template-columns:max-content min-content 1fr;gap:10px">
+<div id="g5a" class="nw">Max content</div><div id="g5b" class="o">min content wraps</div><div id="g5c" class="x">rest</div></div>
+<div id="g6" class="g" style="width:300px;grid-template-columns:1fr 1fr">
+<div id="g6a" style="width:200px;height:20px">wide</div><div id="g6b" class="o" style="height:20px">b</div></div>
+<div id="g7" class="g" style="width:300px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)">
+<div id="g7a" style="width:200px;height:20px">wide</div><div id="g7b" class="o" style="height:20px">b</div></div>
+<div id="g8" class="g" style="width:300px;grid-template-columns:1fr 1fr">
+<div id="g8a" style="grid-column:1 / 3;width:400px;height:20px">spans both</div><div id="g8b" class="o" style="height:20px">b</div></div>
+<div id="g9" class="g" style="width:300px;height:200px;grid-template-columns:100px 1fr;grid-template-rows:auto 1fr;gap:10px">
+<div id="g9a" style="height:30px">a</div><div id="g9b" class="o">b</div><div id="g9c" class="x">c</div><div id="g9d" style="height:100%">d</div></div>
+</body></html>

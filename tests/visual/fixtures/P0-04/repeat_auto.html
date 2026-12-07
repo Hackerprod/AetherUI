@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-04 repeat_auto</title>
+<style>
+html{font-size:16px}
+html,body{margin:0;background:#fff;color:#000;font-family:Arial;line-height:20px}
+.g{display:grid;background:#dde6ff;margin-bottom:12px;width:500px}
+.g>div{background:#7fb0ff;font-size:14px;height:20px}
+.g>div.o{background:#ffb070}
+</style></head><body>
+<div id="g1" class="g" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr))"><div id="g1a">a</div><div id="g1b" class="o">b</div><div id="g1c">c</div></div>
+<div id="g2" class="g" style="grid-template-columns:repeat(auto-fill,minmax(120px,1fr))"><div id="g2a">a</div><div id="g2b" class="o">b</div><div id="g2c">c</div></div>
+<div id="g3" class="g" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:16px"><div id="g3a">a</div><div id="g3b" class="o">b</div><div id="g3c">c</div></div>
+<div id="g4" class="g" style="grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:16px 10px"><div id="g4a">a</div><div id="g4b" class="o">b</div><div id="g4c">c</div><div id="g4d" class="o">d</div><div id="g4e">e</div></div>
+<div id="g5" class="g" style="grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:10px"><div id="g5a">a</div><div id="g5b" class="o">b</div><div id="g5c">c</div></div>
+<div id="g6" class="g" style="grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:10px"><div id="g6a" style="grid-column:1">a</div><div id="g6b" class="o" style="grid-column:3">b</div></div>
+<div id="g7" class="g" style="grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:10px"><div id="g7a">a</div><div id="g7b" class="o">b</div><div id="g7c">c</div></div>
+<div id="g8" class="g" style="width:600px;grid-template-columns:repeat(auto-fit,minmax(7.5rem,1fr));gap:8px"><div id="g8a">a</div><div id="g8b" class="o">b</div><div id="g8c">c</div><div id="g8d" class="o">d</div><div id="g8e">e</div></div>
+<div id="g9" class="g" style="grid-template-columns:100px repeat(auto-fill,minmax(60px,1fr)) 40px"><div id="g9a">a</div><div id="g9b" class="o">b</div><div id="g9c">c</div></div>
+</body></html>

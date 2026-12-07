@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0-04 nested_intrinsic</title>
+<style>
+html{font-size:16px}
+html,body{margin:0;background:#fff;color:#000;font-family:Arial;line-height:20px}
+.m{margin-bottom:12px;background:#dde6ff}
+.g{display:grid;background:#bcd0ff}
+.c{background:#7fb0ff;font-size:14px}
+.c.o{background:#ffb070}
+.c.x{background:#9fd89f}
+</style></head><body>
+<div id="g1" class="m" style="display:flex;width:300px"><div id="g1g" class="g" style="grid-template-columns:50px 1fr"><div id="g1a" class="c" style="width:10px;height:10px"></div><div id="g1b" class="c o" style="width:70px;height:10px"></div></div></div>
+<div id="g2" class="m" style="display:inline-block"><div id="g2g" class="g" style="grid-template-columns:50px 1fr 30px"><div id="g2a" class="c" style="width:20px;height:10px"></div><div id="g2b" class="c o" style="width:40px;height:10px"></div><div id="g2c" class="c x" style="height:10px"></div></div></div>
+<div id="g3" class="m" style="position:relative;height:50px"><div id="g3g" class="g" style="position:absolute;left:10px;top:5px;grid-template-columns:repeat(2,30px);gap:6px"><div id="g3a" class="c" style="height:10px"></div><div id="g3b" class="c o" style="height:10px"></div></div></div>
+<div id="g4" class="g m" style="width:410px;grid-template-columns:1fr 1fr;gap:10px"><div id="g4g" class="g" style="grid-template-columns:repeat(2,1fr);gap:4px"><div id="g4a" class="c" style="height:10px"></div><div id="g4b" class="c o" style="height:20px"></div></div><div id="g4c" class="c x" style="height:5px"></div></div>
+<div id="g5" class="m" style="display:flex;flex-direction:column;height:200px;width:300px"><div id="g5g" class="g" style="flex:1;min-height:0;grid-template-rows:auto 1fr"><div id="g5a" class="c" style="height:30px"></div><div id="g5b" class="c o"></div></div></div>
+<div id="g6" class="m" style="display:table;width:300px"><div style="display:table-row"><div id="g6t" style="display:table-cell"><div id="g6g" class="g" style="grid-template-columns:1fr 1fr"><div id="g6a" class="c" style="height:10px"></div><div id="g6b" class="c o" style="height:10px"></div></div></div></div></div>
+<div id="g7" class="g m" style="position:relative;width:300px;height:100px;place-items:center"><div id="g7a" class="c" style="position:absolute;width:20px;height:20px"></div></div>
+<div id="g8" class="g m" style="position:relative;width:300px;height:100px;padding:10px 20px"><div id="g8a" class="c" style="position:absolute;width:20px;height:20px"></div></div>
+</body></html>
