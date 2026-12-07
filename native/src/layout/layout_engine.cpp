@@ -161,10 +161,20 @@ aether_thicknessf resolve_border_edges(const aether_layout_engine_s* e,
     return edges;
 }
 
-BoxStyleSnapshot get_style(const StyleLookup* styles, aether_node_s* el) {
+BoxStyleSnapshot get_style_raw(const StyleLookup* styles, aether_node_s* el) {
     auto owner = el ? styles->lookup_node_owner(el) : aether::style::FrozenStyleRef{};
     return BoxStyleSnapshot(owner ? std::move(owner) : styles->default_owner(),
         styles->lookup_measures_owner(el));
+}
+
+// LAY-01: display:contents outside the bounded flex profile (contents_in_profile) is demoted to display:block here, at
+// the single style lookup, so every layout path (block children, inline classification, flex items) sees a box that
+// keeps its children. Inside the profile the value stays and collect_flex_items expands the wrapper.
+BoxStyleSnapshot get_style(const StyleLookup* styles, aether_node_s* el) {
+    auto style = get_style_raw(styles, el);
+    if (style.display == AETHER_DISPLAY_CONTENTS && el && !contents_in_profile(styles, el))
+        style.display = AETHER_DISPLAY_BLOCK;
+    return style;
 }
 
 bool is_out_of_flow(const BoxStyleSnapshot& style) {
@@ -531,8 +541,8 @@ aether_layout_box_s* layout_element(
     float intrinsic_available_width)
 {
     auto style = get_style(styles, element);
-    if (style.display == AETHER_DISPLAY_CONTENTS)
-        throw std::invalid_argument("CONTENTS_BOX_CONTEXT_UNSUPPORTED");
+    // LAY-01: display:contents outside the bounded flex profile generates a block box instead of failing the layout.
+    if (style.display == AETHER_DISPLAY_CONTENTS) style.display = AETHER_DISPLAY_BLOCK;
     const bool intrinsic_width = intrinsic_measurement &&
         intrinsic_measurement->ignores(element, intrinsic_axis_e::width);
     const bool intrinsic_height = intrinsic_measurement &&
@@ -3028,7 +3038,6 @@ AETHER_API aether_status_t aether_layout_layout(
     engine->measure_styles = styles;
     engine->measure_document = document_identity;
     NativeTextAccess::begin(engine,doc,*styles);
-    validate_contents_wrappers(styles);
     prepare_initial_canvas(engine,doc);
     if (version && version->contextual()) {
         for (const auto& entry : version->backing()->entries()) {

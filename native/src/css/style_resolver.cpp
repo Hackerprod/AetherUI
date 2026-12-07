@@ -1,4 +1,5 @@
 #include "css_types.h"
+#include <cmath>
 #include <aether/aether_contextual_style.h>
 #include "style_handle_export.h"
 #include "style_c_export.h"
@@ -53,10 +54,28 @@ AETHER_API aether_computed_style_handle_t aether_style_map_get(aether_style_map_
     return aether::style::export_style_handle(*version, record, &result) == AETHER_OK ? result : nullptr;
 }
 
+namespace {
+// LAY-01: private measure state (intrinsic-size keywords, contextual math, order, direction, writing-mode)
+// cannot be represented by the flat struct. Layout reads it from the frozen measures, so the flat
+// projection never fails for it: placeholder lengths (NaN tags) are replaced by the CSS initial value.
+void neutralise_private_placeholders(aether_computed_style_t& s) noexcept {
+    const auto fix = [](aether_css_length& length, aether_css_length initial) { if (std::isnan(length.value)) length = initial; };
+    const auto sizing = aether_css_length_auto();
+    fix(s.width, sizing); fix(s.height, sizing); fix(s.min_width, sizing); fix(s.min_height, sizing);
+    fix(s.max_width, sizing); fix(s.max_height, sizing);
+    if (std::isnan(s.flex_basis.length.value)) s.flex_basis = {AETHER_FLEX_BASIS_AUTO, aether_css_length_auto()};
+    for (auto* edges : {&s.inset}) for (auto* edge : {&edges->left, &edges->top, &edges->right, &edges->bottom}) fix(*edge, sizing);
+    const auto zero = aether_css_length_zero();
+    for (auto* edges : {&s.margin, &s.padding, &s.border_width})
+        for (auto* edge : {&edges->left, &edges->top, &edges->right, &edges->bottom}) fix(*edge, zero);
+}
+}
+
 AETHER_API aether_status_t aether_computed_style_copy(aether_computed_style_handle_t handle, aether_computed_style_t* out) {
     if (!handle || !out) return AETHER_ERROR_NULL_ARG;
-    if (handle->measures && (!handle->measures->contextual_lengths().empty() || !handle->measures->intrinsic_keywords().empty() || handle->measures->scalars().flex_order != 0 || handle->measures->scalars().direction_rtl || handle->measures->scalars().writing_mode != 0)) return AETHER_ERROR_INVALID_STATE;
-    return computed_style_deep_copy(handle->style, out);
+    const auto status = computed_style_deep_copy(handle->style, out);
+    if (status == AETHER_OK && handle->measures) neutralise_private_placeholders(*out);
+    return status;
 }
 
 AETHER_API void aether_computed_style_handle_destroy(aether_computed_style_handle_t handle) {

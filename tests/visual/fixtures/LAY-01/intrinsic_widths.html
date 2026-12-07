@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>LAY-01 intrinsic_widths</title>
+<style>
+html{font-size:16px}
+html,body{margin:0;background:#fff;color:#000;font-family:Arial;line-height:20px}
+*{box-sizing:border-box}
+.slot{padding-top:10px;height:80px}
+.p{width:300px;background:#eee}
+.k{background:#9cf}.k2{background:#fc9}.k3{background:#9f9}
+</style></head><body>
+<div class="slot"><div id=p0 class=p><div id=a0 class=k style="width:max-content">Hello big world</div></div></div>
+<div class="slot"><div id=p1 class=p><div id=a1 class=k style="width:min-content">Hello big world</div></div></div>
+<div class="slot"><div id=p2 class=p><div id=a2 class=k style="width:fit-content">Hello big world</div></div></div>
+<div class="slot"><div id=p3 class=p><div id=a3 class=k style="width:fit-content">Hello big world Hello big world Hello big world Hello big world</div></div></div>
+<div class="slot"><div id=p4 class=p><div id=a4 class=k style="width:80px;min-width:max-content">Hello big world</div></div></div>
+<div class="slot"><div id=p5 class=p><div id=a5 class=k style="width:250px;max-width:min-content">Hello big world</div></div></div>
+<div class="slot"><div id=p6 class=p><div id=a6 class=k style="width:250px;max-width:max-content">Hello</div></div></div>
+<div class="slot"><div id=p7 class=p style="padding:0 10px"><div id=a7 class=k style="width:max-content;padding:4px 8px;border:2px solid #00f">Hello big world</div></div></div>
+<div class="slot"><div id=p8 class=p><div id=a8 class=k style="width:fit-content;margin:0 auto">Hello big world</div></div></div>
+<div class="slot"><div id=p9 class=p>x <span id=a9 class=k style="display:inline-block;width:min-content">Hello big world</span> y</div></div>
+<div class="slot"><div id=p10 class=p>x <span id=a10 class=k style="display:inline-block;width:max-content">Hello big world</span> y</div></div>
+<div class="slot"><div id=p11 class=p>x <span id=a11 class=k style="display:inline-block;width:fit-content">Hello big world</span> y</div></div>
+<div class="slot"><div id=p12 class=p style="display:flex"><div id=a12 class=k style="width:max-content;flex:none">Hello big world</div><div id=b12 class=k2 style="width:50px">B</div></div></div>
+<div class="slot"><div id=p13 class=p style="display:flex"><div id=a13 class=k style="width:min-content;flex:none">Hello big world</div><div id=b13 class=k2 style="width:50px">B</div></div></div>
+<div class="slot"><div id=p14 class=p style="display:flex"><div id=a14 class=k style="flex-basis:max-content;flex-shrink:0">Hello big world</div><div id=b14 class=k2 style="width:50px">B</div></div></div>
+<div class="slot"><div id=p15 class=p style="display:flex"><div id=a15 class=k style="flex:0 0 min-content">Hello big world</div><div id=b15 class=k2 style="width:50px">B</div></div></div>
+<div class="slot"><div id=p16 class=p style="display:flex"><div id=a16 class=k style="width:fit-content;flex-shrink:0">Hello big world</div><div id=b16 class=k2 style="width:50px">B</div></div></div>
+<div class="slot"><div id=p17 class=p style="display:flex;flex-direction:column;align-items:flex-start"><div id=a17 class=k style="width:max-content">Hello big world</div><div id=b17 class=k2 style="width:min-content">Hello big world</div></div></div>
+<div class="slot"><table id=t18 style="border-collapse:collapse"><tr><td id=a18 class=k style="width:max-content;padding:0">Hello big world</td><td id=b18 class=k2 style="padding:0">B</td></tr></table></div>
+<div class="slot"><table id=t19 style="border-collapse:collapse;width:300px"><tr><td id=a19 class=k style="width:min-content;padding:0">Hello big world</td><td id=b19 class=k2 style="padding:0">B</td></tr></table></div>
+<div class="slot"><div id=p20 class=p><div id=a20 class=k style="width:-webkit-max-content">Hello big world</div></div></div>
+<div class="slot"><div id=p21 class=p><div id=a21 class=k style="width:-webkit-min-content">Hello big world</div></div></div>
+<div class="slot"><div id=p22 class=p><div id=a22 class=k style="width:-webkit-fit-content">Hello big world</div></div></div>
+</body></html>

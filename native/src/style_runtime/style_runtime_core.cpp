@@ -805,14 +805,22 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
         destination.set_property_dependencies(measure_source_dependencies(value));
         property_apply_context_s context{&style, &references, &destination};
         property_apply_result_s apply_result{};
-        if (definition.apply_with_context_checked) {
-            apply_result = definition.apply_with_context_checked(context, value);
-        } else if (definition.apply_with_context) {
-            definition.apply_with_context(context, value);
-        } else if (definition.apply_checked) {
-            apply_result = definition.apply_checked(&style, value);
-        } else if (definition.apply) {
-            definition.apply(&style, value);
+        // LAY-01: a declaration that cannot be applied (a throwing legacy applicator, e.g. non-finite computed
+        // math) is dropped like an invalid declaration; it must never fail the whole resolution (-2).
+        try {
+            if (definition.apply_with_context_checked) {
+                apply_result = definition.apply_with_context_checked(context, value);
+            } else if (definition.apply_with_context) {
+                definition.apply_with_context(context, value);
+            } else if (definition.apply_checked) {
+                apply_result = definition.apply_checked(&style, value);
+            } else if (definition.apply) {
+                definition.apply(&style, value);
+            }
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const std::exception&) {
+            apply_result = property_apply_result_s::failure("AETHER-CSS-APPLY", "CSS value could not be applied and was dropped.");
         }
         if (!apply_result.success || apply_result.diagnostic_code) {
             if (emit_diagnostics) {

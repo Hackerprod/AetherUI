@@ -2,6 +2,7 @@
 #include "session.h"
 #include "admission.h"
 #include "../../layout/layout_internal.h"
+#include "../../css/computed_style_handle.h"
 #include <map>
 #include <string_view>
 namespace aether::rendering::html_ltr::session_validation {
@@ -48,7 +49,11 @@ inline bool trivia_same(std::string_view authored,std::string_view parsed) {
 }
 struct Flat {aether_computed_style_t s{};~Flat(){aether_computed_style_free(&s);}};
 inline void verify_style(aether_style_map_t map,aether_node_t node,const Node& authored,uint32_t scale_quarters){
- auto handle=aether_style_map_get(map,node);require(handle);Flat flat;auto code=aether_computed_style_copy(handle,&flat.s);aether_computed_style_handle_destroy(handle);core(code);const auto& s=flat.s;
+ auto handle=aether_style_map_get(map,node);require(handle);
+ // LAY-01: aether_computed_style_copy now projects private measure state neutrally instead of refusing it. This profile
+ // keeps its own refusal (same condition as b0_source_session.cpp), in addition to the admission.cpp whitelist.
+ if(handle->measures&&(!handle->measures->contextual_lengths().empty()||!handle->measures->intrinsic_keywords().empty()||handle->measures->scalars().flex_order!=0||handle->measures->scalars().direction_rtl||handle->measures->scalars().writing_mode!=0)){aether_computed_style_handle_destroy(handle);throw Error{AETHER_ERROR_INTERNAL};}
+ Flat flat;auto code=aether_computed_style_copy(handle,&flat.s);aether_computed_style_handle_destroy(handle);core(code);const auto& s=flat.s;
  const auto& e=authored.inherited;
  require(s.font_size==e.font_size&&s.font_weight==int(e.font_weight)&&s.line_height==e.line_height&&same(s.color,color(e.color_rgb))&&std::string_view(s.font_family)=="AetherLTR");
  require(s.display==AETHER_DISPLAY_BLOCK&&s.position==AETHER_POSITION_STATIC&&s.box_sizing==AETHER_BOX_SIZING_CONTENT_BOX&&((authored.tag=="img")?s.height.unit==AETHER_CSS_UNIT_PX:(s.height.unit==AETHER_CSS_UNIT_AUTO||(authored.tag!="html"&&authored.tag!="body"&&authored.tag!="input"&&authored.tag!="button"&&s.height.unit==AETHER_CSS_UNIT_PX)))&&s.visible&&s.white_space==AETHER_WHITE_SPACE_NOWRAP&&s.text_align==AETHER_TEXT_ALIGN_START&&s.text_transform==AETHER_TEXT_TRANSFORM_NONE&&((authored.tag=="html")?(s.overflow_x==AETHER_OVERFLOW_CLIP&&s.overflow_y==AETHER_OVERFLOW_CLIP):((s.overflow_x==AETHER_OVERFLOW_VISIBLE||s.overflow_x==AETHER_OVERFLOW_HIDDEN||s.overflow_x==AETHER_OVERFLOW_AUTO||s.overflow_x==AETHER_OVERFLOW_SCROLL||s.overflow_x==AETHER_OVERFLOW_CLIP)&&(s.overflow_y==AETHER_OVERFLOW_VISIBLE||s.overflow_y==AETHER_OVERFLOW_HIDDEN||s.overflow_y==AETHER_OVERFLOW_AUTO||s.overflow_y==AETHER_OVERFLOW_SCROLL||s.overflow_y==AETHER_OVERFLOW_CLIP))));

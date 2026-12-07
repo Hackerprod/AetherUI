@@ -1,6 +1,7 @@
 #ifdef NDEBUG
 #error Assertions required
 #endif
+#include <cmath>
 #include <aether/aether_contextual_style.h>
 #include "../../native/src/css/computed_style_handle.h"
 #include "../../native/src/css/frozen_measure_read.h"
@@ -27,7 +28,7 @@ int main(){
   if(c=="ltr"||c=="initial")expected=false;else if(c=="rtl"||c=="rTl"||c==R"(r\74 l)"||c=="var(--missing,rtl)")expected=true;
   ck(s.rtl("p")== (std::string(parent)=="rtl"));ck(s.rtl("x")==expected);
  }
- {Scene s;s.add("#p{direction:rtl}#x{direction:ltr;direction:var(--missing)}");s.resolve();ck(s.rtl("x"));auto old=s.get("x");aether_computed_style_handle_t clone{};ck(aether_computed_style_handle_clone(old,&clone)==AETHER_OK);auto h=s.add("#p{direction:ltr}");s.resolve();ck(!s.rtl("x"));ck(aether::style::MeasuresReadView(*old->measures).direction_rtl());ck(aether::style::MeasuresReadView(*clone->measures).direction_rtl());ck(aether_style_runtime_remove_stylesheet(s.rt,h)!=0);s.resolve();ck(s.rtl("x"));aether_computed_style_t flat{};ck(aether_computed_style_copy(old,&flat)==AETHER_ERROR_INVALID_STATE);aether_computed_style_handle_destroy(old);aether_style_runtime_destroy(s.rt);s.rt=nullptr;ck(aether::style::MeasuresReadView(*clone->measures).direction_rtl());aether_computed_style_handle_destroy(clone);}
+ {Scene s;s.add("#p{direction:rtl}#x{direction:ltr;direction:var(--missing)}");s.resolve();ck(s.rtl("x"));auto old=s.get("x");aether_computed_style_handle_t clone{};ck(aether_computed_style_handle_clone(old,&clone)==AETHER_OK);auto h=s.add("#p{direction:ltr}");s.resolve();ck(!s.rtl("x"));ck(aether::style::MeasuresReadView(*old->measures).direction_rtl());ck(aether::style::MeasuresReadView(*clone->measures).direction_rtl());ck(aether_style_runtime_remove_stylesheet(s.rt,h)!=0);s.resolve();ck(s.rtl("x"));aether_computed_style_t flat{};/* LAY-01: private measure state is projected neutrally (placeholders -> initial values), the copy no longer refuses it. */ck(aether_computed_style_copy(old,&flat)==AETHER_OK);ck(!std::isnan(flat.width.value)&&!std::isnan(flat.min_width.value)&&!std::isnan(flat.flex_basis.length.value)&&!std::isnan(flat.padding.left.value));aether_computed_style_free(&flat);aether_computed_style_handle_destroy(old);aether_style_runtime_destroy(s.rt);s.rt=nullptr;ck(aether::style::MeasuresReadView(*clone->measures).direction_rtl());aether_computed_style_handle_destroy(clone);}
  {Scene s;s.add("#p{direction:rtl!important}#p{direction:ltr}#x{direction:inherit}");s.resolve();ck(s.rtl("p")&&s.rtl("x"));}
  {Scene s;s.add("#p{direction:rtl}#x{direction:initial!important;direction:rtl}");s.resolve();ck(!s.rtl("x"));}
  size_t oom=0;{Scene s;s.add("#p{direction:ltr}");s.resolve();auto old=s.get("x");auto gen=aether_style_revision_generation(s.rev);s.add("#p{direction:rtl}");bool done=false;

@@ -1,6 +1,7 @@
 #ifdef NDEBUG
 #error Assertions required
 #endif
+#include <cmath>
 #include "../../native/src/css/frozen_measure_read.h"
 #include "../../native/src/css/computed_style_handle.h"
 #include <aether/aether_contextual_style.h>
@@ -40,7 +41,8 @@ static void check(aether_computed_style_handle_t handle) {
     assert(handle && handle->measures);
     assert(handle->measures->intrinsic_keyword("width")==aether::css::intrinsic_size_keyword::fit_content);
     auto flat=aether_computed_style_default();const auto before=flat;
-    assert(aether_computed_style_copy(handle,&flat)==AETHER_ERROR_INVALID_STATE);
+    // LAY-01: private measure state is projected neutrally (placeholders -> initial values), the copy no longer refuses it.
+    assert(aether_computed_style_copy(handle,&flat)==AETHER_OK);assert(!std::isnan(flat.width.value)&&!std::isnan(flat.min_width.value)&&!std::isnan(flat.flex_basis.length.value)&&!std::isnan(flat.padding.left.value));aether_computed_style_free(&flat);
     assert(!std::memcmp(&flat,&before,sizeof flat));
 
 }

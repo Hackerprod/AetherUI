@@ -1,6 +1,7 @@
 #ifdef NDEBUG
 #error Assertions required
 #endif
+#include <cmath>
 #include <aether/aether_contextual_style.h>
 #include "../../native/src/css/computed_style_handle.h"
 #include "../../native/src/css/frozen_measure_read.h"
@@ -29,7 +30,7 @@ int main(){
   if(c=="horizontal-tb"||c=="initial")expected=0;else if(c=="vertical-rl"||c=="var(--missing,vertical-rl)")expected=1;else if(c=="vertical-lr"||c=="VERTICAL-LR")expected=2;
   ck(s.mode("p")==parent);ck(s.mode("x")==expected);
  }
- {Scene s;s.add("#p{writing-mode:vertical-rl}#x{writing-mode:horizontal-tb;writing-mode:var(--missing)}");s.resolve();ck(s.mode("x")==1);auto old=s.get("x");aether_computed_style_handle_t clone{};ck(aether_computed_style_handle_clone(old,&clone)==AETHER_OK);auto h=s.add("#p{writing-mode:vertical-lr}");s.resolve();ck(s.mode("x")==2);ck((s.impact("x")&7)==7);ck((s.impact("p")&7)==7);ck(aether::style::MeasuresReadView(*old->measures).writing_mode()==1);ck(aether::style::MeasuresReadView(*clone->measures).writing_mode()==1);ck(aether_style_runtime_remove_stylesheet(s.rt,h)!=0);s.resolve();ck(s.mode("x")==1);aether_computed_style_t flat{};ck(aether_computed_style_copy(old,&flat)==AETHER_ERROR_INVALID_STATE);aether_computed_style_handle_destroy(old);aether_style_runtime_destroy(s.rt);s.rt=nullptr;ck(aether::style::MeasuresReadView(*clone->measures).writing_mode()==1);aether_computed_style_handle_destroy(clone);}
+ {Scene s;s.add("#p{writing-mode:vertical-rl}#x{writing-mode:horizontal-tb;writing-mode:var(--missing)}");s.resolve();ck(s.mode("x")==1);auto old=s.get("x");aether_computed_style_handle_t clone{};ck(aether_computed_style_handle_clone(old,&clone)==AETHER_OK);auto h=s.add("#p{writing-mode:vertical-lr}");s.resolve();ck(s.mode("x")==2);ck((s.impact("x")&7)==7);ck((s.impact("p")&7)==7);ck(aether::style::MeasuresReadView(*old->measures).writing_mode()==1);ck(aether::style::MeasuresReadView(*clone->measures).writing_mode()==1);ck(aether_style_runtime_remove_stylesheet(s.rt,h)!=0);s.resolve();ck(s.mode("x")==1);aether_computed_style_t flat{};/* LAY-01: private measure state is projected neutrally (placeholders -> initial values), the copy no longer refuses it. */ck(aether_computed_style_copy(old,&flat)==AETHER_OK);ck(!std::isnan(flat.width.value)&&!std::isnan(flat.min_width.value)&&!std::isnan(flat.flex_basis.length.value)&&!std::isnan(flat.padding.left.value));aether_computed_style_free(&flat);aether_computed_style_handle_destroy(old);aether_style_runtime_destroy(s.rt);s.rt=nullptr;ck(aether::style::MeasuresReadView(*clone->measures).writing_mode()==1);aether_computed_style_handle_destroy(clone);}
  {Scene s;s.add("#p{writing-mode:vertical-lr!important}#p{writing-mode:horizontal-tb}#x{writing-mode:inherit}");s.resolve();ck(s.mode("p")==2&&s.mode("x")==2);}
  {Scene s;s.add("#p{writing-mode:vertical-rl}#x{writing-mode:initial!important;writing-mode:vertical-lr}");s.resolve();ck(s.mode("x")==0);}
  size_t oom=0;{Scene s;s.add("#p{writing-mode:horizontal-tb}");s.resolve();auto old=s.get("x");auto gen=aether_style_revision_generation(s.rev);s.add("#p{writing-mode:vertical-rl}");bool done=false;

@@ -1,0 +1,25 @@
+{
+  "viewports": [
+    [
+      420,
+      2800
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "style:#a11:position",
+      "reason": "Computed-style gap only (Chrome reports the computed value of a property the engine does not model: position:sticky, overflow:overlay -> auto); geometry and pixels are equal, which is what this fixture gates (the declaration is dropped, the rest of the page lays out)."
+    },
+    {
+      "id": "style:#a12:overflowX",
+      "reason": "Computed-style gap only (Chrome reports the computed value of a property the engine does not model: position:sticky, overflow:overlay -> auto); geometry and pixels are equal, which is what this fixture gates (the declaration is dropped, the rest of the page lays out)."
+    },
+    {
+      "id": "style:#a12:overflowY",
+      "reason": "Computed-style gap only (Chrome reports the computed value of a property the engine does not model: position:sticky, overflow:overlay -> auto); geometry and pixels are equal, which is what this fixture gates (the declaration is dropped, the rest of the page lays out)."
+    }
+  ]
+}

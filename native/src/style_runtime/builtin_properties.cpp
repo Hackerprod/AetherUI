@@ -129,6 +129,8 @@ static bool bi_try_contextual_nonnegative(const char* source, std::string& outpu
 static aether::css::intrinsic_size_keyword bi_intrinsic_keyword(const std::string& source) {
     std::string value;
     if (!css_single_identifier(source, value)) return aether::css::intrinsic_size_keyword::none;
+    // LAY-01: the legacy -webkit- spellings are exact aliases (Chrome serialises them as the standard keyword; -moz- is invalid there).
+    if (value.rfind("-webkit-", 0) == 0) value.erase(0, 8);
     if (value == "min-content") return aether::css::intrinsic_size_keyword::min_content;
     if (value == "max-content") return aether::css::intrinsic_size_keyword::max_content;
     if (value == "fit-content") return aether::css::intrinsic_size_keyword::fit_content;

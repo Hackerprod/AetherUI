@@ -2262,6 +2262,13 @@ if(AETHERUI_BUILD_TESTS)
 endif()
 
 if(AETHERUI_BUILD_TESTS)
+    add_executable(aether_lay01_robust_test tests/test_lay01_robust.cpp)
+    target_link_libraries(aether_lay01_robust_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.lay01-robust COMMAND aether_lay01_robust_test)
+    set_tests_properties(aether.lay01-robust PROPERTIES TIMEOUT 120)
+endif()
+
+if(AETHERUI_BUILD_TESTS)
     add_executable(aether_flex_column_basis_test tests/test_flex_column_basis.cpp)
     target_link_libraries(aether_flex_column_basis_test PRIVATE AetherUI::Core)
     add_test(NAME aether.flex-column-basis COMMAND aether_flex_column_basis_test)

@@ -1,0 +1,21 @@
+{
+  "viewports": [
+    [
+      420,
+      1000
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "elements:extra:#w5",
+      "reason": "display:contents outside the bounded flex profile is demoted to display:block (LAY-01) so its children keep their boxes (all child geometry equals Chrome); the wrapper itself therefore has a box where Chrome has none (a background or border on such a wrapper would paint, Chrome paints nothing)."
+    },
+    {
+      "id": "elements:extra:#w6",
+      "reason": "display:contents outside the bounded flex profile is demoted to display:block (LAY-01) so its children keep their boxes (all child geometry equals Chrome); the wrapper itself therefore has a box where Chrome has none (a background or border on such a wrapper would paint, Chrome paints nothing)."
+    }
+  ]
+}

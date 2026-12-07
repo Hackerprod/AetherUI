@@ -120,53 +120,37 @@ bool contents_plain_context(const BoxStyleSnapshot& s) {
 }
 }
 
-void validate_contents_wrappers(const StyleLookup* styles) {
-    if (!styles || !styles->base_version()) return;
-    size_t visited = 0;
-    for (const auto& entry : styles->base_version()->backing()->entries()) {
-        const auto& record = entry.second;
-        auto* n = record->node();
-        if (!n || n->type != AETHER_NODE_ELEMENT ||
-            record->style_view().scalars().display != AETHER_DISPLAY_CONTENTS) continue;
-        const auto& identity = record->node_lifetime();
-        if (identity && (!identity->alive || !identity->attached || identity->owner != n)) continue;
-        aether_node_s* effective_parent = nullptr;
-        bool suppressed = false;
-        size_t depth = 0;
-        // Also detect suppression above the effective flex parent. No boxes
-        // are generated in a display:none subtree.
-        for (auto* p = n->parent; p && p->type != AETHER_NODE_DOCUMENT; p = p->parent) {
-            if (++depth > contents_depth_limit || ++visited > contents_node_limit)
-                throw std::length_error("CONTENTS_EXPANSION_LIMIT");
-            const auto ps = get_style(styles,p);
-            if (ps.display == AETHER_DISPLAY_NONE) { suppressed = true; break; }
-            if (!effective_parent && ps.display != AETHER_DISPLAY_CONTENTS) effective_parent = p;
-        }
-        if (suppressed) continue;
-        if (!contents_html_wrapper(n) || n->is_generated || n->anonymous_flex_owner ||
-            !effective_parent || get_style(styles,effective_parent).display != AETHER_DISPLAY_FLEX ||
-            !contents_plain_context(get_style(styles,n)))
-            throw std::invalid_argument("CONTENTS_CONTEXT_UNSUPPORTED");
-        for (auto* child : n->children) {
-            if (++visited > contents_node_limit) throw std::length_error("CONTENTS_EXPANSION_LIMIT");
-            if (child->type == AETHER_NODE_COMMENT) continue;
-            if (child->type == AETHER_NODE_TEXT) {
-                for (unsigned char c : child->text)
-                    if (!aether::presentation_space_byte(c))
-                        throw std::invalid_argument("CONTENTS_TEXT_UNSUPPORTED");
-                continue;
-            }
-            if (child->type != AETHER_NODE_ELEMENT) throw std::invalid_argument("CONTENTS_NODE_UNSUPPORTED");
-            const auto cs = get_style(styles,child);
-            if (cs.display == AETHER_DISPLAY_NONE) continue;
-            if (child->is_generated || child->anonymous_flex_owner || !contents_html_wrapper(child) ||
-                !contents_plain_context(cs) ||
-                (cs.display != AETHER_DISPLAY_BLOCK && cs.display != AETHER_DISPLAY_FLEX &&
-                 cs.display != AETHER_DISPLAY_INLINE && cs.display != AETHER_DISPLAY_INLINE_BLOCK &&
-                 cs.display != AETHER_DISPLAY_CONTENTS))
-                throw std::invalid_argument("CONTENTS_CHILD_UNSUPPORTED");
-        }
+// LAY-01: display:contents inside the bounded profile (plain HTML wrapper whose effective parent is a flex container)
+// is expanded into that container's items. Any other display:contents is demoted to display:block by
+// layout_element (the child boxes are still produced); it never fails the layout.
+bool contents_in_profile(const StyleLookup* styles, aether_node_s* n) {
+    aether_node_s* effective_parent = nullptr;
+    size_t depth = 0;
+    for (auto* p = n->parent; p && p->type != AETHER_NODE_DOCUMENT; p = p->parent) {
+        if (++depth > contents_depth_limit) throw std::length_error("CONTENTS_EXPANSION_LIMIT");
+        const auto ps = get_style_raw(styles,p);
+        if (ps.display == AETHER_DISPLAY_NONE) return true;   // no boxes are generated below display:none
+        if (!effective_parent && ps.display != AETHER_DISPLAY_CONTENTS) effective_parent = p;
     }
+    if (!contents_html_wrapper(n) || n->is_generated || n->anonymous_flex_owner || !effective_parent ||
+        get_style_raw(styles,effective_parent).display != AETHER_DISPLAY_FLEX || !contents_plain_context(get_style_raw(styles,n)))
+        return false;
+    for (auto* child : n->children) {
+        if (child->type == AETHER_NODE_COMMENT) continue;
+        if (child->type == AETHER_NODE_TEXT) {
+            for (unsigned char c : child->text)
+                if (!aether::presentation_space_byte(c)) return false;
+            continue;
+        }
+        if (child->type != AETHER_NODE_ELEMENT) return false;
+        const auto cs = get_style_raw(styles,child);
+        if (cs.display == AETHER_DISPLAY_NONE) continue;
+        if (child->is_generated || child->anonymous_flex_owner || !contents_html_wrapper(child) || !contents_plain_context(cs) ||
+            (cs.display != AETHER_DISPLAY_BLOCK && cs.display != AETHER_DISPLAY_FLEX && cs.display != AETHER_DISPLAY_INLINE &&
+             cs.display != AETHER_DISPLAY_INLINE_BLOCK && cs.display != AETHER_DISPLAY_CONTENTS))
+            return false;
+    }
+    return true;
 }
 
 const std::vector<aether_node_s*>& collect_flex_items(
@@ -296,7 +280,8 @@ static float resolve_flex_main_border_size(const aether_layout_engine_s* engine,
                                            aether_css_length length, const std::optional<aether::style::MeasuresReadView>& measures, const char* property,
                                            const StyleLookup* styles, aether_node_s* element, aether_layout_result_s* result) {
     if (measures && measures->intrinsic_keyword(property) != aether::css::intrinsic_size_keyword::none) {
-        if (!horizontal) throw std::invalid_argument("Intrinsic flex basis requires a horizontal main axis");
+        // LAY-01: block-axis intrinsic keywords compute to `content` (Chrome): content-based basis, never a failure.
+        if (!horizontal) return NAN;
         return measure_keyword_border_width(engine, styles, element, style, property, content.width, main_size_is_definite, result);
     }
     if (!flex_length_is_definite(length, main_size_is_definite, measures, property)) return NAN;

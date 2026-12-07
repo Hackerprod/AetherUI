@@ -1,0 +1,85 @@
+{
+  "viewports": [
+    [
+      420,
+      1840
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "elements:missing:body>div[18]>table[0]>tbody[0]",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "elements:missing:body>div[18]>table[0]>tbody[0]>tr[0]",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "elements:missing:body>div[19]>table[0]>tbody[0]",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "elements:missing:body>div[19]>table[0]>tbody[0]>tr[0]",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "elements:extra:body>div[18]>table[0]>tr[0]",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "elements:extra:body>div[19]>table[0]>tr[0]",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "box:#t18",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "box:#b18",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "box:#t19",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "box:#a19",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "box:#b19",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "text:#b18:0:x",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "text:#a19:lines",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "text:#b19:0:x",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "pixels:flat:body>div[18]",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "pixels:flat:body>div[19]",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "pixels:flat:#a19",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    },
+    {
+      "id": "pixels:text-bbox:#b19:0",
+      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "viewports": [
+    [
+      420,
+      1620
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "box:#a8",
+      "reason": "flex-wrap:wrap-reverse is not implemented (line stacking is not reversed); independent of `order`, which orders items inside the lines correctly (c8/d8 swap lines as a whole in Chrome)."
+    },
+    {
+      "id": "box:#b8",
+      "reason": "flex-wrap:wrap-reverse is not implemented (line stacking is not reversed); independent of `order`, which orders items inside the lines correctly (c8/d8 swap lines as a whole in Chrome)."
+    },
+    {
+      "id": "box:#c8",
+      "reason": "flex-wrap:wrap-reverse is not implemented (line stacking is not reversed); independent of `order`, which orders items inside the lines correctly (c8/d8 swap lines as a whole in Chrome)."
+    },
+    {
+      "id": "box:#d8",
+      "reason": "flex-wrap:wrap-reverse is not implemented (line stacking is not reversed); independent of `order`, which orders items inside the lines correctly (c8/d8 swap lines as a whole in Chrome)."
+    },
+    {
+      "id": "text:#p15:missing",
+      "reason": "VisCapture cannot map text of an anonymous flex item to an owner element (same limitation as P0-05/chip_basic); the boxes of the ordered items are gated."
+    },
+    {
+      "id": "text:#a8:0:y",
+      "reason": "flex-wrap:wrap-reverse is not implemented (line stacking is not reversed); independent of `order`, which orders items inside the lines correctly (c8/d8 swap lines as a whole in Chrome)."
+    },
+    {
+      "id": "text:#b8:0:y",
+      "reason": "flex-wrap:wrap-reverse is not implemented (line stacking is not reversed); independent of `order`, which orders items inside the lines correctly (c8/d8 swap lines as a whole in Chrome)."
+    },
+    {
+      "id": "text:#c8:0:y",
+      "reason": "flex-wrap:wrap-reverse is not implemented (line stacking is not reversed); independent of `order`, which orders items inside the lines correctly (c8/d8 swap lines as a whole in Chrome)."
+    },
+    {
+      "id": "text:#d8:0:y",
+      "reason": "flex-wrap:wrap-reverse is not implemented (line stacking is not reversed); independent of `order`, which orders items inside the lines correctly (c8/d8 swap lines as a whole in Chrome)."
+    },
+    {
+      "id": "text:#a17:0:x",
+      "reason": "direction:rtl: the engine orders flex items correctly (all boxes equal) but does not implement RTL text alignment/shaping (text starts at the left edge of each item, Chrome at the right)."
+    },
+    {
+      "id": "text:#b17:0:x",
+      "reason": "direction:rtl: the engine orders flex items correctly (all boxes equal) but does not implement RTL text alignment/shaping (text starts at the left edge of each item, Chrome at the right)."
+    },
+    {
+      "id": "text:#c17:0:x",
+      "reason": "direction:rtl: the engine orders flex items correctly (all boxes equal) but does not implement RTL text alignment/shaping (text starts at the left edge of each item, Chrome at the right)."
+    },
+    {
+      "id": "text:#d17:0:x",
+      "reason": "direction:rtl: the engine orders flex items correctly (all boxes equal) but does not implement RTL text alignment/shaping (text starts at the left edge of each item, Chrome at the right)."
+    },
+    {
+      "id": "pixels:flat:#a17",
+      "reason": "direction:rtl: the engine orders flex items correctly (all boxes equal) but does not implement RTL text alignment/shaping (text starts at the left edge of each item, Chrome at the right)."
+    },
+    {
+      "id": "pixels:flat:#b17",
+      "reason": "direction:rtl: the engine orders flex items correctly (all boxes equal) but does not implement RTL text alignment/shaping (text starts at the left edge of each item, Chrome at the right)."
+    },
+    {
+      "id": "pixels:flat:#c17",
+      "reason": "direction:rtl: the engine orders flex items correctly (all boxes equal) but does not implement RTL text alignment/shaping (text starts at the left edge of each item, Chrome at the right)."
+    },
+    {
+      "id": "pixels:flat:#d17",
+      "reason": "direction:rtl: the engine orders flex items correctly (all boxes equal) but does not implement RTL text alignment/shaping (text starts at the left edge of each item, Chrome at the right)."
+    }
+  ]
+}

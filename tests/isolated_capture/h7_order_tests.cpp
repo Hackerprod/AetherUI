@@ -1,6 +1,7 @@
 #ifdef NDEBUG
 #error Assertions required
 #endif
+#include <cmath>
 #include <aether/aether_contextual_style.h>
 #include "../../native/src/layout/layout_types.h"
 #include "../../native/src/css/computed_style_handle.h"
@@ -46,7 +47,7 @@ static void pixels(Scene& s,int x,int y,unsigned blue,unsigned green,unsigned re
 int main(int argc,char** argv){
  if(argc>1)output_dir=argv[1];
  {Scene s("#a{order:2}#b{order:-1}#c{order:-1}");assert(s.order("a")==2&&s.order("b")==-1);assert(s.box("b")->border_box.x==0&&s.box("c")->border_box.x==30&&s.box("a")->border_box.x==60);assert(s.node("p")->children[0]==s.node("a")&&s.node("p")->children[1]==s.node("b"));
-  auto h=aether_style_map_get(s.styles,s.node("a"));aether_computed_style_handle_t clone{};assert(aether_computed_style_handle_clone(h,&clone)==AETHER_OK);aether_computed_style_handle_destroy(h);aether_computed_style_t sentinel{},before{};std::memset(&sentinel,0x5a,sizeof sentinel);before=sentinel;assert(aether_computed_style_copy(clone,&sentinel)==AETHER_ERROR_INVALID_STATE&&std::memcmp(&before,&sentinel,sizeof sentinel)==0);
+  auto h=aether_style_map_get(s.styles,s.node("a"));aether_computed_style_handle_t clone{};assert(aether_computed_style_handle_clone(h,&clone)==AETHER_OK);aether_computed_style_handle_destroy(h);aether_computed_style_t sentinel{},before{};std::memset(&sentinel,0x5a,sizeof sentinel);before=sentinel;/* LAY-01: private measure state is projected neutrally (placeholders -> initial values), the copy no longer refuses it. */assert(aether_computed_style_copy(clone,&sentinel)==AETHER_OK&&std::memcmp(&before,&sentinel,sizeof sentinel)!=0);assert(!std::isnan(sentinel.width.value)&&!std::isnan(sentinel.min_width.value)&&!std::isnan(sentinel.flex_basis.length.value)&&!std::isnan(sentinel.padding.left.value));aether_computed_style_free(&sentinel);
   auto old=s.result;s.result=nullptr;assert(aether_element_set_attribute(s.node("a"),"style","order:initial")==AETHER_OK);s.resolve();assert(s.last_a_impact==7);s.layout();assert(s.order("a")==0);assert(aether_layout_result_find_primary_box(old,s.node("a"))->border_box.x==60);assert(clone->measures->scalars().flex_order==2);aether_style_runtime_destroy(s.runtime);s.runtime=nullptr;assert(clone->measures->scalars().flex_order==2);aether_computed_style_handle_destroy(clone);aether_layout_result_destroy(old);
  }
  {Scene s("#p{flex-direction:row-reverse}#a{order:2}#b{order:-1}#c{order:-1}");assert(s.box("b")->border_box.x==60&&s.box("c")->border_box.x==30&&s.box("a")->border_box.x==0);}

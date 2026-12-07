@@ -114,7 +114,7 @@ Fixture rules (from the validation):
    last line box / first flex item / bottom margin edge for empty, scroll-container and replaced boxes), so icon rows with `line-height` 1.5 / 24px / normal are
    exact (`fixtures/LH-02`). Since LH-02b an inline element with its own font-size/line-height contributes its strut also without text (`fixtures/LH-02b`); a plain inline
    element has no layout box in the engine (INL-01), so give every one an id starting with `s` and strict-xfail `elements:missing:#s*` / `text:#s*:missing`. Since P0-05 `display:inline-flex` is an atomic inline box (fixtures `P0-05/*`), shrink-to-fit sizes an atom with `width:auto` (min(max-content, max(min-content, line width))) and, with the same opt-in, the collapsible space between two adjacent atoms is kept. Children of an inline-flex (flex items) report the specified `display` instead of the blockified one: strict-xfail `style:#id:display` (see `P0-05/chip_basic`). Not supported yet, keep them out of fixtures or strict-xfail them with the reason (`LH-02/ib_gaps`): `vertical-align` other than
-   baseline, an `<img>` with default display, `align-items:baseline` / `justify-content:space-around` / `order` in flex.
+   baseline, an `<img>` with default display, `align-items:baseline` / `justify-content:space-around` in flex. Since LAY-01 `order` (stable sort, with `row-reverse` / `wrap`), `width|min-width|max-width|flex-basis: min-content|max-content|fit-content` and a declaration the engine does not support (it is dropped at parse time, the rest of the page lays out) are covered by `fixtures/LAY-01`; the host reads every computed style through `aether_computed_style_copy`, which never fails for private measure state.
 
 ## Synthetic fonts (P0-08/P0-09)
 

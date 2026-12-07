@@ -1,3 +1,4 @@
+#include <cmath>
 #include "../src/css/frozen_measure_read.h"
 #include "../src/css/computed_style_handle.h"
 #include <aether/aether_contextual_style.h>
@@ -41,8 +42,10 @@ int main() {
     aether_computed_style_t sentinel;
     std::memset(&sentinel,0x5a,sizeof sentinel);
     unsigned char before[sizeof sentinel];std::memcpy(before,&sentinel,sizeof sentinel);
-    assert(aether_computed_style_copy(handle,&sentinel)==AETHER_ERROR_INVALID_STATE);
-    assert(!std::memcmp(before,&sentinel,sizeof sentinel));
+    // LAY-01: private measure state is projected neutrally (placeholders -> initial values), the copy no longer refuses it.
+    assert(aether_computed_style_copy(handle,&sentinel)==AETHER_OK);
+    assert(!std::isnan(sentinel.width.value)&&!std::isnan(sentinel.min_width.value)&&!std::isnan(sentinel.flex_basis.length.value)&&!std::isnan(sentinel.padding.left.value));
+    aether_computed_style_free(&sentinel);(void)before;
     aether_computed_style_handle_t clone=nullptr;
     assert(aether_computed_style_handle_clone(handle,&clone)==AETHER_OK);
     aether_computed_style_handle_destroy(handle);frozen.reset();

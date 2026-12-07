@@ -735,6 +735,9 @@ AETHER_API aether_status_t aether_css_resolve(
 AETHER_API void aether_style_map_destroy(aether_style_map_t map);
 AETHER_API aether_computed_style_handle_t aether_style_map_get(aether_style_map_t map, aether_node_t element);
 
+/* Flat host projection of a computed style. It never fails because a value lives in private layout state
+   (intrinsic-size keywords, contextual math, order, direction, writing-mode): those lengths are reported at their
+   CSS initial value (auto / 0) and layout keeps reading the exact value from the style map (LAY-01). */
 AETHER_API aether_status_t aether_computed_style_copy(aether_computed_style_handle_t handle, aether_computed_style_t* out);
 AETHER_API void            aether_computed_style_handle_destroy(aether_computed_style_handle_t handle);
 

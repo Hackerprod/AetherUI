@@ -272,6 +272,8 @@ intrinsic_widths_s measure_intrinsic_table_widths(
     aether_layout_result_s* result);
 
 BoxStyleSnapshot get_style(const StyleLookup* styles, aether_node_s* el);
+// Style as cascaded (display:contents not demoted); used by the contents profile predicate.
+BoxStyleSnapshot get_style_raw(const StyleLookup* styles, aether_node_s* el);
 
 float resolve(const aether_layout_engine_s* e,
               aether_css_length value, float reference,
@@ -378,8 +380,9 @@ inline float layout_used_gap(const StyleLookup* styles, aether_node_s* element,
     return result.kind == measure_used_kind_e::resolved ? std::max(0.f, result.px) : 0.f;
 }
 
-// H18 bounded box-tree promotion; DOM parents and style inheritance stay unchanged.
-void validate_contents_wrappers(const StyleLookup* styles);
+// H18 bounded box-tree promotion; DOM parents and style inheritance stay unchanged. LAY-01: per-node predicate,
+// never throws for a style value (display:contents outside the profile is demoted to block by get_style).
+bool contents_in_profile(const StyleLookup* styles, aether_node_s* node);
 
 // B2 common-collector document preflight. Does not measure or build boxes.
 // The installed bridge authenticates the frozen catalog and applies quotas.

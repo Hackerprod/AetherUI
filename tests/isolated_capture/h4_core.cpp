@@ -34,9 +34,10 @@ int main(){
   auto* b=s.box("x");assert(b);assert(near(b->content_box.x-b->border_box.x,want));assert(near(b->content_box.y-b->border_box.y,28));
   auto handle=aether_style_map_get(s.styles,aether_doc_get_element_by_id(s.doc,"x"));assert(handle);
   aether_computed_style_t sentinel{},before{};std::memset(&sentinel,0x5a,sizeof sentinel);before=sentinel;
-  assert(aether_computed_style_copy(handle,&sentinel)==AETHER_ERROR_INVALID_STATE);assert(std::memcmp(&before,&sentinel,sizeof sentinel)==0);
+  // LAY-01: private measure state is projected neutrally (placeholders -> initial values), the copy no longer refuses it.
+  assert(aether_computed_style_copy(handle,&sentinel)==AETHER_OK);assert(std::memcmp(&before,&sentinel,sizeof sentinel)!=0);assert(!std::isnan(sentinel.width.value)&&!std::isnan(sentinel.min_width.value)&&!std::isnan(sentinel.flex_basis.length.value)&&!std::isnan(sentinel.padding.left.value));aether_computed_style_free(&sentinel);
   aether_computed_style_handle_t clone{};assert(aether_computed_style_handle_clone(handle,&clone)==AETHER_OK);aether_computed_style_handle_destroy(handle);
-  assert(aether_computed_style_copy(clone,&sentinel)==AETHER_ERROR_INVALID_STATE);aether_computed_style_handle_destroy(clone);
+  assert(aether_computed_style_copy(clone,&sentinel)==AETHER_OK);assert(!std::isnan(sentinel.width.value)&&!std::isnan(sentinel.min_width.value)&&!std::isnan(sentinel.flex_basis.length.value)&&!std::isnan(sentinel.padding.left.value));aether_computed_style_free(&sentinel);aether_computed_style_handle_destroy(clone);
  }
  for(auto [basis,want]:{std::pair{200.f,80.f},{500.f,150.f},{800.f,180.f}}){
   Scene s("<body><div id='p'><aside id='x'></aside></div></body>","body{margin:0}div,aside{display:block}#p{display:flex;width:"+std::to_string(basis)+"px;height:60px}#x{flex:0 1 clamp(80px,30%,180px);height:20px}",1000);
