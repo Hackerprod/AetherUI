@@ -453,7 +453,8 @@ inline float layout_used_gap(const StyleLookup* styles, aether_node_s* element,
         return std::max(0.f, static_cast<float>(used));
     }
     const auto value = row ? measures->row_gap() : measures->column_gap();
-    auto result = measure_resolve_used_length(value, basis, definite,
+    // GRID-FLEX-01: a non-finite basis is indefinite (grid row measurement): 0 * NaN made the used gap invalid.
+    auto result = measure_resolve_used_length(value, std::isfinite(basis) ? basis : 0.f, definite && std::isfinite(basis),
         layout_measure_has_percentage(measures, row ? "row-gap" : "column-gap", value));
     if (result.kind == measure_used_kind_e::deferred_percentage)
         result = measure_resolve_used_length(value, 0.f, true);

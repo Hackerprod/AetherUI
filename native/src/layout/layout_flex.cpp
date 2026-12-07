@@ -289,7 +289,13 @@ static float resolve_flex_main_border_size(const aether_layout_engine_s* engine,
         return measure_keyword_border_width(engine, styles, element, style, property, content.width, main_size_is_definite, result);
     }
     if (!flex_length_is_definite(length, main_size_is_definite, measures, property)) return NAN;
-    const float reference = horizontal ? content.width : content.height;
+    float reference = horizontal ? content.width : content.height;
+    if (!std::isfinite(reference)) {
+        // GRID-FLEX-01: indefinite main size (grid row content measurement). A percentage term is content-based;
+        // any other length does not depend on the reference, so 0 is used instead of NaN (0 * NaN threw).
+        if (layout_measure_has_percentage(measures, property, length)) return NAN;
+        reference = 0.f;
+    }
     float value;
     // Ciclo 16 (n1 B4): el bypass contextual (resolve_contextual_math, abajo) no
     // aplica dpi_scale a los literales px — ver resolve_padding_edges. flex-basis

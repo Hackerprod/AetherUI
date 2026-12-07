@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>GRID-FLEX-01 flex item in grid</title>
+<style>
+html{font-size:16px}
+html,body{margin:0;background:#fff;color:#000;font-family:Arial;line-height:20px}
+.g{display:grid;background:#e8e8e8;margin-bottom:10px;width:300px}
+.f{background:#c8d6f0}
+</style></head><body>
+<div id="s1p" class="g"><div id="s1a" class="f" style="display:flex"><div id="s1b" style="width:30px;height:20px;background:#7fb0ff"></div><div id="s1c" style="width:30px;height:10px;background:#ffb070"></div></div></div>
+<div id="s2p" class="g" style="height:100px;grid-template-rows:1fr 2fr"><div id="s2a" class="f" style="display:flex"><div id="s2b" style="width:30px;height:20px;background:#7fb0ff"></div></div></div>
+<div id="s3p" class="g" style="grid-template-rows:minmax(40px,auto)"><div id="s3a" class="f" style="display:flex;gap:8px"><div id="s3b" style="width:30px;height:20px;background:#7fb0ff"></div><div id="s3c" style="width:30px;height:20px;background:#ffb070"></div></div></div>
+<div id="s4p" class="g"><div id="s4a" class="f" style="display:flex;flex-direction:row-reverse;gap:5px"><div id="s4b" style="width:30px;height:20px;background:#7fb0ff"></div><div id="s4c" style="width:30px;height:20px;background:#ffb070"></div></div></div>
+<div id="s5p" class="g"><div id="s5a" class="f" style="display:flex;flex-direction:column;gap:10px"><div id="s5b" style="width:30px;flex-basis:calc(10px + 5px);background:#7fb0ff"></div><div id="s5c" style="width:30px;height:20px;background:#ffb070"></div></div></div>
+<div id="s6p" class="g"><div id="s6a" class="f" style="display:flex;flex-wrap:wrap;row-gap:6px;column-gap:4px;width:100px"><div id="s6b" style="width:60px;height:10px;background:#7fb0ff"></div><div id="s6c" style="width:60px;height:10px;background:#ffb070"></div><div id="s6d" style="width:60px;height:10px;background:#9fd89f"></div></div></div>
+<div id="s7p" class="g"><div id="s7a" class="f" style="display:flex;flex-direction:column;gap:5px"><div id="s7b" style="display:flex;flex-direction:column;gap:3px;background:#dde6ff"><div id="s7c" style="width:30px;height:10px;background:#7fb0ff"></div><div id="s7d" style="width:30px;height:10px;background:#ffb070"></div></div><div id="s7e" style="width:30px;height:10px;background:#9fd89f"></div></div></div>
+<div id="s8p" class="g" style="display:flex;flex-direction:column"><div id="s8g" class="g" style="margin:0"><div id="s8a" class="f" style="display:flex"><div id="s8b" style="display:flex;flex-direction:column;gap:4px"><div id="s8c" style="width:30px;height:10px;background:#7fb0ff"></div><div id="s8d" style="width:30px;height:10px;background:#ffb070"></div></div></div></div></div>
+<div id="s9p" class="g" style="row-gap:9px"><div id="s9a" class="f" style="display:flex;flex-direction:column;gap:5px"><div id="s9b" style="width:30px;height:10px;background:#7fb0ff"></div><div id="s9c" style="width:30px;height:10px;background:#ffb070"></div></div><div id="s9x" class="f" style="display:flex;flex-direction:column;gap:5px"><div id="s9y" style="width:30px;height:10px;background:#9fd89f"></div></div></div>
+</body></html>
