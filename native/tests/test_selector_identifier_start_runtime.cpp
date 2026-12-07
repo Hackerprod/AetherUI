@@ -141,7 +141,9 @@ void matrix() {
         {R"([data-x=\31 23])",1,true},{R"([data-neg=\-1])",1,true},
         {R"([data-dash=\-])",1,true},{R"([data-x="123"])",1,true},
         {R"([data-neg="-1"])",1,true},{R"([data-dash="-"])",1,true},
-        {".123,.item",1,true},{".item,#123,.-",1,true},
+        // SEL-02 (Chrome 159 measured): an invalid-identifier branch invalidates the whole top-level list, so
+        // `.item` no longer applies (was 1 rule, true). The valid single branch is pinned right below.
+        {".123,.item",0,false},{".item,#123,.-",0,false},{".item",1,true},
         {":is(#123:hover,.item)",1,true},{":where(#123:hover,.item)",1,true},
         {":is(#123:hover.123,.item)",1,true},
         {R"(:is(.1\,#ghost:hover,.item))",1,true},

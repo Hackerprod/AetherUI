@@ -136,7 +136,10 @@ const Case cases[] = {
     {"internal-child", ".card:has(.ready > .inner){opacity:.8}", 1, .8f},
     {"internal-adjacent", ".card:has(.ready + .other){opacity:.8}", 1, .8f},
     {"internal-sibling", ".card:has(.ready ~ .other){opacity:.8}", 1, .8f},
-    {"top-level-recovery", ".card:has(.ready,:unknown),.safe{opacity:.8}", 1, .8f},
+    // SEL-02: a style-rule prelude is non-forgiving (Chrome 159: `.card:has(.ready,:unknown),.safe`
+    // is one invalid rule, `.safe` does not apply). Was: 1 rule, .8 via the `.safe` branch.
+    {"top-level-recovery", ".card:has(.ready,:unknown),.safe{opacity:.8}", 0, .2f},
+    {"top-level-single-branch", ".safe{opacity:.8}", 1, .8f},
     {"max-nonmatching-specificity", ".card:has(.ready,#never){opacity:.8}.card.safe{opacity:.4}", 2, .8f},
     {"where-zero-specificity", ".card:where(:has(.ready,#never)){opacity:.8}.card.safe{opacity:.4}", 2, .4f},
     {"where-discards-specificity", ".card:where(:has(#missing:hover,:unknown),.safe){opacity:.8}.card.safe{opacity:.4}", 2, .4f},

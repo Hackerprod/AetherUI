@@ -164,7 +164,10 @@ void matrix() {
         run("outer-not/"+pseudo,[&]{one(".card:not(:has("+pseudo+"))",0,.2f);});
         run("deep-recovery/"+pseudo,[&]{one(".card:has(:is(:not("+pseudo+"),.ready))",1,.8f);});
         run("deep-has-recovery/"+pseudo,[&]{one(".card:has(:where(:has("+pseudo+"),.ready))",1,.8f);});
-        run("top-list/"+pseudo,[&]{one(".card:has("+pseudo+"),.card:has(.ready)",1,.8f);});
+        // SEL-02 (Chrome 159 measured): the top-level list is non-forgiving, so the invalid :has(pseudo-element)
+        // branch drops the whole rule (was: 1 rule, .8 through the .card:has(.ready) sibling).
+        run("top-list/"+pseudo,[&]{one(".card:has("+pseudo+"),.card:has(.ready)",0,.2f);});
+        run("top-list-single/"+pseudo,[&]{one(".card:has(.ready)",1,.8f);});
     }
     run("literal-string",[]{
         Fixture f("<body><div id=card class=card><span data-x='a,::before)'></span></div></body>",

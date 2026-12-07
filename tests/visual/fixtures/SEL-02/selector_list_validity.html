@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>SEL-02 selector_list_validity</title><style>
+html,body{margin:0;background:#ffffff;color:#202020}
+html{font-family:Arial;font-size:14px;line-height:20px}
+.r{display:flex;gap:4px;margin:0 0 4px 10px;height:16px}
+.r>i{display:block;width:24px;height:16px;background:#d1d5db}
+.c1b::-moz-placeholder,.c1a{background:#22c55e}
+.c2b:-ms-input-placeholder,.c2a{background:#22c55e}
+.c3b::-moz-selection,.c3a{background:#22c55e}
+.c4b:unknown,.c4a{background:#22c55e}
+.c5b:not(:unknown),.c5a{background:#22c55e}
+.c6b:has(:unknown),.c6a{background:#22c55e}
+.c7b,.c7a,{background:#22c55e}
+.c8b::placeholder:hover,.c8a{background:#22c55e}
+.c9b::before::after,.c9a{background:#22c55e}
+.c10b::before.x,.c10a{background:#22c55e}
+.c11b::before:hover,.c11a{background:#22c55e}
+.c12b:focus-visible::-moz-x,.c12a{background:#22c55e}
+.c13b:not(:focus-visible,:unknown),.c13a{background:#22c55e}
+.c14b:not(::before),.c14a{background:#22c55e}
+.c15b::placeholder,.c15a{background:#22c55e}
+.c16b::selection,.c16a{background:#22c55e}
+.c17b::file-selector-button,.c17a{background:#22c55e}
+.c18b::marker,.c18a{background:#22c55e}
+.c19b::-webkit-details-marker,.c19a{background:#22c55e}
+.c20b::-webkit-scrollbar,.c20a{background:#22c55e}
+.c21b::-webkit-foo,.c21a{background:#22c55e}
+.c22z:focus-visible,.c22a{background:#22c55e}
+.c23z:nth-last-child(1),.c23a{background:#22c55e}
+.c24z:has(> .x),.c24a{background:#22c55e}
+.c25b:is(:unknown),.c25a{background:#22c55e}
+.c26b:where(.q,:unknown),.c26a{background:#22c55e}
+.c27z:not(:focus-visible),.c27a{background:#22c55e}
+.c28z:not(:nth-last-child(1)),.c28a{background:#22c55e}
+.c29z:has(:link),.c29a{background:#22c55e}
+.c30b::placeholder,.c30a,.c30c:focus-visible{background:#22c55e}
+.cf:after{content:"";display:block;width:24px;height:6px;background:#3b82f6}
+.cfb:before{content:"";display:block;width:24px;height:6px;background:#f59e0b}
+.cfc:after{content:"";display:table;clear:both}
+.lg{margin:0 0 4px 10px;width:24px;background:#d1d5db}
+</style></head><body>
+<div class="r"><i id="a1" class="c1a"></i><i id="b1" class="c1b"></i></div><!-- invalid: a stays grey -->
+<div class="r"><i id="a2" class="c2a"></i><i id="b2" class="c2b"></i></div><!-- invalid: a stays grey -->
+<div class="r"><i id="a3" class="c3a"></i><i id="b3" class="c3b"></i></div><!-- invalid: a stays grey -->
+<div class="r"><i id="a4" class="c4a"></i><i id="b4" class="c4b"></i></div><!-- invalid: a stays grey -->
+<div class="r"><i id="a5" class="c5a"></i><i id="b5" class="c5b"></i></div><!-- invalid: a stays grey -->
+<div class="r"><i id="a6" class="c6a"></i><i id="b6" class="c6b"></i></div><!-- invalid: a stays grey -->
+<div class="r"><i id="a7" class="c7a"></i><i id="b7" class="c7b"></i></div><!-- invalid: a stays grey -->
+<div class="r"><i id="a8" class="c8a"></i><i id="b8" class="c8b"></i></div><!-- invalid: a stays grey -->
+<div class="r"><i id="a9" class="c9a"></i><i id="b9" class="c9b"></i></div><!-- invalid: a stays grey -->
+<div class="r"><i id="a10" class="c10a"></i><i id="b10" class="c10b"></i></div><!-- invalid: a stays grey -->
+<div class="r"><i id="a11" class="c11a"></i><i id="b11" class="c11b"></i></div><!-- invalid: a stays grey -->
+<div class="r"><i id="a12" class="c12a"></i><i id="b12" class="c12b"></i></div><!-- invalid: a stays grey -->
+<div class="r"><i id="a13" class="c13a"></i><i id="b13" class="c13b"></i></div><!-- invalid: a stays grey -->
+<div class="r"><i id="a14" class="c14a"></i><i id="b14" class="c14b"></i></div><!-- invalid: a stays grey -->
+<div class="r"><i id="a15" class="c15a"></i><i id="b15" class="c15b"></i></div><!-- valid: a green -->
+<div class="r"><i id="a16" class="c16a"></i><i id="b16" class="c16b"></i></div><!-- valid: a green -->
+<div class="r"><i id="a17" class="c17a"></i><i id="b17" class="c17b"></i></div><!-- valid: a green -->
+<div class="r"><i id="a18" class="c18a"></i><i id="b18" class="c18b"></i></div><!-- valid: a green -->
+<div class="r"><i id="a19" class="c19a"></i><i id="b19" class="c19b"></i></div><!-- valid: a green -->
+<div class="r"><i id="a20" class="c20a"></i><i id="b20" class="c20b"></i></div><!-- valid: a green -->
+<div class="r"><i id="a21" class="c21a"></i><i id="b21" class="c21b"></i></div><!-- valid: a green -->
+<div class="r"><i id="a22" class="c22a"></i><i id="b22" class="c22b"></i></div><!-- valid: a green -->
+<div class="r"><i id="a23" class="c23a"></i><i id="b23" class="c23b"></i></div><!-- valid: a green -->
+<div class="r"><i id="a24" class="c24a"></i><i id="b24" class="c24b"></i></div><!-- valid: a green -->
+<div class="r"><i id="a25" class="c25a"></i><i id="b25" class="c25b"></i></div><!-- valid: a green -->
+<div class="r"><i id="a26" class="c26a"></i><i id="b26" class="c26b"></i></div><!-- valid: a green -->
+<div class="r"><i id="a27" class="c27a"></i><i id="b27" class="c27b"></i></div><!-- valid: a green -->
+<div class="r"><i id="a28" class="c28a"></i><i id="b28" class="c28b"></i></div><!-- valid: a green -->
+<div class="r"><i id="a29" class="c29a"></i><i id="b29" class="c29b"></i></div><!-- valid: a green -->
+<div class="r"><i id="a30" class="c30a"></i><i id="b30" class="c30b"></i></div>
+<div class="lg cf" id="cf1"></div>
+<div class="lg cfb" id="cf2"></div>
+<div class="lg cfc" id="cf3"></div>
+</body></html>

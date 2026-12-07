@@ -137,7 +137,11 @@ void nth_expression_guards() {
     nth_fixture("guards .item:nth-last-child(2n+1)", ".item:nth-last-child(2n+1){opacity:.8;}", 0, "FFF");
     nth_fixture("guards .item:nth-of-type(2n+1)", ".item:nth-of-type(2n+1){opacity:.8;}", 0, "FFF");
     nth_fixture("guards .item:nth-last-of-type(2n+1)", ".item:nth-last-of-type(2n+1){opacity:.8;}", 0, "FFF");
-    nth_fixture("guards .item:nth-child(n+-1),#b", ".item:nth-child(n+-1),#b{opacity:.8;}", 1, "FTF");
+    // SEL-02 (Chrome 159 measured): `n+-1` is an invalid An+B, and an invalid branch invalidates the
+    // whole top-level list, so `#b` no longer survives (was: 1 rule, "FTF"). The single-branch #b
+    // rule below keeps the old surviving-branch behaviour pinned.
+    nth_fixture("guards .item:nth-child(n+-1),#b", ".item:nth-child(n+-1),#b{opacity:.8;}", 0, "FFF");
+    nth_fixture("guards #b alone", "#b{opacity:.8;}", 1, "FTF");
     nth_fixture("guards .item:is(:nth-child(n+-1),#b)", ".item:is(:nth-child(n+-1),#b){opacity:.8;}", 1, "FTF");
     nth_fixture("guards .item:is(:nth-child(n+-1))", ".item:is(:nth-child(n+-1)){opacity:.8;}", 1, "FFF");
     nth_fixture("has parent", "#parent:has(.item:nth-child(2n+1)){opacity:.8;}", 1, "FFF", .8f, .2f, .8f);

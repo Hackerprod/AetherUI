@@ -132,24 +132,35 @@ void publication_and_append() {
         const std::string suffix = media ? "}}" : "";
         compile(prefix + group.first + declarations + "#123{width:4px}" + suffix + ".c{width:6px}",actual,next);
         compile(prefix + group.second + declarations + suffix + ".c{width:6px}",expected,ref);
-        require(actual.rules.size() == offset + 3 && next == start + 3 && next == ref,
-                std::string(group.first) + ": rejected branches consume no IDs");
-        for (size_t i = 0; i < actual.rules.size(); ++i) {
-            const auto& a = actual.rules[i]; const auto& b = expected.rules[i];
-            same(a.selector,b.selector,group.first);
-            same_declarations(a,b);
-            require(a.rule_id == b.rule_id && a.source_order == b.source_order &&
-                    a.sheet_handle == b.sheet_handle && a.layer == b.layer,"canonical publication identity");
+        // SEL-02 (Chrome parity, Chrome 159 measured): a top-level selector list is non-forgiving, so
+        // one invalid-identifier branch (.123, #123, [x=-1], .-->a ...) invalidates the WHOLE group.
+        // This test used to expect the valid siblings (`group.second`) to be published next to the
+        // trailing `.c` rule (3 rules, next == start + 3); now only the unrelated `.c` rule is
+        // published (1 rule, next == start + 1). `expected` still compiles the canonical
+        // survivor spelling (group.second), which keeps the old publication invariants pinned for
+        // the valid branches on their own.
+        require(actual.rules.size() == offset + 1 && next == start + 1 && ref == start + 3,
+                std::string(group.first) + ": invalid branch drops the whole group, .c remains");
+        {
+            const auto& c = actual.rules[offset];
+            const auto& expected_c = expected.rules[offset + 2];
+            require(c.rule_id == start && c.source_order == start && c.selector.anchor.class_name == "c" &&
+                    c.sheet_handle == expected_c.sheet_handle && c.layer == expected_c.layer,
+                    std::string(group.first) + ": following rule keeps canonical identity");
+            same(c.selector, expected_c.selector, group.first);
+            same_declarations(c, expected_c);
+            require(matches(c.condition,800.f) && matches(c.condition,100.f) && matches(c.condition,1000.f),
+                    "following DFS rule is outside the media block");
         }
         for (size_t i = 0; i < 3; ++i) {
-            const auto& a = actual.rules[offset+i];
+            const auto& a = expected.rules[offset+i];
             require(a.rule_id == start + static_cast<int32_t>(i) &&
                     a.source_order == start + (i == 2 ? 2 : 0),"contiguous IDs and group source_order");
             for (float width : {500.f,800.f,1000.f})
                 require(matches(a.condition,width) == (!media || i == 2 || width == 800.f),"nested media and following DFS rule");
         }
-        const auto& first = actual.rules[offset];
-        require(first.condition == actual.rules[offset+1].condition,"survivors share media condition");
+        const auto& first = expected.rules[offset];
+        require(first.condition == expected.rules[offset+1].condition,"survivors share media condition");
         require(first.declarations.size() == 3 && first.custom_declarations.size() == 1 &&
                 first.shorthand_declarations.size() == 1 && first.content_declarations.size() == 1,
                 "property/important/custom/shorthand/content parity is nonvacuous");
@@ -243,7 +254,12 @@ void anchors_and_index() {
 
 void capacity() {
     Rules out; int32_t next = INT32_MAX - 1;
+    // SEL-02 (Chrome 159 measured): the invalid-identifier branches invalidate the WHOLE group, so
+    // `.123,.safe,#123` publishes nothing and consumes no identity (was: .safe survived and took the
+    // last ID). The valid `.safe` alone keeps pinning "only the surviving rule consumes identity".
     compile(".123,.safe,#123{width:1px}",out,next);
+    require(out.rules.empty() && next == INT32_MAX - 1,"invalid group publishes nothing and consumes no identity");
+    compile(".safe{width:1px}",out,next);
     require(out.rules.size() == 1 && next == INT32_MAX,"only surviving branch consumes final identity");
     for (const char* css : {".123{width:1px}",".-->a{width:1px}",":not(.safe,.123){width:1px}",""}) {
         compile(css,out,next);

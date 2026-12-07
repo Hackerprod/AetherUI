@@ -123,9 +123,6 @@ const std::string body = "{width:1px;--Size:37px;width:var(--Size)!important;"
 
 void recovered_rules() {
     const std::pair<const char*,const char*> cases[] = {
-        {"#poison:hover:has(::before),.safe", ".safe"},
-        {".safe,#poison:has(::after),.other", ".safe,.other"},
-        {".safe,.other,#poison:has(.ready,::before)", ".safe,.other"},
         {".card:has(:is(#never:hover::before,.ready))", ".card:has(:is(.ready))"},
         {".card:has(:where(#never:hover::after,.ready))", ".card:has(:where(.ready))"},
         {".card:is(:has(#never:hover::before),.safe)", ".card:is(.safe)"},
@@ -156,6 +153,23 @@ void recovered_rules() {
         {".card:has(.literal\\:\\:before)", ".card:has(.literal\\:\\:before)"},
         {".card:has(.ready/* ::before , ) */)", ".card:has(.ready)"}
     };
+    // SEL-02 (Chrome parity, Chrome 159 measured): a top-level selector list is NON-forgiving, so a
+    // :has(::before) branch invalidates the WHOLE rule. These three rows used to expect the
+    // surviving siblings (`.safe` / `.safe,.other`); now no rule of the group is published and
+    // only the following `.after{}` rule remains. The nested :is/:where recovery rows below
+    // keep their original expectations.
+    for (const char* poisoned : {"#poison:hover:has(::before),.safe", ".safe,#poison:has(::after),.other",
+                                 ".safe,.other,#poison:has(.ready,::before)"}) {
+        for (bool media : {false,true}) {
+            Rules actual; int32_t a = 41;
+            const std::string prefix = media ? "@media(min-width:600px){@media(max-width:900px){" : "";
+            const std::string suffix = media ? "}}" : "";
+            compile(prefix + poisoned + body + suffix + ".after{width:7px}", actual, a);
+            require(actual.rules.size() == 1 && a == 42 && actual.rules[0].rule_id == 41 &&
+                    actual.rules[0].selector.anchor.class_name == "after",
+                    std::string("invalid top-level list drops the whole rule: ") + poisoned);
+        }
+    }
     for (const auto& test : cases) {
         for (bool media : {false,true}) {
             Rules actual, expected; int32_t a = 41, e = 41;
@@ -259,7 +273,6 @@ void metadata_and_index() {
     struct Case { const char* selector; specificity_s specificity; unsigned dependencies; };
     const unsigned cls = SELECTOR_DEP_SELF_CLASS, desc = SELECTOR_DEP_DESCENDANT, id = SELECTOR_DEP_SELF_ID;
     const Case cases[] = {
-        {"#poison:has(::before),.safe",{0,1,0},cls},
         {".card:is(:has(#never:hover::before),.safe)",{0,2,0},cls},
         {".card:where(:has(#never:hover::after),.safe)",{0,1,0},cls},
         {".card:has(:is(#never:hover::before,.ready))",{0,2,0},cls|desc},
@@ -270,6 +283,14 @@ void metadata_and_index() {
         {".card:has(:where(#never:hover[data-x]:first-child:is(::before),.ready))",{0,1,0},
          cls|id|desc|SELECTOR_DEP_SELF_STATE|SELECTOR_DEP_SELF_ATTRIBUTE|SELECTOR_DEP_STRUCTURE}
     };
+    // SEL-02 (Chrome 159 measured): `#poison:has(::before),.safe` used to publish `.safe` (first case,
+    // metadata {0,1,0} cls, anchor "safe"); the top-level list is now non-forgiving so it publishes
+    // nothing and the remaining 8 cases shift by one (indices, bucket sizes and the "safe" bucket).
+    {
+        Rules poisoned; int32_t n = 201;
+        compile(std::string("#poison:has(::before),.safe") + body,poisoned,n);
+        require(poisoned.rules.empty() && n == 201, "invalid top-level list publishes no rule and no ID");
+    }
     Rules actual; int32_t next = 201;
     unsigned dependencies = 0;
     for (const auto& test : cases) {
@@ -279,11 +300,11 @@ void metadata_and_index() {
         require(s.specificity == test.specificity && s.dependencies == test.dependencies,
                 std::string("exact metadata: ") + test.selector);
         require(s.anchor.id.empty() && s.anchor.type_name.empty() &&
-                s.anchor.class_name == (actual.rules.size() == 1 ? "safe" : "card"), "outer anchors only");
+                s.anchor.class_name == "card", "outer anchors only");
         has_invariant(s); dependencies |= test.dependencies;
     }
-    require(actual.rules.size() == 9 && next == 210, "impossible valid selectors publish rules and IDs");
-    const auto& empty_has = actual.rules[5].selector.steps[0].compound.pseudos[0];
+    require(actual.rules.size() == 8 && next == 209, "impossible valid selectors publish rules and IDs");
+    const auto& empty_has = actual.rules[4].selector.steps[0].compound.pseudos[0];
     require(empty_has.kind == PSEUDO_HAS && empty_has.nested && empty_has.nested->size() == 1,
             "impossible HAS keeps its nested argument");
     const auto& empty_is = (*empty_has.nested)[0].steps[0].compound.pseudos[0];
@@ -292,17 +313,17 @@ void metadata_and_index() {
     rule_index_s index;
     for (const auto& rule : actual.rules) rule_index_add(&index,&rule);
     require(index.by_id().empty() && index.by_type().empty() && index.universal().empty() &&
-            index.by_class().size() == 2 && index.dependencies == dependencies,
+            index.by_class().size() == 1 && index.dependencies == dependencies,
             "index retains valid impossible dependencies without promoting nested anchors");
-    require(index.by_class().at("safe") == std::vector<const compiled_rule_s*>{&actual.rules[0]} &&
-            index.by_class().at("card").size() == 8, "index buckets contain only published rules");
+    require(index.by_class().count("safe") == 0 && index.by_class().at("card").size() == 8,
+            "index buckets contain only published rules");
     std::vector<const compiled_rule_s*> candidates;
     node_style_info_s poison{"poison","div",{}};
     rule_index_get_candidates(&index,&poison,candidates);
     require(candidates.empty(), "rejected outer ID retrieves no candidate");
     node_style_info_s card{"never","div",{"card","safe"}};
     rule_index_get_candidates(&index,&card,candidates);
-    require(candidates.size() == 9 && std::unordered_set<const compiled_rule_s*>(candidates.begin(),candidates.end()).size() == 9,
+    require(candidates.size() == 8 && std::unordered_set<const compiled_rule_s*>(candidates.begin(),candidates.end()).size() == 8,
             "every retained rule is retrieved once including impossible selectors");
     rule_index_clear(&index);
     require(index.dependencies == SELECTOR_DEP_NONE && index.by_class().empty() && index.by_id().empty() &&

@@ -115,31 +115,44 @@ void balanced_recovery() {
             actual.rules.back().layer == style_sheet_layer::author, "later sheet identities preserved");
 }
 void recovery_and_index() {
+    // SEL-02 (Chrome parity, Chrome 159 measured): a style-rule prelude is a NON-forgiving
+    // selector list, so `#poison:hover:has(.ready,:unknown),.safe` is invalid as a whole and
+    // `.safe` no longer survives (this test used to expect 3 rules / next 104 / anchor "safe").
+    // Only :is()/:where() recover locally, so the two nested forgiving rules stay published.
     Rules actual; int32_t next = 101;
     compile("#poison:hover:has(.ready,:unknown),.safe{width:1px}"
             ".card:is(:has(#missing:hover,:unknown),.safe){width:2px}"
             ".card:where(:has(#missing:hover,:unknown),.safe){width:3px}", actual, next);
-    require(actual.rules.size() == 3 && next == 104, "top-level and nested forgiving recovery");
-    const int specificity_classes[] = {1,2,1};
+    require(actual.rules.size() == 2 && next == 103, "top-level invalid list dropped, nested forgiving recovery kept");
+    const int specificity_classes[] = {2,1}; // :is = .card + max branch (.safe); :where contributes 0
     for (size_t i = 0; i < actual.rules.size(); ++i) {
         const auto& s = actual.rules[i].selector;
         require(s.specificity == specificity_s{0,specificity_classes[i],0} &&
                 s.dependencies == SELECTOR_DEP_SELF_CLASS, "no ID, state or descendant metadata after recovery");
-        require(s.anchor.id.empty() && s.anchor.class_name == (i == 0 ? "safe" : "card"),
+        require(s.anchor.id.empty() && s.anchor.class_name == "card",
                 "recovery publishes only valid anchor");
-        if (i != 0) {
-            const auto& ps = s.steps[0].compound.pseudos;
-            require(ps.size() == 1 && ps[0].kind == (i == 1 ? PSEUDO_IS : PSEUDO_WHERE) &&
-                    ps[0].nested && ps[0].nested->size() == 1, "invalid has AST not published");
-            const auto& leaf = (*ps[0].nested)[0];
-            require(leaf.steps.size() == 1 && leaf.steps[0].compound.pseudos.empty() &&
-                    leaf.steps[0].compound.classes == std::vector<std::string>{"safe"}, "exact surviving AST branch");
-        }
+        const auto& ps = s.steps[0].compound.pseudos;
+        require(ps.size() == 1 && ps[0].kind == (i == 0 ? PSEUDO_IS : PSEUDO_WHERE) &&
+                ps[0].nested && ps[0].nested->size() == 1, "invalid has AST not published");
+        const auto& leaf = (*ps[0].nested)[0];
+        require(leaf.steps.size() == 1 && leaf.steps[0].compound.pseudos.empty() &&
+                leaf.steps[0].compound.classes == std::vector<std::string>{"safe"}, "exact surviving AST branch");
+    }
+    // The old single-branch variants behave as before: the poison alone publishes nothing,
+    // the safe branch alone publishes one rule with the "safe" anchor.
+    {
+        Rules poison; int32_t n = 101;
+        compile("#poison:hover:has(.ready,:unknown){width:1px}", poison, n);
+        require(poison.rules.empty() && n == 101, "invalid single branch publishes nothing");
+        Rules safe; n = 101;
+        compile(".safe{width:1px}", safe, n);
+        require(safe.rules.size() == 1 && n == 102 && safe.rules[0].selector.anchor.class_name == "safe",
+                "safe branch alone published");
     }
     rule_index_s index;
     for (const auto& rule : actual.rules) rule_index_add(&index,&rule);
     require(index.by_id().empty() && index.by_type().empty() && index.universal().empty() &&
-            index.by_class().size() == 2 && index.dependencies == SELECTOR_DEP_SELF_CLASS,
+            index.by_class().size() == 1 && index.dependencies == SELECTOR_DEP_SELF_CLASS,
             "rejected has cannot add index buckets or dependencies");
     node_style_info_s poison{"poison","div",{}};
     std::vector<const compiled_rule_s*> candidates;
@@ -147,7 +160,7 @@ void recovery_and_index() {
     require(candidates.empty(), "rejected ID retrieves no candidate");
     node_style_info_s safe{"","div",{"safe","card"}};
     rule_index_get_candidates(&index,&safe,candidates);
-    require(candidates.size() == 3, "valid anchors retain all candidates");
+    require(candidates.size() == 2, "valid anchors retain all candidates");
     rule_index_clear(&index);
     require(index.dependencies == SELECTOR_DEP_NONE && index.by_class().empty(), "index cleanup");
 }

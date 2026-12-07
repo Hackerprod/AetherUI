@@ -1185,6 +1185,16 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_forgiving_empty_list_compiler_test PRIVATE AetherUI::Core)
     add_test(NAME aether.forgiving-empty-list-compiler COMMAND aether_forgiving_empty_list_compiler_test)
 
+    # SEL-02: Chrome-parity style-rule preludes (non-forgiving list, ignorable branches).
+    add_executable(aether_selector_list_rule_test tests/test_selector_list_rule.cpp
+        src/style_runtime/style_source_compiler.cpp src/style_runtime/selector_parser.cpp
+        src/style_runtime/rule_index.cpp src/style_runtime/media_condition.cpp
+        src/style_runtime/css_variable_tokens.cpp src/css/css_length.cpp src/css/linear_gradient.cpp)
+    target_include_directories(aether_selector_list_rule_test PRIVATE include src/style_runtime)
+    target_compile_definitions(aether_selector_list_rule_test PRIVATE AETHER_CSS_NUMERIC_ONLY)
+    target_link_libraries(aether_selector_list_rule_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.selector-list-rule COMMAND aether_selector_list_rule_test)
+
     add_executable(aether_forgiving_empty_list_test tests/test_forgiving_empty_list.cpp)
     target_link_libraries(aether_forgiving_empty_list_test PRIVATE AetherUI::Core)
     add_test(NAME aether.forgiving-empty-list COMMAND aether_forgiving_empty_list_test)

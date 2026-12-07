@@ -570,6 +570,11 @@ void rule_index_get_candidates(const rule_index_s* idx, const node_style_info_s*
 
 bool selector_parse(const char* source, compiled_selector_s& out);
 bool selector_parse_list(const char* source, std::vector<compiled_selector_s>& out, bool* discarded = nullptr);
+// Style-rule prelude (Chrome parity): non-forgiving top-level list. Returns false and publishes
+// nothing when any branch is invalid; branches that are Chrome-valid but unsupported by the
+// engine ("ignorable") are dropped (*discarded = true) while their siblings are kept, so the
+// result may be true with an empty `out`. selector_parse_list stays the forgiving API.
+bool selector_parse_rule_prelude(const char* source, std::vector<compiled_selector_s>& out, bool* discarded = nullptr);
 bool selector_match(const compiled_selector_s& selector, aether_node_s* element);
 
 aether_status_t style_source_compile(

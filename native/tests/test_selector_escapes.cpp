@@ -228,8 +228,14 @@ void strings_functions() {
     attribute("attribute-word",R"([data-x~="a\]b"])","pre a]b post");
     attribute("attribute-dash",R"([data-x|="a\]b"])","a]b-tail");
     identity("escaped-function-name",R"(:\69 s(.a\,b))","a,b");
-    identity("unknown-function-escaped-comma",R"(:unknown(.a\,token),.safe)","safe");
-    identity("unknown-function-escaped-close",R"(:unknown(.a\)token),.safe)","safe");
+    // SEL-02 (Chrome parity, Chrome 159 measured): an unknown pseudo-class in ANY top-level branch makes
+    // the whole style-rule prelude invalid, so `.safe` no longer applies (was: rules=1, .safe matched).
+    // The escaped delimiter still stays inside the unknown function's argument (no split): the proof is
+    // that the rule is dropped as ONE invalid list instead of publishing a stray `.a`/`token)` branch.
+    identity("unknown-function-escaped-comma",R"(:unknown(.a\,token),.safe)","safe","class",0,false);
+    identity("unknown-function-escaped-close",R"(:unknown(.a\)token),.safe)","safe","class",0,false);
+    identity("unknown-function-escaped-comma-alone",R"(:unknown(.a\,token))","safe","class",0,false);
+    identity("safe-branch-alone",R"(.safe)","safe");
     attribute("nested-unquoted-close",R"(:is([data-x=a\)b]))","a)b");
     attribute("nested-unquoted-bracket",R"(:where([data-x=a\]b]))","a]b");
     attribute("nonrecursive-backslash",R"([data-x="\5c 61"])","\\61");

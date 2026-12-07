@@ -1070,7 +1070,7 @@ static aether_status_t compile_range(
         std::vector<compiled_selector_s> selectors;
         if (!selector_text.empty()) {
             bool discarded = false;
-            const bool valid = selector_parse_list(selector_text.c_str(), selectors, &discarded);
+            const bool valid = selector_parse_rule_prelude(selector_text.c_str(), selectors, &discarded);
             if (!valid || discarded) accounting.loss(style_source_loss::selector);
         }
         if (selectors.empty()) accounting.loss(style_source_loss::selector);

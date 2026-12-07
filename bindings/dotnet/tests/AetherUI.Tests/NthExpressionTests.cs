@@ -85,7 +85,11 @@ internal static class NthExpressionTests
         Fixture("guards .item:nth-last-child(2n+1)", ".item:nth-last-child(2n+1){opacity:.8;}", 0, "FFF");
         Fixture("guards .item:nth-of-type(2n+1)", ".item:nth-of-type(2n+1){opacity:.8;}", 0, "FFF");
         Fixture("guards .item:nth-last-of-type(2n+1)", ".item:nth-last-of-type(2n+1){opacity:.8;}", 0, "FFF");
-        Fixture("guards .item:nth-child(n+-1),#b", ".item:nth-child(n+-1),#b{opacity:.8;}", 1, "FTF");
+        // SEL-02 (Chrome 159 measured): n+-1 is an invalid An+B and an invalid branch invalidates the whole
+        // top-level selector list, so #b no longer survives (was: 1 rule, "FTF"). The single-branch #b rule
+        // below keeps the old surviving-branch behaviour pinned.
+        Fixture("guards .item:nth-child(n+-1),#b", ".item:nth-child(n+-1),#b{opacity:.8;}", 0, "FFF");
+        Fixture("guards #b alone", "#b{opacity:.8;}", 1, "FTF");
         Fixture("guards .item:is(:nth-child(n+-1),#b)", ".item:is(:nth-child(n+-1),#b){opacity:.8;}", 1, "FTF");
         Fixture("guards .item:is(:nth-child(n+-1))", ".item:is(:nth-child(n+-1)){opacity:.8;}", 1, "FFF");
         Fixture("has parent", "#parent:has(.item:nth-child(2n+1)){opacity:.8;}", 1, "FFF", parentExpected: .8f);

@@ -166,6 +166,13 @@ void context_isolation_and_transactions() {
                 check(outer.pseudo_element == pair.second, "pseudo belongs to outer subject");
             for (const std::string logical : {"is", "where", "not"}) {
                 compiled_selector_s sibling, standalone;
+                // SEL-02 (Chrome 159 measured): :not() rejects pseudo-elements like :has() does, so
+                // `.card:not(::before)` is invalid (was accepted). :is()/:where() still accept them.
+                if (logical == "not") {
+                    invalid(".card:has(.ready):not(" + pair.first + ")");
+                    invalid(".card:not(" + pair.first + ")");
+                    continue;
+                }
                 parse(".card:has(.ready):" + logical + "(" + pair.first + ")", sibling);
                 if (parse(".card:" + logical + "(" + pair.first + ")", standalone)) {
                     const auto& p = standalone.steps[0].compound.pseudos[0];

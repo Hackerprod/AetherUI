@@ -107,7 +107,8 @@ const Case cases[] = {
     {"D07","<!doctype html><html><head></head><body><div id='parent'><div id='a' class='item keep'></div><div id='b' class='item skip'></div><div id='c' class='item omit'></div></div></body></html>",".item:not(){opacity:.8}",0,{0.2f,0.2f,0.2f}},
     {"D08","<!doctype html><html><head></head><body><div id='parent'><div id='a' data-k='a,b' class='item keep'></div><div id='b' class='item skip'></div><div id='c' class='item omit'></div></div></body></html>",".item:not([data-k=\"a,b\"],.skip){opacity:.8}",1,{0.2f,0.2f,0.8f}},
     {"D09","<!doctype html><html><head></head><body><div id='parent'><div id='a' class='item keep'></div><div id='b' class='item skip'></div><div id='c' class='item omit'></div></div></body></html>",".item:not(.skip),.item:not(.omit){opacity:.8}",2,{0.8f,0.8f,0.8f}},
-    {"D10","<!doctype html><html><head></head><body><div id='parent'><div id='a' class='item keep'></div><div id='b' class='item skip'></div><div id='c' class='item omit'></div></div></body></html>",".item:not(.skip,:unknown),#b{opacity:.8}",1,{0.2f,0.8f,0.2f}},
+    {"D10","<!doctype html><html><head></head><body><div id='parent'><div id='a' class='item keep'></div><div id='b' class='item skip'></div><div id='c' class='item omit'></div></div></body></html>",".item:not(.skip,:unknown),#b{opacity:.8}",0,{0.2f,0.2f,0.2f}}, // SEL-02: top-level list is non-forgiving (Chrome 159: invalid as a whole); was 1 rule, #b matched {.2,.8,.2}
+    {"D10b","<!doctype html><html><head></head><body><div id='parent'><div id='a' class='item keep'></div><div id='b' class='item skip'></div><div id='c' class='item omit'></div></div></body></html>","#b{opacity:.8}",1,{0.2f,0.8f,0.2f}},
     {"D11","<!doctype html><html><head></head><body><div id='parent'><div id='a' class='item keep'></div><div id='b' class='item skip'></div><div id='c' class='item omit'></div></div></body></html>",".item:is(#never:hover:not(.skip,:unknown),.keep){opacity:.8}.item.keep{opacity:.4}",2,{0.4f,0.2f,0.2f}},
     {"D12","<!doctype html><html><head></head><body><div id='parent'><div id='a' class='item keep'></div><div id='b' class='item skip'></div><div id='c' class='item omit'></div></div></body></html>",".item:not(#never,.skip){opacity:.8}.item.keep{opacity:.4}",2,{0.8f,0.2f,0.8f}},
     {"D13","<!doctype html><html><head></head><body><div id='parent'><div id='a' class='item keep'></div><div id='b' class='item skip'></div><div id='c' class='item omit'></div></div></body></html>",".item:where(:not(#never,.skip)){opacity:.8}.item.keep{opacity:.4}",2,{0.4f,0.2f,0.8f}},
@@ -118,7 +119,7 @@ const Case cases[] = {
 };
 }
 int main() {
-    static_assert(sizeof(cases) / sizeof(cases[0]) == 30);
+    static_assert(sizeof(cases) / sizeof(cases[0]) == 31); // SEL-02: +D10b
     for (const auto& c : cases) {
         try {
             Fixture f(c.markup, c.css, c.rules);

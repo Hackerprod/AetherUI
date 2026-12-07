@@ -258,7 +258,15 @@ struct selector_parse_context_s {
     bool strict_profile = false;
     bool nested_selector_argument = false;
     size_t depth = 0;
+    // Non-null only while parsing a style-rule prelude branch. Chrome-valid constructs the
+    // engine cannot match set *ignorable and are consumed as placeholders; the owning list
+    // then drops the whole branch. Copied into :not()/:has() arguments (the flag bubbles up
+    // to the branch), cleared for :is()/:where() (forgiving, branch-local recovery as before).
+    bool* ignorable = nullptr;
 };
+
+// A terminal pseudo-element ends the compound: only an allow-list of pseudo-classes may follow.
+enum parser_seal_t : unsigned char { SEAL_NONE = 0, SEAL_STRICT = 1, SEAL_USER_ACTION = 2 };
 
 struct parser_s {
     std::string_view source;
@@ -266,6 +274,7 @@ struct parser_s {
     specificity_s specificity;
     selector_dependency_t dependencies = SELECTOR_DEP_NONE;
     aether_pseudo_element_t pseudo_element = aether_pseudo_element_t::none;
+    unsigned char sealed = SEAL_NONE;
     selector_parse_context_s context{};
 
     bool eof() const { return index >= source.size(); }
@@ -312,7 +321,10 @@ static bool try_parse_pseudo(parser_s& p, pseudo_selector_s& pseudo,
 static bool try_parse_nth(std::string_view source, nth_expression_s& expr);
 static bool try_map_state(std::string_view name,
                           style_pseudo_state_t& required, style_pseudo_state_t& forbidden);
-enum class selector_list_policy_t { ForgivingNonEmpty, ForgivingAllowEmpty, StrictNonEmpty };
+// RuleNonForgiving is the top-level style-rule prelude (Selectors 4 non-forgiving list):
+// one invalid branch invalidates the whole rule, a Chrome-valid but engine-unsupported
+// ("ignorable") branch is dropped while its siblings are kept.
+enum class selector_list_policy_t { ForgivingNonEmpty, ForgivingAllowEmpty, StrictNonEmpty, RuleNonForgiving };
 
 static bool selector_parse_list_view(std::string_view source, std::vector<compiled_selector_s>& out,
                                      selector_list_policy_t policy, selector_parse_context_s context);
@@ -478,6 +490,84 @@ static bool try_parse_nth(std::string_view source, nth_expression_s& expr) {
     return true;
 }
 
+/* ── Chrome-valid, engine-unsupported names ("ignorable") ─────────── */
+// Measured against Chrome 159 (author stylesheet parse). Only Chrome-valid names belong
+// here: a Chrome-invalid name (:-moz-*, :-ms-*, ::-moz-*, :heading, :has-slotted, :first,
+// :closed, ::mark, ::cue-region ...) must stay invalid so the whole rule is dropped.
+
+template <size_t N>
+static bool name_in(const char* const (&table)[N], std::string_view name) {
+    for (const char* entry : table) if (name == entry) return true;
+    return false;
+}
+
+static const char* const kIgnorablePseudoClasses[] = {
+    "focus-visible", "valid", "last-of-type", "only-of-type", "link", "visited", "any-link",
+    "target", "target-current", "placeholder-shown", "default", "indeterminate", "required",
+    "optional", "in-range", "out-of-range", "user-valid", "user-invalid", "autofill",
+    "-webkit-autofill", "fullscreen", "-webkit-full-screen", "-webkit-full-screen-ancestor",
+    "-webkit-full-page-media", "-webkit-drag", "modal", "open", "popover-open", "host",
+    "defined", "scope", "current", "past", "future", "paused", "playing", "muted", "seeking",
+    "buffering", "stalled", "picture-in-picture", "volume-locked", "xr-overlay",
+    "active-view-transition",
+};
+// Functional forms whose argument is only checked for balance.
+static const char* const kIgnorablePseudoClassFunctions[] = {
+    "host", "host-context", "lang", "dir", "state", "-webkit-any", "active-view-transition-type",
+};
+// Valid bare, invalid with an argument.
+static const char* const kIgnorablePseudoElements[] = {
+    "first-line", "placeholder", "selection", "file-selector-button", "marker", "backdrop",
+    "target-text", "spelling-error", "grammar-error", "scroll-marker", "scroll-marker-group",
+    "details-content", "checkmark", "picker-icon", "column", "view-transition",
+};
+// Valid only with an argument (::cue takes both, handled separately).
+static const char* const kIgnorablePseudoElementFunctions[] = {
+    "part", "slotted", "highlight", "scroll-button", "picker", "view-transition-group",
+    "view-transition-image-pair", "view-transition-old", "view-transition-new",
+};
+// Pseudo-classes Chrome accepts after ::-webkit-*, ::file-selector-button and ::part().
+static const char* const kUserActionAfterElement[] = {
+    "hover", "active", "focus", "focus-within", "focus-visible", "enabled", "disabled",
+    "checked", "horizontal", "vertical", "decrement", "increment", "start", "end",
+    "double-button", "single-button", "no-button", "corner-present", "window-inactive",
+};
+
+// 0 = not a Chrome-valid pseudo-element, else the seal the compound keeps after it.
+static unsigned char ignorable_pseudo_element_seal(std::string_view name, bool has_body) {
+    if (name.size() > 8 && name.substr(0, 8) == "-webkit-")
+        return has_body ? SEAL_NONE : SEAL_USER_ACTION;
+    if (name == "cue") return SEAL_STRICT;
+    if (!has_body && name_in(kIgnorablePseudoElements, name))
+        return name == "file-selector-button" ? SEAL_USER_ACTION : SEAL_STRICT;
+    if (has_body && name_in(kIgnorablePseudoElementFunctions, name))
+        return name == "part" ? SEAL_USER_ACTION : SEAL_STRICT;
+    return SEAL_NONE;
+}
+
+// Accept an unsupported-but-Chrome-valid pseudo-class: consumed as a placeholder, branch dropped.
+static bool accept_ignorable_pseudo(parser_s& p, pseudo_selector_s& pseudo) {
+    if (!p.context.ignorable) return false;
+    *p.context.ignorable = true;
+    pseudo.kind = PSEUDO_ROOT; // never published: the owning branch is discarded
+    pseudo.state = PSEUDO_STATE_NONE;
+    return true;
+}
+
+// "<An+B> of <selector-list>" (Selectors 4). The nth part is validated, the list is not.
+static bool nth_with_of_clause(std::string_view body) {
+    for (size_t i = 0; i + 4 <= body.size(); ++i) {
+        if (!is_css_space(body[i]) || !is_css_space(body[i + 3])) continue;
+        if (!aether::ascii_iequals(body.substr(i + 1, 2), "of")) continue;
+        nth_expression_s ignored;
+        std::string_view rest = body.substr(i + 4);
+        size_t cursor = 0;
+        skip_trivia(rest, cursor);
+        return cursor < rest.size() && try_parse_nth(body.substr(0, i), ignored);
+    }
+    return false;
+}
+
 /* ── Pseudo selector parser ───────────────────────────────────────── */
 
 static bool try_parse_pseudo(parser_s& p, pseudo_selector_s& pseudo,
@@ -519,7 +609,9 @@ static bool try_parse_pseudo(parser_s& p, pseudo_selector_s& pseudo,
         else if (name == "first-child") { kind = PSEUDO_FIRST_CHILD; dep = SELECTOR_DEP_STRUCTURE; }
         else if (name == "last-child")  { kind = PSEUDO_LAST_CHILD; dep = SELECTOR_DEP_STRUCTURE; }
         else if (name == "only-child")  { kind = PSEUDO_ONLY_CHILD; dep = SELECTOR_DEP_STRUCTURE; }
-        else { return false; }
+        else {
+            return name_in(kIgnorablePseudoClasses, name) && accept_ignorable_pseudo(p, pseudo);
+        }
         pseudo.kind  = kind;
         pseudo.state = PSEUDO_STATE_NONE;
         spec = spec + specificity_s{0, 1, 0};
@@ -530,7 +622,8 @@ static bool try_parse_pseudo(parser_s& p, pseudo_selector_s& pseudo,
     /* :nth-child(an+b) */
     if (name == "nth-child") {
         nth_expression_s nth;
-        if (!try_parse_nth(body, nth)) return false;
+        if (!try_parse_nth(body, nth))
+            return nth_with_of_clause(body) && accept_ignorable_pseudo(p, pseudo);
         pseudo.kind = PSEUDO_NTH_CHILD;
         pseudo.nth  = nth;
         spec = spec + specificity_s{0, 1, 0};
@@ -552,8 +645,34 @@ static bool try_parse_pseudo(parser_s& p, pseudo_selector_s& pseudo,
         auto argument_context = p.context;
         argument_context.nested_selector_argument = true;
         if (argument_context.strict_profile && ++argument_context.depth > 32) return false;
-        if (name == "has") argument_context.disallow_pseudo_elements = true;
-        if (!selector_parse_list_view(body, nested, policy, argument_context)) return false;
+        // Chrome rejects pseudo-elements inside both :has() and :not().
+        if (name == "has" || name == "not") argument_context.disallow_pseudo_elements = true;
+        // :is()/:where() recover locally: no ignorable bubbling out of them.
+        if (name == "is" || name == "where") argument_context.ignorable = nullptr;
+        // :has(> x | + x | ~ x) is Chrome-valid but the engine has no relative-anchor matcher:
+        // strip the leading combinators, validate the rest, and mark the branch ignorable.
+        std::string stripped;
+        std::string_view argument = body;
+        if (name == "has" && p.context.ignorable) {
+            bool relative = false;
+            const auto parts = split_top_level(body, ',');
+            for (size_t i = 0; i < parts.size(); ++i) {
+                size_t cursor = 0;
+                skip_trivia(parts[i], cursor);
+                if (cursor < parts[i].size() &&
+                    (parts[i][cursor] == '>' || parts[i][cursor] == '+' || parts[i][cursor] == '~')) {
+                    relative = true;
+                    ++cursor;
+                }
+                if (i) stripped.push_back(',');
+                stripped.append(parts[i].substr(cursor));
+            }
+            if (relative) {
+                *p.context.ignorable = true;
+                argument = stripped;
+            }
+        }
+        if (!selector_parse_list_view(argument, nested, policy, argument_context)) return false;
         pseudo_selector_kind_t kind;
         if      (name == "is")   kind = PSEUDO_IS;
         else if (name == "where") kind = PSEUDO_WHERE;
@@ -577,6 +696,11 @@ static bool try_parse_pseudo(parser_s& p, pseudo_selector_s& pseudo,
         return true;
     }
 
+    // Functional pseudo-classes that are Chrome-valid but have no engine implementation.
+    if (name_in(kIgnorablePseudoClassFunctions, name) ||
+        ((name == "nth-last-child" || name == "nth-of-type" || name == "nth-last-of-type") &&
+         (nth_with_of_clause(body) || [&] { nth_expression_s e; return try_parse_nth(body, e); }())))
+        return accept_ignorable_pseudo(p, pseudo);
     return false;
 }
 
@@ -598,6 +722,9 @@ static bool try_parse_compound(parser_s& p, compound_selector_s& compound) {
     while (!p.eof()) {
         p.skip_comments();
         char c = p.peek();
+        // A terminal pseudo-element ends the compound (Chrome: ::before.x, ::before[x],
+        // ::placeholder#i are invalid); only its pseudo-class allow-list may follow.
+        if (p.sealed != SEAL_NONE && (c == '#' || c == '.' || c == '[')) return false;
         if (c == '#') {
             ++p.index;
             auto val = p.read_hash_id();
@@ -627,33 +754,56 @@ static bool try_parse_compound(parser_s& p, compound_selector_s& compound) {
             p.skip_comments();
             const size_t pseudo_name_start = p.index;
             const bool double_colon = p.peek() == ':';
-            // CSS2 legacy single-colon first-letter has pseudo-element specificity.
-            bool legacy_first_letter = false;
+            // CSS2 legacy single-colon elements (:first-letter :before :after :first-line)
+            // are pseudo-elements with pseudo-element specificity.
+            bool legacy_element = false;
             if (!double_colon) {
-                legacy_first_letter = aether::ascii_lowercase(p.read_identifier()) == "first-letter";
+                const auto legacy = aether::ascii_lowercase(p.read_identifier());
+                legacy_element = legacy == "first-letter" || legacy == "before" ||
+                                 legacy == "after" || legacy == "first-line";
                 p.index = pseudo_name_start;
             }
-            if (double_colon || legacy_first_letter) {
+            if (p.sealed != SEAL_NONE) {
+                if (double_colon || legacy_element || p.sealed != SEAL_USER_ACTION) return false;
+                const auto after = aether::ascii_lowercase(p.read_identifier());
+                if (!name_in(kUserActionAfterElement, after)) return false;
+                if (!p.eof() && p.peek() == '(') return false;
+                consumed = true;
+                continue;
+            }
+            if (double_colon || legacy_element) {
                 if (p.context.disallow_pseudo_elements ||
                     p.pseudo_element != aether_pseudo_element_t::none) return false;
                 if (double_colon) ++p.index;
                 p.skip_comments();
                 auto name = aether::ascii_lowercase(p.read_identifier());
-                if (name == "before") {
-                    p.pseudo_element = aether_pseudo_element_t::before;
-                } else if (name == "after") {
-                    p.pseudo_element = aether_pseudo_element_t::after;
+                if (name == "before" || name == "after") {
+                    p.pseudo_element = name == "before" ? aether_pseudo_element_t::before
+                                                        : aether_pseudo_element_t::after;
+                    p.sealed = SEAL_STRICT;
                 } else if (name == "first-letter") {
                     if (p.context.nested_selector_argument) return false;
                     p.pseudo_element = aether_pseudo_element_t::first_letter;
+                } else if (p.context.ignorable) {
+                    std::string_view body;
+                    bool has_body = false;
+                    if (!p.eof() && p.peek() == '(') {
+                        if (!p.peek_balanced_body(body)) return false;
+                        has_body = true;
+                    }
+                    const unsigned char seal = ignorable_pseudo_element_seal(name, has_body);
+                    if (seal == SEAL_NONE) return false;
+                    *p.context.ignorable = true;
+                    p.sealed = seal;
                 } else {
                     return false;
                 }
                 // Pseudo-elements have type-selector specificity.
                 p.specificity = p.specificity + specificity_s{0, 0, 1};
                 consumed = true;
-                // No chained states/elements are implemented for first-letter.
-                if (p.pseudo_element == aether_pseudo_element_t::first_letter) return true;
+                // ::before/::after/::first-letter end the compound; ignorable elements
+                // continue only for their pseudo-class allow-list.
+                if (p.pseudo_element != aether_pseudo_element_t::none) return true;
                 continue;
             }
             pseudo_selector_s pseudo;
@@ -687,7 +837,8 @@ static bool selector_parse_core(parser_s& p, compiled_selector_s& out) {
         bool had_ws = p.skip_trivia();
         // ::before and ::after terminate a selector. They represent a generated child of the
         // element matched by the final compound, not an intermediate selector step.
-        if (p.pseudo_element != aether_pseudo_element_t::none && !p.eof()) return false;
+        if ((p.pseudo_element != aether_pseudo_element_t::none || p.sealed != SEAL_NONE) && !p.eof())
+            return false;
         if (p.eof()) break;
 
         selector_combinator_t comb;
@@ -745,16 +896,25 @@ static bool selector_parse_list_view(std::string_view source, std::vector<compil
         compiled_selector_s sel;
         parser_s sub{part, 0, {}, SELECTOR_DEP_NONE};
         sub.context = context;
+        bool branch_ignorable = false;
+        const bool rule_policy = policy == selector_list_policy_t::RuleNonForgiving;
+        if (rule_policy) sub.context.ignorable = &branch_ignorable;
         const bool valid = !part.empty() && selector_parse_core(sub, sel);
         sub.skip_trivia();
         if (!valid || !sub.eof()) {
             if (context.discarded) *context.discarded = true;
-            if (policy == selector_list_policy_t::StrictNonEmpty) return false;
+            if (policy != selector_list_policy_t::ForgivingNonEmpty &&
+                policy != selector_list_policy_t::ForgivingAllowEmpty) return false;
+            continue;
+        }
+        if (rule_policy && branch_ignorable) { // Chrome-valid, never matches here
+            if (context.discarded) *context.discarded = true;
             continue;
         }
         parsed.push_back(std::move(sel));
     }
-    if (parsed.empty() && policy != selector_list_policy_t::ForgivingAllowEmpty) return false;
+    if (parsed.empty() && policy != selector_list_policy_t::ForgivingAllowEmpty &&
+        policy != selector_list_policy_t::RuleNonForgiving) return false;
     // Publish only after the complete list succeeds; preserve the caller's prefix.
     for (auto& sel : parsed) out.push_back(std::move(sel));
     return true;
@@ -780,6 +940,16 @@ bool selector_parse_list(const char* source, std::vector<compiled_selector_s>& o
     selector_parse_context_s context;
     context.discarded = discarded;
     return selector_parse_list_view(sv, out, selector_list_policy_t::ForgivingNonEmpty, context);
+}
+
+bool selector_parse_rule_prelude(const char* source, std::vector<compiled_selector_s>& out, bool* discarded) {
+    if (discarded) *discarded = false;
+    if (!source) return false;
+    std::string_view sv(source);
+    if (sv.empty()) return false;
+    selector_parse_context_s context;
+    context.discarded = discarded;
+    return selector_parse_list_view(sv, out, selector_list_policy_t::RuleNonForgiving, context);
 }
 
 // This opt-in harness wrapper does not alter the forgiving runtime API.

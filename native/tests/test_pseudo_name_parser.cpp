@@ -269,9 +269,19 @@ void negatives_and_elements() {
     for (const auto& n : spellings("nth-child")) {
         invalid(":" + n + "(bogus)"); invalid(":" + n + "(2n of .Item)");
     }
-    for (const char* source : {":UNKNOWN", ":HOVER-extra", ":hover()", ":before", ":BEFORE", "::hover", "::BEFORE()", "::unknown", "::before::after", ".Item::BEFORE > .Child",
+    for (const char* source : {":UNKNOWN", ":HOVER-extra", ":hover()", "::hover", "::BEFORE()", "::unknown", "::before::after", ".Item::BEFORE > .Child",
         R"(::\42EFORE)", R"(:\ACTIVE)", R"(:\0 HOVER)", R"(:\d800 HOVER)", R"(:\110000 HOVER)", R"(:is\28 (.Item))", R"(:\3a HOVER)",
         ":\xc5\xbf" "ELECTED", ":\xc4\xb0" "S(.Item)", ":h\xce\xbf" "ver", R"(:\17f ELECTED)", R"(:\130 S(.Item))", R"(:h\3bf ver)", ":ho\\\nver"}) invalid(source);
+    // SEL-02: legacy single-colon :before/:after are Chrome-valid pseudo-elements (were rejected as
+    // unknown pseudo-classes here); inside :not()/:has() they stay invalid like the double-colon form.
+    for (const char* source : {":before", ":BEFORE", ":after", ":AFTER", ".Item:before", ".Item:AFTER"}) {
+        compiled_selector_s s;
+        check(selector_parse(source, s), std::string("legacy accepted ") + source);
+        const bool is_before = std::string(source).find("efore") != std::string::npos || std::string(source).find("EFORE") != std::string::npos;
+        check(s.pseudo_element == (is_before ? aether_pseudo_element_t::before : aether_pseudo_element_t::after),
+              std::string("legacy kind ") + source);
+    }
+    invalid(":not(:before)"); invalid(".Item:has(:after)");
     for (const char* fn : {"is", "where", "has", "not"}) {
         for (const auto& n : spellings(fn)) {
             // Decoded punctuation remains identifier data, not another pseudo.
