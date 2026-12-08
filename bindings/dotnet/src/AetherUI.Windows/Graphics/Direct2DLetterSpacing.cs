@@ -15,13 +15,37 @@ internal static class Direct2DLetterSpacing
 {
     internal static bool Active(float spacing) => spacing != 0f && float.IsFinite(spacing);
 
-    /// <summary>Disables standard and contextual ligatures on the whole text (measure and paint when spacing != 0).</summary>
+    /// <summary>
+    /// Features switched off by Blink when letter-spacing is not zero (optional ligatures only).
+    /// </summary>
+    private static readonly FontFeatureTag[] Disabled =
+    [
+        FontFeatureTag.StandardLigatures, FontFeatureTag.ContextualLigatures, FontFeatureTag.DiscretionaryLigatures,
+        FontFeatureTag.HistoricalLigatures, FontFeatureTag.ContextualAlternates,
+    ];
+
+    /// <summary>
+    /// Shaping features DirectWrite and Chrome keep on for every run. <c>SetTypography</c> REPLACES DirectWrite's default
+    /// feature set instead of adding to it, so a typography that only lists the disabled ligatures also loses <c>kern</c>
+    /// (widths of kerned pairs such as TA/AT/AV grew by up to 7 px; LAYOUT-KERN-LS). They are listed again explicitly.
+    /// </summary>
+    private static readonly FontFeatureTag[] Kept =
+    [
+        FontFeatureTag.Kerning, FontFeatureTag.GlyphCompositionDecomposition, FontFeatureTag.LocalizedForms,
+        FontFeatureTag.MarkPositioning, FontFeatureTag.MarkToMarkPositioning, FontFeatureTag.RequiredLigatures,
+        FontFeatureTag.CursivePositioning,
+    ];
+
+    /// <summary>
+    /// Chrome's feature set for non-zero letter-spacing on the whole text: the defaults, minus the optional ligatures
+    /// (liga, clig, dlig, hlig, calt). Shared by measurement and every paint path so the cluster counts agree.
+    /// </summary>
     internal static void DisableLigatures(IDWriteFactory factory, IDWriteTextLayout layout, int length)
     {
         if (length <= 0) return;
         using var typography = factory.CreateTypography();
-        typography.AddFontFeature(new FontFeature { NameTag = FontFeatureTag.StandardLigatures, Parameter = 0 });
-        typography.AddFontFeature(new FontFeature { NameTag = FontFeatureTag.ContextualLigatures, Parameter = 0 });
+        foreach (var tag in Kept) typography.AddFontFeature(new FontFeature { NameTag = tag, Parameter = 1 });
+        foreach (var tag in Disabled) typography.AddFontFeature(new FontFeature { NameTag = tag, Parameter = 0 });
         layout.SetTypography(typography, new TextRange(0, (uint)length));
     }
 

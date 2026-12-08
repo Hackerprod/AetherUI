@@ -61,6 +61,7 @@ VerifyGenericFamiliesThroughDirectWrite();
 Console.WriteLine("OK: generic family mapping and family lists through DirectWrite (P0-09 phase 4) passed");
 VerifyMeasureTextIgnoresLetterSpacing();
 VerifyLetterSpacingInk();
+VerifyLetterSpacingKeepsKerning();
 Console.WriteLine("OK: letter-spacing ink through Direct2D (TYP-01: grows by n x ls, trailing spacing, negative overhang, gradient and shadow) passed");
 Console.WriteLine("OK: host MeasureText does not add letter-spacing (the engine does, TYP-01) passed");
     VerifyIncrementalRenderMatchesFullFrame();
@@ -680,6 +681,41 @@ static void VerifyLetterSpacingInk()
     var measured = ((ITextMeasurerLineHeight)backend).MeasureText("HELLO", new ComputedStyle { FontFamily = "Arial", FontSize = 20, LetterSpacing = 4 }, -1).Width;
     var plain = ((ITextMeasurerLineHeight)backend).MeasureText("HELLO", new ComputedStyle { FontFamily = "Arial", FontSize = 20 }, -1).Width;
     Near("measure with ligatures off equals the plain width for a ligature-free word", measured, plain, .01f);
+}
+
+static void VerifyLetterSpacingKeepsKerning()
+{
+    // LAYOUT-KERN-LS: a non-zero letter-spacing must switch off only the optional ligatures (like Chrome), never `kern`.
+    // Measure(text, ls) must therefore equal Measure(text, 0) (the engine adds ls x clusters itself) and the painted ink must grow
+    // by exactly (clusters - 1) x ls, for kerned pairs (TA, AT, AV, DO) in real system fonts.
+    const int w = 420, h = 70;
+    using var window = HiddenWindow.Create(w, h);
+    using var backend = new Direct2DRenderBackend(window.Handle, w, h, 1f, DriverType.Warp);
+    ITextMeasurerLineHeight measurer = backend;
+    var black = new ColorRgba(0, 0, 0, 1);
+    var failures = new List<string>();
+    foreach (var (family, weight, size) in new[] { ("Segoe UI", UiFontWeight.Bold, 10.5f), ("Segoe UI", UiFontWeight.Normal, 14f), ("Arial", UiFontWeight.Normal, 16f), ("Arial", UiFontWeight.Bold, 12f) })
+    foreach (var text in new[] { "STATS", "DOTA", "AVATAR TAT" })
+    foreach (var ls in new[] { 0.01f, 1f, 0.315f })
+    {
+        var style = (float spacing) => new ComputedStyle { FontFamily = family, FontSize = size, FontWeight = weight, LetterSpacing = spacing };
+        var plain = measurer.MeasureText(text, style(0), -1).Width;
+        var spaced = measurer.MeasureText(text, style(ls), -1).Width;
+        if (MathF.Abs(plain - spaced) > .005f) failures.Add($"measure {family} {weight} {size}px '{text}' ls {ls}: {spaced:F3} != {plain:F3} (kerning lost)");
+    }
+    foreach (var (family, weight, size) in new[] { ("Segoe UI", UiFontWeight.Bold, 24f), ("Arial", UiFontWeight.Normal, 24f) })
+    {
+        const string text = "AVATAR TAT";
+        var rect = new RectF(10, 10, 380, 40);
+        (int Left, int Right, int Top, int Bottom) Ink(float spacing) => InkBounds(backend.RenderAndCaptureBackBufferForDiagnostics(
+            new DisplayList([new DrawTextCommand(text, rect, family, size, weight, TextAlign.Start, black, false, spacing)]), ColorRgba.White), w, h);
+        var zero = Ink(0f);
+        var spaced = Ink(2f);
+        var grew = (spaced.Right - spaced.Left) - (zero.Right - zero.Left);
+        // 10 clusters, the trailing spacing is after the last glyph: ink grows by 9 x 2 = 18 px (unkerned layout would grow it by more than 1.5 px less/more)
+        if (MathF.Abs(grew - 18f) > 1.5f) failures.Add($"paint {family} {weight} {size}px '{text}': ink grew {grew}px, expected 18 (kerning lost)");
+    }
+    if (failures.Count > 0) throw new InvalidOperationException("letter-spacing kerning: " + string.Join("; ", failures));
 }
 
 static void VerifyMeasureTextIgnoresLetterSpacing()
