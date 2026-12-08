@@ -17,8 +17,11 @@ public static class WindowsUiApplication
             throw new PlatformNotSupportedException("AetherUI.Windows requiere Windows 10 o posterior.");
         }
 
-        var component = componentFactory() ?? throw new InvalidOperationException("La fábrica devolvió un componente nulo.");
         using var window = new NativeWindow(options ?? new UiHostOptions());
+        // The dispatcher (and its wake window) must exist BEFORE the factory runs so `await` started in the component constructor
+        // already captures the UI context.
+        using var contextScope = DispatcherContextScope.Install(window.EnsureDispatcher());
+        var component = componentFactory() ?? throw new InvalidOperationException("La fábrica devolvió un componente nulo.");
         var ownershipTransferred = false;
         try
         {
@@ -37,6 +40,50 @@ public static class WindowsUiApplication
             }
 
             throw;
+        }
+    }
+}
+
+/// <summary>
+/// Installs the UI dispatcher as <see cref="SynchronizationContext.Current"/> for the duration of <see cref="WindowsUiApplication.Run"/>
+/// so `await` continuations started on the UI thread resume there, and restores the previous context. Host-own (Blink/Chromium has no
+/// .NET analogue; the Chromium spelling is <c>SingleThreadTaskRunner::GetCurrentDefault</c>, single_thread_task_runner.h:67).
+/// Never overrides a real context the embedder already has (WinForms/WPF): only a null context or the base pool-posting
+/// <see cref="SynchronizationContext"/> is replaced. Behaviour change for component code: continuations now run only when the loop drains
+/// the dispatcher; code that blocks the UI thread on `.Result`/`.Wait()` of an awaited task can now deadlock where it used to resume on the pool.
+/// </summary>
+internal readonly struct DispatcherContextScope : IDisposable
+{
+    private readonly SynchronizationContext? _previous;
+    private readonly SynchronizationContext? _installed;
+
+    private DispatcherContextScope(SynchronizationContext? previous, SynchronizationContext? installed)
+    {
+        _previous = previous;
+        _installed = installed;
+    }
+
+    public bool Installed => _installed is not null;
+
+    public static DispatcherContextScope Install(UiDispatcher dispatcher)
+    {
+        var current = SynchronizationContext.Current;
+        if (current is not null && current.GetType() != typeof(SynchronizationContext))
+        {
+            return new DispatcherContextScope(current, null);
+        }
+
+        var context = dispatcher.AsSynchronizationContext();
+        SynchronizationContext.SetSynchronizationContext(context);
+        return new DispatcherContextScope(current, context);
+    }
+
+    public void Dispose()
+    {
+        // Restore only what this scope installed, and only if nobody replaced it meanwhile.
+        if (_installed is not null && ReferenceEquals(SynchronizationContext.Current, _installed))
+        {
+            SynchronizationContext.SetSynchronizationContext(_previous);
         }
     }
 }

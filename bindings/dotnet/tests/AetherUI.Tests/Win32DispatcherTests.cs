@@ -235,4 +235,97 @@ internal static class Win32DispatcherTests
         Expect.True(Field("_renderPending"), "the hop must request the render on the owner thread");
         Expect.True(Field("_renderTimerArmed"));
     }
+
+    private sealed class ForeignContext : SynchronizationContext
+    {
+    }
+
+    public static void RunInstallsTheDispatcherContextOnlyWhereNoRealContextExists()
+    {
+        var original = SynchronizationContext.Current;
+        try
+        {
+            var dispatcher = UiDispatcher.CreateForCurrentThread();
+            // null context: installed, then restored to null.
+            SynchronizationContext.SetSynchronizationContext(null);
+            using (var scope = DispatcherContextScope.Install(dispatcher))
+            {
+                Expect.True(scope.Installed);
+                Expect.True(ReferenceEquals(dispatcher.AsSynchronizationContext(), SynchronizationContext.Current));
+            }
+
+            Expect.True(SynchronizationContext.Current is null, "the previous (null) context must be restored");
+
+            // The base SynchronizationContext posts to the pool: replaced, and the same instance comes back.
+            var basic = new SynchronizationContext();
+            SynchronizationContext.SetSynchronizationContext(basic);
+            using (var scope = DispatcherContextScope.Install(dispatcher))
+            {
+                Expect.True(scope.Installed);
+            }
+
+            Expect.True(ReferenceEquals(basic, SynchronizationContext.Current));
+
+            // A real context (WinForms/WPF/test STA) is never overridden.
+            var real = new ForeignContext();
+            SynchronizationContext.SetSynchronizationContext(real);
+            using (var scope = DispatcherContextScope.Install(dispatcher))
+            {
+                Expect.False(scope.Installed);
+                Expect.True(ReferenceEquals(real, SynchronizationContext.Current));
+            }
+
+            Expect.True(ReferenceEquals(real, SynchronizationContext.Current));
+
+            // Somebody replaced the context while the scope lived: the scope must not clobber it.
+            SynchronizationContext.SetSynchronizationContext(null);
+            var other = new ForeignContext();
+            using (DispatcherContextScope.Install(dispatcher))
+            {
+                SynchronizationContext.SetSynchronizationContext(other);
+            }
+
+            Expect.True(ReferenceEquals(other, SynchronizationContext.Current));
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(original);
+        }
+    }
+
+    public static void AwaitStartedInsideTheScopeResumesOnTheDrainingThread()
+    {
+        var original = SynchronizationContext.Current;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(null);
+            var dispatcher = UiDispatcher.CreateForCurrentThread();
+            using var woke = new ManualResetEventSlim();
+            dispatcher.WakeRequested += woke.Set;
+            using var gate = new SemaphoreSlim(0);
+            var resumedOn = -1;
+            Task flow;
+            using (DispatcherContextScope.Install(dispatcher))
+            {
+                async Task Flow()
+                {
+                    await gate.WaitAsync();
+                    resumedOn = Environment.CurrentManagedThreadId;
+                }
+
+                flow = Flow();                            // as a component constructor would
+            }
+
+            Task.Run(() => gate.Release()).Wait();
+            Expect.True(woke.Wait(TimeSpan.FromSeconds(20)));
+            Expect.False(flow.IsCompleted);
+            dispatcher.DrainPostedWork();
+            Expect.True(flow.Wait(TimeSpan.FromSeconds(20)));
+            Expect.Equal(Environment.CurrentManagedThreadId, resumedOn);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(original);
+        }
+    }
 }

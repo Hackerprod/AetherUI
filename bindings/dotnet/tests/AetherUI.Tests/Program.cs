@@ -68,6 +68,8 @@ internal static class Program
         ("UI-POST win32: a failed wake post is recovered by the fallback timer", Win32DispatcherTests.AFailedWakePostIsRecoveredByTheFallbackTimer),
         ("UI-POST win32: disposing the window while threads post is safe", Win32DispatcherTests.DisposingTheWindowWhileThreadsPostIsSafe),
         ("UI-POST win32: NativeWindow.RequestRender from another thread hops to the owner", Win32DispatcherTests.NativeWindowRequestRenderFromAnotherThreadHopsToTheOwner),
+        ("UI-POST win32: Run installs the dispatcher context only where no real context exists, and restores it", Win32DispatcherTests.RunInstallsTheDispatcherContextOnlyWhereNoRealContextExists),
+        ("UI-POST win32: an await started inside the scope resumes on the draining thread", Win32DispatcherTests.AwaitStartedInsideTheScopeResumesOnTheDrainingThread),
         ("DPI-01 guard: host never scales twice (physical viewport, renderer at dpi 1, layout = dpi x dpr-1 layout)", DpiGuardTests.HostDoesNotScaleTwice),
         ("Relative percentages use the initial containing block height", RelativePercentageTests.Run),
         ("Scrollbar model (ABI 0.47): host opt-in for classic layout-taking scrollbars", ScrollbarModelTests.Run),
