@@ -422,6 +422,9 @@ struct aether_layout_result_s {
     uint32_t scale_quarters = 4;
     // SCROLL-GUTTER: the engine ran with the classic scrollbar model (no overlay chrome for boxes without a reserved bar).
     bool scrollbar_classic = false;
+    // The viewport scrollbar (classic model): space taken from the initial containing block and which tracks exist.
+    aether_thicknessf viewport_reserve{};
+    uint8_t viewport_bars = 0;
     // CSS Overflow 3.3: the viewport's used overflow, propagated from the root
     // (or its first body child). The root box's scroll metrics use these while
     // the root's own style keeps its used value for paint and chrome.

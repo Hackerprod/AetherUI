@@ -1055,7 +1055,8 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
     // `*::-webkit-scrollbar` does not make every element's sidecar non-default (B0 lists, frozen size).
     if (!node->is_generated && node->type == AETHER_NODE_ELEMENT &&
         node->pseudo_element == aether_pseudo_element_t::none &&
-        (next.overflow_x != AETHER_OVERFLOW_VISIBLE || next.overflow_y != AETHER_OVERFLOW_VISIBLE)) {
+        (next.overflow_x != AETHER_OVERFLOW_VISIBLE || next.overflow_y != AETHER_OVERFLOW_VISIBLE ||
+         document_element || node->tag_name == "body")) {
         auto sb = measures->scrollbar;
         sb.dpi = runtime->document_measures->dpi_scale;
         if (runtime->index.scrollbar_possible()) {

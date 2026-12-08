@@ -38,14 +38,22 @@ aether_scrollbar_geometry_t aether_resolve_scrollbar_geometry(
     const aether_layout_box_s& box,
     aether_scroll_offset_t offset) {
     aether_scrollbar_geometry_t geometry{};
-    // The root box keeps the overlay chrome of the viewport until the viewport bar is modelled (SCROLL-GUTTER commit 2).
-    if (box.scrollbar_bars != 0 || (box.owner && box.owner->scrollbar_classic && box.owner->root != &box)) {
-        // SCROLL-GUTTER classic model: the tracks ARE the gutter the layout reserved (thickness = reserved width,
-        // no 4+2 overlay inset), on the left in RTL. Thumb length math is unchanged.
-        const auto& area = box.padding_box;
-        const bool v = (box.scrollbar_bars & 1) != 0, h = (box.scrollbar_bars & 2) != 0, left = (box.scrollbar_bars & 4) != 0;
-        const float thick_v = left ? box.scrollbar_inset.left : box.scrollbar_inset.right;
-        const float thick_h = box.scrollbar_inset.bottom;
+    // SCROLL-GUTTER classic model: the tracks ARE the gutter the layout reserved (thickness = reserved width, no 4+2 overlay
+    // inset), on the left in RTL. Thumb length math is unchanged. The root box's tracks are the VIEWPORT's.
+    const bool classic_owner = box.owner && box.owner->scrollbar_classic;
+    const bool root = classic_owner && box.owner->root == &box;
+    if (box.scrollbar_bars != 0 || classic_owner) {
+        aether_rectf area = box.padding_box;
+        aether_thicknessf inset = box.scrollbar_inset;
+        uint8_t bars = box.scrollbar_bars;
+        if (root) {
+            area = {0.f, 0.f, box.owner->viewport.width, box.owner->viewport.height};
+            inset = box.owner->viewport_reserve;
+            bars = box.owner->viewport_bars;
+        }
+        const bool v = (bars & 1) != 0, h = (bars & 2) != 0, left = (bars & 4) != 0;
+        const float thick_v = left ? inset.left : inset.right;
+        const float thick_h = inset.bottom;
         geometry.vertical_visible = v ? AETHER_TRUE : AETHER_FALSE;
         geometry.horizontal_visible = h ? AETHER_TRUE : AETHER_FALSE;
         geometry.vertical_track = {left ? area.x : area.x + area.width - thick_v, area.y, thick_v,

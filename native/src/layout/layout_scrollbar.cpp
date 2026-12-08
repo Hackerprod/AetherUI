@@ -5,7 +5,7 @@
 
 namespace {
 // Commit 2 switches these on (scrollbar-width / scrollbar-gutter). Kept in one place on purpose.
-constexpr bool k_standard_scrollbar_properties = false;
+constexpr bool k_standard_scrollbar_properties = true;
 
 int32_t clamp_round(double value) {
     if (!(value > 0.0)) return 0;

@@ -18,18 +18,8 @@ internal static class TreeDump
 {
     /// <summary>SCROLL-GUTTER: true when the capture runs with the classic scrollbar model (set by Program.Capture).</summary>
     internal static bool Classic;
-    private static float GutterW(UiDocumentHost host, ElementNode e)
-    {
-        if (!Classic) return 0f;
-        var bar = host.GetScrollbarGeometry(e);
-        return bar.VerticalVisible ? bar.VerticalTrack.Width : 0f;
-    }
-    private static float GutterH(UiDocumentHost host, ElementNode e)
-    {
-        if (!Classic) return 0f;
-        var bar = host.GetScrollbarGeometry(e);
-        return bar.HorizontalVisible ? bar.HorizontalTrack.Height : 0f;
-    }
+    private static float GutterW(LayoutBox box) => Classic ? Program.ClientGutter(box).Width : 0f;
+    private static float GutterH(LayoutBox box) => Classic ? Program.ClientGutter(box).Height : 0f;
     private static readonly HashSet<string> Skip = ["script", "style", "link", "meta", "title", "head", "noscript", "base", "template"];
 
     private sealed class Rec
@@ -111,8 +101,8 @@ internal static class TreeDump
                 i = r.Index, tag = e.TagName, parent = r.Parent, id = e.Id ?? "", cls, hasBox = true,
                 border = Rect(box.BorderBox), margin = Rect(box.MarginBox), padding = Rect(box.PaddingBox), content = Rect(box.ContentBox),
                 // SCROLL-GUTTER: in the classic model clientWidth/Height exclude the reserved bars (the padding box includes them).
-                sw = P(pb.Width - GutterW(host, e) + box.ScrollableOverflowX), sh = P(pb.Height - GutterH(host, e) + box.ScrollableOverflowY),
-                cw = P(pb.Width - GutterW(host, e)), ch = P(pb.Height - GutterH(host, e)),
+                sw = P(pb.Width - GutterW(box) + box.ScrollableOverflowX), sh = P(pb.Height - GutterH(box) + box.ScrollableOverflowY),
+                cw = P(pb.Width - GutterW(box)), ch = P(pb.Height - GutterH(box)),
                 scrollTop = P(off.Y), scrollLeft = P(off.X),
                 text = r.TextRects, textStr = r.TextStrings,
                 transforms = s.Transforms.Select(t => new

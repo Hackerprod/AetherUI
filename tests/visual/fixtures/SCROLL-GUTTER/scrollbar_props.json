@@ -1,0 +1,14 @@
+{
+ "viewports": [
+  [
+   580,
+   410
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "scrollbars": "classic",
+ "scroll_metrics": true,
+ "hit": "native"
+}

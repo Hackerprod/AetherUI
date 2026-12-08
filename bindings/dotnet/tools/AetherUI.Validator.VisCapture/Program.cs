@@ -80,6 +80,24 @@ internal static class Program
     // SCROLL-GUTTER: set by Capture for "scrollbars":"classic" fixtures (changes how client metrics are derived).
     private static bool ClassicScrollbars;
 
+    private static float ViewportGutter(UiDocumentHost host, ElementNode body)
+    {
+        var bar = host.GetScrollbarGeometry(body);
+        return bar.VerticalVisible ? bar.VerticalTrack.Width : 0f;
+    }
+
+    // Space the layout reserved between the border and the padding (bars and mirrored gutters): content box edge minus the
+    // padding. Padding other than px is not resolved here (the classic fixtures use px paddings).
+    internal static (float Width, float Height) ClientGutter(LayoutBox box)
+    {
+        static float Px(CssLength length) => length.Unit == CssUnit.Pixels ? length.Value : 0f;
+        var pad = box.Style.Padding;
+        var pb = box.PaddingBox; var cb = box.ContentBox;
+        var width = (cb.X - pb.X - Px(pad.Left)) + (pb.Right - cb.Right - Px(pad.Right));
+        var height = (cb.Y - pb.Y - Px(pad.Top)) + (pb.Bottom - cb.Bottom - Px(pad.Bottom));
+        return (Math.Max(0f, width), Math.Max(0f, height));
+    }
+
     private static int Capture(Options o)
     {
         ClassicScrollbars = o.Scrollbars;
@@ -180,7 +198,8 @@ internal static class Program
         var rootBox = layout.FindPrimaryBox(body);
         var docSize = new
         {
-            sw = Math.Max(lw, ((rootBox?.PaddingBox.Width ?? w) + (rootBox?.ScrollableOverflowX ?? 0f)) / dpr),
+            // classic model: the viewport bar takes part of the viewport (documentElement.clientWidth = innerWidth - bar)
+            sw = Math.Max(lw - (ClassicScrollbars ? ViewportGutter(host, body) / dpr : 0f), ((rootBox?.PaddingBox.Width ?? w) + (rootBox?.ScrollableOverflowX ?? 0f)) / dpr),
             sh = Math.Max(lh, lh + (rootBox?.ScrollableOverflowY ?? 0f) / dpr),
         };
 
@@ -272,9 +291,9 @@ internal static class Program
             foreach (var (visible, rect) in new[] { (bar.HorizontalVisible, bar.HorizontalTrack), (bar.VerticalVisible, bar.VerticalTrack) })
                 if (visible) scrollbars.Add(new { x = rect.X / dpr, y = rect.Y / dpr, w = rect.Width / dpr, h = rect.Height / dpr });
             if (bar.Corner.Width > 0 && bar.Corner.Height > 0) scrollbars.Add(new { x = bar.Corner.X / dpr, y = bar.Corner.Y / dpr, w = bar.Corner.Width / dpr, h = bar.Corner.Height / dpr });
-            // SCROLL-GUTTER: clientWidth/Height exclude the reserved bars in the classic model (the padding box includes them).
-            var gutterW = ClassicScrollbars && bar.VerticalVisible ? bar.VerticalTrack.Width : 0f;
-            var gutterH = ClassicScrollbars && bar.HorizontalVisible ? bar.HorizontalTrack.Height : 0f;
+            // SCROLL-GUTTER: clientWidth/Height exclude the reserved bars in the classic model (the padding box includes them),
+            // including the mirrored side of `scrollbar-gutter: stable both-edges`.
+            var (gutterW, gutterH) = ClassicScrollbars ? ClientGutter(box) : (0f, 0f);
             output.Add(new
             {
                 key, tag = e.TagName, x = (b.X - sx) / dpr, y = (b.Y - sy) / dpr, w = b.Width / dpr, h = b.Height / dpr,

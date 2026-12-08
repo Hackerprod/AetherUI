@@ -22,6 +22,11 @@ internal static class ScrollbarModelTests
         Require(!new UiHostOptions { ClassicScrollbars = false }.WithClassicScrollbarsDefault(true).ClassicScrollbars, "explicit overlay wins");
         Require(new UiHostOptions { ClassicScrollbars = true }.WithClassicScrollbarsDefault(false).ClassicScrollbars, "explicit classic wins");
         Require(!new UiHostOptions().ClassicScrollbars, "library default is overlay");
+        // The viewport's own bar (SCROLL-GUTTER 2/2): a tall document in classic mode loses the bar's width, `vw` units keep it.
+        Equal(TallBodyWidth(new UiHostOptions { ClassicScrollbars = true }, ""), 385f, "classic: the viewport bar takes 15 px from the body");
+        Equal(TallBodyWidth(new UiHostOptions { ClassicScrollbars = true }, "::-webkit-scrollbar{width:6px}"), 394f, "classic: viewport w6");
+        Equal(TallBodyWidth(new UiHostOptions { ClassicScrollbars = true }, "body{overflow:hidden}"), 400f, "classic: body overflow:hidden propagates to the viewport, no bar");
+        Equal(TallBodyWidth(new UiHostOptions(), ""), 400f, "overlay: the viewport takes no space");
         // Scrollbar geometry: the vertical track is the reserved gutter.
         using var renderer = new Recorder();
         using var host = new UiDocumentHost(new Page(""), new ApproximateTextMeasurer(), renderer, new UiHostOptions { ClassicScrollbars = true });
@@ -41,6 +46,14 @@ internal static class ScrollbarModelTests
         return host.Layout!.FindPrimaryBox(host.Document!.GetElementById("c")!)!.BorderBox.Width;
     }
 
+    private static float TallBodyWidth(UiHostOptions options, string css)
+    {
+        using var renderer = new Recorder();
+        using var host = new UiDocumentHost(new TallPage(css), new ApproximateTextMeasurer(), renderer, options);
+        host.SetViewport(400, 300, 1); host.Render();
+        return host.Layout!.FindPrimaryBox(host.Document!.GetElementById("c")!)!.BorderBox.Width;
+    }
+
     private static void Require(bool value, string message)
     {
         if (!value) throw new InvalidOperationException("scrollbar model: " + message);
@@ -53,6 +66,14 @@ internal static class ScrollbarModelTests
         public void Resize(int width, int height, float dpi) { }
         public void Render(DisplayList list, ColorRgba clear) { }
         public void Dispose() { }
+    }
+
+    private sealed class TallPage(string css) : UiComponent
+    {
+        protected override void BuildRenderTree(MarkupWriter w)
+        {
+            w.WriteLiteral("<style>html,body{margin:0}#c{height:2000px}" + css + "</style><body><div id='c'></div></body>");
+        }
     }
 
     private sealed class Page(string css) : UiComponent

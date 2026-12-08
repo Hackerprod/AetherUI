@@ -4006,27 +4006,59 @@ AETHER_API aether_status_t aether_layout_layout(
     // [2]: the root element's own overflow is the one that propagated to the viewport.
     const int32_t viewport_overflow[3] = {result->viewport_overflow_x, result->viewport_overflow_y,
                                           overflow_source == root_el ? 1 : 0};
-    auto* root_box = layout_element(engine, styles, root_el,
-                                    {0, 0, viewport_width, viewport_height}, viewport_height,
-                                    0, true,
-                                    0, false, 0, forced_height_kind_e::none, false, result,
-                                    viewport_overflow);
-    result->root = root_box;
-    // G5b: the body's margin collapses with its first/last in-flow child (html is the root BFC and does not collapse
-    // with it). layout_element placed the body border box at its own margin; move it to the collapsed margin and make
-    // the document extent contain the collapsed top and bottom margins.
-    // (The root's own relative offset is a visual translation and must survive: use the normal-flow margin box.)
-    if (normal_flow_margin_box(root_box).y != 0.f) offset_root_box(root_box, -normal_flow_margin_box(root_box).y);
-    if (root_box->scroll_completion_flags & LAYOUT_SCROLL_VALID) {
-        const auto flow_margin_box = normal_flow_margin_box(root_box);
-        const float document_bottom = flow_margin_box.y + flow_margin_box.height;
-        const float content_top = root_box->content_box.y;
-        if (std::isfinite(document_bottom) && std::isfinite(root_box->scroll_base_height)) {
-            root_box->scroll_flow_height = std::max(root_box->scroll_flow_height, document_bottom - content_top);
-            root_box->scroll_base_height = viewport_height - content_top;
-            layout_recompute_saved_scroll(root_box);
+    // SCROLL-GUTTER: the viewport's own scrollbars (classic model). The overflow source (html, else body) decides the bars
+    // (visible -> auto already applied above); the bars shrink the initial containing block, `vw`/`innerWidth` keep the bar
+    // (Chrome: body 763 at innerWidth 778). Blink LayoutView::HypotheticalScrollbarThickness + the same relayout loop.
+    // Only the vertical bar is modelled on the viewport (a horizontal one would also change the viewport height).
+    scrollbar_plan_s viewport_plan;
+    scrollbar_reserve_s viewport_reserve;
+    if (engine->scrollbar_classic) {
+        // overflow comes from the viewport-defining element; scrollbar-width / -gutter / -color / ::-webkit-scrollbar and the
+        // direction propagate from the root element (Blink StyleResolver::PropagateStyleToViewport).
+        // A fragment document (markup without <html>) has no root element in that sense: fall back to the overflow source.
+        auto source = get_style(styles, html_el && html_el->tag_name == "html" ? html_el : overflow_source);
+        source.overflow_x = result->viewport_overflow_x;
+        source.overflow_y = result->viewport_overflow_y;
+        viewport_plan = layout_scrollbar_plan(engine, source);
+        if (viewport_plan.possible) {
+            viewport_reserve = viewport_plan.static_reserve;
+            viewport_reserve.inset.bottom = 0.f; // see above
+            viewport_reserve.bars &= ~uint8_t(2);
         }
     }
+    aether_layout_box_s* root_box = nullptr;
+    for (int attempt = 0;; ++attempt) {
+        const float vp_width = std::max(0.f, viewport_width - viewport_reserve.inset.left - viewport_reserve.inset.right);
+        root_box = layout_element(engine, styles, root_el,
+                                  {viewport_reserve.inset.left, 0, vp_width, viewport_height}, viewport_height,
+                                  0, true,
+                                  0, false, 0, forced_height_kind_e::none, false, result,
+                                  viewport_overflow);
+        result->root = root_box;
+        // G5b: the body's margin collapses with its first/last in-flow child (html is the root BFC and does not collapse
+        // with it). layout_element placed the body border box at its own margin; move it to the collapsed margin and make
+        // the document extent contain the collapsed top and bottom margins.
+        // (The root's own relative offset is a visual translation and must survive: use the normal-flow margin box.)
+        if (normal_flow_margin_box(root_box).y != 0.f) offset_root_box(root_box, -normal_flow_margin_box(root_box).y);
+        if (root_box->scroll_completion_flags & LAYOUT_SCROLL_VALID) {
+            const auto flow_margin_box = normal_flow_margin_box(root_box);
+            const float document_bottom = flow_margin_box.y + flow_margin_box.height;
+            const float content_top = root_box->content_box.y;
+            if (std::isfinite(document_bottom) && std::isfinite(root_box->scroll_base_height)) {
+                root_box->scroll_flow_height = std::max(root_box->scroll_flow_height, document_bottom - content_top);
+                root_box->scroll_base_height = viewport_height - content_top;
+                layout_recompute_saved_scroll(root_box);
+            }
+        }
+        // round(scroll extent) > round(client extent) (paint_layer_scrollable_area.cc:1401): the viewport is integral.
+        const bool need_v = viewport_plan.possible && viewport_plan.auto_y && viewport_plan.thick_v > 0.f &&
+            !(viewport_reserve.bars & 1) && root_box->scroll.scrollable_overflow_y >= .5f;
+        if (!need_v || attempt >= 1) break;
+        result->discard_box_tree(root_box);
+        layout_scrollbar_add_bar(viewport_plan, viewport_reserve, true);
+    }
+    result->viewport_reserve = viewport_reserve.inset;
+    result->viewport_bars = viewport_reserve.bars;
     layout_finalize_fixed_containers(engine, styles, result);
     if (!aether::style::structure_valid(version.get()) || !operation_guard.valid()) {
         translation_scope.close(); delete result; return AETHER_ERROR_INVALID_STATE;

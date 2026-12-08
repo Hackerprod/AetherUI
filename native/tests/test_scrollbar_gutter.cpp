@@ -86,10 +86,10 @@ struct fx_s {
 };
 
 // `classic` selects the opt-in model; dpi scales every CSS px (DPI-01 physical contract).
-fx_s run(const std::string& body, const std::string& css, bool classic = true, float dpi = 1.f, float auto_px = 15.f) {
+fx_s run(const std::string& body, const std::string& css, bool classic = true, float dpi = 1.f, float auto_px = 15.f, bool wrap_html = true) {
     fx_s f;
     require(aether_doc_create(&f.doc) == AETHER_OK, "doc");
-    require(aether_doc_parse_html(f.doc, ("<body>" + body + "</body>").c_str()) == AETHER_OK, "parse");
+    require(aether_doc_parse_html(f.doc, (wrap_html ? "<html><body>" + body + "</body></html>" : "<body>" + body + "</body>").c_str()) == AETHER_OK, "parse");
     aether_style_runtime_options_t options{};
     aether_style_environment_t env{1280 * dpi, 1000 * dpi, dpi, 16, 0, 0, 0};
     require(aether_style_runtime_create(&options, &env, nullptr, nullptr, &f.runtime) == AETHER_OK, "runtime");
@@ -137,7 +137,8 @@ void row(const char* label, const std::string& css, float cw, float ch, float ch
          const char* html = kBody1, bool classic = true) {
     const auto f = run(html, css, classic);
     const float got_cw = f.cw("p"), got_ch = f.ch("p");
-    EXPECT(near(got_cw, cw) && near(got_ch, ch), "%s: client %.2fx%.2f, Chrome %.2fx%.2f", label, got_cw, got_ch, cw, ch);
+    // cw = NAN: the client width is not readable from the public tracks (mirrored both-edges gutter): only the child is checked.
+    EXPECT((std::isnan(cw) || near(got_cw, cw)) && near(got_ch, ch), "%s: client %.2fx%.2f, Chrome %.2fx%.2f", label, got_cw, got_ch, cw, ch);
     if (!std::isnan(child_x)) EXPECT(near(f.x("c") - f.x("p"), child_x), "%s: child.x %.2f, Chrome %.2f", label, f.x("c") - f.x("p"), child_x);
     if (!std::isnan(child_w)) EXPECT(near(f.w("c"), child_w), "%s: child.w %.2f, Chrome %.2f", label, f.w("c"), child_w);
 }
@@ -424,6 +425,69 @@ int main() {
         EXPECT(near(f.cw("p"), 285), "20000 rows: bar reserved");
         EXPECT(seconds < 20.0, "20000-box pane relayout took %.2fs", seconds);
         std::fprintf(stderr, "20000-box classic pane: %.2fs\n", seconds);
+    }
+
+    // -- COMMIT 2: scrollbar-width / scrollbar-gutter (Chrome 159 numbers, proposal section 2) ---------------------------------
+    {
+        const std::string tall = "height:200px;";
+        row("scrollbar-width:thin = 10 px (290)", pane_with("#p{width:300px;height:100px;overflow:auto;scrollbar-width:thin;}", tall), 290, 100);
+        row("scrollbar-width:thin, horizontal bar = 10 (client 300x90)", pane_with("#p{width:300px;height:100px;overflow:auto;scrollbar-width:thin;}", "width:600px;height:20px;"), 300, 90);
+        row("scrollbar-width:none: no bars", pane_with("#p{width:300px;height:100px;overflow:auto;scrollbar-width:none;}", tall), 300, 100);
+        row("scrollbar-width:none beats overflow:scroll", pane_with("#p{width:300px;height:100px;overflow:scroll;scrollbar-width:none;}", "height:50px;"), 300, 100);
+        row("thin + ::-webkit-scrollbar w6: the standard property wins (290)", pane_with("#p{width:300px;height:100px;overflow:auto;scrollbar-width:thin;}", tall, kW6), 290, 100);
+        row("scrollbar-width:auto + w6 keeps the pseudo (294)", pane_with("#p{width:300px;height:100px;overflow:auto;scrollbar-width:auto;}", tall, kW6), 294, 100);
+        row("scrollbar-width:none + ::-webkit-scrollbar{width:20px}: none", pane_with("#p{width:300px;height:100px;overflow:auto;scrollbar-width:none;}", tall, "::-webkit-scrollbar{width:20px}"), 300, 100);
+        row("scrollbar-color disables the webkit pseudo (native 15)", pane_with("#p{width:300px;height:100px;overflow:auto;scrollbar-color:#f00 #0f0;}", tall, kW6), 285, 100);
+        row("scrollbar-width is not inherited", "#w{scrollbar-width:none}#p{width:300px;height:100px;overflow:auto;}#c{height:200px;}", 285, 100, NAN, NAN,
+            "<div id='w'><div id='p'><div id='c'></div></div></div>");
+        // scrollbar-gutter
+        row("gutter stable, no overflow: reserved (285)", pane_with("#p{width:300px;height:100px;overflow:auto;scrollbar-gutter:stable;}", "height:50px;"), 285, 100, 0, 285);
+        row("gutter stable both-edges, no overflow: 270, child.x 15", pane_with("#p{width:300px;height:100px;overflow:auto;scrollbar-gutter:stable both-edges;}", "height:50px;"), NAN, 100, 15, 270);
+        row("gutter stable both-edges, overflowing: 270, child.x 15", pane_with("#p{width:300px;height:100px;overflow:auto;scrollbar-gutter:stable both-edges;}", tall), NAN, 100, 15, 270);
+        row("gutter stable + w6, not overflowing: 294", pane_with("#p{width:300px;height:100px;overflow:auto;scrollbar-gutter:stable;}", "height:50px;", kW6), 294, 100);
+        row("overflow:hidden + stable: reserved (285)", pane_with("#p{width:300px;height:100px;overflow:hidden;scrollbar-gutter:stable;}", "height:50px;"), 285, 100);
+        row("overflow:visible + stable: nothing (300)", pane_with("#p{width:300px;height:100px;overflow:visible;scrollbar-gutter:stable;}", "height:50px;"), 300, 100);
+        row("gutter auto, no overflow: nothing", pane_with("#p{width:300px;height:100px;overflow:auto;scrollbar-gutter:auto;}", "height:50px;"), 300, 100);
+        row("rtl + stable both-edges + w6, overflowing: 288 wide, child.x 6", pane_with("#p{direction:rtl;width:300px;height:100px;overflow:auto;scrollbar-gutter:stable both-edges;}", tall, kW6), 294, 100, 6, 288);
+        row("scrollbar-gutter: both-edges alone is invalid (ignored)", pane_with("#p{width:300px;height:100px;overflow:auto;scrollbar-gutter:both-edges;}", "height:50px;"), 300, 100);
+        row("overflow:scroll + stable both-edges: 270 wide, bars on one side", pane_with("#p{width:300px;height:100px;overflow:scroll;scrollbar-gutter:stable both-edges;}", "height:50px;"), NAN, 85, 15, 270);
+    }
+    // gutter on the track geometry: the track is on the bar side only
+    {
+        const auto f = run(kBody1, pane_with("#p{width:300px;height:100px;overflow:auto;scrollbar-gutter:stable both-edges;}", "height:50px;"));
+        const auto g = f.geometry("p");
+        EXPECT(g.vertical_visible && near(g.vertical_track.x, f.padding("p").x + 300 - 15) && near(g.vertical_track.width, 15),
+            "stable gutter: the vertical track is the right gutter");
+    }
+    // flex item whose bar appears after it was measured: converges with one restart (86 / 95), also in a wrapping row
+    {
+        const std::string css = "#f{display:flex;height:100px;align-items:flex-start;}#p{flex:none;height:100px;overflow:auto;}#c{width:80px;height:200px;}";
+        const char* html = "<div id='f'><div id='p'><div id='c'></div></div></div>";
+        const auto a = run(html, css + kW6), b = run(html, css);
+        EXPECT(near(a.w("p"), 86) && near(b.w("p"), 95), "flex:none item with its own height: 86 / 95 (got %.2f / %.2f)", a.w("p"), b.w("p"));
+    }
+    // viewport scrollbar
+    {
+        const std::string tallbody = "#c{height:2000px;}";
+        const auto a = run("<div id='c'></div>", tallbody);
+        EXPECT(near(a.w("c"), 1280 - 15), "viewport bar: body/child 1265 wide at innerWidth 1280 (got %.2f)", a.w("c"));
+        const auto b = run("<div id='c'></div>", tallbody + kW6);
+        EXPECT(near(b.w("c"), 1280 - 6), "viewport bar with ::-webkit-scrollbar w6 (got %.2f)", b.w("c"));
+        const auto c = run("<div id='c'></div>", tallbody + "html{overflow:hidden}");
+        EXPECT(near(c.w("c"), 1280), "html{overflow:hidden}: no viewport bar (got %.2f)", c.w("c"));
+        const auto d = run("<div id='c'></div>", tallbody + "html{scrollbar-width:none}");
+        EXPECT(near(d.w("c"), 1280), "html{scrollbar-width:none}: no viewport bar (got %.2f)", d.w("c"));
+        const auto e = run("<div id='c'></div>", "#c{height:20px;}body{overflow-y:scroll}");
+        EXPECT(near(e.w("c"), 1280 - 15), "body{overflow-y:scroll} propagates (got %.2f)", e.w("c"));
+        const auto f = run("<div id='c'></div>", "#c{height:20px;}html{scrollbar-gutter:stable}");
+        EXPECT(near(f.w("c"), 1280 - 15), "html{scrollbar-gutter:stable} on a short document (got %.2f)", f.w("c"));
+        const auto g = run("<div id='c'></div>", "#c{height:20px;}");
+        EXPECT(near(g.w("c"), 1280), "short document: no viewport bar (got %.2f)", g.w("c"));
+        // a document without an explicit <html>: the body is also the document element
+        const auto bare = run("<div id='c'></div>", tallbody, true, 1.f, 15.f, false);
+        EXPECT(near(bare.w("c"), 1280 - 15), "bare <body> document: viewport bar (got %.2f)", bare.w("c"));
+        const auto h = run("<div id='c'></div>", tallbody, false);
+        EXPECT(near(h.w("c"), 1280), "overlay model: the viewport takes no space (got %.2f)", h.w("c"));
     }
 
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
