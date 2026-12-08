@@ -16,8 +16,7 @@ struct row_s {
     std::string css;
     std::string html;     // `%T` is replaced by the text
     std::vector<box_s> boxes;
-    // backlog (not part of this item): a flex column with align-items:flex-start sizes the item to max-content without clamping it
-    // to the container (45 instead of Chrome's 40, see the P0-06 xfail column_gap_synth). Strict xfail: must start failing the day it is fixed.
+    // strict xfail: must start failing the day the divergence is fixed (none flagged since FCF).
     bool xfail = false;
 };
 
@@ -43,7 +42,7 @@ static std::vector<row_s> rows() {
         {"absolute max-width", "", "<div style='position:relative;width:200px;height:40px' id=c><div id=i style='position:absolute;left:0;top:0;max-width:30px'>%T</div></div>",
             {{"c", 0, 0, 200, 40}, {"i", 0, 0, 30, 24}}},
         {"column flex align-items:flex-start", "", "<div id=c style='display:flex;flex-direction:column;align-items:flex-start;width:40px'><div id=i>%T</div></div>",
-            {{"c", 0, 0, 40, 24}, {"i", 0, 0, 40, 24}}, true},
+            {{"c", 0, 0, 40, 24}, {"i", 0, 0, 40, 24}}},
         {"break-word flex min-width:0", "", "<div id=c style='display:flex;width:40px'><div id=i style='min-width:0;overflow-wrap:break-word'>%T-ccccccccc</div>" + sib + "</div>",
             {{"c", 0, 0, 40, 48}, {"i", 0, 0, 38, 48}, {"s", 38, 0, 2, 5}}},
         {"break-word inline-block", "", "<div id=c style='width:40px'><span id=i style='display:inline-block;overflow-wrap:break-word'>%T-ccccccccc</span></div>",

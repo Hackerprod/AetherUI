@@ -423,6 +423,21 @@ static resolved_flex_children_s resolve_flex_children(
     // cross-size measures its flex base size against the container's definite
     // cross-size. Every other item retains its natural cross-size until §9.4.
     const bool single_line_container = !parent_style.flex_wrap;
+    // FCF: the auto inline size of a COLUMN flex item that does not stretch is fit-content,
+    // min(max-content, max(min-content, available - margins)) (Blink length_utils.cc:560-575 resolves width:auto to
+    // Length::FitContent() unless kStretchExplicit is set; flex_layout_algorithm.cc:790-798 sets it only for stretch;
+    // the keyword is evaluated at length_utils.cc:115-160; ResolvedAlignSelf flex_layout_algorithm.cc:278-291 turns an
+    // auto cross margin into flex-start). NaN: the item sizes itself (row, indefinite width, single-line stretch,
+    // own width/keyword, control, canvas, table) and keeps the historical path. Multi-line stretch items also compute
+    // the fit here (wasted work) and are re-laid by stretch_flex_line_items. Known gap: in a multi-line column Blink
+    // lays the item against the line cross size (flex_layout_algorithm.cc:1914-1918), we use the container width.
+    const auto column_fit_width = [&](aether_node_s* child, const BoxStyleSnapshot& child_style) -> float {
+        if (horizontal || !std::isfinite(content.width)) return NAN;
+        if (single_line_container && flex_item_stretches_on_cross_axis(parent_style, child_style, horizontal)) return NAN;
+        if (child_style.display == AETHER_DISPLAY_TABLE || child_style.display == AETHER_DISPLAY_TABLE_ROW ||
+            child_style.display == AETHER_DISPLAY_TABLE_CELL) return NAN;
+        return atomic_inline_fit_width(engine, styles, child, content.width, result);
+    };
     {
         // Base-size measurement is an implementation detail of flex resolution.
         // Its boxes must neither be visible through the final result nor outlive
@@ -489,10 +504,12 @@ static resolved_flex_children_s resolve_flex_children(
             const float forced_border_cross = std::max(0.f,
                 (horizontal ? content.height : content.width) -
                 (horizontal ? aether_thicknessf_vertical(margin) : aether_thicknessf_horizontal(margin)));
+            const float fit_cross = stretch_base_cross ? NAN : column_fit_width(child, child_style);
             base_boxes.push_back(layout_element(engine, styles, child,
                 {content.x, content.y, content.width, content.height}, containing_height, content.y,
                 false,
-                horizontal ? 0.f : forced_border_cross, stretch_base_cross && !horizontal,
+                horizontal ? 0.f : std::isfinite(fit_cross) ? fit_cross : forced_border_cross,
+                (stretch_base_cross || std::isfinite(fit_cross)) && !horizontal,
                 horizontal ? forced_border_cross : 0.f, stretch_base_cross && horizontal
                     ? forced_height_kind_e::definite : forced_height_kind_e::none,
                 true, result, nullptr, nullptr,
@@ -601,10 +618,12 @@ static resolved_flex_children_s resolve_flex_children(
                 continue;
             }
         }
+        const float fit_cross = column_fit_width(children[index], child_style);
         output.boxes.push_back(layout_element(engine, styles, children[index],
             {content.x, content.y, content.width, content.height}, containing_height, content.y,
             false,
-            horizontal ? target_main_size : 0.f, horizontal,
+            horizontal ? target_main_size : std::isfinite(fit_cross) ? fit_cross : 0.f,
+            horizontal || std::isfinite(fit_cross),
             horizontal ? 0.f : target_main_size,
             horizontal ? forced_height_kind_e::none : output.definite_main_heights[index]
                 ? forced_height_kind_e::definite : forced_height_kind_e::indefinite,

@@ -1883,6 +1883,11 @@ if(AETHERUI_BUILD_TESTS)
         target_compile_definitions(aether_text_wrap_${text_wrap_test}_test PRIVATE AETHER_LB_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
         add_test(NAME aether.text-wrap-${text_wrap_test} COMMAND aether_text_wrap_${text_wrap_test}_test)
     endforeach()
+    # FCF: auto cross size of a non-stretched column flex item is fit-content (Blink length_utils.cc:560-575).
+    add_executable(aether_flex_column_fit_test tests/test_flex_column_fit.cpp)
+    target_include_directories(aether_flex_column_fit_test PRIVATE src)
+    target_link_libraries(aether_flex_column_fit_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.flex-column-fit COMMAND aether_flex_column_fit_test)
     add_executable(aether_text_break_bridge_test tests/test_text_break_bridge.cpp)
     target_link_libraries(aether_text_break_bridge_test PRIVATE AetherUI::Core)
     add_test(NAME aether.text-break-bridge COMMAND aether_text_break_bridge_test

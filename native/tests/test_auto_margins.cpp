@@ -541,8 +541,11 @@ int main() {
         "single-line column stretch must measure its main flex base at the definite stretched width before text wrapping");
 
     const auto column_natural_base_content = box_for(doc, result, "column-natural-base-content");
-    require(aether_layout_box_get_border_box(column_natural_base_content).width > 80.f,
-        "non-stretched column items must retain their natural cross-size during flex-base measurement");
+    // FCF: this row used to pin the bug (`width > 80`: max-content, overflowing the 80px column). A non-stretched column item is
+    // fit-content (Blink length_utils.cc:560-575): min(max-content, max(min-content, 80)) = 80 and the text wraps
+    // (Chrome 159 measured this fixture: 80x54), so its natural flex base height is the wrapped height.
+    require(std::fabs(aether_layout_box_get_border_box(column_natural_base_content).width - 80.f) < .01f,
+        "a non-stretched column item is fit-content: min(max-content, container width)");
 
     const auto column_align_self = box_for(doc, result, "column-align-self");
     const auto column_align_self_center = box_for(doc, result, "column-align-self-center");

@@ -1,0 +1,15 @@
+{
+ "viewports": [
+  [
+   420,
+   1020
+  ]
+ ],
+ "fonts": [],
+ "xfail": [
+  {
+   "id": "text:#c09:missing",
+   "reason": "harness/engine gap unrelated to FCF: bare text directly in a flex container is an anonymous flex item with no element, so the engine reports no text record owned by #c09 (the box sizes of #c09 are gated and match Chrome: 288x36)"
+  }
+ ]
+}

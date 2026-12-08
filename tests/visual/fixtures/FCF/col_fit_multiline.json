@@ -1,0 +1,31 @@
+{
+ "viewports": [
+  [
+   420,
+   100
+  ]
+ ],
+ "fonts": [],
+ "xfail": [
+  {
+   "id": "box:#j00",
+   "reason": "known gap, not modelled by FCF: in a MULTI-line column flex container Blink lays a non-stretched item out against the LINE cross size, not the container content box (third_party/blink/renderer/core/layout/flex/flex_layout_algorithm.cc:1914-1918 final pass sets available_size.inline_size = line_cross_size, :2412). The first item holds a 60-char unbreakable word (300px min-content) so the line is 300px wide and Chrome lays #j00 out 300px wide at x=0; the engine uses the container content width (288, x=6, three lines). Needs the line cross size, which is only known after resolve_flex_children; rare (wrapping column AND an item wider than the container)."
+  },
+  {
+   "id": "text:#j00:lines",
+   "reason": "known gap, not modelled by FCF: in a MULTI-line column flex container Blink lays a non-stretched item out against the LINE cross size, not the container content box (third_party/blink/renderer/core/layout/flex/flex_layout_algorithm.cc:1914-1918 final pass sets available_size.inline_size = line_cross_size, :2412). The first item holds a 60-char unbreakable word (300px min-content) so the line is 300px wide and Chrome lays #j00 out 300px wide at x=0; the engine uses the container content width (288, x=6, three lines). Needs the line cross size, which is only known after resolve_flex_children; rare (wrapping column AND an item wider than the container)."
+  },
+  {
+   "id": "pixels:flat:#j00",
+   "reason": "known gap, not modelled by FCF: in a MULTI-line column flex container Blink lays a non-stretched item out against the LINE cross size, not the container content box (third_party/blink/renderer/core/layout/flex/flex_layout_algorithm.cc:1914-1918 final pass sets available_size.inline_size = line_cross_size, :2412). The first item holds a 60-char unbreakable word (300px min-content) so the line is 300px wide and Chrome lays #j00 out 300px wide at x=0; the engine uses the container content width (288, x=6, three lines). Needs the line cross size, which is only known after resolve_flex_children; rare (wrapping column AND an item wider than the container)."
+  },
+  {
+   "id": "pixels:text-bbox:#j00:0",
+   "reason": "known gap, not modelled by FCF: in a MULTI-line column flex container Blink lays a non-stretched item out against the LINE cross size, not the container content box (third_party/blink/renderer/core/layout/flex/flex_layout_algorithm.cc:1914-1918 final pass sets available_size.inline_size = line_cross_size, :2412). The first item holds a 60-char unbreakable word (300px min-content) so the line is 300px wide and Chrome lays #j00 out 300px wide at x=0; the engine uses the container content width (288, x=6, three lines). Needs the line cross size, which is only known after resolve_flex_children; rare (wrapping column AND an item wider than the container)."
+  },
+  {
+   "id": "pixels:text-bbox:#j00:1",
+   "reason": "known gap, not modelled by FCF: in a MULTI-line column flex container Blink lays a non-stretched item out against the LINE cross size, not the container content box (third_party/blink/renderer/core/layout/flex/flex_layout_algorithm.cc:1914-1918 final pass sets available_size.inline_size = line_cross_size, :2412). The first item holds a 60-char unbreakable word (300px min-content) so the line is 300px wide and Chrome lays #j00 out 300px wide at x=0; the engine uses the container content width (288, x=6, three lines). Needs the line cross size, which is only known after resolve_flex_children; rare (wrapping column AND an item wider than the container)."
+  }
+ ]
+}

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><style>
+@font-face{font-family:AetherSynLb;font-weight:400;src:url(../../fonts/aethersyn-lb-400.ttf) format("truetype")}
+html,body{margin:0;padding:0;background-color:#ffffff;color:#000000;font-family:AetherSynLb;font-size:10px;font-weight:400;line-height:12px}
+.cs{position:relative;margin:0 0 10px 0}
+.c{display:flex;flex-direction:column;background-color:#eeeeee}
+.ch{display:flex;flex-wrap:wrap;gap:12px}
+.t{background-color:#e0e8f4}
+</style></head><body>
+<!-- FCF + classic scrollbars (15px bars, SCROLL-GUTTER model D): the fit-content width includes the bars the item has now (atomic_inline_fit_width -> measure_intrinsic_widths), the flex pass restarts when a bar appears (Blink block_node.cc:590, flex_layout_algorithm.cc:2815). Chrome 159: auto+max-height:12 centred 288x12 clientWidth 273; overflow-y:scroll long text 288x36 cw 273; short text 48 wide at x=120. -->
+<div class="cs"><!-- ovy-auto-maxh --><div id="c00" class="c" style="width:288px;align-items:center"><div id="i00" class="t" style="overflow-y:auto;max-height:12px">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div></div></div>
+<div class="cs"><!-- ovy-scroll-long --><div id="c01" class="c" style="width:288px;align-items:flex-start"><div id="i01" class="t" style="overflow-y:scroll">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div></div></div>
+<div class="cs"><!-- ovy-scroll-short --><div id="c02" class="c" style="width:288px;align-items:center"><div id="i02" class="t" style="overflow-y:scroll">aaaa aa</div></div></div>
+<div class="cs"><!-- ovx-scroll --><div id="c03" class="c" style="width:288px;align-items:center"><div id="i03" class="t" style="overflow-x:scroll">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div></div></div>
+<div class="cs"><!-- ovy-scroll-nested --><div id="c04" class="c" style="width:288px;align-items:center"><div id="i04" style="overflow-y:scroll;display:flex;flex-direction:column"><div class="t">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div></div></div></div>
+</body></html>
