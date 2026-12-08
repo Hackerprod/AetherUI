@@ -1,0 +1,21 @@
+{
+  "viewports": [
+    [
+      420,
+      160
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "text:#s_w0_0:missing",
+      "reason": "the text of a plain inline element is reported by the engine under no element (INL-01 / P0-05b anonymous flex item); its position is checked through the marker boxes and the pixel diff"
+    },
+    {
+      "id": "elements:missing:#s_w0_0",
+      "reason": "plain inline elements have no layout box (INL-01); the shifted content is checked on the inline-block and zero-size marker boxes inside them"
+    }
+  ]
+}

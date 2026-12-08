@@ -18,36 +18,16 @@
       "reason": "<img> with default display and width/height attributes lays out no box in the engine (images item)."
     },
     {
-      "id": "box:#m0",
-      "reason": "vertical-align is not parsed (P2-02): the box is baseline-aligned. Chrome middle/top placement differs (validation D3)."
-    },
-    {
-      "id": "box:#b0",
-      "reason": "vertical-align is not parsed (P2-02): the box is baseline-aligned. Chrome middle/top placement differs (validation D3)."
-    },
-    {
       "id": "box:#m1",
-      "reason": "vertical-align is not parsed (P2-02): the box is baseline-aligned. Chrome middle/top placement differs (validation D3)."
-    },
-    {
-      "id": "text:#m0:0:y",
-      "reason": "vertical-align is not parsed (P2-02): the box is baseline-aligned. Chrome middle/top placement differs (validation D3)."
+      "reason": "vertical-align:top is V1b: the box stays baseline aligned (Chrome aligns it to the line top). V1a implements the other values (the middle rows pass)."
     },
     {
       "id": "text:#m1:0:y",
-      "reason": "vertical-align is not parsed (P2-02): the box is baseline-aligned. Chrome middle/top placement differs (validation D3)."
+      "reason": "vertical-align:top is V1b: the box stays baseline aligned (Chrome aligns it to the line top). V1a implements the other values (the middle rows pass)."
     },
     {
       "id": "text:#m5:0:w",
       "reason": "<img> with default display and width/height attributes lays out no box in the engine (images item)."
-    },
-    {
-      "id": "pixels:flat:#m0",
-      "reason": "vertical-align is not parsed (P2-02): the box is baseline-aligned. Chrome middle/top placement differs (validation D3)."
-    },
-    {
-      "id": "pixels:text-bbox:#m0:0",
-      "reason": "vertical-align is not parsed (P2-02): the box is baseline-aligned. Chrome middle/top placement differs (validation D3)."
     },
     {
       "id": "pixels:text-bbox:#m5:0",

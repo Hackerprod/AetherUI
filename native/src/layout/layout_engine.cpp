@@ -1453,6 +1453,8 @@ static bool uses_hanging_line_resolver(const aether_layout_engine_s* engine, con
     for (const auto& item : items) {
         if (inline_item_skipped(engine, item) || item.strut_event != inline_item_s::strut_event_e::none) continue;
         if (item.hanging_barrier || item.block_anchor_index != static_cast<size_t>(-1)) return false;
+        // V1a: an atomic inline box with an active `vertical-align` needs the per-line box tree of the legacy loop.
+        if (item.is_atomic && layout_baseline_model(engine) && item.style.valign_style().active()) return false;
         pre_wrap |= item.style.white_space == AETHER_WHITE_SPACE_PRE_WRAP;
         for (unsigned char c : item.text) {
             if (c >= 128 || c == '\t' || c == '\v' || c == '\f') return false;
@@ -2062,6 +2064,147 @@ struct inline_edge_state {
     }
 };
 
+// ── V1a: inline `vertical-align` (Blink InlineBoxState stack, resolved per line) ─────────────────────────────────
+// Blink: core/layout/inline/inline_box_state.cc ApplyBaselineShift (:1243), EndBoxState (:483), OnOpenTag/OnCloseTag
+// (:397-457); logical_line_builder.cc HandleOpenTag (:363, ComputeTextMetrics for EVERY open tag, also an empty one),
+// PlaceAtomicInline (:474) + PlaceLayoutResult (:524). Every open box that owns a strut and every aligned atomic inline
+// of the line is a node of a per-line tree; nodes are closed from the last to the first (children are created after their
+// parents), each box shifts its accumulated metrics by its own `vertical-align` and unites them into its parent.
+// All shifts are LayoutUnit (1/64 px) arithmetic exactly like Blink: `sub`/`super` use the parent's font size rounded to
+// 1/64 and integer divisions (inline_box_state.cc:1387-1402), `middle` an integer half of (ascent - descent) minus the
+// rounded half x-height of the parent font (:1419-1426), lengths and percentages truncate toward zero (ValueForLength).
+// Only the legacy `layout_inline_items` loop runs this model; content without an active value never reaches it.
+struct va_pair { float ascent, descent; };
+static constexpr float va_none = -std::numeric_limits<float>::infinity();
+static inline va_pair va_unite(va_pair a, va_pair b) { return {std::max(a.ascent, b.ascent), std::max(a.descent, b.descent)}; }
+static inline va_pair va_move(va_pair m, float shift) { return {m.ascent - shift, m.descent + shift}; }
+static inline int64_t va_round_raw(float v) { return static_cast<int64_t>(std::round(v * 64.f)); }   // LayoutUnit::FromFloatRound
+static inline int64_t va_trunc_raw(float v) { return static_cast<int64_t>(v * 64.f); }               // LayoutUnit(float): toward zero
+static inline float va_from_raw(int64_t raw) { return static_cast<float>(raw) / 64.f; }
+
+struct va_node_s {
+    enum class kind_e : uint8_t { root, box, atom };
+    kind_e kind = kind_e::box;
+    int parent = -1;
+    const BoxStyleSnapshot* style = nullptr;   // root: the block's style; box: its marker's style; atom: the atom box style
+    aether_node_s* element = nullptr;
+    va_pair m{va_none, va_none};               // metrics above / below THIS box's baseline, children united in
+    valign_style_s va{};
+    float shift = 0.f;                         // down positive
+    float cum = 0.f;                           // offset of this box's baseline from the line baseline (own + ancestors)
+    std::vector<int> pending;                  // children waiting for THIS box's font (text-top / text-bottom)
+};
+
+// Resolves the tree of one line (Blink: every EndBoxState in reverse creation order). `nodes[0]` is the line box.
+// Returns the line's {ascent, descent}; shift/cum of every node are written (callers that only peek pass a copy).
+static va_pair va_resolve(const aether_layout_engine_s* engine, std::vector<va_node_s>& nodes) {
+    const auto font_of = [&](const va_node_s& node) { return layout_font_metrics(engine, *node.style, node.element); };
+    const auto settle_pending = [&](va_node_s& box) {
+        if (box.pending.empty()) return;
+        const auto font = font_of(box);
+        for (const int c : box.pending) {
+            auto& child = nodes[static_cast<size_t>(c)];
+            // Blink :1257-1285: text-top moves the child's top to the parent's font ascent (no leading), text-bottom its
+            // bottom to the parent's font descent (FixedAscent / FixedDescent: rounded).
+            const float s = child.va.kind == VALIGN_TEXT_TOP ? child.m.ascent - font.ascent : font.descent - child.m.descent;
+            child.shift = s; child.m = va_move(child.m, s);
+            box.m = va_unite(box.m, child.m);
+        }
+        box.pending.clear();
+    };
+    for (size_t i = nodes.size(); i-- > 1;) {
+        auto& node = nodes[i];
+        auto& parent = nodes[static_cast<size_t>(node.parent)];
+        settle_pending(node);
+        int64_t raw = 0;
+        switch (node.va.kind) {
+        case VALIGN_SUB:      raw = va_round_raw(parent.style->font_size) / 5 + 64; break;
+        case VALIGN_SUPER:    raw = -(va_round_raw(parent.style->font_size) / 3 + 64); break;
+        case VALIGN_LENGTH:   raw = -va_trunc_raw(node.va.value); break;
+        case VALIGN_PERCENT:  // the element's own line-height (ComputedLineHeightAsFixed), ValueForLength truncates
+            raw = -va_trunc_raw(layout_line_strut(engine, node.element, *node.style) * node.va.value / 100.f); break;
+        case VALIGN_MIDDLE:   raw = (va_round_raw(node.m.ascent) - va_round_raw(node.m.descent)) / 2 -
+                                    va_round_raw(font_of(parent).x_height / 2.f); break;
+        case VALIGN_TEXT_TOP: case VALIGN_TEXT_BOTTOM:
+            parent.pending.push_back(static_cast<int>(i));   // resolved when the parent closes
+            continue;
+        default: break;   // baseline; top / bottom are V1b and behave as baseline here
+        }
+        node.shift = va_from_raw(raw);
+        node.m = va_move(node.m, node.shift);
+        parent.m = va_unite(parent.m, node.m);
+    }
+    settle_pending(nodes[0]);
+    for (size_t i = 1; i < nodes.size(); ++i) nodes[i].cum = nodes[static_cast<size_t>(nodes[i].parent)].cum + nodes[i].shift;
+    return nodes[0].m;
+}
+
+// LH-02b open / pending inline boxes on top of the node tree (replaces inline_strut_state while a valign line model runs).
+// An entry is an open or not yet placed marker pair; `node` is its node on the CURRENT line (-1: none yet). Rules (the
+// same as inline_strut_state, derived from the LH-02b matrix): a box applies to every line that receives content while it
+// is open; a box without content applies to the line that gets the next content, or to the last line when that line has
+// content; an open tag at a wrap point goes to the next line.
+struct inline_valign_state {
+    struct entry { const inline_item_s* item; int parent; int node; bool fresh; bool closed; };
+    std::vector<entry> entries;
+    std::vector<int> open;      // entry indices, innermost last
+    std::vector<int> live;      // entries still needing attention (fresh, or open), ascending
+    std::vector<va_node_s> nodes;
+
+    void begin_line(const BoxStyleSnapshot& root_style, aether_node_s* root_element, float strut_ascent, float strut_height) {
+        nodes.clear();
+        va_node_s root;
+        root.kind = va_node_s::kind_e::root;
+        root.style = &root_style; root.element = root_element;
+        root.m = {strut_ascent, strut_height - strut_ascent};
+        nodes.push_back(std::move(root));
+    }
+    void event(const inline_item_s& item) {
+        if (!item.marker_strut) return;   // INL-01a: an edge-only marker pair carries no strut
+        if (item.strut_event == inline_item_s::strut_event_e::open) {
+            const int index = static_cast<int>(entries.size());
+            entries.push_back({&item, open.empty() ? -1 : open.back(), -1, true, false});
+            open.push_back(index); live.push_back(index);
+        } else if (!open.empty()) {
+            entries[static_cast<size_t>(open.back())].closed = true;
+            open.pop_back();
+        }
+    }
+    void materialize(const aether_layout_engine_s* engine, int index) {
+        auto& e = entries[static_cast<size_t>(index)];
+        if (e.parent >= 0 && entries[static_cast<size_t>(e.parent)].node < 0) materialize(engine, e.parent);
+        va_node_s node;
+        node.parent = e.parent >= 0 ? entries[static_cast<size_t>(e.parent)].node : 0;
+        node.style = &e.item->style; node.element = e.item->element;
+        const auto strut = engine_measure_text(engine, "", &e.item->style, 0.f, e.item->element);
+        node.m = {strut.baseline, strut.height - strut.baseline};
+        node.va = e.item->style.valign_style();
+        e.node = static_cast<int>(nodes.size());
+        e.fresh = false;
+        nodes.push_back(std::move(node));
+    }
+    // Content is placed (text, atom, forced break): give every box that applies a node on this line.
+    void apply(const aether_layout_engine_s* engine, bool with_open = true) {
+        for (const int index : live) {
+            const auto& e = entries[static_cast<size_t>(index)];
+            if (e.node < 0 && (e.fresh || (with_open && !e.closed))) materialize(engine, index);
+        }
+    }
+    int leaf_node() const { return open.empty() ? 0 : std::max(0, entries[static_cast<size_t>(open.back())].node); }
+    // The line was emitted: boxes that stay open start the next line without a node; fresh ones keep waiting.
+    void end_line() {
+        size_t kept = 0;
+        for (const int index : live) {
+            auto& e = entries[static_cast<size_t>(index)];
+            if (!e.fresh) e.node = -1;
+            if (e.closed && !e.fresh) continue;   // placed and closed: done
+            live[kept++] = index;
+        }
+        live.resize(kept);
+    }
+};
+struct va_leaf_s { int node; float baseline; bool aligned; };
+
 // Width, height and geometry share the same source units and callback slices.
 // A collapsible separator waits for the next whole word, so wrapping drops it
 // rather than painting trailing whitespace or allowing a break inside a word.
@@ -2302,7 +2445,7 @@ static baseline_result_e element_baseline_y(const aether_layout_engine_s* engine
     if (is_atomic_inline_style(child->style) || child->is_atomic_control || child->is_initial_canvas) {
         float a = 0.f;
         if (!atomic_inline_baseline(engine, child, a)) return baseline_result_e::unsupported;
-        y = child->margin_box.y + a;
+        y = child->margin_box.y + a - child->inline_baseline_shift;   // V1a: the line baseline, not a shifted atom's own
         return baseline_result_e::found;
     }
     switch (child->style.display) {
@@ -2357,7 +2500,7 @@ static baseline_result_e box_baseline_y(const aether_layout_engine_s* engine, co
         // first baseline; an item without one contributes its bottom margin edge).
         for (const auto* item : box->children) {
             if (item->kind == LAYOUT_BOX_TEXT) {
-                y = item->content_box.y + layout_fragment_metrics(engine, *item).baseline;
+                y = item->content_box.y + layout_fragment_metrics(engine, *item).baseline - item->inline_baseline_shift;
                 return baseline_result_e::found;
             }
             if (item->kind != LAYOUT_BOX_ELEMENT || is_out_of_flow(item->style)) continue;
@@ -2373,7 +2516,8 @@ static baseline_result_e box_baseline_y(const aether_layout_engine_s* engine, co
     for (std::ptrdiff_t n = 0; n < count; ++n) {
         const auto* child = box->children[static_cast<size_t>(first ? n : count - 1 - n)];
         if (child->kind == LAYOUT_BOX_TEXT) {
-            y = child->content_box.y + layout_fragment_metrics(engine, *child).baseline;
+            // V1a: a fragment inside a shifted inline box reports the line baseline, not its own shifted one (Blink: baseline of the last line)
+            y = child->content_box.y + layout_fragment_metrics(engine, *child).baseline - child->inline_baseline_shift;
             return baseline_result_e::found;
         }
         if (child->kind != LAYOUT_BOX_ELEMENT || is_out_of_flow(child->style)) continue;
@@ -2867,6 +3011,14 @@ float layout_inline_items(
     float line_strut_ascent = -std::numeric_limits<float>::infinity(), line_strut_descent = line_strut_ascent;
     const auto strut_extend = [&](float a, float d) {
         line_strut_ascent = std::max(line_strut_ascent, a); line_strut_descent = std::max(line_strut_descent, d); };
+    // V1a: content with an active `vertical-align` resolves every line as a tree of box states (Blink InlineBoxState) instead of the flat
+    // maximum above; everything else keeps the flat code, byte for byte.
+    const bool valign_on = baseline_model && std::isfinite(strut_ascent) && std::any_of(items.begin(), items.end(),
+        [](const inline_item_s& item) { return (item.is_atomic || item.strut_event != inline_item_s::strut_event_e::none) && item.style.valign_style().active(); });
+    inline_valign_state va;
+    std::vector<va_leaf_s> leaves;   // node, baseline and alignment of every child of the current line, in child order
+    if (valign_on) va.begin_line(parent_style, parent_box->element, strut_ascent, minimum_line_height);
+    const auto apply_struts = [&](bool with_open) { if (valign_on) va.apply(engine, with_open); else struts.apply(strut_extend, with_open); };
     std::vector<line_range> line_widths;
     // INL-01a: horizontal margin/border/padding of open inline elements. With edge markers present "the line has
     // content" means "has a fragment" (an edge-only advance of the cursor must not count); otherwise the old test.
@@ -2913,9 +3065,28 @@ float layout_inline_items(
             // makes smaller inline text float upward beside larger text.
             float ascent = 0.f, descent = 0.f;
             bool has_aligned_atom = false;
-            line_extent(end, ascent, descent, &has_aligned_atom);
+            if (valign_on) {
+                if (leaves.size() != static_cast<size_t>(end - line_start_index)) throw std::logic_error("V1a: line leaf bookkeeping");
+                const auto resolved = va_resolve(engine, va.nodes);
+                ascent = resolved.ascent; descent = resolved.descent;
+                for (const auto& leaf : leaves) has_aligned_atom |= leaf.aligned && va.nodes[static_cast<size_t>(leaf.node)].cum != 0.f;
+                for (int index = line_start_index; index < end; ++index) {
+                    const auto& leaf = leaves[static_cast<size_t>(index - line_start_index)];
+                    if (leaf.aligned && parent_box->children[index]->kind != LAYOUT_BOX_TEXT) has_aligned_atom = true;
+                }
+            } else line_extent(end, ascent, descent, &has_aligned_atom);
             line_height = std::max(line_height, ascent + descent);
-            if (ascent > 0.f) {
+            if (ascent > 0.f && valign_on) {
+                // Blink: a leaf sits at `line ascent + the offset of its box - its own ascent` below the line top.
+                for (int index = line_start_index; index < end; ++index) {
+                    const auto& leaf = leaves[static_cast<size_t>(index - line_start_index)];
+                    if (!leaf.aligned) continue;
+                    auto* child = parent_box->children[index];
+                    const float offset = va.nodes[static_cast<size_t>(leaf.node)].cum;
+                    offset_box(child, 0.f, std::max(0.f, ascent + offset - leaf.baseline));
+                    child->inline_baseline_shift = offset;
+                }
+            } else if (ascent > 0.f) {
                 for (int index = line_start_index; index < end; ++index) {
                     auto* child = parent_box->children[index];
                     if (child->kind != LAYOUT_BOX_TEXT) {
@@ -2938,6 +3109,7 @@ float layout_inline_items(
         prefix_ascent = 0.f; prefix_descent = -std::numeric_limits<float>::infinity();
         line_strut_ascent = line_strut_descent = -std::numeric_limits<float>::infinity();
         line_start_index = end;
+        if (valign_on) { va.end_line(); va.begin_line(parent_style, parent_box->element, strut_ascent, minimum_line_height); leaves.clear(); }
     };
 
     bool previous_collapsible_space = false;
@@ -2945,7 +3117,8 @@ float layout_inline_items(
     for (auto& item : items) {
         if (inline_item_skipped(engine, item)) continue;
         if (item.strut_event != inline_item_s::strut_event_e::none) {
-            if (baseline_model && std::isfinite(strut_ascent)) struts.event(engine, item);
+            if (valign_on) va.event(item);
+            else if (baseline_model && std::isfinite(strut_ascent)) struts.event(engine, item);
             if (item.marker_edges) {
                 if (item.strut_event == inline_item_s::strut_event_e::open) edges.open(engine, item, available_width, false);
                 else cursor_x += edges.close();
@@ -2962,7 +3135,12 @@ float layout_inline_items(
                 // LH-02 D2: the line the block follows is as tall as the resolved line (strut
                 // pair and baseline-aligned atoms), not just the raw fragment heights.
                 float ascent = 0.f, descent = 0.f;
-                line_extent(static_cast<int>(parent_box->children.size()), ascent, descent, nullptr);
+                if (valign_on) {
+                    // V1a: the same resolution as the line itself, on a copy (the line is not finished yet).
+                    auto peek = va.nodes;
+                    const auto resolved = va_resolve(engine, peek);
+                    ascent = resolved.ascent; descent = resolved.descent;
+                } else line_extent(static_cast<int>(parent_box->children.size()), ascent, descent, nullptr);
                 prefix_height = std::max(line_height, ascent + descent);
             }
             anchor.block_offset += cursor_y - start_y + prefix_height;
@@ -2971,7 +3149,7 @@ float layout_inline_items(
         }
         if (item.is_line_break) {
             cursor_x += edges.take_lead();   // the box that holds the break has started (Blink keeps it, line_breaker.cc:2658)
-            struts.apply(strut_extend);   // a forced break is content of every open box
+            apply_struts(true);   // a forced break is content of every open box
             finish_line(true);
             previous_collapsible_space = false;
             continue;
@@ -2993,7 +3171,21 @@ float layout_inline_items(
             const float dx = cursor_x - normal_flow_margin_box(provisional).x;
             offset_box(provisional, dx, 0);
             parent_box->add_child(provisional);
-            struts.apply(strut_extend);
+            apply_struts(true);
+            if (valign_on) {
+                // Blink PlaceAtomicInline: the atom is its own box state (margin-box metrics) with its own `vertical-align`.
+                float atom_ascent = 0.f;
+                if (aligned_atom(provisional, atom_ascent)) {
+                    va_node_s node;
+                    node.kind = va_node_s::kind_e::atom;
+                    node.parent = va.leaf_node();
+                    node.style = &provisional->style; node.element = provisional->element;
+                    node.m = {atom_ascent, provisional->margin_box.height - atom_ascent};
+                    node.va = provisional->style.valign_style();
+                    va.nodes.push_back(std::move(node));
+                    leaves.push_back({static_cast<int>(va.nodes.size()) - 1, atom_ascent, true});
+                } else leaves.push_back({va.leaf_node(), 0.f, false});
+            }
             cursor_x += provisional->margin_box.width;
             line_height = std::max(line_height, provisional->margin_box.height);
             previous_collapsible_space = false;
@@ -3051,7 +3243,13 @@ float layout_inline_items(
                 fragment->border_box  = fragment->content_box;
                 fragment->margin_box  = fragment->content_box;
                 parent_box->add_child(fragment);
-                struts.apply(strut_extend);
+                apply_struts(true);
+                if (valign_on) {
+                    const int owner = va.leaf_node();
+                    auto& box_metrics = va.nodes[static_cast<size_t>(owner)].m;
+                    box_metrics = va_unite(box_metrics, {piece_metrics.baseline, piece_metrics.height - piece_metrics.baseline});
+                    leaves.push_back({owner, piece_metrics.baseline, true});
+                }
                 if (result->records_boxes) result->paint_order.push_back(fragment);
                 cursor_x += piece_metrics.width;
                 line_height = std::max(line_height, piece_metrics.height);
@@ -3074,7 +3272,7 @@ float layout_inline_items(
     }
 
     if (static_cast<int>(parent_box->children.size()) > line_start_index) {
-        struts.apply(strut_extend, false);   // an inline box without content belongs to the last line that has content
+        apply_struts(false);   // an inline box without content belongs to the last line that has content
         finish_line(false);
     }
 
@@ -3121,13 +3319,20 @@ static void collect_inline_element(
          !provably_zero(style.margin.left) || !provably_zero(style.margin.right) ||
          (aether_border_style_occupies_space(style.border_styles.left) && !provably_zero(style.border_width.left)) ||
          (aether_border_style_occupies_space(style.border_styles.right) && !provably_zero(style.border_width.right)));
-    if (own_strut || own_edges)
+    // V1a: an element with an ACTIVE `vertical-align` takes part in the per-line box tree of the legacy loop: it always carries a strut
+    // (Blink HandleOpenTag computes text metrics for every open tag) and the barrier below forces content with a value onto that loop, so
+    // content without one runs the previous code byte for byte.
+    const bool valign_active = !is_out_of_flow(style) && style.display == AETHER_DISPLAY_INLINE && style.valign_style().active();
+    const bool own_valign = layout_baseline_model(engine) && valign_active;
+    if (own_strut || own_edges || own_valign)
         output.push_back(inline_item_s::strut_marker(element, style, inline_item_s::strut_event_e::open,
-            output.get_allocator().resource(), own_strut, own_edges));
+            output.get_allocator().resource(), own_strut || own_valign, own_edges));
     // Keep this fact before recursive flattening erases the inline boundaries.
     // Values other than a provable zero conservatively select the legacy path.
     const auto nonzero = [](aether_css_length value) { return value.value != 0.f; };
-    if (own_edges || nonzero(style.padding.left) || nonzero(style.padding.right) ||
+    // V1a: under the html_ltr bridge the model is off and the value would be silently ignored: refuse it like text-overflow (the barrier
+    // makes uses_source_unit_resolver reject deterministically when B2 admits the sequence).
+    if (own_edges || own_valign || (valign_active && b2_inline_policy(engine)) || nonzero(style.padding.left) || nonzero(style.padding.right) ||
         nonzero(style.border_width.left) || nonzero(style.border_width.right)) {
         auto marker = inline_item_s::text_item(element, style, "",output.get_allocator().resource());
         marker.hanging_barrier = true;
@@ -3165,9 +3370,9 @@ static void collect_inline_element(
             if (block && !isolated) context.starts_word = true;
         }
     }
-    if (own_strut || own_edges)
+    if (own_strut || own_edges || own_valign)
         output.push_back(inline_item_s::strut_marker(element, style, inline_item_s::strut_event_e::close,
-            output.get_allocator().resource(), own_strut, own_edges));
+            output.get_allocator().resource(), own_strut || own_valign, own_edges));
 }
 
 /* ── CollectTextItems ──────────────────────────────────────────────── */
