@@ -1,0 +1,402 @@
+{
+ "dpr": 1,
+ "elements": [
+  {
+   "h": 72,
+   "hasText": true,
+   "key": "body",
+   "ph": 72,
+   "pw": 480,
+   "px": 0,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "body",
+   "w": 480,
+   "x": 0,
+   "y": 0
+  },
+  {
+   "h": 42,
+   "hasText": true,
+   "key": "body>main[0]",
+   "ph": 42,
+   "pw": 460,
+   "px": 10,
+   "py": 10,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "main",
+   "w": 460,
+   "x": 10,
+   "y": 10
+  },
+  {
+   "h": 42,
+   "hasText": true,
+   "key": "body>main[0]>div[0]",
+   "ph": 42,
+   "pw": 460,
+   "px": 10,
+   "py": 10,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "flex",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 460,
+   "x": 10,
+   "y": 10
+  },
+  {
+   "h": 40,
+   "hasText": true,
+   "key": "body>main[0]>div[0]>button[0]",
+   "ph": 40,
+   "pw": 60,
+   "px": 10,
+   "py": 10,
+   "style": {
+    "backgroundColor": [
+     191,
+     219,
+     254,
+     1
+    ],
+    "color": [
+     17,
+     24,
+     39,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "button",
+   "w": 60,
+   "x": 10,
+   "y": 10
+  },
+  {
+   "h": 40,
+   "hasText": true,
+   "key": "body>main[0]>div[0]>button[1]",
+   "ph": 40,
+   "pw": 70,
+   "px": 80,
+   "py": 10,
+   "style": {
+    "backgroundColor": [
+     191,
+     219,
+     254,
+     1
+    ],
+    "color": [
+     17,
+     24,
+     39,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "button",
+   "w": 70,
+   "x": 80,
+   "y": 10
+  },
+  {
+   "h": 35,
+   "hasText": true,
+   "key": "body>main[0]>div[0]>button[2]",
+   "ph": 35,
+   "pw": 69.9375,
+   "px": 160,
+   "py": 10,
+   "style": {
+    "backgroundColor": [
+     191,
+     219,
+     254,
+     1
+    ],
+    "color": [
+     17,
+     24,
+     39,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "button",
+   "w": 69.9375,
+   "x": 160,
+   "y": 10
+  },
+  {
+   "h": 42,
+   "hasText": true,
+   "key": "body>main[0]>div[0]>button[3]",
+   "ph": 42,
+   "pw": 35.578125,
+   "px": 239.9375,
+   "py": 10,
+   "style": {
+    "backgroundColor": [
+     191,
+     219,
+     254,
+     1
+    ],
+    "color": [
+     17,
+     24,
+     39,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "button",
+   "w": 35.578125,
+   "x": 239.9375,
+   "y": 10
+  }
+ ],
+ "fonts": {},
+ "hits": [
+  {
+   "key": "body>main[0]>div[0]>button[0]",
+   "x": 48,
+   "y": 20
+  },
+  {
+   "key": "body>main[0]>div[0]>button[1]",
+   "x": 144,
+   "y": 20
+  },
+  {
+   "key": "body>main[0]>div[0]>button[3]",
+   "x": 240,
+   "y": 20
+  },
+  {
+   "key": "body>main[0]>div[0]",
+   "x": 336,
+   "y": 20
+  },
+  {
+   "key": "body>main[0]>div[0]",
+   "x": 432,
+   "y": 20
+  },
+  {
+   "key": "body",
+   "x": 48,
+   "y": 60
+  },
+  {
+   "key": "body",
+   "x": 144,
+   "y": 60
+  },
+  {
+   "key": "body",
+   "x": 240,
+   "y": 60
+  },
+  {
+   "key": "body",
+   "x": 336,
+   "y": 60
+  },
+  {
+   "key": "body",
+   "x": 432,
+   "y": 60
+  },
+  {
+   "key": "html",
+   "x": 48,
+   "y": 100
+  },
+  {
+   "key": "html",
+   "x": 144,
+   "y": 100
+  },
+  {
+   "key": "html",
+   "x": 240,
+   "y": 100
+  },
+  {
+   "key": "html",
+   "x": 336,
+   "y": 100
+  },
+  {
+   "key": "html",
+   "x": 432,
+   "y": 100
+  },
+  {
+   "key": "html",
+   "x": 48,
+   "y": 140
+  },
+  {
+   "key": "html",
+   "x": 144,
+   "y": 140
+  },
+  {
+   "key": "html",
+   "x": 240,
+   "y": 140
+  },
+  {
+   "key": "html",
+   "x": 336,
+   "y": 140
+  },
+  {
+   "key": "html",
+   "x": 432,
+   "y": 140
+  },
+  {
+   "key": "html",
+   "x": 48,
+   "y": 180
+  },
+  {
+   "key": "html",
+   "x": 144,
+   "y": 180
+  },
+  {
+   "key": "html",
+   "x": 240,
+   "y": 180
+  },
+  {
+   "key": "html",
+   "x": 336,
+   "y": 180
+  },
+  {
+   "key": "html",
+   "x": 432,
+   "y": 180
+  }
+ ],
+ "ih": 200,
+ "iw": 480,
+ "ok": true,
+ "text": [
+  {
+   "h": 16,
+   "owner": "body>main[0]>div[0]>button[0]",
+   "text": "Save",
+   "w": 31.921875,
+   "x": 24.03125,
+   "y": 22
+  },
+  {
+   "h": 16,
+   "owner": "body>main[0]>div[0]>button[1]",
+   "text": "Cancel",
+   "w": 43.59375,
+   "x": 93.203125,
+   "y": 22
+  },
+  {
+   "h": 16,
+   "owner": "body>main[0]>div[0]>button[2]",
+   "text": "Odd",
+   "w": 26.46875,
+   "x": 172,
+   "y": 19.5
+  },
+  {
+   "h": 16,
+   "owner": "body>main[0]>div[0]>button[2]",
+   "text": "35",
+   "w": 15.59375,
+   "x": 202.34375,
+   "y": 19.5
+  },
+  {
+   "h": 16,
+   "owner": "body>main[0]>div[0]>button[3]",
+   "text": "42",
+   "w": 15.578125,
+   "x": 249.9375,
+   "y": 23
+  }
+ ]
+}

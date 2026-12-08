@@ -1,0 +1,466 @@
+{
+ "dpr": 1,
+ "elements": [
+  {
+   "h": 80,
+   "hasText": true,
+   "key": "body",
+   "ph": 80,
+   "pw": 480,
+   "px": 0,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "body",
+   "w": 480,
+   "x": 0,
+   "y": 0
+  },
+  {
+   "h": 50,
+   "hasText": true,
+   "key": "body>div[0]",
+   "ph": 50,
+   "pw": 460,
+   "px": 10,
+   "py": 10,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "flex",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 460,
+   "x": 10,
+   "y": 10
+  },
+  {
+   "h": 40,
+   "hasText": true,
+   "key": "body>div[0]>button[0]",
+   "ph": 40,
+   "pw": 90,
+   "px": 10,
+   "py": 10,
+   "style": {
+    "backgroundColor": [
+     191,
+     219,
+     254,
+     1
+    ],
+    "color": [
+     17,
+     24,
+     39,
+     1
+    ],
+    "display": "flex",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "button",
+   "w": 90,
+   "x": 10,
+   "y": 10
+  },
+  {
+   "h": 40,
+   "hasText": true,
+   "key": "body>div[0]>button[0]>span[0]",
+   "ph": 40,
+   "pw": 26.453125,
+   "px": 22,
+   "py": 10,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     17,
+     24,
+     39,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "span",
+   "w": 26.453125,
+   "x": 22,
+   "y": 10
+  },
+  {
+   "h": 40,
+   "hasText": true,
+   "key": "body>div[0]>button[1]",
+   "ph": 40,
+   "pw": 90,
+   "px": 110,
+   "py": 10,
+   "style": {
+    "backgroundColor": [
+     254,
+     202,
+     202,
+     1
+    ],
+    "color": [
+     17,
+     24,
+     39,
+     1
+    ],
+    "display": "grid",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "button",
+   "w": 90,
+   "x": 110,
+   "y": 10
+  },
+  {
+   "h": 40,
+   "hasText": true,
+   "key": "body>div[0]>button[1]>span[0]",
+   "ph": 40,
+   "pw": 66,
+   "px": 122,
+   "py": 10,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     17,
+     24,
+     39,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "span",
+   "w": 66,
+   "x": 122,
+   "y": 10
+  },
+  {
+   "h": 40,
+   "hasText": true,
+   "key": "body>div[0]>button[2]",
+   "ph": 40,
+   "pw": 90,
+   "px": 210,
+   "py": 10,
+   "style": {
+    "backgroundColor": [
+     167,
+     243,
+     208,
+     1
+    ],
+    "color": [
+     17,
+     24,
+     39,
+     1
+    ],
+    "display": "flex",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "button",
+   "w": 90,
+   "x": 210,
+   "y": 10
+  },
+  {
+   "h": 18,
+   "hasText": true,
+   "key": "body>div[0]>button[2]>span[0]",
+   "ph": 18,
+   "pw": 33.46875,
+   "px": 222,
+   "py": 21,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     17,
+     24,
+     39,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "span",
+   "w": 33.46875,
+   "x": 222,
+   "y": 21
+  },
+  {
+   "h": 40,
+   "hasText": true,
+   "key": "body>div[0]>div[3]",
+   "ph": 40,
+   "pw": 114,
+   "px": 310,
+   "py": 10,
+   "style": {
+    "backgroundColor": [
+     191,
+     219,
+     254,
+     1
+    ],
+    "color": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 114,
+   "x": 310,
+   "y": 10
+  }
+ ],
+ "fonts": {},
+ "hits": [
+  {
+   "key": "body>div[0]>button[0]>span[0]",
+   "x": 48,
+   "y": 20
+  },
+  {
+   "key": "body>div[0]>button[1]>span[0]",
+   "x": 144,
+   "y": 20
+  },
+  {
+   "key": "body>div[0]>button[2]",
+   "x": 240,
+   "y": 20
+  },
+  {
+   "key": "body>div[0]>div[3]",
+   "x": 336,
+   "y": 20
+  },
+  {
+   "key": "body>div[0]",
+   "x": 432,
+   "y": 20
+  },
+  {
+   "key": "body",
+   "x": 48,
+   "y": 60
+  },
+  {
+   "key": "body",
+   "x": 144,
+   "y": 60
+  },
+  {
+   "key": "body",
+   "x": 240,
+   "y": 60
+  },
+  {
+   "key": "body",
+   "x": 336,
+   "y": 60
+  },
+  {
+   "key": "body",
+   "x": 432,
+   "y": 60
+  },
+  {
+   "key": "html",
+   "x": 48,
+   "y": 100
+  },
+  {
+   "key": "html",
+   "x": 144,
+   "y": 100
+  },
+  {
+   "key": "html",
+   "x": 240,
+   "y": 100
+  },
+  {
+   "key": "html",
+   "x": 336,
+   "y": 100
+  },
+  {
+   "key": "html",
+   "x": 432,
+   "y": 100
+  },
+  {
+   "key": "html",
+   "x": 48,
+   "y": 140
+  },
+  {
+   "key": "html",
+   "x": 144,
+   "y": 140
+  },
+  {
+   "key": "html",
+   "x": 240,
+   "y": 140
+  },
+  {
+   "key": "html",
+   "x": 336,
+   "y": 140
+  },
+  {
+   "key": "html",
+   "x": 432,
+   "y": 140
+  },
+  {
+   "key": "html",
+   "x": 48,
+   "y": 180
+  },
+  {
+   "key": "html",
+   "x": 144,
+   "y": 180
+  },
+  {
+   "key": "html",
+   "x": 240,
+   "y": 180
+  },
+  {
+   "key": "html",
+   "x": 336,
+   "y": 180
+  },
+  {
+   "key": "html",
+   "x": 432,
+   "y": 180
+  }
+ ],
+ "ih": 200,
+ "iw": 480,
+ "ok": true,
+ "text": [
+  {
+   "h": 16,
+   "owner": "body>div[0]>button[0]>span[0]",
+   "text": "Flex",
+   "w": 26.453125,
+   "x": 22,
+   "y": 11
+  },
+  {
+   "h": 16,
+   "owner": "body>div[0]>button[1]>span[0]",
+   "text": "Grid",
+   "w": 26.453125,
+   "x": 141.765625,
+   "y": 11
+  },
+  {
+   "h": 16,
+   "owner": "body>div[0]>button[2]>span[0]",
+   "text": "Inline",
+   "w": 33.46875,
+   "x": 222,
+   "y": 22
+  },
+  {
+   "h": 16,
+   "owner": "body>div[0]>div[3]",
+   "text": "Div",
+   "w": 20.234375,
+   "x": 322,
+   "y": 11
+  },
+  {
+   "h": 16,
+   "owner": "body>div[0]>div[3]",
+   "text": "role",
+   "w": 23.359375,
+   "x": 346.109375,
+   "y": 11
+  }
+ ]
+}

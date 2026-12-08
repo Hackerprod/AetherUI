@@ -1,0 +1,25 @@
+{
+  "viewports": [
+    [
+      480,
+      200
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "text:*:0:words",
+      "reason": "VIS-03 harness limitation, not an engine gap: Chrome's DOM word records carry the source text, the engine reports the text-transformed words (text-transform:uppercase); widths and lines are equal"
+    },
+    {
+      "id": "pixels:edge-away:*",
+      "reason": "Pixel rasterisation only, outside BTN-CENTER: all box, style, hit-test and text-line gates (including the text line y that this item moves) pass; the residual edge pixels are the Arial weight-900 uppercase glyph edges and the engine's 2px outset border painting (border-style painting is a separate backlog item)"
+    },
+    {
+      "id": "pixels:edge-safety",
+      "reason": "Pixel rasterisation only, outside BTN-CENTER: all box, style, hit-test and text-line gates (including the text line y that this item moves) pass; the residual edge pixels are the Arial weight-900 uppercase glyph edges and the engine's 2px outset border painting (border-style painting is a separate backlog item)"
+    }
+  ]
+}

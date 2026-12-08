@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BTN-CENTER min_height</title>
+<style>
+/* BTN-CENTER: a <button>'s flow content is centred in its FINAL border box (Blink AlignBlockContent, safe alignment). Arial only. */
+html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial}
+body{font-size:14px;line-height:18px;padding:10px}
+button{font-family:Arial;font-size:14px;line-height:18px;color:#111827;background:#bfdbfe;border:0;margin:0 10px 0 0;padding:0 12px}
+.r{display:flex;align-items:flex-start;margin-bottom:10px}
+main button{min-height:40px;padding:10px}.b{padding:2px 6px;border:2px solid #1e3a8a;width:70px}.c{min-height:35px;padding:0 12px}.d{min-height:42px}
+</style>
+</head>
+<body>
+<main><div class="r"><button style="width:60px">Save</button><button class="b">Cancel</button><button class="c">Odd 35</button><button class="d">42</button></div></main>
+</body>
+</html>
