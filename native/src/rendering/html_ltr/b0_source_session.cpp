@@ -1,3 +1,4 @@
+#include "../../style_runtime/integral_font_projection.h"
 #include "b0_source_session.h"
 #include "image_registry.h"
 #include "../../style_runtime/dom_stylesheet.h"
@@ -345,7 +346,7 @@ struct B0SourceSession::State {
   // Ciclo 16 (Cambio M2): el env lleva la escala del viewport (dpi 1 o 2,
   // M2b) y la raiz escalada (16*s) para que REM resuelva en fisico.
   const float scale = float(viewport.dpi);
-  aether_style_runtime_options_t options{};aether_style_environment_t env{float(viewport.width),float(viewport.height),scale,16.f*scale,0,0,0};core(aether_style_runtime_create(&options,&env,nullptr,nullptr,&runtime));int64_t id{};
+  aether_style_runtime_options_t options{};aether_style_environment_t env{float(viewport.width),float(viewport.height),scale,16.f*scale,0,0,0};core(aether_style_runtime_create(&options,&env,nullptr,nullptr,&runtime));aether_style_runtime_set_integral_font_projection(runtime,true);int64_t id{};
   core(aether_style_runtime_add_stylesheet(runtime,b0_ua,0,"private-b0-source-v1",&id,nullptr));
   for(size_t i=0;i<styles.size();++i)core(aether::style::add_dom_stylesheet(runtime,doc,styles[i],i,&id));
   if(!aether::style::b0_source_stylesheets_accepted(runtime))fail(AETHER_B0_REASON_CSS_LOSS);

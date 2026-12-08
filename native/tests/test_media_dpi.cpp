@@ -81,6 +81,32 @@ void expect_background(float dpi, const std::string& css, float size_x, float si
     aether_computed_style_free(&st);
     aether_style_map_destroy(map); aether_style_runtime_destroy(rt); aether_doc_destroy(doc);
 }
+
+// DPI-01 (font rounding): the flat computed font-size / line-height keep the exact physical value at a fractional dpi
+// (Chrome keeps fractional computed sizes and only snaps when painting): 15px at 1.5 = 22.5, line-height 18px = 27.
+void expect_font(float dpi, const std::string& css, float font, float line) {
+    aether_doc_t doc{}; aether_style_runtime_t rt{}; aether_style_map_t map{};
+    aether_style_environment_t env{round(500 * dpi), round(400 * dpi), 1, 16, 0, 0, 0};
+    env.dpi_scale = dpi; env.root_font_size = 16 * dpi;
+    aether_doc_create(&doc);
+    aether_doc_parse_html(doc, "<html><body><div id='a'>x</div></body></html>");
+    aether_style_runtime_options_t o{};
+    aether_style_runtime_create(&o, &env, nullptr, nullptr, &rt);
+    int64_t sheet = 0;
+    std::string s = "html,body,div{display:block;margin:0;padding:0;border:0}#a{" + css + "}";
+    aether_style_runtime_add_stylesheet(rt, s.c_str(), 0, "x.css", &sheet, nullptr);
+    aether_style_update_t* u = nullptr;
+    int n = aether_style_runtime_resolve_subtree(rt, aether_doc_get_document_element(doc), &u);
+    aether_style_updates_free(u, n);
+    aether_style_runtime_create_resolved_style_map(rt, doc, &map);
+    auto h = aether_style_map_get(map, aether_doc_get_element_by_id(doc, "a"));
+    aether_computed_style_t st{}; aether_computed_style_copy(h, &st);
+    const std::string what = css + " @dpr " + std::to_string(dpi);
+    need(std::fabs(st.font_size - font) < 0.001f, what + " font_size " + std::to_string(st.font_size));
+    if (line > 0) need(std::fabs(st.line_height - line) < 0.001f, what + " line_height " + std::to_string(st.line_height));
+    aether_computed_style_free(&st);
+    aether_style_map_destroy(map); aether_style_runtime_destroy(rt); aether_doc_destroy(doc);
+}
 }
 int main() {
     // Headline: logical 626 wide at dpr 1.5 is 939 physical px; min-width:700px must NOT match.
@@ -136,6 +162,12 @@ int main() {
     expect_background(2.f, bg, 40, 60, 20, 10);
     // em/rem resolve against the physical font sizes (16*dpr): 2em = 2*16*2, 1rem = 16*2
     expect_background(2.f, "background-image:linear-gradient(red,blue);background-size:2em 1rem;background-position:1rem 0", 64, 32, 32, 0);
+    expect_font(1.f, "font-size:15px;line-height:18px", 15, 18);
+    expect_font(1.25f, "font-size:15px;line-height:18px", 18.75f, 22.5f);
+    expect_font(1.5f, "font-size:15px;line-height:18px", 22.5f, 27);
+    expect_font(1.5f, "font-size:13px", 19.5f, 0);
+    expect_font(2.f, "font-size:15px;line-height:18px", 30, 36);
+    expect_font(1.25f, "font-size:1.1rem", 22, 0);    // 1.1 * (16 * 1.25)
     std::printf("fails=%d\n", fails);
     return fails ? 1 : 0;
 }

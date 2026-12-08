@@ -1,3 +1,4 @@
+#include "../../style_runtime/integral_font_projection.h"
 #include "session.h"
 #include "session_validation.h"
 #include "admission.h"
@@ -74,7 +75,7 @@ struct HtmlLtrSession::State {
   // Ciclo 16 (Cambio M2): el env lleva la escala del viewport (dpi 1 o 2,
   // M2b) y la raiz escalada (16*s) para que REM resuelva en fisico.
   const float scale = float(viewport.dpi);
-  aether_style_runtime_options_t options{};aether_style_environment_t env{float(viewport.width),float(viewport.height),scale,16.f*scale,0,0,0};core(aether_style_runtime_create(&options,&env,nullptr,nullptr,&runtime));int64_t id{};std::string stylesheet=ua;
+  aether_style_runtime_options_t options{};aether_style_environment_t env{float(viewport.width),float(viewport.height),scale,16.f*scale,0,0,0};core(aether_style_runtime_create(&options,&env,nullptr,nullptr,&runtime));aether_style_runtime_set_integral_font_projection(runtime,true);int64_t id{};std::string stylesheet=ua;
   // Ciclo 12 (D2): el prefijo de la UA cambió con el Cambio 3 (ahora
   // "html,body,div,h1,p,img {"); el find/replace debe usar el prefijo
   // nuevo (con el viejo, require(start==0) lanzaba -14 en perfil 2).

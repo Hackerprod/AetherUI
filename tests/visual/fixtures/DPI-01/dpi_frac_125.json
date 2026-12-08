@@ -1,0 +1,19 @@
+{
+ "viewports": [
+  [
+   500,
+   300
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "pixels:text-bbox:#p15:1",
+   "reason": "Text ink width at dpr 1.25 only: the second line of the paragraph has its ink bbox right edge 5 px (1.4%) further right in the engine than in Chrome (364 vs 359) while the line boxes, line breaks, line widths (gated) and every layout box match (box_maxd 0.0); same finding as #txt:1 in dpi_125. Passes at dpr 1, 1.5 and 2. Open: DirectWrite glyph advance/hinting at a 1.25 scaled size vs Chrome subpixel positioning; not a layout or font-rounding issue (layout is exact since the unrounded font projection)."
+  }
+ ],
+ "dpr": 1.25,
+ "note": "DPI-01 fractional font sizes (15px/13px/line-height 1.5) at a fractional device scale: Chrome keeps the fractional computed size and only snaps when painting; the engine used to round the font-size and line-height to whole device px."
+}

@@ -1,0 +1,14 @@
+{
+ "viewports": [
+  [
+   500,
+   300
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [],
+ "dpr": 1.5,
+ "note": "DPI-01 fractional font sizes (15px/13px/line-height 1.5) at a fractional device scale: Chrome keeps the fractional computed size and only snaps when painting; the engine used to round the font-size and line-height to whole device px."
+}

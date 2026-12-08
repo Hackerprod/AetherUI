@@ -2481,6 +2481,9 @@ void builtin_properties_register(style_property_registry_s* reg) {
                     for (int i = 0; i < 7; ++i) if (value == names[i]) font *= factors[i];
                 }
                 if (!std::isfinite(font)) throw std::overflow_error("Non-finite computed font-size");
+                // DPI-01: the flat projection keeps the exact computed size (Chrome keeps fractional font sizes and only snaps
+                // at paint). Only the B0 / html_ltr profile (integer inventory, floor(size)==size gates) opts in to the
+                // legacy Ciclo 17 half-up rounding at fractional dpi (integral_font_projection).
                 // Ciclo 17 (R1): la proyeccion plana redondea half-up cuando
                 // la escala es fraccionaria (el gate B0 :194 exige entero y
                 // la superficie :48 compara contra el inventario entero
@@ -2488,7 +2491,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 // resuelven contra self_font_size exacto (§0.2, §1.2).
                 // La guarda hace el cambio identidad a dpi 1 y 2.
                 const float dpi_scale = m.read().inputs().dpi_scale;
-                c.style->font_size = std::max(0.f, dpi_scale != std::floor(dpi_scale) ? std::round(font) : font);
+                c.style->font_size = std::max(0.f, (m.read().inputs().integral_font_projection && dpi_scale != std::floor(dpi_scale)) ? std::round(font) : font);
                 m.set_self_font_size(std::max(0.f, font));
                 auto dep = m.property_dependencies();
                 if (dep & (MEASURE_SELF_FONT | MEASURE_PERCENTAGE)) dep = (dep & ~MEASURE_SELF_FONT) | MEASURE_PARENT;
@@ -2526,7 +2529,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 // daria (19,18) y el gate lh<size rechaza). measures quedan en float.
                 if (resolved_absolute) {
                     const float dpi_scale = m.read().inputs().dpi_scale;
-                    c.style->line_height = static_cast<float>(dpi_scale != std::floor(dpi_scale) ? std::round(used_height) : used_height);
+                    c.style->line_height = static_cast<float>((m.read().inputs().integral_font_projection && dpi_scale != std::floor(dpi_scale)) ? std::round(used_height) : used_height);
                 }
                 return;
             }

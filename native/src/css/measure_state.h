@@ -20,6 +20,7 @@ struct document_measure_context_s {
     float viewport_width = 0, viewport_height = 0;
     float initial_font_size = 16, root_font_size = 16;
     float dpi_scale = 1;
+    bool integral_font_projection = false;   // DPI-01: B0 profile only (see style_runtime/integral_font_projection.h)
     uint64_t generation = 0, identity = 0;
 };
 enum class measure_line_height_kind_e { normal, number, absolute_css_px };
@@ -73,10 +74,11 @@ struct measure_inputs_s {
     float viewport_width, viewport_height;
     float initial_font_size, root_font_size;
     float dpi_scale = 1;
+    bool integral_font_projection = false;
 };
 inline measure_inputs_s measure_make_inputs(const measure_state_s& state, float self_font_size) {
     const auto& d = *state.document;
-    return {self_font_size, d.viewport_width, d.viewport_height, d.initial_font_size, d.root_font_size, d.dpi_scale};
+    return {self_font_size, d.viewport_width, d.viewport_height, d.initial_font_size, d.root_font_size, d.dpi_scale, d.integral_font_projection};
 }
 inline uint32_t measure_property_dependencies(const measure_state_s& state, const std::string& property) {
     const auto found = state.property_dependencies.find(property);

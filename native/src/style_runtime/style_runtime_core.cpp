@@ -167,6 +167,7 @@ struct aether_style_runtime_s {
 #endif
     aether_style_runtime_options_t options{};
     aether_style_environment_t environment{};
+    bool integral_font_projection = false;   // DPI-01: B0 profile only
     aether_style_diagnostic_fn diag_cb = nullptr;
     void* diag_user_data = nullptr;
     const style_value_audit_s* value_audit = nullptr; // borrowed synchronous observer
@@ -1292,6 +1293,9 @@ static void prepare_tree(aether_style_runtime_s* staged, aether_node_s* node,
         if (!child->is_generated) prepare_tree(staged, child, next_parent, next_inherited, links, order, selector_context);
 }
 
+void aether_style_runtime_set_integral_font_projection(aether_style_runtime_t runtime, bool enabled) noexcept {
+    if (runtime) runtime->integral_font_projection = enabled;
+}
 AETHER_API aether_status_t aether_style_runtime_create(
     const aether_style_runtime_options_t* options,
     const aether_style_environment_t* environment,
@@ -1542,6 +1546,7 @@ static aether_status_t prepare_revision_impl(
         staged.same_stage_test_hooks=runtime->same_stage_test_hooks;
 #endif
         staged.options = runtime->options; staged.environment = requested_environment;
+        staged.integral_font_projection = runtime->integral_font_projection;
         if (isolate_legacy_root && root != document && root->parent && root->parent->type != AETHER_NODE_DOCUMENT)
             staged.legacy_inheritance_root = root;
 #if AETHER_EFFECT_CAPTURE
@@ -1569,6 +1574,7 @@ static aether_status_t prepare_revision_impl(
         staged.document_measures->initial_font_size = requested_environment.root_font_size;
         staged.document_measures->root_font_size = requested_environment.root_font_size;
         staged.document_measures->dpi_scale = requested_environment.dpi_scale;
+        staged.document_measures->integral_font_projection = runtime->integral_font_projection;
         staged.document_measures->generation = runtime->generation + 1;
         staged.document_measures->identity = aether_node_identity(document);
         transaction->diagnostics = std::make_unique<stylesheet_diagnostics_s>(runtime->diag_cb, runtime->diag_user_data);
