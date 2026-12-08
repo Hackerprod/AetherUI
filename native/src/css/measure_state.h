@@ -391,8 +391,9 @@ inline void measure_compute_paint_lengths(aether_computed_style_t& style, const 
     };
     for (int32_t i = 0; i < style.background_layers.count; ++i) {
         auto& layer = style.background_layers.items[i];
-        convert(layer.position_x); convert(layer.position_y);
-        convert(layer.size_x); convert(layer.size_y);
+        // DPI-01: position/size come from the measure longhands via
+        // measure_apply_background_longhands above and are ALREADY computed
+        // (physical px) when the longhand is applied; converting again scaled px by dpi twice.
         gradient(layer.gradient);
     }
     gradient(style.text_gradient);

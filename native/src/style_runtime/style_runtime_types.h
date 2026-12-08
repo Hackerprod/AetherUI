@@ -356,6 +356,7 @@ struct media_condition_s {
         not_,
         length_feature,
         enum_feature,
+        resolution_feature,
     } kind = kind_t::always_true;
 
     media_condition_s* left   = nullptr;
@@ -380,6 +381,11 @@ struct media_condition_s {
     } enum_feature = {};
 
     int32_t enum_value = 0;
+
+    // resolution_feature: compared against env->dpi_scale (dppx).
+    // resolution_cmp: 0 equals, 1 min, 2 max.
+    double resolution_dppx = 0.0;
+    uint8_t resolution_cmp = 0;
 };
 
 inline media_condition_s* media_condition_always() {

@@ -3,6 +3,9 @@
 #include "media_condition_allocation_scope.h"
 #include "css_component_tokens.h"
 #include "../css/css_length_internal.h"
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -88,14 +91,21 @@ static bool media_feature_matches(const media_condition_s* node, const aether_st
             node->length_feature == media_condition_s::length_feature_t::min_width ||
             node->length_feature == media_condition_s::length_feature_t::max_width ||
             node->length_feature == media_condition_s::length_feature_t::width_equals;
-        float actual = is_width ? env->viewport_width : env->viewport_height;
+        // DPI-01: the environment viewport and root font size are PHYSICAL
+        // pixels (engine-owned scale); media queries compare CSS (logical)
+        // pixels, exactly like a browser at devicePixelRatio == dpi_scale.
+        const float dpi = (std::isfinite(env->dpi_scale) && env->dpi_scale > 0.f) ? env->dpi_scale : 1.f;
+        const float logical_w = env->viewport_width / dpi;
+        const float logical_h = env->viewport_height / dpi;
+        const float logical_font = env->root_font_size / dpi;
+        float actual = is_width ? logical_w : logical_h;
         float expected = aether_css_length_resolve(
             node->length_value,
             actual,
-            env->root_font_size,
-            env->root_font_size,
-            env->viewport_width,
-            env->viewport_height);
+            logical_font,
+            logical_font,
+            logical_w,
+            logical_h);
         if (!std::isfinite(expected)) return false;
         switch (node->length_feature) {
         case media_condition_s::length_feature_t::min_width:
@@ -106,6 +116,16 @@ static bool media_feature_matches(const media_condition_s* node, const aether_st
             return actual <= expected;
         default:
             return std::fabs(actual - expected) < 0.01f;
+        }
+    }
+    case media_condition_s::kind_t::resolution_feature: {
+        const float dpi = (std::isfinite(env->dpi_scale) && env->dpi_scale > 0.f) ? env->dpi_scale : 1.f;
+        const double actual = dpi;
+        const double expected = node->resolution_dppx;
+        switch (node->resolution_cmp) {
+        case 1: return actual >= expected - 1e-6;
+        case 2: return actual <= expected + 1e-6;
+        default: return std::fabs(actual - expected) < 1e-4;
         }
     }
     case media_condition_s::kind_t::enum_feature:
@@ -440,6 +460,48 @@ static media_condition_s* parse_term(
     }
 
     if (evidence) { evidence->profile_supported = false; evidence->saw_unknown_or_discarded = true; }
+
+    // resolution / device-pixel-ratio (DPI-01): compared with env->dpi_scale.
+    {
+        uint8_t cmp = 0;
+        bool is_resolution = true, plain_number = false;
+        if (name == "resolution") cmp = 0;
+        else if (name == "min-resolution") cmp = 1;
+        else if (name == "max-resolution") cmp = 2;
+        else if (name == "-webkit-device-pixel-ratio") { cmp = 0; plain_number = true; }
+        else if (name == "-webkit-min-device-pixel-ratio") { cmp = 1; plain_number = true; }
+        else if (name == "-webkit-max-device-pixel-ratio") { cmp = 2; plain_number = true; }
+        else is_resolution = false;
+        if (is_resolution) {
+            const std::string lv = str_to_lower(value);
+            size_t split = 0;
+            while (split < lv.size() && (std::isdigit(static_cast<unsigned char>(lv[split])) ||
+                   lv[split] == '.' || lv[split] == '+' || lv[split] == '-' ||
+                   ((lv[split] == 'e') && split + 1 < lv.size() &&
+                    (std::isdigit(static_cast<unsigned char>(lv[split + 1])) || lv[split + 1] == '-' || lv[split + 1] == '+')))) ++split;
+            const std::string num = lv.substr(0, split);
+            const std::string unit = lv.substr(split);
+            char* end = nullptr;
+            double v = num.empty() ? -1.0 : std::strtod(num.c_str(), &end);
+            double dppx = -1.0;
+            if (std::isfinite(v) && v >= 0.0 && !num.empty() && end && *end == '\0') {
+                if (plain_number) { if (unit.empty()) dppx = v; }
+                else if (unit == "dppx" || unit == "x") dppx = v;
+                else if (unit == "dpi") dppx = v / 96.0;
+                else if (unit == "dpcm") dppx = v * 2.54 / 96.0;
+            }
+            if (dppx < 0.0) {
+                emit_diag(diag, diag_data, "AUIMED005", name.c_str(), value.c_str(),
+                          ("Invalid value '" + value + "' for media feature '" + name + "'.").c_str());
+                return media_condition_unknown();
+            }
+            auto* node = allocate_media_node(scope);
+            node->kind = media_condition_s::kind_t::resolution_feature;
+            node->resolution_dppx = dppx;
+            node->resolution_cmp = cmp;
+            return node;
+        }
+    }
 
     // prefers-color-scheme
     if (name == "prefers-color-scheme") {

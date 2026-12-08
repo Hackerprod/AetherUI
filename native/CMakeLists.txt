@@ -1116,6 +1116,11 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_viewport_units_test PRIVATE AetherUI::Core)
     add_test(NAME aether.viewport-units COMMAND aether_viewport_units_test)
 
+    # DPI-01: media queries compare logical px (physical viewport / dpi_scale); resolution features.
+    add_executable(aether_media_dpi_test tests/test_media_dpi.cpp)
+    target_link_libraries(aether_media_dpi_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.media-dpi COMMAND aether_media_dpi_test)
+
     # GAP-01: flat computed gap resolves rem/em/vw/vh/dpi like the contextual sidecar (was 16px / 1920x1080).
     add_executable(aether_gap_units_test tests/test_gap_units.cpp)
     target_link_libraries(aether_gap_units_test PRIVATE AetherUI::Core)
