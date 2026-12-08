@@ -79,5 +79,16 @@ label { cursor: default; }
 textarea { cursor: text; }
 input:is([type="checkbox" i], [type="radio" i], [type="submit" i], [type="button" i], [type="reset" i], [type="range" i], [type="file" i], [type="color" i]) { cursor: default; }
 input[type="image" i] { cursor: pointer; }
-input[disabled], textarea[disabled], select[disabled], button[disabled], input:disabled, textarea:disabled, select:disabled { cursor: default; })css";
+input[disabled], textarea[disabled], select[disabled], button[disabled], input:disabled, textarea:disabled, select:disabled { cursor: default; }
+/* UA-C 3: replaced elements and controls clip their overflow (computed `clip`, no scroll container, no layout effect).
+   Blink html.css:186-189 `video, canvas, img {overflow:clip}` (author can override: not important); :191-194
+   `iframe, embed, object {overflow:clip !important}`; :1131-1134 `input:not([type=range i],[type=checkbox i],[type=radio i])
+   {overflow:clip !important}`; :1345 `select:not(:-internal-list-box){overflow:clip !important}` (the base-select branch).
+   `!important` in the UA layer beats author normal declarations here (cascade compares importance before layer), as in Chrome
+   (an author `overflow:visible` on a text input computes clip). Not done: textarea (Chrome visible->auto, the engine has no
+   textarea scroller yet), inline svg (svg.css `svg:not(:root){overflow:hidden}`, the engine has no svg element), button and
+   checkbox/radio/range (visible). */
+img, video, canvas { overflow: clip; }
+iframe, object, embed, select { overflow: clip !important; }
+input:not([type="checkbox" i]):not([type="radio" i]):not([type="range" i]) { overflow: clip !important; })css";
 }

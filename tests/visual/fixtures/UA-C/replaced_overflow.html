@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UA-C replaced overflow</title>
+<style>
+/* Registered with the VIS-01 harness (replaced_overflow.json). The computed overflow of replaced elements and controls is the UA
+   default under test; every element gets an explicit box and the same background so geometry/pixels are identical and only the
+   computed style differs. `clip` is folded to nothing here: the harness compares the raw keyword (Chrome clip == engine clip).
+   img/video/canvas take an author overflow, input/iframe take none (UA !important). Checkbox/radio/select are covered by the
+   native test (the engine has no native widgets for them). */
+html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial}
+body{font-size:14px;line-height:18px;width:380px}
+div.row{height:34px}
+.b{display:inline-block;width:40px;height:30px;margin:0 6px 0 0;padding:0;border:0;background:#ccd;vertical-align:top}
+input.b,button.b{color:#000;box-sizing:border-box;font-family:Arial;font-size:14px;border:1px solid #888;background:#dde}
+</style>
+</head>
+<body>
+<div class="row"><img id="img" class="b" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII="><img id="imgv" class="b" style="overflow:visible" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII="><img id="imgh" class="b" style="overflow:hidden" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII="><canvas id="cv" class="b"></canvas><video id="vd" class="b"></video><iframe id="fr" class="b" src="about:blank"></iframe></div>
+<div class="row"><input id="t" class="b" type="text"><input id="tv" class="b" type="text" style="overflow:visible"><input id="th" class="b" type="text" style="overflow:hidden"><input id="pw" class="b" type="password"><input id="sb" class="b" type="submit" value=""><button id="bt" class="b"></button><button id="bth" class="b" style="overflow:hidden"></button></div>
+<div class="row"><div id="dv" class="b"></div><div id="dh" class="b" style="overflow:hidden"></div><span id="sp" class="b"></span></div>
+</body>
+</html>

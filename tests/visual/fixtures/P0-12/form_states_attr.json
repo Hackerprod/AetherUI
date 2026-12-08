@@ -9,37 +9,5 @@
   "Arial"
  ],
  "xfail": [
-  {
-   "id": "style:#i1:overflowX",
-   "reason": "Engine gap (P1-02): input has no overflow:clip default"
-  },
-  {
-   "id": "style:#i2:overflowX",
-   "reason": "Engine gap (P1-02): input has no overflow:clip default"
-  },
-  {
-   "id": "style:#i3:overflowX",
-   "reason": "Engine gap (P1-02): input has no overflow:clip default"
-  },
-  {
-   "id": "style:#i4:overflowX",
-   "reason": "Engine gap (P1-02): input has no overflow:clip default"
-  },
-  {
-   "id": "style:#i1:overflowY",
-   "reason": "Engine gap (P1-02): input has no overflow:clip default"
-  },
-  {
-   "id": "style:#i2:overflowY",
-   "reason": "Engine gap (P1-02): input has no overflow:clip default"
-  },
-  {
-   "id": "style:#i3:overflowY",
-   "reason": "Engine gap (P1-02): input has no overflow:clip default"
-  },
-  {
-   "id": "style:#i4:overflowY",
-   "reason": "Engine gap (P1-02): input has no overflow:clip default"
-  }
  ]
 }

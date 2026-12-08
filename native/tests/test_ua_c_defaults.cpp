@@ -186,9 +186,52 @@ static void t2_th_text_align() {
     }
 }
 
+// ---- 3. overflow:clip for replaced elements and controls ---------------------------------------------------------
+static bool ov(Page& p, const char* id, int v) { return p.S(id).overflow_x == v && p.S(id).overflow_y == v; }
+
+static void t3_overflow_clip() {
+    // Chrome 159: img video canvas iframe object embed select = clip; input except checkbox/radio/range = clip; checkbox/radio/
+    // range, button, span, div = visible. textarea (auto) and inline svg (hidden) are NOT modelled (documented in the UA sheet).
+    Page p(R"(<body><img id="img"><video id="video"></video><canvas id="canvas"></canvas><iframe id="iframe"></iframe>
+<object id="object"></object><embed id="embed"><select id="select"></select>
+<input id="text"><input id="pw" type="password"><input id="email" type="email"><input id="num" type="number"><input id="search" type="search">
+<input id="tel" type="tel"><input id="url" type="url"><input id="date" type="date"><input id="file" type="file"><input id="color" type="color">
+<input id="sub" type="submit"><input id="btn" type="button"><input id="rst" type="reset"><input id="image" type="image"><input id="TEXTU" type="TEXT">
+<input id="cb" type="checkbox"><input id="rd" type="radio"><input id="rg" type="range"><input id="CB" type="CheckBox">
+<button id="button">b</button><span id="span">s</span><div id="div">d</div><textarea id="ta"></textarea></body>)");
+    check(p.ok, "t3 setup");
+    for (const char* id : {"img", "video", "canvas", "iframe", "object", "embed", "select", "text", "pw", "email", "num", "search", "tel",
+                           "url", "date", "file", "color", "sub", "btn", "rst", "image", "TEXTU"})
+        check(ov(p, id, AETHER_OVERFLOW_CLIP), std::string("#") + id + " overflow clip");
+    for (const char* id : {"cb", "rd", "rg", "CB", "button", "span", "div", "ta"})
+        check(ov(p, id, AETHER_OVERFLOW_VISIBLE), std::string("#") + id + " overflow visible");
+    {
+        // img/video/canvas are NOT important: an author overflow wins (Chrome: visible / hidden). The important group
+        // (input, select, iframe, object, embed) ignores author normal declarations (Chrome: author visible/hidden/auto -> clip).
+        Page q(R"(<body><img id="i1" style="overflow:visible"><img id="i2" style="overflow:hidden"><canvas id="c1" style="overflow:auto"></canvas>
+<input id="t1" style="overflow:visible"><input id="t2" style="overflow:hidden"><input id="t3" style="overflow:auto">
+<select id="s1" style="overflow:visible"></select><iframe id="f1" style="overflow:hidden"></iframe><embed id="e1" style="overflow:visible">
+<input id="cb1" type="checkbox" style="overflow:hidden"><button id="b1" style="overflow:hidden">b</button></body>)");
+        check(ov(q, "i1", AETHER_OVERFLOW_VISIBLE), "author overflow:visible on img wins");
+        check(ov(q, "i2", AETHER_OVERFLOW_HIDDEN), "author overflow:hidden on img wins");
+        check(ov(q, "c1", AETHER_OVERFLOW_AUTO), "author overflow:auto on canvas wins");
+        for (const char* id : {"t1", "t2", "t3", "s1", "f1", "e1"})
+            check(ov(q, id, AETHER_OVERFLOW_CLIP), std::string("UA !important beats author normal on #") + id);
+        check(ov(q, "cb1", AETHER_OVERFLOW_HIDDEN), "checkbox takes the author overflow");
+        check(ov(q, "b1", AETHER_OVERFLOW_HIDDEN), "button takes the author overflow");
+    }
+    {
+        // A plain author stylesheet rule loses to the UA !important (an author !important would win by layer order: documented
+        // divergence of the same kind as the existing input[type=hidden] rule).
+        Page q(R"(<body><input id="t1"></body>)", "input{overflow:visible}");
+        check(ov(q, "t1", AETHER_OVERFLOW_CLIP), "author stylesheet overflow:visible loses to the UA !important");
+    }
+}
+
 int main() {
     t1_cursor();
     t2_th_text_align();
+    t3_overflow_clip();
     if (g_failures) { std::fprintf(stderr, "%d failure(s)\n", g_failures); return 1; }
     std::puts("OK: UA-C defaults");
     return 0;

@@ -10,14 +10,6 @@
  ],
  "xfail": [
   {
-   "id": "style:#i1:overflowX",
-   "reason": "Engine gap (forms P1-02): Chrome reports overflow-x:clip for <input>, the engine UA stylesheet leaves visible; unrelated to letter-spacing"
-  },
-  {
-   "id": "style:#i1:overflowY",
-   "reason": "Engine gap (forms P1-02): Chrome reports overflow-y:clip for <input>, the engine UA stylesheet leaves visible; unrelated to letter-spacing"
-  },
-  {
    "id": "pixels:edge-away:#i1",
    "reason": "Harness limitation: the value text of an <input> is not a text record, so its anti-aliased ink counts as edge pixels away from box edges (engine text is ~2-5 % heavier); the input box and its text width are gated by the box and ink-bbox rows of the other fixtures"
   }

@@ -12,21 +12,5 @@
   "cursor"
  ],
  "xfail": [
-  {
-   "id": "style:#t:overflowX",
-   "reason": "UA-C 3 (next commit): Chrome gives text inputs overflow:clip !important; removed when the UA overflow rules land"
-  },
-  {
-   "id": "style:#t:overflowY",
-   "reason": "UA-C 3 (next commit): Chrome gives text inputs overflow:clip !important; removed when the UA overflow rules land"
-  },
-  {
-   "id": "style:#dt:overflowX",
-   "reason": "UA-C 3 (next commit): Chrome gives text inputs overflow:clip !important; removed when the UA overflow rules land"
-  },
-  {
-   "id": "style:#dt:overflowY",
-   "reason": "UA-C 3 (next commit): Chrome gives text inputs overflow:clip !important; removed when the UA overflow rules land"
-  }
  ]
 }
