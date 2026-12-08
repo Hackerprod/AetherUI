@@ -1961,6 +1961,10 @@ if(AETHERUI_BUILD_TESTS)
     target_include_directories(aether_inline_edges_test PRIVATE src)
     target_link_libraries(aether_inline_edges_test PRIVATE AetherUI::Core)
     add_test(NAME aether.inline-edges COMMAND aether_inline_edges_test)
+    add_executable(aether_inline_fragments_test tests/test_inline_fragments.cpp)
+    target_include_directories(aether_inline_fragments_test PRIVATE src)
+    target_link_libraries(aether_inline_fragments_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.inline-fragments COMMAND aether_inline_fragments_test)
     add_executable(aether_contextual_paint_geometry_test tests/test_contextual_paint_geometry.cpp
         src/rendering/background_image_geometry.cpp src/rendering/border_painter.cpp
         src/css/border_radii.cpp src/style_runtime/css_variable_tokens.cpp)

@@ -235,6 +235,87 @@ private:
     aether_layout_box_s* registry_next_ = nullptr;
 };
 
+// ── INL-01b: inline box fragments (result-level side table) ──────────────────────────────────────────────────
+// A non-atomic inline element has no layout box (its text is flattened into text boxes of the block). Blink gives it one
+// fragment per line (getClientRects / getBoundingClientRect, core/dom/element.cc:3642, layout/layout_inline.cc:404-475).
+// The engine keeps the same facts here. A fragment is stored RELATIVE to an anchor leaf box of its inline run (the origin of
+// the anchor's content box) and resolved against the anchor's CURRENT position when it is read: the engine shifts the children
+// of a block one by one after the lines are built (button centring, table cells, flex / grid items, margin collapsing), so an
+// absolute rectangle would go stale. The table is keyed by element for queries and by anchor for erasure; boxes that die
+// (re-layout, discarded provisional passes) erase their entries, clones remap the anchors.
+enum inline_fragment_flag_e : uint32_t {
+    INLINE_FRAGMENT_FIRST = 1,   // the first fragment of the element (carries the start edge)
+    INLINE_FRAGMENT_LAST = 2,    // the last fragment of the element (carries the end edge)
+    INLINE_FRAGMENT_BOXED = 4,   // Blink creates a box fragment (own font box + border / padding); otherwise culled: union of the children
+    INLINE_FRAGMENT_BR = 8,      // the zero-width control item of a <br>
+};
+struct inline_fragment_s {
+    const aether_layout_box_s* anchor = nullptr;
+    bool anchor_is_leaf = true;                // false: the anchor is the block itself (a run without any leaf box)
+    float dx = 0.f, dy = 0.f, width = 0.f, height = 0.f;   // border box, relative to the anchor origin
+    aether_thicknessf border{}, padding{};     // sliced: the start side only on the first fragment, the end side only on the last
+    uint32_t flags = 0;
+    uint32_t line = 0;                         // line index inside the inline run
+};
+struct inline_fragment_view_s {
+    aether_rectf border_box{};
+    aether_thicknessf border{}, padding{};
+    uint32_t flags = 0, line = 0;
+};
+inline aether_rectf layout_inline_anchor_origin(const inline_fragment_s& fragment) {
+    const auto* box = fragment.anchor;
+    const float own_dx = fragment.anchor_is_leaf ? box->own_relative_dx : 0.f, own_dy = fragment.anchor_is_leaf ? box->own_relative_dy : 0.f;
+    return {box->content_box.x - own_dx, box->content_box.y - own_dy, 0.f, 0.f};
+}
+class InlineFragmentTable {
+public:
+    bool empty() const noexcept { return by_element_.empty(); }
+    void add(const aether_node_s* element, const inline_fragment_s& fragment) {
+        by_element_[element].push_back(fragment);
+        auto& owners = by_anchor_[fragment.anchor];
+        if (owners.empty() || owners.back() != element) owners.push_back(element);
+    }
+    // Called when a layout box dies: every fragment anchored to it goes with it.
+    void erase_anchor(const aether_layout_box_s* anchor) noexcept {
+        if (by_anchor_.empty()) return;
+        const auto found = by_anchor_.find(anchor);
+        if (found == by_anchor_.end()) return;
+        for (const auto* element : found->second) {
+            const auto it = by_element_.find(element);
+            if (it == by_element_.end()) continue;
+            auto& list = it->second;
+            list.erase(std::remove_if(list.begin(), list.end(), [&](const inline_fragment_s& f) { return f.anchor == anchor; }), list.end());
+            if (list.empty()) by_element_.erase(it);
+        }
+        by_anchor_.erase(found);
+    }
+    size_t count(const aether_node_s* element) const {
+        const auto it = by_element_.find(element);
+        return it == by_element_.end() ? 0 : it->second.size();
+    }
+    bool get(const aether_node_s* element, size_t index, inline_fragment_view_s& out) const {
+        const auto it = by_element_.find(element);
+        if (it == by_element_.end() || index >= it->second.size()) return false;
+        const auto& f = it->second[index];
+        const auto origin = layout_inline_anchor_origin(f);
+        out.border_box = {origin.x + f.dx, origin.y + f.dy, f.width, f.height};
+        out.border = f.border; out.padding = f.padding; out.flags = f.flags; out.line = f.line;
+        return true;
+    }
+    template<class Map> void copy_from(const InlineFragmentTable& source, const Map& boxes) {
+        for (const auto& entry : source.by_element_)
+            for (auto fragment : entry.second) {
+                const auto found = boxes.find(fragment.anchor);
+                if (found == boxes.end()) continue;
+                fragment.anchor = found->second;
+                add(entry.first, fragment);
+            }
+    }
+private:
+    std::unordered_map<const aether_node_s*, std::vector<inline_fragment_s>> by_element_;
+    std::unordered_map<const aether_layout_box_s*, std::vector<const aether_node_s*>> by_anchor_;
+};
+
 // Keep traversal usable by internal header consumers linked to the hidden core.
 inline LayoutBoxRegistry::iterator& LayoutBoxRegistry::iterator::operator++() noexcept {
     box_ = box_->registry_next_;
@@ -449,6 +530,8 @@ struct aether_layout_result_s {
     std::unique_ptr<aether::layout::MutableLayoutOverlay> build_overlay;
     std::unordered_map<aether_node_s*, aether_layout_box_s*> primary_boxes;
     std::vector<aether_layout_box_s*> paint_order;
+    // INL-01b: per-element inline box fragments (opted-in hosts only; empty otherwise).
+    InlineFragmentTable inline_fragments;
     // One anonymous-item sequence per flex container.  Intrinsic measurement
     // and final layout reuse these exact nodes, avoiding duplicate synthetic
     // DOM ownership during provisional passes.

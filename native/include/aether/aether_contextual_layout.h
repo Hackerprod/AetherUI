@@ -43,7 +43,13 @@ AETHER_API void aether_display_list_builder_set_contextual_text_measurer(aether_
  * top-aligned atomic geometry).
  * The display-list builder callback is never opted in (it only uses the width). */
 #define AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE UINT32_C(1)
-#define AETHER_TEXT_MEASURE_OPTIONS_KNOWN AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE
+/* AETHER_TEXT_MEASURE_INLINE_FRAGMENTS (INL-01b, ABI 0.49): on top of the Chrome inline model above, the result keeps one rectangle per line for every
+ * non-atomic inline element (aether_layout_result_get_inline_fragment*). It needs the rounded ascent / descent of every inline element's font, so the
+ * font metrics callback (aether_layout_set_font_metrics, if registered) is asked once per distinct font and layout call EVEN WITHOUT `vertical-align`;
+ * without the callback the strut pair of the measurer is used (ascent off by at most ceil(gap / 2)). Without this bit nothing is recorded and the font
+ * metrics callback keeps being asked only for `vertical-align` values. Ignored without NORMAL_LINE_HEIGHT_NEGATIVE. */
+#define AETHER_TEXT_MEASURE_INLINE_FRAGMENTS UINT32_C(2)
+#define AETHER_TEXT_MEASURE_OPTIONS_KNOWN (AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE | AETHER_TEXT_MEASURE_INLINE_FRAGMENTS)
 AETHER_API void aether_layout_set_text_measure_options(aether_layout_engine_t engine, uint32_t options);
 /* Scrollbar model (ABI 0.47, AETHER_CAPABILITY_SCROLLBAR_MODEL). Default is overlay: bars take no layout space
  * (the historic engine behaviour, bit-identical for every existing document). A host that wants Chrome's classic

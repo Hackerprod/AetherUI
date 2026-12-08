@@ -13,6 +13,7 @@ using aether::layout::NativeTextAccess;
 #include "b2_inline_ledger.h"
 #include <aether/aether_contextual_transitions.h>
 #include "input_hit_test.h"
+#include "inline_fragment_abi.h"
 #include "../animations/transition_runtime.h"
 #include <utility>
 
@@ -2226,7 +2227,8 @@ template<class EmitLine>
 static float resolve_source_inline_lines(
     const aether_layout_engine_s* engine, const std::pmr::vector<inline_item_s>& items,
     int32_t mode, float available_width, float minimum_line_height, EmitLine emit_line,
-    bool final_pass=false,aether_node_s* block_owner=nullptr,float start_x=0,float start_y=0,float strut_ascent=NAN)
+    bool final_pass=false,aether_node_s* block_owner=nullptr,float start_x=0,float start_y=0,float strut_ascent=NAN,
+    aether_node_s** br_note=nullptr)
 {
     auto collection = collect_source_units(engine,items,mode,block_owner);
     const auto& units=collection.units;
@@ -2315,6 +2317,7 @@ static float resolve_source_inline_lines(
         if(collection.b2)engine->html_ltr_bridge()->b2_work(B2Work::token_visits,1);
         if (source.kind == inline_source_kind::forced) {
             run_events(source.strut_events);
+            if (br_note) *br_note = source.break_node;   // INL-01b: the <br> element behind this forced break (null for a preserved newline)
             close(inline_line_end::forced);
             if(output){if(!source.break_node||output->lines.empty())throw std::logic_error("B2 forced break without origin/line");
                 output->breaks.push_back({source.break_node,output->lines.size()-1});}
@@ -2600,7 +2603,7 @@ template<class MeasureAtomic, class EmitLine>
 static float resolve_hanging_inline_lines(
     const aether_layout_engine_s* engine, const std::pmr::vector<inline_item_s>& items,
     float available_width, float minimum_line_height,
-    MeasureAtomic measure_atomic, EmitLine emit_line, float strut_ascent = NAN)
+    MeasureAtomic measure_atomic, EmitLine emit_line, float strut_ascent = NAN, aether_node_s** br_note = nullptr)
 {
     inline_line_resolver resolver(available_width, minimum_line_height, std::pmr::get_default_resource(), strut_ascent);
     inline_strut_state struts;
@@ -2712,7 +2715,9 @@ static float resolve_hanging_inline_lines(
             continue;
         }
         if (item.is_line_break) {
-            flush_unit(); close(inline_line_end::forced); previous_collapsible = false;
+            flush_unit();
+            if (br_note) *br_note = item.element;   // INL-01b
+            close(inline_line_end::forced); previous_collapsible = false;
             continue;
         }
         if (item.is_atomic) {
@@ -2867,6 +2872,388 @@ static int apply_text_overflow_line(const aether_layout_engine_s* engine, aether
     return 1;
 }
 
+// ── INL-01b: inline box fragments (one record per element and line, stored relative to an anchor leaf box) ───────
+// Blink: Element::getBoundingClientRect folds RectF::Union over the quads of the element (core/dom/element.cc:3642-3668,
+// ui/gfx/geometry/rect_f.cc:135-144), the quads of a LayoutInline are the box fragments of its lines
+// (layout/layout_inline.cc:404-475 CollectLineBoxRects). A box fragment exists for an inline box that "should create a box
+// fragment" (layout_inline.cc:182-217 ComputeInitialShouldCreateBoxFragment, inline_items_builder.cc:250-280
+// ShouldCreateBoxFragmentForChild, :1285-1312 atomic child, :1655-1700 empty box); its rectangle is the font content box of
+// ITS font (inline_box_state.cc:527-583 AddBoxFragmentPlaceholder: rounded ascent / descent, never the line-height) widened
+// by its vertical border + padding, horizontally the span of its first and last leaf widened by its own and the nested boxes'
+// margin / border / padding (inline_box_state.cc:905-985, ComputeInlinePositions). A culled box (no fragment) takes the union
+// of its children (InlineCursor::MoveToIncludingCulledInline, inline/inline_cursor.cc:1746). Text items are font boxes too:
+// text_top = -ascent, text_height = LineHeight() are set before AddLeading (inline_box_state.cc:142-190), a control item
+// (<br>) takes the enclosing box's text_top / text_height with a zero inline size (logical_line_builder.cc:240-275, 440-452).
+// The line-trailing collapsible space is emptied (inline/line_breaker.cc:2650-2700 RemoveTrailingCollapsibleSpace).
+//
+// What is NOT ported (documented, no fragment is invented): empty boxes without any leaf (inline_items_builder.cc:1676-1700),
+// relative positioning of plain inline text (the engine does not shift it either), an element that contains a block child
+// (the anonymous block quad is part of Blink's rectangle; nothing is published for it), outline / anchor / paint-layer /
+// containment / text-box-trim reasons for a box fragment, RTL, first-line style, per-ITEM rects of a culled box (getClientRects
+// of a culled box has one rect per item; the union per line is identical), box-decoration-break: clone.
+// INL-01b: the opt-in (AETHER_TEXT_MEASURE_INLINE_FRAGMENTS on top of the Chrome line model) and a published result.
+static bool inline_fragments_enabled(const aether_layout_engine_s* engine, const aether_layout_result_s* result) {
+    return result && result->records_boxes && layout_baseline_model(engine) &&
+        (engine->text_measure_options & AETHER_TEXT_MEASURE_INLINE_FRAGMENTS) != 0;
+}
+struct inline_line_record_s {
+    std::vector<aether_layout_box_s*> leaves;   // the boxes of the line (text and atomic boxes), in order
+    float baseline = 0.f;                       // absolute y of the line baseline (the single baseline source of the line)
+    float start_x = 0.f;                        // x where an empty line starts (a line that only holds a <br>)
+    aether_node_s* br = nullptr;                // the <br> element that ended the line (a control item without a box)
+    std::vector<std::pair<const aether_node_s*, float>> shifts;   // V1a: baseline offset of the boxes open on this line
+};
+struct inline_fragment_recorder_s {
+    bool on = false;
+    std::vector<inline_line_record_s> lines;
+    aether_node_s* pending_br = nullptr;        // set right before a forced break caused by a <br> element
+};
+
+namespace {
+struct ifrag_leaf_s {
+    aether_node_s* owner = nullptr;
+    std::vector<aether_node_s*> chain;   // enclosing flattened inline elements, outermost first (br: the parents of the br)
+    float x0 = 0.f, x1 = 0.f;            // inline slot: border box of a text box, margin box of an atomic box
+    float y = 0.f, h = 0.f;              // the rectangle a culled parent unites (font box)
+    bool br = false, atom = false, dropped = false;
+    const aether_layout_box_s* box = nullptr;
+};
+struct ifrag_info_s {
+    BoxStyleSnapshot style;
+    layout_font_metrics_s font;
+    aether_thicknessf margin{}, border{}, padding{};
+    bool margin_may = false, own_boxed = false, valign_set = false;
+    int8_t has_block = -1, boxed = -1;
+};
+struct ifrag_node_s {
+    aether_node_s* element = nullptr;
+    int parent = -1;
+    std::vector<std::pair<bool, int>> kids;   // (is_leaf, index): children in document order
+    int first = -1, last = -1;                // first / last valid leaf on the line
+    bool has_rect = false;
+    aether_rectf rect{};
+    aether_thicknessf border{}, padding{};
+    bool boxed = false;
+};
+// gfx::RectF::Union (rect_f.cc:135-144): an empty rectangle (zero width OR height) is replaced by the other one.
+struct ifrag_rect_s {
+    float x = 0.f, y = 0.f, w = 0.f, h = 0.f;
+    bool empty() const { return w == 0.f || h == 0.f; }
+    void unite(const ifrag_rect_s& r) {
+        if (empty()) { *this = r; return; }
+        if (r.empty()) return;
+        const float nx = std::min(x, r.x), ny = std::min(y, r.y);
+        const float nr = std::max(x + w, r.x + r.w), nb = std::max(y + h, r.y + r.h);
+        x = nx; y = ny; w = nr - nx; h = nb - ny;
+    }
+};
+}
+
+static bool ifrag_length_may_be_nonzero(aether_css_length v) {
+    return v.unit == AETHER_CSS_UNIT_AUTO || v.value != 0.f || v.linear_percent != 0.f || v.linear_em != 0.f ||
+           v.linear_rem != 0.f || v.linear_vw != 0.f || v.linear_vh != 0.f;
+}
+
+class inline_fragment_builder_s {
+public:
+    inline_fragment_builder_s(const aether_layout_engine_s* engine, const StyleLookup* styles, aether_layout_result_s* result,
+                              aether_layout_box_s* root, const BoxStyleSnapshot& root_style, float reference)
+        : engine_(engine), styles_(styles), result_(result), root_(root), root_style_(root_style), reference_(reference) {}
+
+    void build(const std::vector<inline_line_record_s>& lines) {
+        if (lines.empty()) return;
+        std::vector<std::vector<ifrag_leaf_s>> all(lines.size());
+        for (size_t k = 0; k < lines.size(); ++k) collect_leaves(lines[k], all[k]);
+        // Run anchor: the first text box of the run (never moved on its own), else the first atomic box, else the block.
+        const aether_layout_box_s* anchor = nullptr;
+        bool anchor_is_leaf = true;
+        for (const auto& line : lines) for (const auto* box : line.leaves) if (box->kind == LAYOUT_BOX_TEXT) { anchor = box; break; }
+        if (!anchor) for (const auto& line : lines) if (!line.leaves.empty()) { anchor = line.leaves.front(); break; }
+        if (!anchor) { anchor = root_; anchor_is_leaf = false; }
+        anchor_ = anchor; anchor_is_leaf_ = anchor_is_leaf;
+        // first / last (line, leaf) of every element over ALL leaves, dropped ones included: the start edge sits on the line of
+        // the first content and the end edge on the line of the close tag (line_breaker.cc:4116 HandleOpenTag, :4169).
+        for (size_t k = 0; k < all.size(); ++k)
+            for (size_t i = 0; i < all[k].size(); ++i)
+                for (auto* el : all[k][i].chain) {
+                    auto& span = span_[el];
+                    if (!span.seen) { span.seen = true; span.first_line = k; span.first_leaf = i; }
+                    span.last_line = k; span.last_leaf = i;
+                }
+        for (size_t k = 0; k < lines.size(); ++k) {
+            place_break(lines[k], all, k);
+            build_line(lines[k], all[k], k);
+
+        }
+    }
+
+private:
+    struct span_s { bool seen = false; size_t first_line = 0, first_leaf = 0, last_line = 0, last_leaf = 0; };
+    const aether_layout_engine_s* engine_;
+    const StyleLookup* styles_;
+    aether_layout_result_s* result_;
+    aether_layout_box_s* root_;
+    const BoxStyleSnapshot& root_style_;
+    float reference_;
+    const aether_layout_box_s* anchor_ = nullptr;
+    bool anchor_is_leaf_ = true;
+    std::unordered_map<const aether_node_s*, ifrag_info_s> info_;
+    std::unordered_map<const aether_node_s*, span_s> span_;
+
+    ifrag_info_s& info(aether_node_s* el) {
+        auto found = info_.find(el);
+        if (found != info_.end()) return found->second;
+        ifrag_info_s in;
+        in.style = get_style(styles_, el);
+        in.font = layout_font_metrics(engine_, in.style, el);
+        in.margin = resolve_margin_edges(engine_, in.style.margin, reference_, in.style);
+        in.border = resolve_border_edges(engine_, in.style, reference_);
+        in.padding = resolve_padding_edges(engine_, in.style.padding, reference_, in.style);
+        const auto& s = in.style;
+        in.margin_may = ifrag_length_may_be_nonzero(s.margin.left) || ifrag_length_may_be_nonzero(s.margin.right) ||
+                        ifrag_length_may_be_nonzero(s.margin.top) || ifrag_length_may_be_nonzero(s.margin.bottom);
+        const bool padding_may = ifrag_length_may_be_nonzero(s.padding.left) || ifrag_length_may_be_nonzero(s.padding.right) ||
+                                 ifrag_length_may_be_nonzero(s.padding.top) || ifrag_length_may_be_nonzero(s.padding.bottom);
+        // ComputedStyle::HasBoxDecorationBackground: background, border, box-shadow (appearance does not apply to spans)
+        const bool border = in.border.left > 0.f || in.border.top > 0.f || in.border.right > 0.f || in.border.bottom > 0.f;
+        const auto view = in.style.view();
+        const bool decoration = s.background_color.a > 0.f || !view.background_layers().empty() || !view.box_shadows().empty() || border;
+        in.own_boxed = decoration || padding_may || in.margin_may;
+        in.valign_set = s.valign_style().kind != VALIGN_BASELINE;
+        return info_.emplace(el, std::move(in)).first->second;
+    }
+    static bool flattened_inline(const BoxStyleSnapshot& s) {
+        return s.display == AETHER_DISPLAY_INLINE && !is_out_of_flow(s);
+    }
+    bool is_atomic_child(aether_node_s* el, const BoxStyleSnapshot& s) const {
+        return initial_canvas_for(engine_, el) || is_opaque_single_line_control(el) || is_atomic_inline_style(s);
+    }
+    // The element has a block-level descendant reachable through flattened inline boxes: Blink's rectangle then contains the
+    // anonymous block quads; nothing is published for it.
+    bool has_block(aether_node_s* el) {
+        auto& in = info(el);
+        if (in.has_block >= 0) return in.has_block != 0;
+        in.has_block = 0;
+        for (auto* child : el->children) {
+            if (child->type != AETHER_NODE_ELEMENT) continue;
+            const auto cs = get_style(styles_, child);
+            if (cs.display == AETHER_DISPLAY_NONE || is_out_of_flow(cs)) continue;
+            if (is_block_level_style(cs)) { info(el).has_block = 1; return true; }
+            if (cs.display == AETHER_DISPLAY_LINE_BREAK || is_atomic_child(child, cs)) continue;
+            if (has_block(child)) { info(el).has_block = 1; return true; }
+        }
+        return false;
+    }
+    // BoxInfo::ShouldCreateBoxFragmentForChild (inline_items_builder.cc:250-280): the parent is boxed for a DIRECT child with a
+    // margin, a non-baseline vertical-align, or a different rounded font height; a direct atomic child (:1285-1312) boxes it too.
+    bool boxed(aether_node_s* el) {
+        auto& in = info(el);
+        if (in.boxed >= 0) return in.boxed != 0;
+        bool result = in.own_boxed;
+        for (auto* child : el->children) {
+            if (result) break;
+            if (child->type != AETHER_NODE_ELEMENT) continue;
+            const auto cs = get_style(styles_, child);
+            if (cs.display == AETHER_DISPLAY_NONE || is_out_of_flow(cs) || cs.display == AETHER_DISPLAY_LINE_BREAK) continue;
+            if (is_atomic_child(child, cs)) { result = true; break; }
+            if (!flattened_inline(cs)) continue;
+            auto& ci = info(child);
+            if (ci.margin_may || ci.valign_set || ci.font.ascent != info(el).font.ascent || ci.font.descent != info(el).font.descent)
+                result = true;
+        }
+        info(el).boxed = result ? 1 : 0;
+        return result;
+    }
+    // Enclosing flattened inline elements of `from`, outermost first. Stops at the block that owns the run.
+    std::vector<aether_node_s*> chain_of(aether_node_s* from) {
+        std::vector<aether_node_s*> chain;
+        for (aether_node_s* n = from; n && n != root_->element; n = n->parent) {
+            if (n->type != AETHER_NODE_ELEMENT) continue;
+            if (!flattened_inline(info(n).style)) break;
+            chain.push_back(n);
+        }
+        std::reverse(chain.begin(), chain.end());
+        return chain;
+    }
+    static bool collapsible_space_only(const aether_layout_box_s* box) {
+        if (box->kind != LAYOUT_BOX_TEXT || box->text.empty() || aether_white_space_preserves_spaces(box->style.white_space)) return false;
+        for (const char c : box->text) if (c != ' ' && c != '\t' && c != '\n' && c != '\r') return false;
+        return true;
+    }
+    float cum_of(const inline_line_record_s& line, aether_node_s* el) {
+        for (aether_node_s* n = el; n && n != root_->element; n = n->parent)
+            for (const auto& shift : line.shifts) if (shift.first == n) return shift.second;
+        return 0.f;
+    }
+    void collect_leaves(const inline_line_record_s& line, std::vector<ifrag_leaf_s>& out) {
+        for (auto* box : line.leaves) {
+            if (!box->element) continue;
+            ifrag_leaf_s leaf;
+            leaf.box = box;
+            leaf.owner = box->element;
+            if (box->kind == LAYOUT_BOX_TEXT) {
+                leaf.chain = chain_of(box->element);
+                leaf.x0 = box->content_box.x; leaf.x1 = box->content_box.x + box->content_box.width;
+                const auto font = layout_font_metrics(engine_, box->style, box->element);
+                leaf.y = line.baseline + cum_of(line, box->element) - font.ascent;
+                leaf.h = font.ascent + font.descent;
+            } else {
+                leaf.atom = true;
+                leaf.chain = chain_of(box->element->parent);
+                const auto margin = normal_flow_margin_box(box);
+                leaf.x0 = margin.x; leaf.x1 = margin.x + margin.width;
+                leaf.y = margin.y; leaf.h = margin.height;
+            }
+            out.push_back(std::move(leaf));
+        }
+        // RemoveTrailingCollapsibleSpace: the LAST item of the line, when it is a collapsible space, takes no room.
+        if (!out.empty() && collapsible_space_only(out.back().box)) out.back().dropped = true;
+        if (line.br) {
+            ifrag_leaf_s leaf;
+            leaf.br = true; leaf.owner = line.br;
+            leaf.chain = chain_of(line.br->parent);
+            out.push_back(std::move(leaf));
+        }
+    }
+    float mbp_left(const ifrag_info_s& in) const { return in.margin.left + in.border.left + in.padding.left; }
+    float mbp_right(const ifrag_info_s& in) const { return in.margin.right + in.border.right + in.padding.right; }
+    // Position and rectangle of the control item: after the last visible content of the line (logical_line_builder.cc:449
+    // control items take the enclosing box's text_top / text_height, inline size 0).
+    void place_break(const inline_line_record_s& line, std::vector<std::vector<ifrag_leaf_s>>& all, size_t k) {
+        auto& leaves = all[k];
+        if (leaves.empty() || !leaves.back().br) return;
+        auto& br = leaves.back();
+        float x = line.start_x;
+        const ifrag_leaf_s* last = nullptr;
+        for (size_t i = 0; i + 1 < leaves.size(); ++i) if (!leaves[i].dropped) last = &leaves[i];
+        if (last) {
+            x = last->x1;
+            // boxes that close between the last content and the break contribute their end edge
+            for (auto* el : last->chain) {
+                if (std::find(br.chain.begin(), br.chain.end(), el) != br.chain.end()) continue;
+                if (boxed(el) && !has_block(el)) x += mbp_right(info(el));
+            }
+        }
+        // boxes that open with the break contribute their start edge (a forced break keeps it: line_breaker.cc:2658)
+        const size_t br_index = leaves.size() - 1;
+        for (auto* el : br.chain) {
+            const auto& sp = span_[el];
+            if (sp.first_line == k && sp.first_leaf == br_index && boxed(el) && !has_block(el)) x += mbp_left(info(el));
+        }
+        br.x0 = br.x1 = x;
+        aether_node_s* parent = line.br->parent;
+        layout_font_metrics_s font;
+        if (parent && parent != root_->element) font = info(parent).font;
+        else font = layout_font_metrics(engine_, root_style_, root_->element);
+        br.y = line.baseline + (parent ? cum_of(line, parent) : 0.f) - font.ascent;
+        br.h = font.ascent + font.descent;
+    }
+    void store(aether_node_s* el, const ifrag_rect_s& r, const aether_thicknessf& border, const aether_thicknessf& padding,
+               uint32_t flags, size_t line) {
+        inline_fragment_s f;
+        f.anchor = anchor_; f.anchor_is_leaf = anchor_is_leaf_;
+        const auto origin = layout_inline_anchor_origin(f);
+        f.dx = r.x - origin.x; f.dy = r.y - origin.y; f.width = r.w; f.height = r.h;
+        f.border = border; f.padding = padding; f.flags = flags; f.line = static_cast<uint32_t>(line);
+        result_->inline_fragments.add(el, f);
+    }
+    bool is_descendant(const std::vector<ifrag_node_s>& nodes, int node, int ancestor) const {
+        for (int n = nodes[static_cast<size_t>(node)].parent; n >= 0; n = nodes[static_cast<size_t>(n)].parent) if (n == ancestor) return true;
+        return false;
+    }
+    void build_line(const inline_line_record_s& line, std::vector<ifrag_leaf_s>& leaves, size_t k) {
+        std::vector<ifrag_node_s> nodes;
+        std::unordered_map<const aether_node_s*, int> index;
+        for (size_t i = 0; i < leaves.size(); ++i) {
+            auto& leaf = leaves[i];
+            if (leaf.dropped) continue;
+            int parent = -1;
+            for (auto* el : leaf.chain) {
+                auto found = index.find(el);
+                int n;
+                if (found == index.end()) {
+                    n = static_cast<int>(nodes.size());
+                    index.emplace(el, n);
+                    nodes.emplace_back();
+                    nodes.back().element = el; nodes.back().parent = parent;
+                    if (parent >= 0) nodes[static_cast<size_t>(parent)].kids.emplace_back(false, n);
+                } else n = found->second;
+                auto& node = nodes[static_cast<size_t>(n)];
+                if (node.first < 0) node.first = static_cast<int>(i);
+                node.last = static_cast<int>(i);
+                parent = n;
+            }
+            if (parent >= 0) nodes[static_cast<size_t>(parent)].kids.emplace_back(true, static_cast<int>(i));
+        }
+        const auto leaf_rect = [&](const ifrag_leaf_s& l) { return ifrag_rect_s{l.x0, l.y, l.x1 - l.x0, l.h}; };
+        // children first (a node is created after its parent)
+        for (size_t n = nodes.size(); n-- > 0;) {
+            auto& node = nodes[n];
+            if (has_block(node.element)) continue;
+            const auto& in = info(node.element);
+            const auto& sp = span_[node.element];
+            if (boxed(node.element)) {
+                node.boxed = true;
+                const bool start = sp.first_line == k, end = sp.last_line == k;
+                const auto& first = leaves[static_cast<size_t>(node.first)];
+                const auto& last = leaves[static_cast<size_t>(node.last)];
+                float left = first.x0, right = last.x1;
+                for (size_t d = 0; d < nodes.size(); ++d) {
+                    if (d == n || !is_descendant(nodes, static_cast<int>(d), static_cast<int>(n)) || !boxed(nodes[d].element) || has_block(nodes[d].element)) continue;
+                    const auto& dsp = span_[nodes[d].element];
+                    const auto& din = info(nodes[d].element);
+                    if (nodes[d].first == node.first && dsp.first_line == k) left -= mbp_left(din);
+                    if (nodes[d].last == node.last && dsp.last_line == k) right += mbp_right(din);
+                }
+                if (start) left += -mbp_left(in) + in.margin.left;
+                if (end) right += mbp_right(in) - in.margin.right;
+                const float cum = cum_of(line, node.element);
+                node.border = in.border; node.padding = in.padding;
+                if (!start) { node.border.left = 0.f; node.padding.left = 0.f; }
+                if (!end) { node.border.right = 0.f; node.padding.right = 0.f; }
+                node.rect = {left, 0.f, std::max(0.f, right - left), 0.f};
+                // inline_box_state.cc:527-583: -ascent - (border + padding over); LineHeight() + border / padding block sums
+                node.has_rect = true;
+                const float top = line.baseline + cum - in.font.ascent - in.border.top - in.padding.top;
+                node.rect.y = top;
+                node.rect.height = in.font.ascent + in.font.descent + in.border.top + in.border.bottom + in.padding.top + in.padding.bottom;
+            } else {
+                ifrag_rect_s u;
+                bool any = false;
+                for (const auto& kid : node.kids) {
+                    if (kid.first) { u.unite(leaf_rect(leaves[static_cast<size_t>(kid.second)])); any = true; }
+                    else if (nodes[static_cast<size_t>(kid.second)].has_rect) {
+                        const auto& r = nodes[static_cast<size_t>(kid.second)].rect;
+                        u.unite({r.x, r.y, r.width, r.height}); any = true;
+                    }
+                }
+                if (!any) continue;
+                node.has_rect = true;
+                node.rect = {u.x, u.y, u.w, u.h};
+            }
+        }
+        for (const auto& node : nodes) {
+            if (!node.has_rect) continue;
+            const auto& sp = span_[node.element];
+            uint32_t flags = (sp.first_line == k ? INLINE_FRAGMENT_FIRST : 0u) | (sp.last_line == k ? INLINE_FRAGMENT_LAST : 0u) |
+                             (node.boxed ? INLINE_FRAGMENT_BOXED : 0u);
+            store(node.element, {node.rect.x, node.rect.y, node.rect.width, node.rect.height}, node.border, node.padding, flags, k);
+        }
+        if (!leaves.empty() && leaves.back().br) {
+            const auto& br = leaves.back();
+            store(br.owner, {br.x0, br.y, 0.f, br.h}, {}, {}, INLINE_FRAGMENT_BR | INLINE_FRAGMENT_FIRST | INLINE_FRAGMENT_LAST, k);
+        }
+    }
+};
+
+static void build_inline_fragments(const aether_layout_engine_s* engine, const StyleLookup* styles, aether_layout_result_s* result,
+                                   aether_layout_box_s* root, const BoxStyleSnapshot& root_style, float reference,
+                                   const inline_fragment_recorder_s& recorder) {
+    if (!recorder.on || recorder.lines.empty()) return;
+    inline_fragment_builder_s builder(engine, styles, result, root, root_style, reference);
+    builder.build(recorder.lines);
+}
+
 static float layout_resolved_inline_items(
     const aether_layout_engine_s* engine, const StyleLookup* styles,
     aether_layout_box_s* parent_box, const std::pmr::vector<inline_item_s>& items,
@@ -2899,6 +3286,8 @@ static float layout_resolved_inline_items(
     };
     const bool ellipsize = text_overflow_applies(engine, parent_style, available_width);
     ellipsis_pass_s ellipsis_pass;
+    inline_fragment_recorder_s recorder;
+    recorder.on = inline_fragments_enabled(engine, result);
     auto emit = [&](const std::pmr::vector<measured_inline_fragment>& line, const inline_line_summary& summary,
                     float y, inline_line_end end,B2InlineResult* output=nullptr) {
         const int first_child = static_cast<int>(parent_box->children.size());
@@ -2989,14 +3378,26 @@ static float layout_resolved_inline_items(
             parent_box->add_child(box);
             x += width;
         }
+        if (recorder.on) {
+            inline_line_record_s record;
+            record.leaves.assign(parent_box->children.begin() + first_child, parent_box->children.end());
+            record.baseline = start_y + y + summary.ascent;
+            record.start_x = x;
+            record.br = recorder.pending_br; recorder.pending_br = nullptr;
+            recorder.lines.push_back(std::move(record));
+        }
         if (ellipsize)
             (void)apply_text_overflow_line(engine, result, parent_box, parent_style, first_child,
                 static_cast<int>(parent_box->children.size()), start_x + available_width, start_y + y, summary.ascent, ellipsis_pass);
     };
+    float total_height = 0.f;
     if (source_units)
-        return resolve_source_inline_lines(engine, items, parent_style.white_space,
-            available_width, minimum, emit,result->records_boxes,parent_box->element,start_x,start_y,strut_ascent);
-    return resolve_hanging_inline_lines(engine, items, available_width, minimum, atomic, emit, strut_ascent);
+        total_height = resolve_source_inline_lines(engine, items, parent_style.white_space,
+            available_width, minimum, emit,result->records_boxes,parent_box->element,start_x,start_y,strut_ascent,&recorder.pending_br);
+    else
+        total_height = resolve_hanging_inline_lines(engine, items, available_width, minimum, atomic, emit, strut_ascent, &recorder.pending_br);
+    build_inline_fragments(engine, styles, result, parent_box, parent_style, available_width, recorder);
+    return total_height;
 }
 
 /* ── LayoutInlineItems ─────────────────────────────────────────────── */
@@ -3039,6 +3440,8 @@ float layout_inline_items(
     if (valign_on) va.begin_line(parent_style, parent_box->element, strut_ascent, minimum_line_height);
     const auto apply_struts = [&](bool with_open) { if (valign_on) va.apply(engine, with_open); else struts.apply(strut_extend, with_open); };
     std::vector<line_range> line_widths;
+    inline_fragment_recorder_s recorder;   // INL-01b
+    recorder.on = baseline_model && inline_fragments_enabled(engine, result);
     // INL-01a: horizontal margin/border/padding of open inline elements. With edge markers present "the line has
     // content" means "has a fragment" (an edge-only advance of the cursor must not count); otherwise the old test.
     inline_edge_state edges;
@@ -3120,6 +3523,16 @@ float layout_inline_items(
             }
             if (has_aligned_atom)
                 for (int index = line_start_index; index < end; ++index) parent_box->children[index]->inline_line_top = cursor_y;
+            if (recorder.on) {
+                inline_line_record_s record;
+                record.leaves.assign(parent_box->children.begin() + line_start_index, parent_box->children.begin() + end);
+                record.baseline = cursor_y + ascent;
+                record.start_x = start_x;
+                record.br = recorder.pending_br; recorder.pending_br = nullptr;
+                if (valign_on) for (size_t i = 1; i < va.nodes.size(); ++i)
+                    if (va.nodes[i].element) record.shifts.emplace_back(va.nodes[i].element, va.nodes[i].cum);
+                recorder.lines.push_back(std::move(record));
+            }
             line_widths.push_back({line_start_index, end, width, force_advance, cursor_y, ascent});
             cursor_y += line_height;
         }
@@ -3169,6 +3582,7 @@ float layout_inline_items(
         if (item.is_line_break) {
             cursor_x += edges.take_lead();   // the box that holds the break has started (Blink keeps it, line_breaker.cc:2658)
             apply_struts(true);   // a forced break is content of every open box
+            recorder.pending_br = item.element;   // INL-01b
             finish_line(true);
             previous_collapsible_space = false;
             continue;
@@ -3303,6 +3717,7 @@ float layout_inline_items(
             (void)apply_text_overflow_line(engine, result, parent_box, parent_style, line_widths[i].start, line_widths[i].end,
                 start_x + available_width, line_widths[i].top, line_widths[i].ascent, ellipsis_pass);
     }
+    build_inline_fragments(engine, styles, result, parent_box, parent_style, available_width, recorder);
     return line_widths.empty() ? 0.f : std::max(0.f, cursor_y - start_y);
 }
 
@@ -4598,6 +5013,21 @@ AETHER_API int32_t aether_layout_result_get_viewport_overflow_y(aether_layout_re
 AETHER_API aether_layout_box_t aether_layout_result_find_primary_box(aether_layout_result_t result, aether_node_t element) {
     if (!result || !element) return nullptr;
     return result->find_primary_box(element);
+}
+
+// INL-01b: one record per (inline element, line), resolved against the CURRENT position of the anchor leaf box of its run.
+AETHER_API int32_t aether_layout_result_get_inline_fragment_count(aether_layout_result_t result, aether_node_t element) {
+    if (!result || !element) return 0;
+    return static_cast<int32_t>(result->inline_fragments.count(element));
+}
+AETHER_API aether_status_t aether_layout_result_get_inline_fragment(aether_layout_result_t result, aether_node_t element, int32_t index, aether_inline_fragment_t* out) {
+    if (!result || !element || !out) return AETHER_ERROR_NULL_ARG;
+    if (out->size < sizeof(aether_inline_fragment_t)) return AETHER_ERROR_INVALID_ARGUMENT;
+    inline_fragment_view_s view;
+    if (index < 0 || !result->inline_fragments.get(element, static_cast<size_t>(index), view)) return AETHER_ERROR_INVALID_ARGUMENT;
+    out->border_box = view.border_box; out->border = view.border; out->padding = view.padding;
+    out->flags = view.flags; out->line = view.line;
+    return AETHER_OK;
 }
 
 // The operation owns geometry and immutable versions independently from caller handles.

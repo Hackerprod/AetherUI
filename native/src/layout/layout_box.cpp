@@ -22,6 +22,7 @@ void LayoutBoxRegistry::unlink(aether_layout_box_s* box) noexcept {
 void aether_layout_result_s::release_box(aether_layout_box_s* box) noexcept {
     assert(box && box->owner == this && live_box_count > 0);
     unregister_box(box);
+    inline_fragments.erase_anchor(box);
     allocated_boxes.unlink(box);
     box->owner = nullptr;
     --live_box_count;
@@ -147,6 +148,7 @@ AETHER_API aether_status_t aether_layout_clone_snapshot(aether_layout_result_t s
         for (const auto* box : source->paint_order) result->paint_order.push_back(boxes.at(box));
         result->primary_boxes.reserve(source->primary_boxes.size());
         for (const auto& entry : source->primary_boxes) result->primary_boxes.emplace(entry.first, boxes.at(entry.second));
+        result->inline_fragments.copy_from(source->inline_fragments, boxes);
         result->abandoned = false;
         *out = result.release();
         return AETHER_OK;
