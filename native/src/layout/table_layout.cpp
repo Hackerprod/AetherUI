@@ -1,4 +1,5 @@
 #include "table_layout.h"
+#include "../css/valign_style.h"
 
 #include <algorithm>
 #include <cmath>
@@ -530,6 +531,51 @@ void table_distribute_rowspan(std::vector<table_row_block_s>& rows, size_t start
         }
         rows[non_empty.back()].size += remaining;
     }
+}
+
+// ---- T3a: table-cell vertical alignment ----------------------------------------------------------------------------------------
+table_cell_alignment_e table_cell_alignment(int32_t valign_kind) {
+    switch (valign_kind) {
+    case VALIGN_TOP: return table_cell_alignment_e::start;
+    case VALIGN_MIDDLE: return table_cell_alignment_e::safe_center;
+    case VALIGN_BOTTOM: return table_cell_alignment_e::safe_end;
+    default: return table_cell_alignment_e::baseline;
+    }
+}
+table_lu::unit table_cell_shift(table_cell_alignment_e alignment, table_lu::unit free_space, table_lu::unit row_baseline,
+                                table_lu::unit cell_baseline) {
+    switch (alignment) {
+    case table_cell_alignment_e::start: return 0;
+    case table_cell_alignment_e::safe_center: return std::max<table_lu::unit>(0, free_space) / 2;
+    case table_cell_alignment_e::safe_end: return std::max<table_lu::unit>(0, free_space);
+    case table_cell_alignment_e::baseline: return row_baseline - cell_baseline;
+    }
+    return 0;
+}
+void row_baseline_tabulator_s::process(bool baseline_aligned, bool has_descendants, table_lu::unit baseline_value,
+                                       table_lu::unit block_size, bool rowspanned, table_lu::unit border_padding_end) {
+    if (baseline_aligned && has_descendants) {
+        ascent = has_ascent ? std::max(ascent, baseline_value) : baseline_value;
+        has_ascent = true;
+        if (rowspanned) {
+            if (!has_descent) { descent = 0; has_descent = true; }
+        } else {
+            descent = has_descent ? std::max(descent, block_size - baseline_value) : block_size - baseline_value;
+            has_descent = true;
+        }
+    }
+    if (!has_ascent) {
+        fallback_descent = has_fallback ? std::min(fallback_descent, border_padding_end) : border_padding_end;
+        has_fallback = true;
+    }
+}
+table_lu::unit row_baseline_tabulator_s::row_size(table_lu::unit max_cell_block_size) const {
+    return has_ascent ? std::max(max_cell_block_size, ascent + descent) : max_cell_block_size;
+}
+table_lu::unit row_baseline_tabulator_s::baseline(table_lu::unit row_block_size) const {
+    if (has_ascent) return ascent;
+    if (has_fallback) return std::max<table_lu::unit>(0, row_block_size - fallback_descent);
+    return 0;
 }
 
 // ---- the unit-test entry point -------------------------------------------------------------------------------------------------

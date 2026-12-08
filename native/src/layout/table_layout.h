@@ -93,6 +93,31 @@ struct table_row_block_s { table_lu::unit size = 0; bool is_constrained = false;
 void table_distribute_rowspan(std::vector<table_row_block_s>& rows, size_t start, size_t count, table_lu::unit desired,
                               table_lu::unit block_border_spacing);
 
+// ---- T3a: table-cell vertical alignment (block axis) ---------------------------------------------------------------------------
+// block_layout_algorithm_utils.cc:30 ComputeContentAlignment (table cell branch) / :176 ComputeContentAlignmentForTableCell.
+enum class table_cell_alignment_e { start, baseline, safe_center, safe_end };
+// `valign_kind` is a valign_kind_e (css/valign_style.h): top -> start, middle -> safe center, bottom -> safe end, everything else
+// (baseline, sub, super, text-top, text-bottom, <length>, <percentage>) -> baseline.
+table_cell_alignment_e table_cell_alignment(int32_t valign_kind);
+// table_layout_utils.cc:1578 FinalizeTableCellLayout: how far the in-flow content of a cell moves down. `free_space` = allocated border
+// box height - natural (intrinsic) border box height. Safe alignments clamp a negative free space to 0; the centre is the RAW
+// LayoutUnit divided by two (truncating on the 1/64 grid). Baseline: row baseline - cell baseline (no clamping).
+table_lu::unit table_cell_shift(table_cell_alignment_e alignment, table_lu::unit free_space, table_lu::unit row_baseline,
+                                table_lu::unit cell_baseline);
+// table_layout_utils.cc:1683 RowBaselineTabulator. `baseline_aligned` cells that have descendants feed the ascent/descent (a
+// baseline cell always HAS a first baseline: its end content edge when there is no line box, FinalizeTableCellLayout :1618); every
+// cell that arrives while no ascent exists yet feeds the fallback descent (any alignment, childless cells included).
+struct row_baseline_tabulator_s {
+    bool has_ascent = false, has_descent = false, has_fallback = false;
+    table_lu::unit ascent = 0, descent = 0, fallback_descent = 0;
+    // `baseline` is relative to the cell border box top; `block_size` is the NATURAL (measure pass) border box height;
+    // `border_padding_end` = padding-bottom + border-bottom (scrollbar bar excluded, as Fragment.Padding()/Borders()).
+    void process(bool baseline_aligned, bool has_descendants, table_lu::unit baseline, table_lu::unit block_size,
+                 bool rowspanned, table_lu::unit border_padding_end);
+    table_lu::unit row_size(table_lu::unit max_cell_block_size) const;       // ComputeRowBlockSize
+    table_lu::unit baseline(table_lu::unit row_block_size) const;            // ComputeBaseline
+};
+
 // ---- the phase-1 contract kept for the unit test of the width distribution -----------------------------------------------
 struct aether_table_column_contribution_s {
     float min_content = 0.f;

@@ -36,7 +36,10 @@ int main() {
   std::printf("mode=%s\n",prepared?"prepared":"legacy");
   const char* mode = prepared ? "prepared" : "legacy";
   const char* ids[] = {"table", "row", "short", "tall", "small", "anchor", "next"};
-  const aether_rectf expected[] = {{0,0,200,90},{0,0,200,80},{0,0,100,80},{100,0,100,80},{0,0,20,20},{0,75,5,5},{0,80,200,10}};
+  // T3a: this fixture has no UA sheet, so the cells keep the initial `vertical-align:baseline`. Chrome 159 with td/tr/tbody
+  // `vertical-align:baseline`: #small (a block without a line box) takes the end of its content edge as baseline (y = 20) and is
+  // aligned with the 80px cell's baseline, so it sits at y = 60 (was 0 when every cell was top aligned). Row/cell numbers unchanged.
+  const aether_rectf expected[] = {{0,0,200,90},{0,0,200,80},{0,0,100,80},{100,0,100,80},{0,60,20,20},{0,75,5,5},{0,80,200,10}};
   for (int i=0;i<7;++i) {
    auto box=aether_layout_result_find_primary_box(result,aether_doc_get_element_by_id(doc,ids[i])); OK(box);
    rect_check(mode,ids[i],aether_layout_box_get_border_box(box),expected[i]);

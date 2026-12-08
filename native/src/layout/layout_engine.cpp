@@ -225,7 +225,7 @@ static void offset_rect(aether_rectf& r, float dx, float dy) {
 
 static void offset_box_descendants(aether_layout_box_s* box, float dx, float dy,
                                    bool local_fixed_container, uint64_t operation,
-                                   bool root_shift = false, bool positioned_ancestor = false) {
+                                   bool root_shift = false, bool positioned_ancestor = false, bool filter_fixed = false) {
     auto* sink = box->owner ? box->owner->b2_translation_sink : nullptr;
     if (sink && box->owner->records_boxes) {
         sink->visit(box->owner);
@@ -268,7 +268,7 @@ static void offset_box_descendants(aether_layout_box_s* box, float dx, float dy,
                 (child->style.inset.top.unit != AETHER_CSS_UNIT_AUTO || child->style.inset.bottom.unit != AETHER_CSS_UNIT_AUTO))
                 child_dy = 0.f;
         }
-        if ((prepared || box->style.display == AETHER_DISPLAY_FLEX) &&
+        if ((prepared || filter_fixed || box->style.display == AETHER_DISPLAY_FLEX) &&
             !local_fixed_container && child->kind == LAYOUT_BOX_ELEMENT &&
             child->style.position == AETHER_POSITION_FIXED) {
             if (child->style.inset.left.unit != AETHER_CSS_UNIT_AUTO ||
@@ -278,8 +278,15 @@ static void offset_box_descendants(aether_layout_box_s* box, float dx, float dy,
         }
         if (child_dx != 0.f || child_dy != 0.f)
             offset_box_descendants(child, child_dx, child_dy, local_fixed_container, operation, root_shift,
-                                   child_positioned_ancestor);
+                                   child_positioned_ancestor, filter_fixed);
     }
+}
+
+void offset_box_filter_fixed(aether_layout_box_s* box, float dx, float dy) {
+    if (dx == 0.f && dy == 0.f) return;
+    auto* sink = box->owner && box->owner->records_boxes ? box->owner->b2_translation_sink : nullptr;
+    const uint64_t operation = sink ? sink->operation(box->owner) : 0;
+    offset_box_descendants(box, dx, dy, false, operation, false, false, true);
 }
 
 void offset_box(aether_layout_box_s* box, float dx, float dy) {
@@ -2530,6 +2537,11 @@ static baseline_result_e box_baseline_y(const aether_layout_engine_s* engine, co
         if (result != baseline_result_e::none) return result;   // an empty block child is skipped
     }
     return baseline_result_e::none;
+}
+// T3a: first baseline (absolute y) of a table cell's in-flow content, false when there is no line box (a nested table as first
+// child is `unsupported` and falls back too: the caller then uses the end content edge of the cell, FinalizeTableCellLayout).
+bool layout_table_cell_first_baseline(const aether_layout_engine_s* engine, const aether_layout_box_s* cell, float& y) {
+    return box_baseline_y(engine, cell, true, y) == baseline_result_e::found && std::isfinite(y);
 }
 
 // P0-05: used border-box width of an atomic inline box with `width:auto` (CSS Sizing 3 fit-content, the shrink-to-fit

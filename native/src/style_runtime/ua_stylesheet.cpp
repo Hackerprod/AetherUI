@@ -17,10 +17,16 @@ body { margin: 8px; }
 head, title, meta, link, style, script { display: none; }
 div, form, p, section, article, header, footer, main, nav, h1, h2, h3, h4, h5, h6 { display: block; }
 /* TABLES T1a: Blink html.css:259-265 `table {display:table; box-sizing:border-box; border-spacing:2px; border-collapse:separate}`.
-   Only rules whose behaviour is implemented: the table-part vertical-align rows (thead/tbody/tr/td) arrive with T3a. */
+   Only rules whose behaviour is implemented. */
 table { display: table; box-sizing: border-box; border-spacing: 2px; border-collapse: separate; }
 tr { display: table-row; }
 td, th { display: table-cell; }
+/* TABLES T3a: Blink html.css:262-306. A cell is `middle` unless its row/section/itself says otherwise (`inherit` pulls the value of
+   the parent through the non-inherited property). Order matters: the tr/td rules come after the section rules. */
+thead, tbody, tfoot { vertical-align: middle; }
+table > tr { vertical-align: middle; }
+tr { vertical-align: inherit; }
+td, th { vertical-align: inherit; }
 span, label, strong, em, a { display: inline; }
 h1 { font-size: 2em; font-weight: 700; margin: .67em 0; }
 h2 { font-size: 1.5em; font-weight: 700; margin: .83em 0; }
@@ -69,7 +75,7 @@ b, strong { font-weight: 700; }
 i, em { font-style: italic; }
 small, sub, sup { font-size: smaller; }
 /* V1a: Blink html.css:1773-1780 `sub {vertical-align: sub; font-size: smaller}` / `sup {vertical-align: super; ...}`. The other
-   html.css vertical-align rows are table parts (thead/tbody/tfoot/tr/td/th: T3a), page-margin boxes, switch/interest pseudos
+   html.css vertical-align rows are page-margin boxes, switch/interest pseudos
    and meter/progress/select-list (-0.2em / text-bottom: elements the engine does not lay out natively). */
 sub { vertical-align: sub; }
 sup { vertical-align: super; }

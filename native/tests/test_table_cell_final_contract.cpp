@@ -227,15 +227,20 @@ static void decorations(int mode) {
         Fixture f("decorated",mode,positioned("<div id='anchor'></div>"),
             "#cell{margin-top:3px;margin-bottom:7px;padding-top:4px;padding-bottom:6px;border-top:2px solid black;border-bottom:2px solid black;box-sizing:"+sizing+"}"
             "#anchor{position:absolute;left:0;bottom:0;width:5px;height:5px}");
-        rect("border",f.border("cell"),{0,3,100,70});
-        rect("padding",aether_layout_box_get_padding_box(f.box("cell")),{0,5,100,66});
-        rect("content",aether_layout_box_get_content_box(f.box("cell")),{0,9,100,56});
-        number("margin height",aether_layout_box_get_margin_box(f.box("cell")).height,80);
-        rect("bottom anchor",f.border("anchor"),{0,66,5,5});
+        // T3a: the cells keep the initial `vertical-align:baseline` here (no UA sheet). Chrome 159 (td/tr/tbody baseline): the
+        // 34px cell (20 + 4 + 6 + 2 + 2) has its baseline at its content edge bottom (26) and the 80px cell at 80, so the row
+        // grows to ascent 80 + descent 8 = 88 (was 80) and the content shifts by 54 (flow y = 60). The engine still honours the
+        // cell margins (3 / 7, Chrome ignores them on table cells), so the cell is 88 - 10 = 78 high at y = 3 and flow y = 63.
+        rect("border",f.border("cell"),{0,3,100,78});
+        rect("padding",aether_layout_box_get_padding_box(f.box("cell")),{0,5,100,74});
+        rect("content",aether_layout_box_get_content_box(f.box("cell")),{0,9,100,64});
+        number("margin height",aether_layout_box_get_margin_box(f.box("cell")).height,88);
+        rect("bottom anchor",f.border("anchor"),{0,74,5,5});
         f.height("flow",20);
-        f.hit(50,3,"cell"); f.hit(50,72,"cell");
-        f.hit(50,2,"row"); f.hit(50,74,"row");
-        f.paint({0,3,100,70},false,nullptr,true);
+        number("flow baseline shift",f.border("flow").y,63);
+        f.hit(50,3,"cell"); f.hit(50,80,"cell");
+        f.hit(50,2,"row"); f.hit(50,82,"row");
+        f.paint({0,3,100,78},false,nullptr,true);
     }
     {
         Fixture f("negative-margins",mode,ordinary,"#cell{margin-top:-3px;margin-bottom:-7px}");
@@ -246,7 +251,8 @@ static void decorations(int mode) {
     {
         Fixture f("auto-margins-relative",mode,ordinary,"#cell{margin:auto;left:4px;top:6px}");
         rect("relative cell",f.border("cell"),{4,6,100,80});
-        rect("relative child",f.border("flow"),{4,6,20,20});
+        // T3a: baseline alignment (no UA sheet): Chrome 159 flow y = 66 (shift 60) with the relative cell at (4,6).
+        rect("relative child",f.border("flow"),{4,66,20,20});
         number("relative row advance",f.border("next").y,80);
     }
 }
@@ -290,15 +296,17 @@ static void positioned_cases(int mode) {
         rect("opposing",f.border("opposing"),{40,10,5,55});
         // Direct absolute BLOCK follows the 20px in-flow block's insertion point,
         // rather than using that predecessor's right/top corner.
-        rect("automatic",f.border("automatic"),{0,20,5,5});
+        // T3a: the static position follows the content shift of the baseline aligned cell: Chrome 159 y = 80 (was 20).
+        rect("automatic",f.border("automatic"),{0,80,5,5});
         f.hit(32,35,"percent"); f.hit(42,60,"opposing"); f.paint({0,0,100,80});
     }
     {
         Fixture f("positioned-decorations",mode,positioned("<div id='anchor'></div>"),
             "#cell{padding-top:4px;padding-bottom:6px;border-top:2px solid black;border-bottom:2px solid black}"
             "#anchor{position:absolute;left:0;bottom:0;height:50%;width:5px;margin-top:2px;margin-bottom:3px}");
-        // Final padding height76, height50%=38; bottom margin3 ends at y75.
-        rect("decorated percentage anchor",f.border("anchor"),{0,37,5,38});
+        // T3a: baseline row growth (Chrome 159, the cell is 88 high, padding box 84): height 50% = 42, bottom margin 3 ends at y83,
+        // anchor y = 41 / height 42 (was 37 / 38 with a 76px padding box).
+        rect("decorated percentage anchor",f.border("anchor"),{0,41,5,42});
         f.height("flow",20);
     }
     {
@@ -320,7 +328,15 @@ static void scrolling(int mode) {
         check(aether_layout_result_hit_test(f.result,115,85) != f.node("spill"),"spill clipped outside final cell");
     }
     {
+        // T3a: with the initial `vertical-align:baseline` the baseline cell's natural content (120) sizes the row: Chrome 159 gives
+        // cell = row = 120 (css height / max-height of a cell do not size it), no scrollable overflow. The top aligned variant
+        // below keeps the original scenario (80 / 40): that is the engine's pre-existing clamp of a cell by its css height, which
+        // Chrome 159 does not do (it gives 120 for `vertical-align:top` too); kept as coverage of the scroll-range bookkeeping.
         Fixture f("capped-flow-scroll",mode,ordinary,"#cell{height:20px;max-height:20px;overflow:hidden}#flow{height:120px}");
+        f.height("cell",120); f.height("flow",120); f.range("cell",0,0);
+    }
+    {
+        Fixture f("capped-flow-scroll-top",mode,ordinary,"#cell{height:20px;max-height:20px;overflow:hidden;vertical-align:top}#flow{height:120px}");
         f.height("cell",80); f.height("flow",120); f.range("cell",0,40);
     }
 }
@@ -347,7 +363,9 @@ static void fixed_repair() {
         {"hidden","auto","visible",30,0,0,40},
         {"visible","auto","visible",0,0,10,40},
         {"visible","visible","visible",0,0,0,50},
-        {"hidden","auto","hidden",0,90,0,40}
+        // T3a: the baseline aligned cell content (wrapper) moves 60 down while the fixed box keeps its transformed-cell position:
+        // the engine's wrapper extent (fixed descendant counted, Chrome 159 reports 0 here) goes 90 -> 30.
+        {"hidden","auto","hidden",0,30,0,40}
     };
     for (int index=0;index<4;++index) {
         const auto& c = cases[index];
@@ -363,7 +381,8 @@ static void fixed_repair() {
             for (float request : {100.f,0.f,10.f}) {
                 state.requested = request; state.total = 0; state.cell_calls = 0;
                 auto hit = aether_layout_result_hit_test_with_scroll_offsets(f.result,2,55,offsets,&state);
-                check(hit == f.node(request == 100 ? "fixed" : "cell"),"requested offset clamped hit owner");
+                // T3a: the wrapper (20px) now sits at y = 60 in the cell (Chrome 159); scrolled by 10 it covers y = 50..70, so (2,55) hits it.
+                check(hit == f.node(request == 100 ? "fixed" : request == 10 ? "wrapper" : "cell"),"requested offset clamped hit owner");
                 check(state.cell_calls == 1,"short-cell offset sampled once by hit");
                 const auto after = aether_layout_box_get_scroll_metrics(f.box("cell"));
                 check(std::memcmp(&before.scroll_offset_x,&after.scroll_offset_x,sizeof(float)) == 0 &&
@@ -390,7 +409,8 @@ static void fixed_repair() {
     {
         Fixture f("fixed-auto-axes",1,fixed_html,
             fixed_rules("visible","visible","visible")+"#fixed{top:auto;left:auto;height:50%}",60);
-        rect("auto axes fixed",f.border("fixed"),{0,0,5,40});
+        // T3a: the static position follows the shifted wrapper: Chrome 159 y = 60 (was 0).
+        rect("auto axes fixed",f.border("fixed"),{0,60,5,40});
     }
 }
 static void contextual() {

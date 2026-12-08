@@ -596,12 +596,18 @@ struct table_cell_state_s {
     size_t flow_begin = 0, flow_end = 0;
     size_t tail_begin = 0, tail_end = 0;
     float provisional_y = 0.f;
+    // T3a: vertical alignment of the cell content (Blink FinalizeTableCellLayout, table_layout_utils.cc:1578)
+    table_cell_alignment_e alignment = table_cell_alignment_e::start;
+    unit natural_height = 0;     // content + padding + border + bars, ignoring css height/min-height (the measure pass size)
+    unit baseline = 0;           // first baseline relative to the cell border box top (baseline alignment only)
+    bool has_children = false;   // in-flow boxes exist (OOF children are laid out at completion)
 };
 struct table_row_state_s {
     aether_layout_box_s* box = nullptr;
     std::vector<table_cell_state_s> cells;
     float y = 0.f, height = 0.f;
     size_t order_index = 0;   // paint_order slot of the row box
+    unit baseline = 0;        // T3a: row baseline (RowBaselineTabulator::ComputeBaseline) shared by the baseline-aligned cells
 };
 struct table_rowspan_cell_s { size_t row = 0, count = 1; unit min_block = 0; };
 
@@ -681,6 +687,16 @@ float layout_table_children(
                                           aether_thicknessf_vertical(cell.completion.border);
                 allocated.height = std::max(decorations, allocated_heights[i] -
                     aether_thicknessf_vertical(cell.completion.margin));
+                // T3a (FinalizeTableCellLayout :1624-1640): the content moves by the free space of the cell. The safe
+                // alignments also carry the static positions of out-of-flow children (MoveChildrenInDirection) when there
+                // are no in-flow children; the baseline branch moves only cells with in-flow children.
+                const unit free_space = lu_round(allocated.height) - cell.natural_height;
+                const unit shift = table_cell_shift(cell.alignment, free_space, state.baseline, cell.baseline);
+                if (shift != 0 && (cell.has_children || cell.alignment != table_cell_alignment_e::baseline)) {
+                    const float dy = table_lu::to_float(shift);
+                    for (auto* child : box->children) offset_box_filter_fixed(child, 0.f, dy);
+                    for (auto& anchor : box->block_static_anchors) anchor.block_offset += dy;
+                }
                 cell.tail_begin = result->paint_order.size();
                 layout_complete_element(engine, styles, cell.completion, allocated, result, true);
                 cell.tail_end = result->paint_order.size();
@@ -713,6 +729,7 @@ float layout_table_children(
             state.cells.reserve(row.cells.size());
             const size_t row_flow_begin = result->paint_order.size();
             float row_height = 0.f;
+            row_baseline_tabulator_s tabulator;
             for (const auto& cell : row.cells) {
                 const size_t last_column = std::min(cell.column + cell.colspan, column_total) - 1;
                 const float cell_x = column_x(cell.column);
@@ -730,6 +747,27 @@ float layout_table_children(
                                                 cell_width, true, 0.f, forced_height_kind_e::none, true, result,
                                                 nullptr, &cell_state.completion);
                 cell_state.flow_end = result->paint_order.size();
+                {   // T3a: the measure-pass facts of the cell (Blink ComputeRows feeds RowBaselineTabulator::ProcessCell)
+                    const auto& completion = cell_state.completion;
+                    cell_state.alignment = table_cell_alignment(cell_box->style.valign_style().kind);
+                    cell_state.natural_height = lu_round(cell_box->scroll_flow_height +
+                        aether_thicknessf_vertical(completion.padding) + aether_thicknessf_vertical(completion.border) +
+                        aether_thicknessf_vertical(completion.scrollbar_inset));
+                    cell_state.has_children = !cell_box->children.empty();
+                    const unit border_padding_end = lu_round(completion.padding.bottom + completion.border.bottom);
+                    const bool baseline_aligned = cell_state.alignment == table_cell_alignment_e::baseline;
+                    if (baseline_aligned) {
+                        // A baseline cell always has a first baseline: the first line box, else the end of its content edge.
+                        float line_y = 0.f;
+                        if (cell_state.has_children && layout_table_cell_first_baseline(engine, cell_box, line_y))
+                            cell_state.baseline = lu_round(line_y - cell_box->border_box.y);
+                        else
+                            cell_state.baseline = cell_state.natural_height - lu_round(completion.padding.bottom +
+                                completion.border.bottom + completion.scrollbar_inset.bottom);
+                    }
+                    tabulator.process(baseline_aligned, cell_state.has_children, cell_state.baseline,
+                                      cell_state.natural_height, cell.rowspan > 1, border_padding_end);
+                }
                 if (cell.rowspan == 1) row_height = std::max(row_height, cell_box->margin_box.height);
                 else spans.push_back({r, cell.rowspan, lu_round(cell_box->margin_box.height)});
                 row_box->add_child(cell_box);
@@ -740,6 +778,10 @@ float layout_table_children(
             const auto row_measures = layout_measures(styles, row.element);
             const bool row_constrained = table_fixed_length(engine, row_measures, row_style, "height", row_style.height, row_css_height);
             if (row_constrained) row_height = std::max(row_height, row_css_height);
+            // T3a: baseline cells grow the row to ascent + descent (RowBaselineTabulator::ComputeRowBlockSize); the row baseline
+            // is computed from the row size before the rowspan distribution (table_layout_utils.cc:303-327).
+            row_height = std::max(row_height, table_lu::to_float(tabulator.row_size(lu_round(row_height))));
+            state.baseline = tabulator.baseline(lu_round(row_height));
             blocks[r].size = lu_round(row_height);
             blocks[r].is_constrained = row_constrained;
             for (const auto& cell : row.cells) if (cell.rowspan > 1) blocks[r].has_rowspan_start = true;

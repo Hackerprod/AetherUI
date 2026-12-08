@@ -235,6 +235,8 @@ float atomic_inline_fit_width(const aether_layout_engine_s* engine, const StyleL
                               aether_node_s* element, float available_width, aether_layout_result_s* result);
 // P0-05b: first baseline of a laid-out flex item as the distance below its margin-box top (false: none derivable).
 bool layout_flex_item_baseline(const aether_layout_engine_s* engine, const aether_layout_box_s* item, float& ascent);
+// T3a: first baseline (absolute y) of a table cell's in-flow content; false = no line box (use the content-edge fallback).
+bool layout_table_cell_first_baseline(const aether_layout_engine_s* engine, const aether_layout_box_s* cell, float& y);
 
 float layout_table_children(
     const aether_layout_engine_s* engine,
@@ -388,6 +390,9 @@ aether_rectf normal_flow_margin_box(const aether_layout_box_s* box);
 // local to this moved subtree. Auto axes retain their static-position delta.
 // Legacy results retain full propagation; relative visual offsets are separate.
 void offset_box(aether_layout_box_s* box, float dx, float dy);
+// T3a: like offset_box, with the prepared-result rule applied to a legacy result too: a fixed descendant with a definite inset on
+// the moved axis stays at its viewport position (the content of a table cell moves, a viewport-fixed box inside it must not).
+void offset_box_filter_fixed(aether_layout_box_s* box, float dx, float dy);
 // G5b: moves the root element's subtree down/up by dy after its collapsed top margin is known. Absolute and fixed
 // descendants whose containing block is the viewport and that have a vertical inset keep their position.
 void offset_root_box(aether_layout_box_s* box, float dy);
