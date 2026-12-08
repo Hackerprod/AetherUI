@@ -1042,6 +1042,23 @@ static aether_status_t compile_range(
                             diagnostics_callback("AETHER-CSS-FONT-FACE", "@font-face", "",
                                 "@font-face rule ignored: it needs a valid font-family and src.", diagnostics_user_data);
                     } else {
+                        // Engine-specific addition (Blink emits nothing here: font_face.cc:1042-1051 silently omits
+                        // entries IsSupportedFormat rejects, css_font_face_src_value.cc:88-103). The entry stays in the
+                        // table and the host skips it, trying the next src like CSSFontFace::GetFontData
+                        // (css_font_face.cc:157-201). Reported per entry, once per add_stylesheet. Not emitted when the
+                        // whole face ends without a usable src: that is host-side (css_font_face.cc:203-211, 270-272).
+                        if (diagnostics_callback) {
+                            for (const auto& src : face->srcs) {
+                                if (src.kind != 0 || src.supported) continue;
+                                std::string shown = src.value.size() > 200 ? src.value.substr(0, 200) + "..." : src.value;
+                                std::string message = "@font-face src \"" + shown + "\" ";
+                                message += src.format.empty()
+                                    ? "has no format() hint and is not a .ttf/.otf url or a font/ttf|otf data: url, so this engine does not load it"
+                                    : "has format(\"" + src.format + "\"), which this engine cannot decode (supported: truetype, opentype, truetype-variations, opentype-variations)";
+                                message += "; the next src entry is tried.";
+                                diagnostics_callback("AETHER-CSS-FONT-FORMAT", "src", shown.c_str(), message.c_str(), diagnostics_user_data);
+                            }
+                        }
                         if(!style_rule_ids_fit(rule_id_counter,1))return source_limit_error(diagnostics_callback,diagnostics_user_data,"Font face rule ID exhausted.");
                         charge_expansion({},1,true,budget,accounting);
                         compiled_rule_s rule;rule.rule_id=rule_id_counter++;rule.source_order=rule.rule_id;

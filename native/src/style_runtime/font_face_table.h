@@ -196,7 +196,12 @@ inline bool ends_with_ci(const std::string& s, const char* suffix) {
 
 inline bool source_is_supported(const src_s& src) {
     if (src.kind != 0) return false;
-    if (!src.format.empty()) return src.format == "truetype" || src.format == "opentype";
+    // Blink accepts truetype/opentype/collection/woff/woff2 plus the -variations spellings
+    // (at_rule_descriptor_parser.cc:85-91, css_parsing_utils.cc:6768-6775) and decodes by content; the host
+    // decodes sfnt (ttf/otf, also variable) only, so woff/woff2/collection stay unsupported.
+    if (!src.format.empty())
+        return src.format == "truetype" || src.format == "opentype" ||
+               src.format == "truetype-variations" || src.format == "opentype-variations";
     const auto lower = ascii_lower(src.value);
     if (lower.rfind("data:", 0) == 0) {
         const auto comma = lower.find(',');
@@ -240,8 +245,11 @@ inline bool decode_function_argument(const std::string& inner_raw, std::string& 
     return true;
 }
 
-// src: <url|local()> [format()] [tech()] , ... Every entry must be well formed (like Chrome, one bad
-// entry invalidates the whole descriptor). woff2 and friends are kept, only marked unsupported.
+// src: <url|local()> [format()] [tech()] , ... Every entry must be well formed, otherwise the whole
+// descriptor is rejected. NOTE: this is NOT what Blink does: ConsumeFontFaceSrc skips a bad entry up to
+// the next comma and keeps the others (at_rule_descriptor_parser.cc:241-277, "values->length() ? values :
+// nullptr"). Known divergence, tracked as backlog item FONT-SRC-PARSE. woff2 and friends are kept, only
+// marked unsupported.
 inline bool parse_src_descriptor(const std::string& value, std::vector<src_s>& out) {
     bool valid = false;
     const auto parts = css_split_component_delimited(value, ',', &valid);
