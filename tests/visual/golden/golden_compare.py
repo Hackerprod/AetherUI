@@ -87,8 +87,14 @@ def _cumulative_transforms(els: list[dict], env: dict) -> list:
     return cum
 
 
-def _aether_rect(e: dict, cum_parent, cum_self):
-    """-> (rect or None, via) ; via in 'box' | 'inline-union' | None"""
+def _aether_rect(e: dict, cum_parent, cum_self, edges=(0.0, 0.0)):
+    """-> (rect or None, via) ; via in 'box' | 'inline-union' | 'inline-union+edges' | None
+
+    INL-01a temporary measure until INL-01b publishes real inline boxes: the engine consumes the horizontal padding and border of
+    an inline element in line layout (text x, following content) but has no box for it, so the union of its text pieces is only the
+    content area. `edges` = (left, right) = padding + border of the first / last fragment (Chrome computed values of that element
+    and of the nested inline elements that start / end on the same piece; margin excluded) widens the union to the border box. It
+    validates text positions and widths, not that the engine resolved the edges itself."""
     if e.get("hasBox"):
         r = list(e["border"])
         if cum_self is not None:
@@ -97,16 +103,64 @@ def _aether_rect(e: dict, cum_parent, cum_self):
     u = e.get("inlineUnion")
     if u:
         r = list(u)
+        via = "inline-union"
+        if edges[0] or edges[1]:
+            r = [r[0] - edges[0], r[1], r[2] + edges[0] + edges[1], r[3]]
+            via = "inline-union+edges"
         if cum_parent is not None:
             r = _bbox_after(cum_parent, r)
-        return r, "inline-union"
+        return r, via
     return None, None
+
+
+def _inline_edges(dump, els, pairs) -> dict:
+    """ai -> (left, right) padding + border of the first / last fragment of a box-less inline element, from the Chrome computed style of
+    the paired element. A nested inline element contributes to an ancestor when it starts (ends) on the ancestor's first (last) piece."""
+    a2c = {ai: ci for ci, ai in pairs}
+
+    def px(ci, prop):
+        try:
+            return float((dump.style(ci, prop) or "0").replace("px", ""))
+        except ValueError:
+            return 0.0
+
+    def own(ai):
+        ci = a2c.get(ai)
+        if ci is None:
+            return 0.0, 0.0
+        if (dump.style(ci, "display") or "") not in ("inline", "contents"):
+            return 0.0, 0.0
+        return px(ci, "padding-left") + px(ci, "border-left-width"), px(ci, "padding-right") + px(ci, "border-right-width")
+
+    out: dict = {}
+    for ai, e in enumerate(els):
+        u = e.get("inlineUnion")
+        if e.get("hasBox") or not u:
+            continue
+        l, r = own(ai)
+        if l or r:
+            out[ai] = [out.get(ai, [0.0, 0.0])[0] + l, out.get(ai, [0.0, 0.0])[1] + r]
+        # the ancestors that start / end on the same piece
+        a = e["parent"]
+        while a >= 0 and not els[a].get("hasBox") and els[a].get("inlineUnion"):
+            ua = els[a]["inlineUnion"]
+            share_l, share_r = abs(ua[0] - u[0]) < 0.01, abs((ua[0] + ua[2]) - (u[0] + u[2])) < 0.01
+            if not (share_l or share_r):
+                break
+            cur = out.setdefault(a, [0.0, 0.0])
+            if share_l:
+                cur[0] += l
+            if share_r:
+                cur[1] += r
+            a = els[a]["parent"]
+    return {k: (v[0], v[1]) for k, v in out.items()}
 
 
 def geometry(dump, els, pairs, env, top: int, classes_of) -> dict:
     n = dump.n
     c2a = dict(pairs)
     cum = _cumulative_transforms(els, env)
+    inline_edges = _inline_edges(dump, els, pairs)
     # has_text: Chrome text rects anywhere in the subtree (selects the 1 px text tolerance)
     pref = [0] * (n + 1)
     for i in range(n):
@@ -118,7 +172,7 @@ def geometry(dump, els, pairs, env, top: int, classes_of) -> dict:
         e = els[ai]
         cb = dump.geo[ci]["box"]
         cum_parent = cum[e["parent"]] if e["parent"] >= 0 else None
-        ar, via = _aether_rect(e, cum_parent, cum[ai])
+        ar, via = _aether_rect(e, cum_parent, cum[ai], inline_edges.get(ai, (0.0, 0.0)))
         chrome_none = cb == [0.0, 0.0, 0.0, 0.0]
         if ci == 0 and not e.get("hasBox"):
             # the root element has no layout box of its own: its rect is the viewport/canvas, compared through body
@@ -205,7 +259,7 @@ def geometry(dump, els, pairs, env, top: int, classes_of) -> dict:
         "max_delta": round(max([r["maxd"] for r in rows.values() if r["maxd"] != float("inf")] or [0.0]), 3),
         "presence_missing": sum(1 for r in rows.values() if r["presence"] == "missing"),
         "presence_extra": sum(1 for r in rows.values() if r["presence"] == "extra"),
-        "via_inline_union": sum(1 for r in rows.values() if r["via"] == "inline-union"),
+        "via_inline_union": sum(1 for r in rows.values() if r["via"] in ("inline-union", "inline-union+edges")),
         "introducers": len(intro),
         "introducer_classes": {k: [intro_cls[k], intro_cls_sub[k]] for k in dict(intro_cls.most_common(40))},
         "worst": out_worst,
@@ -361,8 +415,10 @@ def make_classes_of(dump, els, text_per, elem_fail_props, env):
         d = r["delta"]
         if main_bar == 6 and main_idx >= 0 and in_main(ci) and d and any(5.5 <= abs(d[k]) <= 6.5 for k in (0, 2)):
             tags.append("scrollbar_gutter")
-        if r["via"] == "inline-union":
+        if r["via"] in ("inline-union", "inline-union+edges"):
             tags.append("inline-union")
+            if r["via"] == "inline-union+edges":
+                tags.append("inline-union+edges")
         if r["transformed"]:
             tags.append("transformed")
         if r["presence"] in ("missing", "extra"):
