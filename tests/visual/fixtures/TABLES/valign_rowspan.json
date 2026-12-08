@@ -1,0 +1,29 @@
+{
+  "viewports": [
+    [
+      400,
+      300
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "hit:40,90",
+      "reason": "The managed LayoutResult.HitTest compared by the harness is a simplified paint-order query: the row box of row 2 is registered after the rowspan cell of row 1 and wins (same as TABLES/cols_rowspan); the native hit test the host uses is covered by aether.table-spans."
+    },
+    {
+      "id": "hit:120,90",
+      "reason": "The managed LayoutResult.HitTest compared by the harness is a simplified paint-order query: the row box of row 2 is registered after the rowspan cell of row 1 and wins (same as TABLES/cols_rowspan); the native hit test the host uses is covered by aether.table-spans."
+    },
+    {
+      "id": "hit:280,90",
+      "reason": "The managed LayoutResult.HitTest compared by the harness is a simplified paint-order query: the row box of row 2 is registered after the rowspan cell of row 1 and wins (same as TABLES/cols_rowspan); the native hit test the host uses is covered by aether.table-spans."
+    },
+    {
+      "id": "hit:360,90",
+      "reason": "The managed LayoutResult.HitTest compared by the harness is a simplified paint-order query: the row box of row 2 is registered after the rowspan cell of row 1 and wins (same as TABLES/cols_rowspan); the native hit test the host uses is covered by aether.table-spans."
+    }
+  ]
+}
