@@ -37,6 +37,9 @@ renderer.Render(new DisplayList([
 See [drawing module contracts and conformance](docs/render-modules.md) for lifetime,
 DIP/pixel units, dependencies, presentation failures, and platform-specific limits.
 
+See [threading model and the client lock contract](docs/threading-model.md) for which calls are
+thread-safe (`StateHasChanged`, `UiDispatcher`), who drains the dispatcher, and the native thread-affinity list.
+
 ## Visibility and input
 
 `visibility:hidden` retains layout and scroll offsets. The host rebuilds the complete
