@@ -19,6 +19,7 @@
 #include "transform_matrix.h"
 #include "stacking.h"
 
+#include <functional>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -334,6 +335,8 @@ static void paint_box_shadows(aether_display_list_builder_s* builder,
 static void paint_background_and_border(aether_display_list_builder_s* builder, aether_layout_box_s* box,
                                          bool suppress_background, const paint_context_s& ctx,
                                          std::vector<aether_paint_command_t>& cmds);
+static void paint_table_part_background(aether_display_list_builder_s* builder, aether_layout_box_s* box,
+                                        const paint_context_s& ctx, std::vector<aether_paint_command_t>& cmds);
 
 static bool box_has_scrollbar_chrome(const aether_display_list_builder_s* builder,
                                      aether_layout_box_s* box);
@@ -612,6 +615,8 @@ static void paint_box(aether_display_list_builder_s* builder,
         // border are not painted (box_fragment_painter.cc:1873-1890).
         if (box->checkable_native)
             paint_native_checkable(builder, box, ctx, cmds);
+        else if (box->table_part)
+            paint_table_part_background(builder, box, ctx, cmds);
         else
             paint_background_and_border(builder, box, box->element == builder->canvas_background_source,
                                         ctx, cmds);
@@ -875,6 +880,24 @@ static void paint_background_and_border(aether_display_list_builder_s* builder, 
     if (builder->border_groups && cmds.size() > border_begin &&
         cmds[border_begin].tag == AETHER_PAINT_FILL_BORDER_SIDE)
         builder->border_groups->push_back({border_begin, cmds.size()-border_begin});
+}
+
+// TABLES T1a: a row group / row paints its background into each of its cells (Blink table_painters.cc:731-826, :883): the spacing
+// between cells stays unpainted, and the part has no border of its own in the separated model. The layers are laid out against the
+// cell's border box (Blink positions them against the part and clips to the cell: identical for colors and for a single tile).
+static void paint_table_part_background(aether_display_list_builder_s* builder, aether_layout_box_s* box,
+                                        const paint_context_s& ctx, std::vector<aether_paint_command_t>& cmds)
+{
+    const auto view = style_for_box(builder, box);
+    const std::function<void(aether_layout_box_s*)> cells = [&](aether_layout_box_s* part) {
+        for (auto* child : part->children) {
+            if (child->kind != LAYOUT_BOX_ELEMENT) continue;
+            if (child->table_part) { cells(child); continue; }
+            if (!child->element || rect_is_empty(child->border_box)) continue;
+            paint_background_layers(builder, view, box->element, child->border_box, {}, ctx, cmds);
+        }
+    };
+    cells(box);
 }
 
 static bool has_canvas_eligible_background(ComputedStyleReadView style) {

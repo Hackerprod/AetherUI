@@ -16,7 +16,9 @@ html, body:root { color: #202124; font-family: "Segoe UI"; font-size: 16px; }
 body { margin: 8px; }
 head, title, meta, link, style, script { display: none; }
 div, form, p, section, article, header, footer, main, nav, h1, h2, h3, h4, h5, h6 { display: block; }
-table { display: table; }
+/* TABLES T1a: Blink html.css:259-265 `table {display:table; box-sizing:border-box; border-spacing:2px; border-collapse:separate}`.
+   Only rules whose behaviour is implemented: vertical-align rows (thead/tbody/tr/td) arrive with T3a. */
+table { display: table; box-sizing: border-box; border-spacing: 2px; border-collapse: separate; }
 tr { display: table-row; }
 td, th { display: table-cell; }
 span, label, strong, em, a { display: inline; }

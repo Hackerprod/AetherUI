@@ -184,6 +184,10 @@ struct aether_layout_box_s {
     // (bit0 vertical, bit1 horizontal, bit2 vertical track on the left). All zero in the default overlay model.
     aether_thicknessf scrollbar_inset{};
     uint8_t scrollbar_bars = 0;
+    // TABLES T1a: 1 = table row group, 2 = table row. Blink paints their background INTO the cells (never over the spacing between
+    // cells): paint/table_painters.cc:731 TableSectionPainter::PaintBoxDecorationBackground -> :812 PaintTablePartBackgroundIntoCells
+    // -> :883 TableCellPainter::PaintBackgroundForTablePart. The display list builder reads this flag.
+    uint8_t table_part = 0;
     // padding box minus the reserved bars: the scrollport / containing block of positioned descendants.
     aether_rectf client_box() const noexcept {
         return {padding_box.x + scrollbar_inset.left, padding_box.y + scrollbar_inset.top,

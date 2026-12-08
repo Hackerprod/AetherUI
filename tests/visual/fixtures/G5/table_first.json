@@ -74,23 +74,7 @@
       "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
     },
     {
-      "id": "pixels:flat:#p",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
-    },
-    {
-      "id": "pixels:flat:#t",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
-    },
-    {
-      "id": "pixels:edge-safety",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
-    },
-    {
       "id": "pixels:text-bbox:body>div[0]>table[0]>tbody[0]>tr[0]>td[0]:0",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
-    },
-    {
-      "id": "pixels:text-ink",
       "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
     }
   ]

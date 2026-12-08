@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TABLES T1a spacing_custom</title>
+<style>
+/* TABLES T1a (separated border model). Arial only. All cells of a table hold the same text width so the column
+   distribution (T2: surplus proportional to max-content in Chrome, equal in the engine) cannot differ. The UA table rules
+   (border-spacing:2px, border-collapse:separate) come from the engine UA sheet and are not restated unless the case changes them. */
+html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial}
+body{font-size:16px;line-height:20px;padding:10px}
+td,th{background:#cde;text-align:left}
+table:first-child{border-spacing:5px 10px;border:3px solid #468;padding:4px}
+</style>
+</head>
+<body>
+<table style="width:320px"><tbody><tr><td>aaaa</td><td>aaaa</td></tr><tr><td>aaaa</td><td>aaaa</td></tr></tbody></table><table style="width:200px;margin-top:12px;border-spacing:0"><tbody><tr><td>aaaa</td><td>aaaa</td></tr></tbody></table>
+</body>
+</html>

@@ -21,12 +21,17 @@ public:
     // part in every block formatting rule of its parent); only the dispatch, the margin-collapsing exclusion, the
     // intrinsic sizing and the absolutely positioned static position read this flag.
     bool grid = false;
+    // TABLES T1a: the TRUE row-group keyword (0 none, 1 table-row-group, 2 table-header-group, 3 table-footer-group). `display`
+    // itself is normalised to BLOCK below (a group outside a table lays out as a block); only table layout reads this.
+    uint8_t table_group = 0;
     BoxStyleSnapshot() = default;
     explicit BoxStyleSnapshot(FrozenStyleRef style, FrozenMeasuresRef measures = {})
         : StyleScalars(style->view().scalars()), style_(std::move(style)), measures_(std::move(measures)) {
         // Layout-only normalisation (P0-10): the frozen style and the ABI keep the true
         // keyword; layout treats list-item, table-caption and the table row groups as block
         // (row groups are transparent in table layout, markers/captions are not laid out yet).
+        table_group = display == AETHER_DISPLAY_TABLE_ROW_GROUP ? 1 : display == AETHER_DISPLAY_TABLE_HEADER_GROUP ? 2
+            : display == AETHER_DISPLAY_TABLE_FOOTER_GROUP ? 3 : 0;
         switch (display) {
         case AETHER_DISPLAY_LIST_ITEM:
         case AETHER_DISPLAY_TABLE_ROW_GROUP:

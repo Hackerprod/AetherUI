@@ -102,7 +102,7 @@ aether_layout_box_s* clone_box_tree(aether_layout_result_s* destination, const a
     box->scroll_flow_height = source->scroll_flow_height;
     box->scroll_base_height = source->scroll_base_height;
     box->scroll_completion_flags = source->scroll_completion_flags;
-    box->scrollbar_inset = source->scrollbar_inset; box->scrollbar_bars = source->scrollbar_bars;
+    box->scrollbar_inset = source->scrollbar_inset; box->scrollbar_bars = source->scrollbar_bars; box->table_part = source->table_part;
     box->scroll = source->scroll; box->visual_sample_valid = source->visual_sample_valid;
     box->visual_has_transform = source->visual_has_transform; box->visual_transform = source->visual_transform;
     box->visual_opacity = source->visual_opacity; box->visual_timestamp = source->visual_timestamp;

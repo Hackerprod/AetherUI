@@ -595,13 +595,17 @@ internal static class Program
         var d1 = Box("d1");
         var d2 = Box("d2");
 
-        Assert.Equal(h1.BorderBox.X, table.ContentBox.X);
-        Assert.Equal(d1.BorderBox.X, table.ContentBox.X);
-        Assert.Equal(h2.BorderBox.X, h1.BorderBox.Right);
-        Assert.Equal(d2.BorderBox.X, d1.BorderBox.Right);
+        // TABLES T1a: the UA sheet (Blink html.css:259 `table{border-spacing:2px}`) puts 2px before, between and after the
+        // columns (Chrome: first cell at content.x + 2, 2px gap, columns share content.width - 3 * 2). Before T1a the
+        // columns were flush (no spacing). The assertion of the shared column boundary is unchanged.
+        const float Spacing = 2f;
+        Assert.Equal(h1.BorderBox.X, table.ContentBox.X + Spacing);
+        Assert.Equal(d1.BorderBox.X, table.ContentBox.X + Spacing);
+        Assert.Equal(h2.BorderBox.X, h1.BorderBox.Right + Spacing);
+        Assert.Equal(d2.BorderBox.X, d1.BorderBox.Right + Spacing);
         Assert.Equal(h1.BorderBox.Width, d1.BorderBox.Width);
         Assert.Equal(h2.BorderBox.Width, d2.BorderBox.Width);
-        Assert.Equal(table.ContentBox.Width, h1.BorderBox.Width + h2.BorderBox.Width);
+        Assert.Equal(table.ContentBox.Width - 3 * Spacing, h1.BorderBox.Width + h2.BorderBox.Width);
         Assert.True(h1.BorderBox.Width > h2.BorderBox.Width,
             "The longer first-column contribution should receive more of an automatic table's width.");
     }

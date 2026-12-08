@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TABLES T1a row_groups</title>
+<style>
+/* TABLES T1a (separated border model). Arial only. All cells of a table hold the same text width so the column
+   distribution (T2: surplus proportional to max-content in Chrome, equal in the engine) cannot differ. The UA table rules
+   (border-spacing:2px, border-collapse:separate) come from the engine UA sheet and are not restated unless the case changes them. */
+html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial}
+body{font-size:16px;line-height:20px;padding:10px}
+td,th{background:#cde;text-align:left}
+td,th{background:transparent}
+</style>
+</head>
+<body>
+<table style="width:300px"><tfoot style="background:#fdd"><tr><td>aaaa</td><td>aaaa</td></tr></tfoot><tbody style="background:#dfd"><tr><td>aaaa</td><td>aaaa</td></tr><tr><td>aaaa</td><td>aaaa</td></tr></tbody><thead style="background:#ddf"><tr><th>aaaa</th><th>aaaa</th></tr></thead></table>
+</body>
+</html>
