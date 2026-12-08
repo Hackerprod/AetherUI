@@ -1,0 +1,25 @@
+{
+  "viewports": [
+    [
+      420,
+      1800
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "elements:missing:#s*",
+      "reason": "plain inline elements have no layout box (INL-01b); the edges are checked on the ids that do (probe atoms, paragraphs)"
+    },
+    {
+      "id": "text:#s*:missing",
+      "reason": "plain inline elements have no layout box (INL-01b); the edges are checked on the ids that do (probe atoms, paragraphs)"
+    },
+    {
+      "id": "elements:missing:*>br[0]",
+      "reason": "a <br> has no layout box in the engine (line-break element), Chrome reports one; the line it ends is checked through the probes"
+    }
+  ]
+}

@@ -1819,10 +1819,12 @@ static void split_atom_run(const aether_layout_engine_s* engine, std::span<const
 // something, place(text, measured, first_piece) appends a piece, line_break() closes the current line softly.
 // P0-06b: a run with line-break opportunities (hyphens, `?`, CJK, ...) is cut at its atoms first, clusters only for
 // an atom that still does not fit (emergency policies); `break-all` ignores the atoms.
+// INL-01a: `trail` is the end edge of the boxes that close right after the run; the last piece of a continuation
+// line and the edge are one unit (Blink HandleOverflow scans back to the latest opportunity where the tag sizes fit).
 template<class Room, class HasContent, class Place, class LineBreak>
 static void split_text_run(const aether_layout_engine_s* engine, const inline_item_s& item, std::string_view text,
     const aether::rendering::text::Measurement& whole, break_pass_s& pass,
-    Room room, HasContent has_content, Place place, LineBreak line_break)
+    Room room, HasContent has_content, Place place, LineBreak line_break, float trail = 0.f)
 {
     const auto policy = item_break_policy(item);
     if (!policy.all_opportunity) {
@@ -1847,8 +1849,12 @@ static void split_text_run(const aether_layout_engine_s* engine, const inline_it
     while (position < total) {
         const float limit = room();
         if (position == 0 && whole.metrics.width <= limit) { place(text, whole, true); return; }
-        const auto piece = measure_break_piece(engine, item, text, ends, position, limit, avg, whole.metrics, pass,
-                                               !has_content() || stalled);
+        auto piece = measure_break_piece(engine, item, text, ends, position, limit, avg, whole.metrics, pass,
+                                         !has_content() || stalled);
+        if (trail > 0.f && position > 0 && piece.clusters > 0 && position + piece.clusters == total &&
+            piece.measured.metrics.width + trail > limit)
+            piece = measure_break_piece(engine, item, text, ends, position, limit - trail, avg, whole.metrics, pass,
+                                        !has_content() || stalled);
         if (piece.clusters == 0) { line_break(); stalled = true; continue; }
         stalled = false;
         const size_t begin = position ? ends[position - 1] : 0, end = ends[position + piece.clusters - 1];
@@ -1927,6 +1933,7 @@ struct inline_strut_state {
         return {m.baseline, m.height - m.baseline};
     }
     void event(const aether_layout_engine_s* engine, const inline_item_s& item) {
+        if (!item.marker_strut) return;   // INL-01a: an edge-only marker pair carries no strut
         if (item.strut_event == inline_item_s::strut_event_e::open) {
             const auto p = measure(engine, item);
             open.push_back(p);
@@ -1939,6 +1946,72 @@ struct inline_strut_state {
         if (with_open) for (const auto& p : open) r = {std::max(r.ascent, p.ascent), std::max(r.descent, p.descent)};
         if (std::isfinite(r.ascent)) extend(r.ascent, r.descent);
         pending = {-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()};
+    }
+};
+
+// INL-01a: horizontal margin + border + padding of the open non-atomic inline elements, shared by the three loops
+// that see padded spans (final layout, height probe, intrinsic widths). Blink models them as open/close tag items
+// with an inline size (third_party/blink/renderer/core/layout/inline/line_breaker.cc:4096 ComputeOpenTagResult,
+// :4116 HandleOpenTag, :4169 HandleCloseTag, :283 ComputeInlineEndSize). The start edge (the "lead") is applied when
+// the first non-space content of the box is placed, so a break right after the open tag moves it to the next line
+// (line_breaker.cc:2625 RewindTrailingOpenTags; a forced break keeps it, :2658); the end edge is added at the close
+// tag, in item order; a start edge is taken once and an end edge once, which is box-decoration-break:slice
+// (inline_box_state.cc:345-351, :425-452). Percentages resolve against the containing block width and are 0 for
+// intrinsic contributions (length_utils.h:545; min/max-content are indefinite).
+struct inline_edge_state {
+    struct open_box { float start, end; bool lead_pending; };
+    std::vector<open_box> stack;
+    void open(const aether_layout_engine_s* engine, const inline_item_s& item, float reference, bool cyclic) {
+        const auto& style = item.style;
+        const float basis = cyclic ? 0.f : reference;
+        const auto padding = resolve_padding_edges(engine, style.padding, basis, style,
+            cyclic ? padding_resolution_phase_e::intrinsic_cyclic : padding_resolution_phase_e::used);
+        const auto border = resolve_border_edges(engine, style, basis);
+        const auto margin = resolve_margin_edges(engine, style.margin, basis, style);
+        stack.push_back({margin.left + border.left + padding.left, margin.right + border.right + padding.right, true});
+    }
+    // Close tag: the end edge (plus the start edge when the box never received content: an empty box occupies it).
+    float close() {
+        if (stack.empty()) return 0.f;
+        const auto box = stack.back();
+        stack.pop_back();
+        return (box.lead_pending ? box.start : 0.f) + box.end;
+    }
+    float pending_lead() const {
+        float sum = 0.f;
+        for (const auto& box : stack) if (box.lead_pending) sum += box.start;
+        return sum;
+    }
+    float take_lead() {
+        float sum = 0.f;
+        for (auto& box : stack) if (box.lead_pending) { sum += box.start; box.lead_pending = false; }
+        return sum;
+    }
+    // The word / atom at `index` and the end edges of the boxes that close right after it are one unbreakable unit
+    // (line_breaker.cc:4199 "a break opportunity before a close tag always propagates to after the close tag").
+    // Only the positive part counts: a negative end edge does not rescue the fit test (the overflow is detected on
+    // the text item before the close tag is processed, :4169).
+    float trail_lookahead(const aether_layout_engine_s* engine, const std::pmr::vector<inline_item_s>& items, size_t index) const {
+        if (stack.empty()) return 0.f;
+        float sum = 0.f;
+        size_t closed = 0;
+        for (size_t j = index + 1; j < items.size(); ++j) {
+            const auto& next = items[j];
+            if (inline_item_skipped(engine, next)) continue;
+            if (next.strut_event != inline_item_s::strut_event_e::none) {
+                if (!next.marker_edges) continue;
+                if (next.strut_event == inline_item_s::strut_event_e::close) {
+                    if (closed < stack.size()) sum += stack[stack.size() - 1 - closed].end;
+                    ++closed;
+                    continue;
+                }
+                break;
+            }
+            if (next.text.empty() && !next.is_atomic && !next.is_line_break &&
+                next.block_anchor_index == static_cast<size_t>(-1)) continue;   // the barrier marker of a nested box
+            break;
+        }
+        return std::max(0.f, sum);
     }
 };
 
@@ -2741,6 +2814,13 @@ float layout_inline_items(
     const auto strut_extend = [&](float a, float d) {
         line_strut_ascent = std::max(line_strut_ascent, a); line_strut_descent = std::max(line_strut_descent, d); };
     std::vector<line_range> line_widths;
+    // INL-01a: horizontal margin/border/padding of open inline elements. With edge markers present "the line has
+    // content" means "has a fragment" (an edge-only advance of the cursor must not count); otherwise the old test.
+    inline_edge_state edges;
+    const bool edges_on = baseline_model && std::any_of(items.begin(), items.end(),
+        [](const inline_item_s& marker) { return marker.marker_edges; });
+    const auto line_has_content = [&]() {
+        return edges_on ? static_cast<int>(parent_box->children.size()) > line_start_index : cursor_x > start_x; };
 
     // LH-02: a child that is an atomic inline box with a usable baseline (the aligned model only).
     const auto aligned_atom = [&](const aether_layout_box_s* child, float& atom_ascent) {
@@ -2812,6 +2892,10 @@ float layout_inline_items(
         if (inline_item_skipped(engine, item)) continue;
         if (item.strut_event != inline_item_s::strut_event_e::none) {
             if (baseline_model && std::isfinite(strut_ascent)) struts.event(engine, item);
+            if (item.marker_edges) {
+                if (item.strut_event == inline_item_s::strut_event_e::open) edges.open(engine, item, available_width, false);
+                else cursor_x += edges.close();
+            }
             continue;
         }
         if (item.block_anchor_index != static_cast<size_t>(-1)) {
@@ -2832,6 +2916,7 @@ float layout_inline_items(
             continue;
         }
         if (item.is_line_break) {
+            cursor_x += edges.take_lead();   // the box that holds the break has started (Blink keeps it, line_breaker.cc:2658)
             struts.apply(strut_extend);   // a forced break is content of every open box
             finish_line(true);
             previous_collapsible_space = false;
@@ -2843,11 +2928,14 @@ float layout_inline_items(
                                               {start_x, cursor_y, available_width, available_height}, containing_height,
                                               cursor_y, available_width, result);
             float w = provisional->margin_box.width;
-            if (cursor_x > start_x && cursor_x - start_x + w > line_fit_limit(available_width)) {
+            // INL-01a: the pending start edge and the end edges closing right after the atom are part of its unit.
+            const float atom_glue = edges.pending_lead() + edges.trail_lookahead(engine, items, static_cast<size_t>(&item - items.data()));
+            if (line_has_content() && cursor_x - start_x + w + atom_glue > line_fit_limit(available_width)) {
                 const float old_y = normal_flow_margin_box(provisional).y;
                 finish_line(false);
                 offset_box(provisional, 0, cursor_y - old_y);
             }
+            cursor_x += edges.take_lead();
             const float dx = cursor_x - normal_flow_margin_box(provisional).x;
             offset_box(provisional, dx, 0);
             parent_box->add_child(provisional);
@@ -2859,27 +2947,36 @@ float layout_inline_items(
         }
 
         // text item
-        for (const auto& token : aether_tokenize_inline_text(item.text, item.style.white_space)) {
+        const auto tokens = aether_tokenize_inline_text(item.text, item.style.white_space);
+        for (const auto& token : tokens) {
             if (token.kind == aether_inline_text_token_kind_e::forced_break) {
+                cursor_x += edges.take_lead();
                 finish_line(true);
                 previous_collapsible_space = false;
                 continue;
             }
             const bool collapsible = token.kind == aether_inline_text_token_kind_e::collapsible_space;
             const bool whitespace = collapsible || token.kind == aether_inline_text_token_kind_e::preserved_space;
-            if (collapsible && (cursor_x <= start_x || previous_collapsible_space)) continue;
+            if (collapsible && (!line_has_content() || previous_collapsible_space)) continue;
             const bool allow_wrap = aether_white_space_allows_soft_wrap(item.style.white_space);
             const auto measured = engine_measure_text_transport(engine, token.text.c_str(), &item.style, 0.f, item.element);
             const auto metrics = measured.metrics;
             // P0-06: overflow-wrap / word-break policy of a word that does not fit the room left.
             const auto policy = allow_wrap && token.kind == aether_inline_text_token_kind_e::word ?
                 item_break_policy(item) : tb::policy{};
-            const bool overflows_line = cursor_x - start_x + metrics.width > line_fit_limit(available_width);
+            // INL-01a: a word is glued to the pending start edge before it and, as the last token of its item, to the
+            // end edges that close right after it.
+            const bool is_word = token.kind == aether_inline_text_token_kind_e::word;
+            const float glue_before = is_word ? edges.pending_lead() : 0.f;
+            const float glue_after = is_word && &token == &tokens.back() ?
+                edges.trail_lookahead(engine, items, static_cast<size_t>(&item - items.data())) : 0.f;
+            const float glued_width = metrics.width + glue_before + glue_after;
+            const bool overflows_line = cursor_x - start_x + glued_width > line_fit_limit(available_width);
             // P0-06b: a word with line-break opportunities that does not fit is cut at its atoms (no pre-break).
             const bool atom_word = overflows_line && allow_wrap && token.kind == aether_inline_text_token_kind_e::word &&
                 !policy.all_opportunity && lbk::has_opportunity(token.text, {policy.keep_all});
             const bool split_word = (policy.active() || atom_word) && overflows_line;
-            if (allow_wrap && cursor_x > start_x && overflows_line &&
+            if (allow_wrap && line_has_content() && overflows_line &&
                 !(split_word && policy.all_opportunity) && !atom_word &&
                 (!whitespace || token.kind == aether_inline_text_token_kind_e::preserved_space)) {
                 finish_line(false);
@@ -2894,6 +2991,7 @@ float layout_inline_items(
                 fragment->presentation_owner = item.element ? item.element->anonymous_flex_owner : nullptr;
                 fragment->text = std::string(text);
                 fragment->native_text = {piece.run,piece_metrics.baseline};
+                if (is_word) cursor_x += edges.take_lead();
                 fragment->content_box = { cursor_x, cursor_y, piece_metrics.width, piece_metrics.height };
                 fragment->padding_box = fragment->content_box;
                 fragment->border_box  = fragment->content_box;
@@ -2906,14 +3004,14 @@ float layout_inline_items(
                 prefix_ascent = std::max(prefix_ascent, piece_metrics.baseline);
                 prefix_descent = std::max(prefix_descent, piece_metrics.height - piece_metrics.baseline);
             };
-            if (split_word && cursor_x - start_x + metrics.width > line_fit_limit(available_width)) {
+            if (split_word && cursor_x - start_x + glued_width > line_fit_limit(available_width)) {
                 split_text_run(engine, item, token.text, measured, break_pass,
-                    [&]() { return line_fit_limit(available_width) - (cursor_x - start_x); },
-                    [&]() { return cursor_x > start_x; },
+                    [&]() { return line_fit_limit(available_width) - (cursor_x - start_x) - edges.pending_lead(); },
+                    [&]() { return line_has_content(); },
                     [&](std::string_view text, const aether::rendering::text::Measurement& piece, bool) {
                         place_text(text, piece);
                     },
-                    [&]() { finish_line(false); });
+                    [&]() { finish_line(false); }, glue_after);
             } else {
                 place_text(token.text, measured);
             }
@@ -2957,12 +3055,25 @@ static void collect_inline_element(
          std::memcmp(style.font_family.data(), enclosing_style->font_family.data(), style.font_family.size()) != 0 ||
          std::memcmp(style.font_used_family.data(), enclosing_style->font_used_family.data(), style.font_used_family.size()) != 0 ||
          layout_used_line_height(engine, element, style) != layout_used_line_height(engine, enclosing_element, *enclosing_style));
-    if (own_strut)
-        output.push_back(inline_item_s::strut_marker(element, style, inline_item_s::strut_event_e::open, output.get_allocator().resource()));
+    // INL-01a: horizontal margin / border / padding of a real inline box take part in line layout (opted-in hosts).
+    // A border whose style takes no space and an `auto` margin are zero.
+    const auto provably_zero = [](aether_css_length v) {
+        return v.unit == AETHER_CSS_UNIT_AUTO ||
+            (v.value == 0.f && v.linear_percent == 0.f && v.linear_em == 0.f && v.linear_rem == 0.f &&
+             v.linear_vw == 0.f && v.linear_vh == 0.f);
+    };
+    const bool own_edges = layout_baseline_model(engine) && !is_out_of_flow(style) && style.display == AETHER_DISPLAY_INLINE &&
+        (!provably_zero(style.padding.left) || !provably_zero(style.padding.right) ||
+         !provably_zero(style.margin.left) || !provably_zero(style.margin.right) ||
+         (aether_border_style_occupies_space(style.border_styles.left) && !provably_zero(style.border_width.left)) ||
+         (aether_border_style_occupies_space(style.border_styles.right) && !provably_zero(style.border_width.right)));
+    if (own_strut || own_edges)
+        output.push_back(inline_item_s::strut_marker(element, style, inline_item_s::strut_event_e::open,
+            output.get_allocator().resource(), own_strut, own_edges));
     // Keep this fact before recursive flattening erases the inline boundaries.
     // Values other than a provable zero conservatively select the legacy path.
     const auto nonzero = [](aether_css_length value) { return value.value != 0.f; };
-    if (nonzero(style.padding.left) || nonzero(style.padding.right) ||
+    if (own_edges || nonzero(style.padding.left) || nonzero(style.padding.right) ||
         nonzero(style.border_width.left) || nonzero(style.border_width.right)) {
         auto marker = inline_item_s::text_item(element, style, "",output.get_allocator().resource());
         marker.hanging_barrier = true;
@@ -3000,8 +3111,9 @@ static void collect_inline_element(
             if (block && !isolated) context.starts_word = true;
         }
     }
-    if (own_strut)
-        output.push_back(inline_item_s::strut_marker(element, style, inline_item_s::strut_event_e::close, output.get_allocator().resource()));
+    if (own_strut || own_edges)
+        output.push_back(inline_item_s::strut_marker(element, style, inline_item_s::strut_event_e::close,
+            output.get_allocator().resource(), own_strut, own_edges));
 }
 
 /* ── CollectTextItems ──────────────────────────────────────────────── */
@@ -3137,12 +3249,39 @@ static intrinsic_widths_s measure_inline_items_intrinsic_widths(
     }
     std::vector<aether_inline_intrinsic_fragment_s> minimum_fragments, maximum_fragments;
     break_pass_s break_pass;
+    // INL-01a: edges of open inline elements; percentages are 0 here (indefinite, Blink inline_node.cc:2333).
+    inline_edge_state edges;
+    // An end edge belongs to the fragment before it; after a space (or a break) it is a fragment of its own. A
+    // negative edge is merged into a fragment (the fragment clamp is at 0, intrinsic_sizing.cpp:24).
+    const auto add_tail = [](std::vector<aether_inline_intrinsic_fragment_s>& fragments, float edge) {
+        if (!fragments.empty() && (fragments.back().kind == aether_inline_fragment_kind_e::word ||
+                                   fragments.back().kind == aether_inline_fragment_kind_e::atomic))
+            fragments.back().width += edge;
+        else fragments.push_back({aether_inline_fragment_kind_e::word, edge});
+    };
+    const auto add_edge = [&](float edge) {
+        if (edge == 0.f) return;
+        if (request.minimum) add_tail(minimum_fragments, edge);
+        if (request.maximum) add_tail(maximum_fragments, edge);
+    };
     const auto append = [&](aether_inline_fragment_kind_e kind, intrinsic_widths_s widths) {
+        if (kind == aether_inline_fragment_kind_e::forced_break) add_edge(edges.take_lead());
+        else if (kind != aether_inline_fragment_kind_e::whitespace) {
+            const float lead = edges.take_lead();
+            widths.min_content += lead; widths.max_content += lead;
+        }
         if (request.minimum) minimum_fragments.push_back({kind, widths.min_content});
         if (request.maximum) maximum_fragments.push_back({kind, widths.max_content});
     };
     for (const auto& item : items) {
-        if (inline_item_skipped(engine, item) || item.strut_event != inline_item_s::strut_event_e::none) continue;
+        if (inline_item_skipped(engine, item)) continue;
+        if (item.strut_event != inline_item_s::strut_event_e::none) {
+            if (item.marker_edges) {
+                if (item.strut_event == inline_item_s::strut_event_e::open) edges.open(engine, item, 0.f, true);
+                else add_edge(edges.close());
+            }
+            continue;
+        }
         if (item.is_line_break) {
             append(aether_inline_fragment_kind_e::forced_break, {});
             continue;
@@ -3168,7 +3307,7 @@ static intrinsic_widths_s measure_inline_items_intrinsic_widths(
                 continue;
             }
             const bool whitespace = token.kind != aether_inline_text_token_kind_e::word;
-            const float width = engine_measure_text_transport(
+            float width = engine_measure_text_transport(
                 engine, token.text.c_str(), &item.style, 0.f, item.element).metrics.width;
             if (wraps || !request.minimum) {
                 // P0-06: a word of a run whose policy lets it break anywhere has a min-content of its widest cluster.
@@ -3180,6 +3319,7 @@ static intrinsic_widths_s measure_inline_items_intrinsic_widths(
                 append(whitespace ? aether_inline_fragment_kind_e::whitespace : aether_inline_fragment_kind_e::word,
                     {minimum_width, width});
             } else {
+                if (!whitespace) width += edges.take_lead();   // nowrap: the start edge joins the unbreakable unit
                 if (request.maximum) maximum_fragments.push_back({whitespace ? aether_inline_fragment_kind_e::whitespace
                                                                              : aether_inline_fragment_kind_e::word, width});
                 if (!whitespace || unbreakable_open) { unbreakable += width; unbreakable_open = true; }
@@ -3435,6 +3575,7 @@ static float measure_inline_items_height(
     break_pass_s break_pass;
     bool has_line_content = false;
     bool previous_collapsible_space = false;
+    inline_edge_state edges;   // INL-01a: the same edge rules as the final layout
 
     auto finish_line = [&](bool forced) {
         if (has_line_content || forced)
@@ -3445,11 +3586,13 @@ static float measure_inline_items_height(
         has_line_content = false;
     };
     auto append_fragment = [&](float width, float height, bool whitespace,
-                               bool discard_at_line_start, bool allow_wrap) {
+                               bool discard_at_line_start, bool allow_wrap, float trail) {
         // Preserved spaces contribute width and metrics even at line start,
         // but retain their whitespace classification for soft wrapping.
         if (discard_at_line_start && !has_line_content) return false;
-        if (allow_wrap && !whitespace && has_line_content && cursor_x + width > line_fit_limit(available_width)) finish_line(false);
+        const float lead = whitespace ? 0.f : edges.pending_lead();
+        if (allow_wrap && !whitespace && has_line_content && cursor_x + lead + width + trail > line_fit_limit(available_width)) finish_line(false);
+        if (!whitespace) cursor_x += edges.take_lead();
         cursor_x += width;
         line_height = std::max(line_height, height);
         has_line_content = true;
@@ -3457,8 +3600,16 @@ static float measure_inline_items_height(
     };
 
     for (const auto& item : items) {
-        if (inline_item_skipped(engine, item) || item.strut_event != inline_item_s::strut_event_e::none) continue;
+        if (inline_item_skipped(engine, item)) continue;
+        if (item.strut_event != inline_item_s::strut_event_e::none) {
+            if (item.marker_edges) {
+                if (item.strut_event == inline_item_s::strut_event_e::open) edges.open(engine, item, available_width, false);
+                else cursor_x += edges.close();
+            }
+            continue;
+        }
         if (item.is_line_break) {
+            (void)edges.take_lead();
             finish_line(true);
             previous_collapsible_space = false;
             continue;
@@ -3472,12 +3623,15 @@ static float measure_inline_items_height(
                 child_width_context_e::inline_height);
             const float height = measure_intrinsic_height(
                 engine, styles, result, item.element, style, padding, border, available_width);
-            append_fragment(width, height, false, false, true);
+            append_fragment(width, height, false, false, true,
+                edges.trail_lookahead(engine, items, static_cast<size_t>(&item - items.data())));
             previous_collapsible_space = false;
             continue;
         }
-        for (const auto& token : aether_tokenize_inline_text(item.text, item.style.white_space)) {
+        const auto tokens = aether_tokenize_inline_text(item.text, item.style.white_space);
+        for (const auto& token : tokens) {
             if (token.kind == aether_inline_text_token_kind_e::forced_break) {
+                (void)edges.take_lead();
                 finish_line(true);
                 previous_collapsible_space = false;
                 continue;
@@ -3492,10 +3646,16 @@ static float measure_inline_items_height(
             // P0-06: the same break policy and piece loop as final inline layout.
             const bool allow_wrap = aether_white_space_allows_soft_wrap(item.style.white_space);
             const auto policy = allow_wrap && !whitespace ? item_break_policy(item) : tb::policy{};
-            const bool atom_word = allow_wrap && !whitespace && cursor_x + metrics.width > line_fit_limit(available_width) &&
+            // INL-01a: same glue as the final layout (pending start edge before, end edges after the last token).
+            const float glue_before = whitespace ? 0.f : edges.pending_lead();
+            const float glue_after = !whitespace && &token == &tokens.back() ?
+                edges.trail_lookahead(engine, items, static_cast<size_t>(&item - items.data())) : 0.f;
+            const float glued_width = metrics.width + glue_before + glue_after;
+            const bool atom_word = allow_wrap && !whitespace && cursor_x + glued_width > line_fit_limit(available_width) &&
                 !policy.all_opportunity && lbk::has_opportunity(token.text, {policy.keep_all});
-            if ((policy.active() || atom_word) && cursor_x + metrics.width > line_fit_limit(available_width)) {
+            if ((policy.active() || atom_word) && cursor_x + glued_width > line_fit_limit(available_width)) {
                 const auto place_piece = [&](std::string_view, const aether::rendering::text::Measurement& piece, bool) {
+                    cursor_x += edges.take_lead();
                     cursor_x += piece.metrics.width;
                     line_height = std::max(line_height, piece.metrics.height);
                     has_line_content = true;
@@ -3503,10 +3663,10 @@ static float measure_inline_items_height(
                     line_descent = std::max(line_descent, piece.metrics.height - piece.metrics.baseline);
                 };
                 if (!policy.all_opportunity && !atom_word && has_line_content) finish_line(false);
-                if (cursor_x + metrics.width > line_fit_limit(available_width))
+                if (cursor_x + glued_width > line_fit_limit(available_width))
                     split_text_run(engine, item, token.text, measured, break_pass,
-                        [&]() { return line_fit_limit(available_width) - cursor_x; }, [&]() { return has_line_content; },
-                        place_piece, [&]() { finish_line(false); });
+                        [&]() { return line_fit_limit(available_width) - cursor_x - edges.pending_lead(); }, [&]() { return has_line_content; },
+                        place_piece, [&]() { finish_line(false); }, glue_after);
                 else place_piece({}, measured, true);
                 if (has_line_content) previous_collapsible_space = collapsible;
                 continue;
@@ -3514,7 +3674,7 @@ static float measure_inline_items_height(
             // Match final inline layout: forced breaks remain unconditional, but
             // soft wrapping belongs to the text run rather than its parent.
             if (append_fragment(metrics.width, metrics.height, whitespace, collapsible,
-                                aether_white_space_allows_soft_wrap(item.style.white_space))) {
+                                aether_white_space_allows_soft_wrap(item.style.white_space), glue_after)) {
                 // Accumulate only accepted text on its post-wrap line, using the
                 // same baseline envelope as final layout without remeasurement.
                 line_ascent = std::max(line_ascent, metrics.baseline);

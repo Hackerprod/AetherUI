@@ -351,6 +351,11 @@ struct inline_item_s {
     // lines the element is open on; they never create a line, a fragment or text.
     enum class strut_event_e : uint8_t { none, open, close };
     strut_event_e strut_event = strut_event_e::none;
+    // INL-01a: the same open/close pair also carries the horizontal margin/border/padding of the element
+    // (marker_edges). Blink models these as open/close tag items with an inline size
+    // (line_breaker.cc:4096-4222). marker_strut says whether the pair carries a strut as well.
+    bool marker_strut = false;
+    bool marker_edges = false;
 
     static inline_item_s block_anchor(size_t index) {
         inline_item_s i;
@@ -358,11 +363,14 @@ struct inline_item_s {
         return i;
     }
 
-    static inline_item_s strut_marker(aether_node_s* el, const BoxStyleSnapshot& s, strut_event_e event, std::pmr::memory_resource* r=std::pmr::get_default_resource()) {
+    static inline_item_s strut_marker(aether_node_s* el, const BoxStyleSnapshot& s, strut_event_e event, std::pmr::memory_resource* r=std::pmr::get_default_resource(),
+                                      bool strut=true, bool edges=false) {
         inline_item_s i(r);
         i.element = el;
         i.style = s;
         i.strut_event = event;
+        i.marker_strut = strut;
+        i.marker_edges = edges;
         // not a unit barrier: the source-unit (text-only) resolver carries the markers itself
         return i;
     }
