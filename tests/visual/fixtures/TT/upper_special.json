@@ -1,0 +1,45 @@
+{
+ "viewports": [
+  [
+   420,
+   540
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "text:#u*:*:words",
+   "reason": "VIS-03 harness limitation, not an engine gap: Chrome's DOM word records carry the source text, the engine reports the text-transformed words (sharp s rows differ in the word text too: ss); widths and lines are equal"
+  },
+  {
+   "id": "text:#l*:*:words",
+   "reason": "VIS-03 harness limitation, not an engine gap: Chrome's DOM word records carry the source text, the engine reports the text-transformed words (sharp s rows differ in the word text too: ss); widths and lines are equal"
+  },
+  {
+   "id": "text:#c*:*:words",
+   "reason": "VIS-03 harness limitation, not an engine gap: Chrome's DOM word records carry the source text, the engine reports the text-transformed words (sharp s rows differ in the word text too: ss); widths and lines are equal"
+  },
+  {
+   "id": "box:#u5",
+   "reason": "Kerning: the engine host (DirectWrite, Arial) kerns this pair of letters differently from Chrome's HarfBuzz shaping; the control row with the same ASCII letters and no text-transform deviates by the same amount, so the difference is independent of text-transform"
+  },
+  {
+   "id": "box:#k2",
+   "reason": "Kerning: the engine host (DirectWrite, Arial) kerns this pair of letters differently from Chrome's HarfBuzz shaping; the control row with the same ASCII letters and no text-transform deviates by the same amount, so the difference is independent of text-transform"
+  },
+  {
+   "id": "pixels:text-bbox:#u5:0",
+   "reason": "Kerning: the engine host (DirectWrite, Arial) kerns this pair of letters differently from Chrome's HarfBuzz shaping; the control row with the same ASCII letters and no text-transform deviates by the same amount, so the difference is independent of text-transform"
+  },
+  {
+   "id": "pixels:text-bbox:#k2:0",
+   "reason": "Kerning: the engine host (DirectWrite, Arial) kerns this pair of letters differently from Chrome's HarfBuzz shaping; the control row with the same ASCII letters and no text-transform deviates by the same amount, so the difference is independent of text-transform"
+  },
+  {
+   "id": "text:#k2:0:w",
+   "reason": "Kerning: the engine host (DirectWrite, Arial) kerns this pair of letters differently from Chrome's HarfBuzz shaping; the control row with the same ASCII letters and no text-transform deviates by the same amount, so the difference is independent of text-transform"
+  }
+ ]
+}

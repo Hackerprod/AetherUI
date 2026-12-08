@@ -1,0 +1,17 @@
+{
+ "viewports": [
+  [
+   300,
+   260
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "text:#s*:*:words",
+   "reason": "VIS-03 harness limitation, not an engine gap: Chrome's DOM word records carry the source text, the engine reports the text-transformed words (sharp s rows differ in the word text too: ss); widths and lines are equal"
+  }
+ ]
+}

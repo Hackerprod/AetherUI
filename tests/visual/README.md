@@ -177,6 +177,13 @@ Fixture rules (from the validation):
     harness compares is a paint-order query: a point inside a rowspan cell that is also inside a later row hits that row there (strict-xfail `hit:X,Y` with the reason, see `TABLES/cols_rowspan`); the native
     hit test is correct and covered by `aether.table-spans`.
 
+16. Text transform on Unicode text (TT, `fixtures/TT`). `text-transform` maps UTF-8 code points with the full Unicode 15.1 case mapping (uppercase / lowercase with Final_Sigma / capitalize first letter via titlecase;
+    sharp s => SS, ligatures, Georgian Mtavruli), the Spanish strings of the reference pages and the special mappings were measured in Chrome (`work/TT`). Every transformed run needs a strict xfail
+    `text:<owner>:<n>:words` with a `VIS-03` reason (Chrome's word records carry the source text, the engine the transformed text; sharp s rows differ in the word text too: ss). Rows use Arial and the synthetic `AetherSynLb`
+    (AetherSynEll has no `S` glyph, so a transformed ellipsis row would compare two different fallback fonts: the ellipsis twins are unit tests, `aether.text-transform-layout`). Kerning of some Arial pairs differs between the
+    DirectWrite host and Chrome (`Última actividad`, Greek): control rows (`#k1`, `#k2`) with the same ASCII letters and no transform deviate by the same amount and carry the same strict xfail. Out of scope: `lang` dependent casing
+    (tr, az, lt, el, nl), full-width / full-size-kana, ICU word-break capitalize (hyphen, dot, NBSP restart a word in Chrome; the engine restarts only at the six ASCII whitespace bytes).
+
 ## Synthetic fonts (P0-08/P0-09)
 
 `fonts/*.ttf` are tiny TrueType fonts of filled rectangles with known advances (units-per-em 1000): `aethersyn-400/900` (A 600/700, B 500/600, C 400/500, space 300),

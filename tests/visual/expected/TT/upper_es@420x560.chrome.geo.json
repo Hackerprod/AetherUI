@@ -1,0 +1,1426 @@
+{
+ "dpr": 1,
+ "elements": [
+  {
+   "h": 430,
+   "hasText": true,
+   "key": "body",
+   "ph": 430,
+   "pw": 420,
+   "px": 0,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     255,
+     255,
+     255,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "body",
+   "w": 420,
+   "x": 0,
+   "y": 0
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "body>div[0]",
+   "ph": 20,
+   "pw": 410,
+   "px": 10,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 410,
+   "x": 10,
+   "y": 0
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#e1",
+   "ph": 20,
+   "pw": 123.578125,
+   "px": 10,
+   "py": 0,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "inline-block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 123.578125,
+   "x": 10,
+   "y": 0
+  },
+  {
+   "h": 21,
+   "hasText": true,
+   "key": "body>div[1]",
+   "ph": 21,
+   "pw": 410,
+   "px": 10,
+   "py": 26,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 410,
+   "x": 10,
+   "y": 26
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#e2",
+   "ph": 20,
+   "pw": 109.484375,
+   "px": 10,
+   "py": 27,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "inline-block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 109.484375,
+   "x": 10,
+   "y": 27
+  },
+  {
+   "h": 21,
+   "hasText": true,
+   "key": "body>div[2]",
+   "ph": 21,
+   "pw": 410,
+   "px": 10,
+   "py": 53,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 410,
+   "x": 10,
+   "y": 53
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#e3",
+   "ph": 20,
+   "pw": 145.671875,
+   "px": 10,
+   "py": 54,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "inline-block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 145.671875,
+   "x": 10,
+   "y": 54
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "body>div[3]",
+   "ph": 20,
+   "pw": 410,
+   "px": 10,
+   "py": 80,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 410,
+   "x": 10,
+   "y": 80
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#e4",
+   "ph": 20,
+   "pw": 114.390625,
+   "px": 10,
+   "py": 80,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "inline-block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 114.390625,
+   "x": 10,
+   "y": 80
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "body>div[4]",
+   "ph": 20,
+   "pw": 410,
+   "px": 10,
+   "py": 106,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 410,
+   "x": 10,
+   "y": 106
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#e5",
+   "ph": 20,
+   "pw": 72.015625,
+   "px": 10,
+   "py": 106,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "inline-block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 72.015625,
+   "x": 10,
+   "y": 106
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "body>div[5]",
+   "ph": 20,
+   "pw": 410,
+   "px": 10,
+   "py": 132,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 410,
+   "x": 10,
+   "y": 132
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#e6",
+   "ph": 20,
+   "pw": 145.515625,
+   "px": 10,
+   "py": 132,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "inline-block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 145.515625,
+   "x": 10,
+   "y": 132
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "body>div[6]",
+   "ph": 20,
+   "pw": 410,
+   "px": 10,
+   "py": 158,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 410,
+   "x": 10,
+   "y": 158
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#e7",
+   "ph": 20,
+   "pw": 181.078125,
+   "px": 10,
+   "py": 158,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "inline-block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 181.078125,
+   "x": 10,
+   "y": 158
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "body>div[7]",
+   "ph": 20,
+   "pw": 410,
+   "px": 10,
+   "py": 184,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 410,
+   "x": 10,
+   "y": 184
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#e8",
+   "ph": 20,
+   "pw": 212.484375,
+   "px": 10,
+   "py": 184,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "inline-block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 212.484375,
+   "x": 10,
+   "y": 184
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "body>div[8]",
+   "ph": 20,
+   "pw": 410,
+   "px": 10,
+   "py": 210,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 410,
+   "x": 10,
+   "y": 210
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#e9",
+   "ph": 20,
+   "pw": 212.5,
+   "px": 10,
+   "py": 210,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "inline-block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 212.5,
+   "x": 10,
+   "y": 210
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "body>div[9]",
+   "ph": 20,
+   "pw": 410,
+   "px": 10,
+   "py": 236,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 410,
+   "x": 10,
+   "y": 236
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#e10",
+   "ph": 20,
+   "pw": 72.921875,
+   "px": 10,
+   "py": 236,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "inline-block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 72.921875,
+   "x": 10,
+   "y": 236
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "body>div[10]",
+   "ph": 20,
+   "pw": 410,
+   "px": 10,
+   "py": 262,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 410,
+   "x": 10,
+   "y": 262
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#e11",
+   "ph": 20,
+   "pw": 188.46875,
+   "px": 10,
+   "py": 262,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "inline-block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 188.46875,
+   "x": 10,
+   "y": 262
+  },
+  {
+   "h": 22,
+   "hasText": true,
+   "key": "body>div[11]",
+   "ph": 22,
+   "pw": 410,
+   "px": 10,
+   "py": 288,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 410,
+   "x": 10,
+   "y": 288
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#e12",
+   "ph": 20,
+   "pw": 168.5625,
+   "px": 10,
+   "py": 290,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     29,
+     78,
+     216,
+     1
+    ],
+    "display": "inline-block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 168.5625,
+   "x": 10,
+   "y": 290
+  },
+  {
+   "h": 22,
+   "hasText": true,
+   "key": "body>div[12]",
+   "ph": 22,
+   "pw": 410,
+   "px": 10,
+   "py": 316,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 410,
+   "x": 10,
+   "y": 316
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#e13",
+   "ph": 20,
+   "pw": 182.046875,
+   "px": 10,
+   "py": 318,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     29,
+     78,
+     216,
+     1
+    ],
+    "display": "inline-block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 182.046875,
+   "x": 10,
+   "y": 318
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "body>div[13]",
+   "ph": 20,
+   "pw": 410,
+   "px": 10,
+   "py": 344,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 410,
+   "x": 10,
+   "y": 344
+  },
+  {
+   "h": 20,
+   "hasText": true,
+   "key": "#k1",
+   "ph": 20,
+   "pw": 145.515625,
+   "px": 10,
+   "py": 344,
+   "style": {
+    "backgroundColor": [
+     224,
+     232,
+     244,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "inline-block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 145.515625,
+   "x": 10,
+   "y": 344
+  },
+  {
+   "h": 60,
+   "hasText": true,
+   "key": "body>div[14]",
+   "ph": 60,
+   "pw": 410,
+   "px": 10,
+   "py": 370,
+   "style": {
+    "backgroundColor": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 410,
+   "x": 10,
+   "y": 370
+  },
+  {
+   "h": 60,
+   "hasText": true,
+   "key": "#w1",
+   "ph": 60,
+   "pw": 150,
+   "px": 10,
+   "py": 370,
+   "style": {
+    "backgroundColor": [
+     243,
+     244,
+     246,
+     1
+    ],
+    "color": [
+     32,
+     32,
+     32,
+     1
+    ],
+    "display": "block",
+    "opacity": 1,
+    "overflowX": "visible",
+    "overflowY": "visible",
+    "position": "static"
+   },
+   "tag": "div",
+   "w": 150,
+   "x": 10,
+   "y": 370
+  }
+ ],
+ "fonts": {},
+ "hits": [
+  {
+   "key": "#e3",
+   "x": 42,
+   "y": 56
+  },
+  {
+   "key": "#e3",
+   "x": 126,
+   "y": 56
+  },
+  {
+   "key": "body>div[2]",
+   "x": 210,
+   "y": 56
+  },
+  {
+   "key": "body>div[2]",
+   "x": 294,
+   "y": 56
+  },
+  {
+   "key": "body>div[2]",
+   "x": 378,
+   "y": 56
+  },
+  {
+   "key": "#e7",
+   "x": 42,
+   "y": 168
+  },
+  {
+   "key": "#e7",
+   "x": 126,
+   "y": 168
+  },
+  {
+   "key": "body>div[6]",
+   "x": 210,
+   "y": 168
+  },
+  {
+   "key": "body>div[6]",
+   "x": 294,
+   "y": 168
+  },
+  {
+   "key": "body>div[6]",
+   "x": 378,
+   "y": 168
+  },
+  {
+   "key": "#e11",
+   "x": 42,
+   "y": 280
+  },
+  {
+   "key": "#e11",
+   "x": 126,
+   "y": 280
+  },
+  {
+   "key": "body>div[10]",
+   "x": 210,
+   "y": 280
+  },
+  {
+   "key": "body>div[10]",
+   "x": 294,
+   "y": 280
+  },
+  {
+   "key": "body>div[10]",
+   "x": 378,
+   "y": 280
+  },
+  {
+   "key": "#w1",
+   "x": 42,
+   "y": 392
+  },
+  {
+   "key": "#w1",
+   "x": 126,
+   "y": 392
+  },
+  {
+   "key": "body>div[14]",
+   "x": 210,
+   "y": 392
+  },
+  {
+   "key": "body>div[14]",
+   "x": 294,
+   "y": 392
+  },
+  {
+   "key": "body>div[14]",
+   "x": 378,
+   "y": 392
+  },
+  {
+   "key": "html",
+   "x": 42,
+   "y": 504
+  },
+  {
+   "key": "html",
+   "x": 126,
+   "y": 504
+  },
+  {
+   "key": "html",
+   "x": 210,
+   "y": 504
+  },
+  {
+   "key": "html",
+   "x": 294,
+   "y": 504
+  },
+  {
+   "key": "html",
+   "x": 378,
+   "y": 504
+  }
+ ],
+ "ih": 560,
+ "iw": 420,
+ "ok": true,
+ "text": [
+  {
+   "h": 17,
+   "owner": "#e1",
+   "text": "Iniciar",
+   "w": 58.671875,
+   "x": 10,
+   "y": 1
+  },
+  {
+   "h": 17,
+   "owner": "#e1",
+   "text": "sesi\u00f3n",
+   "w": 60.46875,
+   "x": 73.109375,
+   "y": 1
+  },
+  {
+   "h": 14,
+   "owner": "#e2",
+   "text": "Iniciar",
+   "w": 52.40625,
+   "x": 10,
+   "y": 30
+  },
+  {
+   "h": 14,
+   "owner": "#e2",
+   "text": "sesi\u00f3n",
+   "w": 52.546875,
+   "x": 66.9375,
+   "y": 30
+  },
+  {
+   "h": 14,
+   "owner": "#e3",
+   "text": "Contrase\u00f1a",
+   "w": 94.6875,
+   "x": 10,
+   "y": 57
+  },
+  {
+   "h": 14,
+   "owner": "#e3",
+   "text": "nueva",
+   "w": 46.46875,
+   "x": 109.203125,
+   "y": 57
+  },
+  {
+   "h": 17,
+   "owner": "#e4",
+   "text": "Estad\u00edsticas",
+   "w": 114.390625,
+   "x": 10,
+   "y": 81
+  },
+  {
+   "h": 17,
+   "owner": "#e5",
+   "text": "Versi\u00f3n",
+   "w": 72.015625,
+   "x": 10,
+   "y": 107
+  },
+  {
+   "h": 17,
+   "owner": "#e6",
+   "text": "\u00daltima",
+   "w": 56.609375,
+   "x": 10,
+   "y": 133
+  },
+  {
+   "h": 17,
+   "owner": "#e6",
+   "text": "actividad",
+   "w": 85.359375,
+   "x": 70.15625,
+   "y": 133
+  },
+  {
+   "h": 17,
+   "owner": "#e7",
+   "text": "Tasa",
+   "w": 39.71875,
+   "x": 10,
+   "y": 159
+  },
+  {
+   "h": 17,
+   "owner": "#e7",
+   "text": "de",
+   "w": 22.234375,
+   "x": 54.15625,
+   "y": 159
+  },
+  {
+   "h": 17,
+   "owner": "#e7",
+   "text": "finalizaci\u00f3n",
+   "w": 110.25,
+   "x": 80.828125,
+   "y": 159
+  },
+  {
+   "h": 17,
+   "owner": "#e8",
+   "text": "\u00cdndice",
+   "w": 54.234375,
+   "x": 10,
+   "y": 185
+  },
+  {
+   "h": 17,
+   "owner": "#e8",
+   "text": "de",
+   "w": 22.234375,
+   "x": 68.671875,
+   "y": 185
+  },
+  {
+   "h": 17,
+   "owner": "#e8",
+   "text": "actualizaci\u00f3n",
+   "w": 128.03125,
+   "x": 94.453125,
+   "y": 185
+  },
+  {
+   "h": 17,
+   "owner": "#e9",
+   "text": "2",
+   "w": 8.90625,
+   "x": 10,
+   "y": 211
+  },
+  {
+   "h": 17,
+   "owner": "#e9",
+   "text": "m\u00f3dulos",
+   "w": 80.90625,
+   "x": 23.34375,
+   "y": 211
+  },
+  {
+   "h": 17,
+   "owner": "#e9",
+   "text": "/",
+   "w": 4.453125,
+   "x": 108.6875,
+   "y": 211
+  },
+  {
+   "h": 17,
+   "owner": "#e9",
+   "text": "2",
+   "w": 8.90625,
+   "x": 117.578125,
+   "y": 211
+  },
+  {
+   "h": 17,
+   "owner": "#e9",
+   "text": "cargados",
+   "w": 91.578125,
+   "x": 130.921875,
+   "y": 211
+  },
+  {
+   "h": 17,
+   "owner": "#e10",
+   "text": "En",
+   "w": 22.234375,
+   "x": 10,
+   "y": 237
+  },
+  {
+   "h": 17,
+   "owner": "#e10",
+   "text": "l\u00ednea",
+   "w": 46.25,
+   "x": 36.671875,
+   "y": 237
+  },
+  {
+   "h": 17,
+   "owner": "#e11",
+   "text": "Cambiar",
+   "w": 72.90625,
+   "x": 10,
+   "y": 263
+  },
+  {
+   "h": 17,
+   "owner": "#e11",
+   "text": "contrase\u00f1a",
+   "w": 111.125,
+   "x": 87.34375,
+   "y": 263
+  },
+  {
+   "h": 11,
+   "owner": "#e12",
+   "text": "C\u00f3digo",
+   "w": 46.5625,
+   "x": 10,
+   "y": 294
+  },
+  {
+   "h": 11,
+   "owner": "#e12",
+   "text": "de",
+   "w": 15.90625,
+   "x": 60.328125,
+   "y": 294
+  },
+  {
+   "h": 11,
+   "owner": "#e12",
+   "text": "configuraci\u00f3n",
+   "w": 98.5625,
+   "x": 80,
+   "y": 294
+  },
+  {
+   "h": 11,
+   "owner": "#e13",
+   "text": "Sincronizaci\u00f3n",
+   "w": 101.234375,
+   "x": 10,
+   "y": 322
+  },
+  {
+   "h": 11,
+   "owner": "#e13",
+   "text": "de",
+   "w": 15.90625,
+   "x": 115,
+   "y": 322
+  },
+  {
+   "h": 11,
+   "owner": "#e13",
+   "text": "campa\u00f1a",
+   "w": 57.390625,
+   "x": 134.65625,
+   "y": 322
+  },
+  {
+   "h": 17,
+   "owner": "#k1",
+   "text": "ULTIMA",
+   "w": 56.609375,
+   "x": 10,
+   "y": 345
+  },
+  {
+   "h": 17,
+   "owner": "#k1",
+   "text": "ACTIVIDAD",
+   "w": 85.359375,
+   "x": 70.15625,
+   "y": 345
+  },
+  {
+   "h": 17,
+   "owner": "#w1",
+   "text": "Contrase\u00f1a",
+   "w": 111.125,
+   "x": 10,
+   "y": 371
+  },
+  {
+   "h": 17,
+   "owner": "#w1",
+   "text": "nueva",
+   "w": 53.0625,
+   "x": 10,
+   "y": 391
+  },
+  {
+   "h": 17,
+   "owner": "#w1",
+   "text": "de",
+   "w": 22.234375,
+   "x": 67.5,
+   "y": 391
+  },
+  {
+   "h": 17,
+   "owner": "#w1",
+   "text": "instalaci\u00f3n",
+   "w": 105.5,
+   "x": 10,
+   "y": 411
+  }
+ ]
+}
