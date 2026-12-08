@@ -674,8 +674,13 @@ internal static class Program
     private static void CloseGlyphCenteredInDefiniteBox()
     {
         // The 32x32 close button (UA padding shrinks the content box to ~20x27, while the 1.5rem
-        // glyph's line box is ~30 tall — it OVERFLOWS). Chromium still centers the glyph: the
-        // overflow must distribute symmetrically instead of hugging the top.
+        // glyph's line box is ~30 tall — it OVERFLOWS). BTN-CENTER: Chrome 159 gives a button SAFE
+        // alignment (Blink AlignBlockContent clamps negative free space to 0 for IsButtonOrInputButton,
+        // block_layout_algorithm_utils.cc:192-199): measured with a 32x32 borderless button, 1.5rem glyph
+        // and line-height:40px, the glyph's text rect sits at the unshifted position (top 7 = padding 1 +
+        // half-leading 6.5), NOT moved up symmetrically (which would be 2). An overflowing line therefore
+        // hugs the content top; it is horizontally centered as before. The earlier assertion (symmetric
+        // upward shift) contradicted that measurement.
         const string markup = """
             <style>body { margin: 0; } .close-btn { width: 32px; height: 32px; font-size: 1.5rem; background: none; border: none; }</style>
             <body><button class="close-btn" id="c">×</button></body>
@@ -688,13 +693,29 @@ internal static class Program
         var button = Assert.NotNull(host.Layout?.FindPrimaryBox(Assert.NotNull(host.Document?.GetElementById("c"))));
         var glyph = Assert.NotNull(renderer.LastDisplayList?.Commands.OfType<DrawTextCommand>().SingleOrDefault(c => c.Text == "×"));
         var contentCenterX = button.ContentBox.X + button.ContentBox.Width / 2f;
-        var contentCenterY = button.ContentBox.Y + button.ContentBox.Height / 2f;
         var glyphCenterX = glyph.Rectangle.X + glyph.Rectangle.Width / 2f;
-        var glyphCenterY = glyph.Rectangle.Y + glyph.Rectangle.Height / 2f;
         Assert.True(MathF.Abs(glyphCenterX - contentCenterX) < 1f,
             $"glyph horizontal center {glyphCenterX:F2} vs content center {contentCenterX:F2}");
-        Assert.True(MathF.Abs(glyphCenterY - contentCenterY) < 1f,
-            $"glyph vertical center {glyphCenterY:F2} vs content center {contentCenterY:F2} (line box overflows the content box)");
+        Assert.True(glyph.Rectangle.Y >= button.ContentBox.Y - .01f,
+            $"an overflowing line must not move above the content box (safe alignment): glyph top {glyph.Rectangle.Y:F2} vs content top {button.ContentBox.Y:F2}");
+        Assert.True(glyph.Rectangle.Y + glyph.Rectangle.Height / 2f >= button.ContentBox.Y + button.ContentBox.Height / 2f - .01f,
+            "overflowing glyph must hug the content top, below the symmetric position");
+
+        // When the line fits, the glyph is centered in the definite height (free space / 2, as before).
+        const string fitting = """
+            <style>body { margin: 0; } .close-btn { width: 32px; height: 48px; font-size: 1.5rem; background: none; border: none; }</style>
+            <body><button class="close-btn" id="c">×</button></body>
+            """;
+        using var renderer2 = new RecordingRenderer();
+        using var host2 = new UiDocumentHost(new RawMarkupComponent(fitting), new ApproximateTextMeasurer(), renderer2, new UiHostOptions());
+        host2.SetViewport(320, 200, 1);
+        host2.Render();
+        var button2 = Assert.NotNull(host2.Layout?.FindPrimaryBox(Assert.NotNull(host2.Document?.GetElementById("c"))));
+        var glyph2 = Assert.NotNull(renderer2.LastDisplayList?.Commands.OfType<DrawTextCommand>().SingleOrDefault(c => c.Text == "×"));
+        var centerY2 = button2.ContentBox.Y + button2.ContentBox.Height / 2f;
+        var glyphY2 = glyph2.Rectangle.Y + glyph2.Rectangle.Height / 2f;
+        Assert.True(MathF.Abs(glyphY2 - centerY2) < 1f,
+            $"fitting glyph vertical center {glyphY2:F2} vs content center {centerY2:F2}");
     }
 
     private static void ModalControllerThemeViaCssVariables()
