@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UA-CB out-of-flow static positions</title>
+<style>
+html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial}
+.c{position:relative;width:300px;font-size:16px;line-height:24px;height:60px;margin:0 0 10px 0}
+.a{position:absolute;width:10px;height:10px;background:#0a0}
+</style>
+</head>
+<body>
+<div class="c" id="c1">x <span id="a1" class="a"></span> y</div>
+<div class="c" id="c2">x <span id="a2" class="a" style="display:inline-block"></span> y</div>
+<div class="c" id="c3">x <span id="a3" class="a" style="display:inline-flex"></span> y</div>
+<div class="c" id="c4">x <span id="a4" class="a" style="display:block"></span> y</div>
+<div class="c" id="c5">x <div id="a5" class="a"></div> y</div>
+<div class="c" id="c6">x <span id="a6" class="a" style="position:fixed"></span> y</div>
+<div class="c" id="c7" style="display:flex"><span id="s7">x</span><span id="a7" class="a"></span></div>
+<div class="c" id="c8"><span id="a8" class="a"></span>x y</div>
+<div class="c" id="c9">x <span id="a9" class="a" style="display:table-cell"></span> y</div>
+<div class="c" id="c10">x <span id="a10" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;margin:-1px;padding:0;border:0">sr</span> y</div>
+</body>
+</html>

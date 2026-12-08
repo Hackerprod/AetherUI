@@ -382,6 +382,13 @@ void offset_root_box(aether_layout_box_s* box, float dy);
 bool is_auto_margin(aether_css_length value);
 
 bool is_out_of_flow(const BoxStyleSnapshot& style);
+// UA-CB (BLK-01 5b): an out-of-flow box takes the BLOCK-level static position (block anchor: block_layout_algorithm.cc:1675-1717,
+// inline_layout_algorithm.cc:851-869) only when its ORIGINAL display was not inline-level, i.e. Blink IsOriginalDisplayInlineType
+// (style_resolver.cc:2113) is false. Its computed display is already blockified, so display alone cannot decide.
+inline bool has_block_static_position(const BoxStyleSnapshot& style) {
+    return (style.display == AETHER_DISPLAY_BLOCK || style.display == AETHER_DISPLAY_FLEX ||
+            style.display == AETHER_DISPLAY_TABLE) && !style.blockified_from_inline();
+}
 
 bool aether_overflow_is_scroll_container(int32_t overflow);
 bool aether_overflow_allows_user_scroll(int32_t overflow);

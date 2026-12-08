@@ -99,6 +99,7 @@ struct MeasureScalarValues {
     int32_t overflow_wrap = 0;
     int32_t text_overflow = 0;  // P0-07, not inherited
     scrollbar_style_s scrollbar; // SCROLL-GUTTER, not inherited
+    int32_t box_flags = 0;       // UA-CB: BLOCKIFIED_FROM_INLINE | APPEARANCE_NONE, not inherited
 };
 struct MeasureBackgroundPosition { aether_css_length x{}, y{}; };
 struct MeasureBackgroundSize { int32_t kind = 0; aether_css_length x{}, y{}; };

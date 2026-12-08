@@ -552,8 +552,8 @@ static bool try_parse_generated_content(const std::string& source, std::string& 
 // so the walk below steps over contents ancestors) gets EquivalentBlockDisplay (style_adjuster.cc:342-360): inline,
 // inline-block and the table-internal values become block, inline-flex becomes flex, block/flex/grid/table/list-item/none/
 // contents are unchanged. The engine has no inline-grid/inline-table value. Out-of-flow blockification (abspos/fixed, float,
-// style_adjuster.cc:1322-1330) is phase 5b: layout reads the computed display of an absolutely positioned inline box to pick
-// the inline static position, so it needs an "originally inline" layout flag first (LH-02/ib_consumer m15 regresses otherwise).
+// style_adjuster.cc:1322-1330) is phase 5b (UA-CB): done in compute_node with the BLOCKIFIED_FROM_INLINE bit, which layout
+// reads (has_block_static_position) to pick the inline static position.
 static bool layout_parent_blockifies(aether_style_runtime_s* runtime, const aether_node_s* node, int32_t parent_display) {
     const aether_node_s* ancestor = node->parent;
     int32_t display = parent_display;
@@ -1214,6 +1214,11 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
         }
     }
 
+    // UA-CB (BLK-01 5b): the cascaded display is inline-level (Blink style_resolver.cc:2113-2116
+    // SetIsOriginalDisplayInlineType(IsDisplayInlineType(display)), taken right after ApplyPropertiesFromCascade and before
+    // StyleAdjuster). The engine has no inline-table/inline-grid/ruby value.
+    const bool was_inline_level = next.display == AETHER_DISPLAY_INLINE || next.display == AETHER_DISPLAY_INLINE_BLOCK ||
+                                  next.display == AETHER_DISPLAY_INLINE_FLEX;
     // <br> has an HTML display semantic, not merely a managed bridge convention.
     // Preserve an author-specified display value, but make an otherwise unstyled
     // line break participate in native inline layout as a line-break item.
@@ -1227,6 +1232,16 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
     if (parent_view && next.display != AETHER_DISPLAY_CONTENTS &&
         layout_parent_blockifies(runtime, node, parent_view->scalars().display))
         next.display = equivalent_block_display(next.display);
+    // UA-CB (BLK-01 5b): out-of-flow boxes get a block-like outside display, style_adjuster.cc:1322-1330
+    // (`display != contents && (HasOutOfFlowPosition || IsFloating)`; Blink also blockifies the document element, not done here:
+    // fragment documents (tests) have no <html> and the UA sheet gives the real one display:block). The original
+    // inline-level-ness stays in BLOCKIFIED_FROM_INLINE because the static position keys off it (block_layout_algorithm.cc:1675,
+    // inline_layout_algorithm.cc:851-869). The engine has no float.
+    if (next.display != AETHER_DISPLAY_CONTENTS && next.display != AETHER_DISPLAY_NONE &&
+        (next.position == AETHER_POSITION_ABSOLUTE || next.position == AETHER_POSITION_FIXED)) {
+        next.display = equivalent_block_display(next.display);
+        if (was_inline_level) measures->box_flags |= BOX_FLAG_BLOCKIFIED_FROM_INLINE;
+    }
 
     // Read successful contextual outputs here, never reconstruct specified units
     // from lossy scalars. Inherited unitless line height keeps its kind and is

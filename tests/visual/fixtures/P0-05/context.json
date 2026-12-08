@@ -10,10 +10,6 @@
   ],
   "xfail": [
     {
-      "id": "style:#c3:display",
-      "reason": "Computed display of an ABSOLUTELY POSITIONED inline-flex (position:absolute): Chrome reports `flex`, the engine keeps `inline-flex`. UA-C 4 (BLK-01 phase 5a) blockifies flex/grid items only; out-of-flow blockification (phase 5b) needs an 'originally inline' layout flag first (layout reads the computed display to pick the inline static position, LH-02/ib_consumer m15 regresses otherwise). Same class as LH-02/ib_consumer #a15/#a16."
-    },
-    {
       "id": "text:#c0:missing",
       "reason": "VisCapture cannot map text of an anonymous flex item to an owner element (box.Element of the synthetic item is not in the key table), so the text gate sees no lines for the flex container; the same happens for display:flex today. The chip box, icon box and pixels are gated instead."
     },

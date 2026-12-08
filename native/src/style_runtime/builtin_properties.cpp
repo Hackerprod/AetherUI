@@ -1354,6 +1354,32 @@ void builtin_properties_register(style_property_registry_s* reg) {
         if (context.measures) context.measures->set_text_overflow(parent ? parent->text_overflow() : 0);
     };
 
+    // UA-CB: appearance / -webkit-appearance. Parse-only: the keyword list of css-ui-4 plus the -webkit-* compat forms;
+    // the only distinction layout/paint needs is none vs not-none (Blink layout_theme.cc:210-290: every other value maps to
+    // the element's own auto appearance). Sidecar bit APPEARANCE_NONE, not inherited, no ABI field.
+    for (const char* appearance_name : {"appearance", "-webkit-appearance"}) {
+        reg->register_property(appearance_name, false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "auto",
+            [](const char* source, std::string& out) {
+                static const char* const kw[] = {"none", "auto", "base", "base-select", "checkbox", "radio", "button", "push-button",
+                    "square-button", "textfield", "searchfield", "textarea", "menulist", "menulist-button", "listbox", "meter",
+                    "progress-bar", "slider-horizontal", "slider-vertical", "slider-thumb-horizontal", "slider-thumb-vertical",
+                    "searchfield-cancel-button", "inner-spin-button", "switch", "menulist-textfield", "media-slider", "media-volume-slider"};
+                return bi_try_keyword(source, kw, static_cast<int>(sizeof(kw) / sizeof(kw[0])), out);
+            }, [](aether_computed_style_t*, const std::string&) {});
+        reg->definitions.back().css_wide = bi_origin_css_wide;
+        reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
+            if (!context.measures) return;
+            const int32_t flags = context.measures->read().box_flags() & ~BOX_FLAG_APPEARANCE_NONE;
+            context.measures->set_box_flags(flags | (value == "none" ? BOX_FLAG_APPEARANCE_NONE : 0));
+        };
+        reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView,
+                                                    const MeasuresReadView* parent) {
+            if (!context.measures) return;
+            const int32_t flags = context.measures->read().box_flags() & ~BOX_FLAG_APPEARANCE_NONE;
+            context.measures->set_box_flags(flags | (parent ? (parent->box_flags() & BOX_FLAG_APPEARANCE_NONE) : 0));
+        };
+    }
+
     // SCROLL-GUTTER: scrollbar-width / scrollbar-gutter / scrollbar-color. Not inherited, sidecar only (no ABI field).
     // Blink: scrollbar-width -> UsedScrollbarWidth (paint_layer_scrollable_area.cc:1766 none = no bars); a non-auto
     // value or any scrollbar-color disables ::-webkit-scrollbar (computed_style.cc:2514-2531 UsesStandardScrollbarStyle).

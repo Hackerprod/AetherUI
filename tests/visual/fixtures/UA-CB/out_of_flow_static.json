@@ -1,0 +1,77 @@
+{
+  "viewports": [
+    [
+      400,
+      760
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "box:#a1",
+      "reason": "Static x of an out-of-flow INLINE-level box (inline-flow case of the BLOCKIFIED_FROM_INLINE bit): layout_positioned.cpp static_position anchors it after the parent's LAST text box (here the trailing ' y' box, +8 px) instead of after the preceding one, and ignores the collapsed space; the line-top y and the computed display are exact. Same pre-existing gap as LH-02/ib_consumer #a15/#a16 (INL-01 territory, not part of UA-CB)."
+    },
+    {
+      "id": "box:#a2",
+      "reason": "Static x of an out-of-flow INLINE-level box (inline-flow case of the BLOCKIFIED_FROM_INLINE bit): layout_positioned.cpp static_position anchors it after the parent's LAST text box (here the trailing ' y' box, +8 px) instead of after the preceding one, and ignores the collapsed space; the line-top y and the computed display are exact. Same pre-existing gap as LH-02/ib_consumer #a15/#a16 (INL-01 territory, not part of UA-CB)."
+    },
+    {
+      "id": "box:#a3",
+      "reason": "Static x of an out-of-flow INLINE-level box (inline-flow case of the BLOCKIFIED_FROM_INLINE bit): layout_positioned.cpp static_position anchors it after the parent's LAST text box (here the trailing ' y' box, +8 px) instead of after the preceding one, and ignores the collapsed space; the line-top y and the computed display are exact. Same pre-existing gap as LH-02/ib_consumer #a15/#a16 (INL-01 territory, not part of UA-CB)."
+    },
+    {
+      "id": "box:#a6",
+      "reason": "Static x of an out-of-flow INLINE-level box (inline-flow case of the BLOCKIFIED_FROM_INLINE bit): layout_positioned.cpp static_position anchors it after the parent's LAST text box (here the trailing ' y' box, +8 px) instead of after the preceding one, and ignores the collapsed space; the line-top y and the computed display are exact. Same pre-existing gap as LH-02/ib_consumer #a15/#a16 (INL-01 territory, not part of UA-CB)."
+    },
+    {
+      "id": "box:#a10",
+      "reason": "Static x of an out-of-flow INLINE-level box (inline-flow case of the BLOCKIFIED_FROM_INLINE bit): layout_positioned.cpp static_position anchors it after the parent's LAST text box (here the trailing ' y' box, +8 px) instead of after the preceding one, and ignores the collapsed space; the line-top y and the computed display are exact. Same pre-existing gap as LH-02/ib_consumer #a15/#a16 (INL-01 territory, not part of UA-CB)."
+    },
+    {
+      "id": "text:#a10:0:x",
+      "reason": "Static x of an out-of-flow INLINE-level box (inline-flow case of the BLOCKIFIED_FROM_INLINE bit): layout_positioned.cpp static_position anchors it after the parent's LAST text box (here the trailing ' y' box, +8 px) instead of after the preceding one, and ignores the collapsed space; the line-top y and the computed display are exact. Same pre-existing gap as LH-02/ib_consumer #a15/#a16 (INL-01 territory, not part of UA-CB)."
+    },
+    {
+      "id": "pixels:flat:#c1",
+      "reason": "Static x of an out-of-flow INLINE-level box (inline-flow case of the BLOCKIFIED_FROM_INLINE bit): layout_positioned.cpp static_position anchors it after the parent's LAST text box (here the trailing ' y' box, +8 px) instead of after the preceding one, and ignores the collapsed space; the line-top y and the computed display are exact. Same pre-existing gap as LH-02/ib_consumer #a15/#a16 (INL-01 territory, not part of UA-CB)."
+    },
+    {
+      "id": "pixels:flat:#a1",
+      "reason": "Static x of an out-of-flow INLINE-level box (inline-flow case of the BLOCKIFIED_FROM_INLINE bit): layout_positioned.cpp static_position anchors it after the parent's LAST text box (here the trailing ' y' box, +8 px) instead of after the preceding one, and ignores the collapsed space; the line-top y and the computed display are exact. Same pre-existing gap as LH-02/ib_consumer #a15/#a16 (INL-01 territory, not part of UA-CB)."
+    },
+    {
+      "id": "pixels:flat:#c2",
+      "reason": "Static x of an out-of-flow INLINE-level box (inline-flow case of the BLOCKIFIED_FROM_INLINE bit): layout_positioned.cpp static_position anchors it after the parent's LAST text box (here the trailing ' y' box, +8 px) instead of after the preceding one, and ignores the collapsed space; the line-top y and the computed display are exact. Same pre-existing gap as LH-02/ib_consumer #a15/#a16 (INL-01 territory, not part of UA-CB)."
+    },
+    {
+      "id": "pixels:flat:#c3",
+      "reason": "Static x of an out-of-flow INLINE-level box (inline-flow case of the BLOCKIFIED_FROM_INLINE bit): layout_positioned.cpp static_position anchors it after the parent's LAST text box (here the trailing ' y' box, +8 px) instead of after the preceding one, and ignores the collapsed space; the line-top y and the computed display are exact. Same pre-existing gap as LH-02/ib_consumer #a15/#a16 (INL-01 territory, not part of UA-CB)."
+    },
+    {
+      "id": "pixels:flat:#c6",
+      "reason": "Static x of an out-of-flow INLINE-level box (inline-flow case of the BLOCKIFIED_FROM_INLINE bit): layout_positioned.cpp static_position anchors it after the parent's LAST text box (here the trailing ' y' box, +8 px) instead of after the preceding one, and ignores the collapsed space; the line-top y and the computed display are exact. Same pre-existing gap as LH-02/ib_consumer #a15/#a16 (INL-01 territory, not part of UA-CB)."
+    },
+    {
+      "id": "pixels:text-bbox:#c1:0",
+      "reason": "Static x of an out-of-flow INLINE-level box (inline-flow case of the BLOCKIFIED_FROM_INLINE bit): layout_positioned.cpp static_position anchors it after the parent's LAST text box (here the trailing ' y' box, +8 px) instead of after the preceding one, and ignores the collapsed space; the line-top y and the computed display are exact. Same pre-existing gap as LH-02/ib_consumer #a15/#a16 (INL-01 territory, not part of UA-CB)."
+    },
+    {
+      "id": "pixels:text-bbox:#c2:0",
+      "reason": "Static x of an out-of-flow INLINE-level box (inline-flow case of the BLOCKIFIED_FROM_INLINE bit): layout_positioned.cpp static_position anchors it after the parent's LAST text box (here the trailing ' y' box, +8 px) instead of after the preceding one, and ignores the collapsed space; the line-top y and the computed display are exact. Same pre-existing gap as LH-02/ib_consumer #a15/#a16 (INL-01 territory, not part of UA-CB)."
+    },
+    {
+      "id": "pixels:text-bbox:#c3:0",
+      "reason": "Static x of an out-of-flow INLINE-level box (inline-flow case of the BLOCKIFIED_FROM_INLINE bit): layout_positioned.cpp static_position anchors it after the parent's LAST text box (here the trailing ' y' box, +8 px) instead of after the preceding one, and ignores the collapsed space; the line-top y and the computed display are exact. Same pre-existing gap as LH-02/ib_consumer #a15/#a16 (INL-01 territory, not part of UA-CB)."
+    },
+    {
+      "id": "pixels:text-bbox:#c6:0",
+      "reason": "Static x of an out-of-flow INLINE-level box (inline-flow case of the BLOCKIFIED_FROM_INLINE bit): layout_positioned.cpp static_position anchors it after the parent's LAST text box (here the trailing ' y' box, +8 px) instead of after the preceding one, and ignores the collapsed space; the line-top y and the computed display are exact. Same pre-existing gap as LH-02/ib_consumer #a15/#a16 (INL-01 territory, not part of UA-CB)."
+    },
+    {
+      "id": "pixels:text-ink",
+      "reason": "Static x of an out-of-flow INLINE-level box (inline-flow case of the BLOCKIFIED_FROM_INLINE bit): layout_positioned.cpp static_position anchors it after the parent's LAST text box (here the trailing ' y' box, +8 px) instead of after the preceding one, and ignores the collapsed space; the line-top y and the computed display are exact. Same pre-existing gap as LH-02/ib_consumer #a15/#a16 (INL-01 territory, not part of UA-CB). The ink ratio is measured over the whole page; the shifted green box covers different glyph pixels of the following text."
+    }
+  ]
+}

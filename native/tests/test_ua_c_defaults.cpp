@@ -251,6 +251,10 @@ static void t4_blockify() {
 <div id="cb"><div id="cbc" style="display:contents"><span id="cbs">s</span></div></div>
 <div id="af" style="display:flex"><span id="absf" style="position:absolute">a</span></div>
 <div id="ab"><span id="abs" style="position:absolute">a</span></div>
+<div id="ob"><span id="abib" style="position:absolute;display:inline-block">a</span><span id="abif" style="position:absolute;display:inline-flex">a</span>
+<span id="abtc" style="position:absolute;display:table-cell">a</span><span id="abfx" style="position:fixed">a</span>
+<span id="abnone" style="position:absolute;display:none">a</span><span id="abcon" style="position:absolute;display:contents">a</span>
+<span id="abbl" style="position:absolute;display:block">a</span><span id="abrel" style="position:relative">a</span><span id="abst" style="position:sticky">a</span></div>
 </body>)");
     check(p.ok, "t4 setup");
     for (const char* id : {"fs", "fi", "fb", "fin", "fa", "fib", "ftc", "ftr", "ftg", "fcap"})
@@ -275,9 +279,14 @@ static void t4_blockify() {
     check(disp(p, "cc2") == AETHER_DISPLAY_CONTENTS && disp(p, "cs2") == AETHER_DISPLAY_BLOCK, "flex > contents > contents > span -> block");
     check(disp(p, "cgc") == AETHER_DISPLAY_CONTENTS && disp(p, "cgs") == AETHER_DISPLAY_BLOCK, "grid > contents > span -> block");
     check(disp(p, "cbc") == AETHER_DISPLAY_CONTENTS && disp(p, "cbs") == AETHER_DISPLAY_INLINE, "block > contents > span stays inline");
-    // Out-of-flow blockification (position:absolute/fixed, Chrome: block) is phase 5b: layout still needs the original inline
-    // level for the static position, so the computed display stays as specified for now (known gap, LH-02/ib_consumer #a15/#a16).
-    check(disp(p, "abs") == AETHER_DISPLAY_INLINE, "absolutely positioned inline under a block parent stays inline until phase 5b (known gap)");
+    // Out-of-flow blockification (position:absolute/fixed, Chrome: block, style_adjuster.cc:1322-1330): phase 5b (UA-CB) flips the
+    // former "stays inline" assertion; layout keeps the inline static position through the BLOCKIFIED_FROM_INLINE sidecar bit.
+    check(disp(p, "abs") == AETHER_DISPLAY_BLOCK, "absolutely positioned inline under a block parent is blockified (Chrome: block, phase 5b)");
+    check(disp(p, "abib") == AETHER_DISPLAY_BLOCK && disp(p, "abif") == AETHER_DISPLAY_FLEX && disp(p, "abtc") == AETHER_DISPLAY_BLOCK &&
+          disp(p, "abfx") == AETHER_DISPLAY_BLOCK, "abspos/fixed inline-block / inline-flex / table-cell / inline -> block / flex / block / block");
+    check(disp(p, "abnone") == AETHER_DISPLAY_NONE && disp(p, "abcon") == AETHER_DISPLAY_CONTENTS && disp(p, "abbl") == AETHER_DISPLAY_BLOCK,
+          "abspos display:none / contents are untouched (style_adjuster.cc:1322)");
+    check(disp(p, "abrel") == AETHER_DISPLAY_INLINE && disp(p, "abst") == AETHER_DISPLAY_INLINE, "relative / sticky boxes are not blockified");
     check(disp(p, "absf") == AETHER_DISPLAY_BLOCK, "absolutely positioned child of a flex container is blockified by its parent (Chrome: block)");
     {
         // Incremental: the parent turning into / out of a flex container re-resolves the children.
@@ -292,6 +301,17 @@ static void t4_blockify() {
         aether_element_set_attribute(node_of(q, "p"), "style", "display:block");
         q.resolve();
         check(disp(q, "c") == AETHER_DISPLAY_INLINE && disp(q, "d") == AETHER_DISPLAY_INLINE_BLOCK, "parent back to block: specified displays return");
+    }
+    {
+        // The blockification follows incremental position changes (the sidecar bit is re-evaluated with the style).
+        Page q(R"(<body><div id="p"><span id="c">s</span></div></body>)");
+        check(disp(q, "c") == AETHER_DISPLAY_INLINE, "5b before: inline");
+        aether_element_set_attribute(node_of(q, "c"), "style", "position:absolute");
+        q.resolve();
+        check(disp(q, "c") == AETHER_DISPLAY_BLOCK, "5b: position:absolute blockifies");
+        aether_element_set_attribute(node_of(q, "c"), "style", "position:static");
+        q.resolve();
+        check(disp(q, "c") == AETHER_DISPLAY_INLINE, "5b: back to static restores inline");
     }
     {
         // Author rules and the media-style cascade are untouched: blockification applies to the cascaded value.

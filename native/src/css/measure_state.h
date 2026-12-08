@@ -42,6 +42,9 @@ struct measure_background_size_s {
     aether_css_length x = aether_css_length_auto();
     aether_css_length y = aether_css_length_auto();
 };
+// UA-CB: bits of measure_state_s::box_flags (internal sidecar, no public ABI).
+constexpr int32_t BOX_FLAG_BLOCKIFIED_FROM_INLINE = 1;  // Blink IsOriginalDisplayInlineType (style_resolver.cc:2113)
+constexpr int32_t BOX_FLAG_APPEARANCE_NONE = 2;         // computed appearance:none (layout_theme.cc AdjustAppearanceWithAuthorStyle)
 struct measure_state_s {
     int32_t flex_order = 0;
     bool direction_rtl = false;
@@ -55,6 +58,8 @@ struct measure_state_s {
     int32_t text_overflow = 0;
     // SCROLL-GUTTER: scrollbar-width / scrollbar-gutter / scrollbar-color and the ::-webkit-scrollbar thickness. Not inherited.
     scrollbar_style_s scrollbar;
+    // UA-CB: bit0 BLOCKIFIED_FROM_INLINE (Blink IsOriginalDisplayInlineType, style_resolver.cc:2113), bit1 APPEARANCE_NONE. Not inherited.
+    int32_t box_flags = 0;
     std::shared_ptr<const document_measure_context_s> document;
     float parent_font_size = 16, self_font_size = 16;
     measure_line_height_s line_height;
@@ -108,6 +113,7 @@ struct measure_property_delta_s {
     std::optional<int32_t> overflow_wrap;
     std::optional<int32_t> text_overflow;
     std::optional<scrollbar_style_s> scrollbar;
+    std::optional<int32_t> box_flags;
     std::optional<aether::css::GradientEvidence> background_gradient;
     std::optional<float> self_font_size;
     std::optional<measure_line_height_s> line_height;
@@ -168,6 +174,9 @@ public:
     }
     scrollbar_style_s scrollbar() const noexcept {
         return delta_ && delta_->scrollbar ? *delta_->scrollbar : base_->scrollbar;
+    }
+    int32_t box_flags() const noexcept {
+        return delta_ && delta_->box_flags ? *delta_->box_flags : base_->box_flags;
     }
     bool direction_rtl() const noexcept {
         return delta_ && delta_->direction_rtl ? *delta_->direction_rtl : base_->direction_rtl;
@@ -265,6 +274,9 @@ public:
     }
     void set_scrollbar(const scrollbar_style_s& value) noexcept {
         if (target_) target_->scrollbar = value; else delta_->scrollbar = value;
+    }
+    void set_box_flags(int32_t value) noexcept {
+        if (target_) target_->box_flags = value; else delta_->box_flags = value;
     }
     void set_direction_rtl(bool value) noexcept {
         if (target_) target_->direction_rtl = value; else delta_->direction_rtl = value;

@@ -273,6 +273,9 @@ AETHER_SIDECAR_COMPARATOR(text_overflow) {
 AETHER_SIDECAR_COMPARATOR(scrollbar) {
     sidecar_changed<StyleSidecar::scrollbar>(result, input.previous.scalars().scrollbar != input.candidate.scrollbar);
 } AETHER_SIDECAR_END
+AETHER_SIDECAR_COMPARATOR(box_flags) {
+    sidecar_changed<StyleSidecar::box_flags>(result, input.previous.scalars().box_flags != input.candidate.box_flags);
+} AETHER_SIDECAR_END
 AETHER_SIDECAR_COMPARATOR(direction_rtl) {
     sidecar_changed<StyleSidecar::direction_rtl>(result, input.previous.scalars().direction_rtl != input.candidate.direction_rtl);
 } AETHER_SIDECAR_END

@@ -25,6 +25,7 @@ public:
     int32_t overflow_wrap() const;
     int32_t text_overflow() const;
     scrollbar_style_s scrollbar() const;
+    int32_t box_flags() const;
     aether::css::GradientEvidence background_gradient() const;
     aether::css::intrinsic_size_keyword intrinsic_keyword(const std::string& name) const;
     aether::css::grid_style_ref grid() const;

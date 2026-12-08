@@ -1328,9 +1328,7 @@ float layout_flow_children(
     for (auto* node : parent->children) {
         if (node->type == AETHER_NODE_ELEMENT && node->pseudo_element == aether_pseudo_element_t::none) {
             const auto style = get_style(styles, node);
-            if (is_out_of_flow(style) &&
-                (style.display == AETHER_DISPLAY_BLOCK || style.display == AETHER_DISPLAY_FLEX ||
-                 style.display == AETHER_DISPLAY_TABLE)) {
+            if (is_out_of_flow(style) && has_block_static_position(style)) {
                 const size_t index = parent_box->block_static_anchors.size();
                 parent_box->block_static_anchors.push_back({node, cursor_owner, 0.f,
                     cursor_y - content.y + (has_pending_margin ? pending_set.collapsed() : 0.f)});
@@ -3179,8 +3177,7 @@ static inline_node_role_e append_inline_node(
     const auto child_style = get_style(styles, node);
     if (node->pseudo_element == aether_pseudo_element_t::none &&
         child_style.position == AETHER_POSITION_ABSOLUTE && has_legacy_inline_content(output) &&
-        (child_style.display == AETHER_DISPLAY_BLOCK || child_style.display == AETHER_DISPLAY_FLEX ||
-         child_style.display == AETHER_DISPLAY_TABLE)) {
+        has_block_static_position(child_style)) {
         // The final flow collector emits a block-static anchor here. Its
         // measurement counterpart needs the same sequence-wide admission fact,
         // without installing a geometric anchor or consuming any line space.

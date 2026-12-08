@@ -347,8 +347,7 @@ bool finalize_fixed_children(const aether_layout_engine_s* engine, const StyleLo
             const auto retained_anchor = normal_flow_margin_box(child);
             const bool retain_block_anchor = parent->style.display == AETHER_DISPLAY_BLOCK && !parent->style.grid &&
                 node->pseudo_element == aether_pseudo_element_t::none &&
-                (child->style.display == AETHER_DISPLAY_BLOCK || child->style.display == AETHER_DISPLAY_FLEX ||
-                 child->style.display == AETHER_DISPLAY_TABLE);
+                has_block_static_position(child->style);
             // Only after the complete flow pass are ancestor auto block sizes
             // known. Re-run positioned sizing, not just a visual translation:
             // percentages and opposing insets must see the final padding box.

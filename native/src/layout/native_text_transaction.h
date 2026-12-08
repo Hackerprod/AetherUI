@@ -82,7 +82,7 @@ class NativeTextTransaction final {
       s.text_transform!=AETHER_TEXT_TRANSFORM_NONE || s.letter_spacing!=0.f || s.font_weight!=400 ||
       s.font_size!=float(policy_->seal_->font->size_26_6)/64.f ||
       std::string(s.font_family.data(),strnlen(s.font_family.data(),s.font_family.size()))!="SyntheticTest" ||
-      measures.direction_rtl() || measures.writing_mode()!=0 || measures.word_break()!=0 || measures.overflow_wrap()!=0 || measures.text_overflow()!=0 || s.has_text_gradient ||
+      measures.direction_rtl() || measures.writing_mode()!=0 || measures.word_break()!=0 || measures.overflow_wrap()!=0 || measures.text_overflow()!=0 || measures.box_flags()!=0 || s.has_text_gradient ||
       !s.view().text_shadows().empty() || !s.view().transforms().empty() ||
       (s.text_align!=AETHER_TEXT_ALIGN_START && s.text_align!=AETHER_TEXT_ALIGN_LEFT))
     throw std::invalid_argument("outside synthetic nowrap profile");

@@ -121,6 +121,7 @@ AETHER_STYLE_PAYLOAD_POLICIES(AETHER_PAYLOAD_POLICY)
     X(overflow_wrap) \
     X(text_overflow) \
     X(scrollbar) \
+    X(box_flags) \
     X(row_gap) \
     X(column_gap) \
     X(background_positions) \
@@ -158,6 +159,7 @@ AETHER_SIDECAR_POLICY(word_break, value, 81, true)
 AETHER_SIDECAR_POLICY(overflow_wrap, value, 81, true)
 AETHER_SIDECAR_POLICY(text_overflow, value, 7, false)
 AETHER_SIDECAR_POLICY(scrollbar, value, 7, false)
+AETHER_SIDECAR_POLICY(box_flags, value, 7, false)
 AETHER_SIDECAR_POLICY(row_gap, value, 17, false)
 AETHER_SIDECAR_POLICY(column_gap, value, 17, false)
 AETHER_SIDECAR_POLICY(background_positions, metadata, 0, false)
@@ -183,6 +185,7 @@ struct StyleDependencyPolicy {
 // requires every definition, including aliases and no-ops: source scanning can
 // attach dependencies even to a property without a layout consumer.
 inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPolicy>({
+    {"-webkit-appearance", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"-webkit-backdrop-filter", DependencyPercentagePolicy::metadata, PropertyStatePolicy::alias},
     {"-webkit-background-clip", DependencyPercentagePolicy::metadata, PropertyStatePolicy::alias},
     {"-webkit-text-fill-color", DependencyPercentagePolicy::metadata, PropertyStatePolicy::alias},
@@ -198,6 +201,7 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"animation-name", DependencyPercentagePolicy::metadata, PropertyStatePolicy::no_op},
     {"animation-play-state", DependencyPercentagePolicy::metadata, PropertyStatePolicy::no_op},
     {"animation-timing-function", DependencyPercentagePolicy::metadata, PropertyStatePolicy::no_op},
+    {"appearance", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"backdrop-filter", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"background-clip", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"background-color", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
