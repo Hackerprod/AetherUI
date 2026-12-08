@@ -77,7 +77,8 @@ struct fixture {
     aether_layout_engine_t engine{}; aether_layout_result_t layout{};
     aether_status_t status{};
     // `css` is appended to the base sheet; `body_html` is the whole body. Text boxes are laid out in block #p.
-    fixture(const std::string& css, const std::string& body_html, float viewport_width = 800.f, float viewport_height = 600.f) {
+    fixture(const std::string& css, const std::string& body_html, float viewport_width = 800.f, float viewport_height = 600.f,
+            aether_text_measurer_contextual_fn measurer = host) {
         REQUIRE(aether_doc_create(&doc) == AETHER_OK);
         const auto html = std::string("<!doctype html><html><body>") + body_html + "</body></html>";
         REQUIRE(aether_doc_parse_html(doc, html.c_str()) == AETHER_OK);
@@ -95,7 +96,7 @@ struct fixture {
         REQUIRE(aether_style_revision_create_map(revision, &map) == AETHER_OK);
         aether_style_revision_destroy(revision);
         REQUIRE(aether_layout_create(nullptr, nullptr, &engine) == AETHER_OK);
-        aether_layout_set_contextual_text_measurer(engine, host, nullptr);
+        aether_layout_set_contextual_text_measurer(engine, measurer, nullptr);
         status = aether_layout_layout(engine, doc, map, viewport_width, viewport_height, nullptr, nullptr, &layout);
     }
     ~fixture() {

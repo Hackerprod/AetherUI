@@ -62,11 +62,15 @@ int main() {
             std::string("A\0z", 3), "private embedded NUL preserves bytes and seed");
     require(aether_apply_text_transform("1abc -abc a-b", AETHER_TEXT_TRANSFORM_CAPITALIZE) ==
             "1abc -abc A-b", "digits and punctuation consume seed");
-    require(aether_apply_text_transform("A\xC3\x89", AETHER_TEXT_TRANSFORM_LOWERCASE) == "a\xC3\x89", "UTF-8 opaque lower");
+    // TT: the transform is UTF-8 aware now. This line used to pin the ASCII-only behaviour ("A" + U+00C9 stayed
+    // "a" + U+00C9, "UTF-8 opaque lower"); Chrome/ICU lowercase U+00C9 to U+00E9.
+    require(aether_apply_text_transform("A\xC3\x89", AETHER_TEXT_TRANSFORM_LOWERCASE) == "a\xC3\xA9", "UTF-8 aware lower");
     require(aether_apply_text_transform("i I", AETHER_TEXT_TRANSFORM_UPPERCASE) == "I I", "ASCII upper i/I");
     require(aether_apply_text_transform("i I", AETHER_TEXT_TRANSFORM_LOWERCASE) == "i i", "ASCII lower i/I");
+    // TT: was "non-ASCII prefix consumes seed" (e acute stayed lowercase). Chrome capitalizes the first letter of a
+    // word with its titlecase mapping: eclair => Eclair (U+00C9).
     require(aether_apply_text_transform("\xC3\xA9" "clair", AETHER_TEXT_TRANSFORM_CAPITALIZE) ==
-            "\xC3\xA9" "clair", "non-ASCII prefix consumes seed");
+            "\xC3\x89" "clair", "non-ASCII first letter is titlecased");
     require(aether_apply_text_transform("a\xC2\xA0" "b", AETHER_TEXT_TRANSFORM_CAPITALIZE) ==
             "A\xC2\xA0" "b", "NBSP does not restart seed");
     require(aether_apply_text_transform("a\r\nz", AETHER_TEXT_TRANSFORM_CAPITALIZE) == "A\r\nZ", "CRLF retained");

@@ -23,6 +23,7 @@ using aether::layout::StyleOperationPin;
 using aether::layout::LayoutOperationPin;
 using aether::layout::CallbackEpochGuard;
 #include "../css/measure_state.h"
+#include "../css/text_offset_map.h"
 #include "text_spacing.h"
 #include "../dom/dom_types.h"
 #include "../rendering/stacking.h"
@@ -360,8 +361,14 @@ struct inline_item_s {
     aether_node_s*        element = nullptr;
     BoxStyleSnapshot style{};
     aether_node_s* presentation_owner = nullptr;
+    // `text` is the text AFTER `text-transform` (every layout/paint consumer reads this); source_begin/source_end
+    // stay in DOM-text coordinates. TT: `transform_edits` is the UTF-8 byte offset map between the two (Blink
+    // TextOffsetMap breakpoints, css/text_offset_map.h), empty when the transform kept every byte length.
+    // Offset maps are satisfied at API level only: no layout code reads it (no caret / selection / DOM-offset hit
+    // test exists). Anything that one day needs a DOM offset must go through map_transformed_to_source.
     std::pmr::string       text;
-    explicit inline_item_s(std::pmr::memory_resource* r=std::pmr::get_default_resource()):text(r){}
+    std::pmr::vector<aether::text_offset_map::entry> transform_edits;
+    explicit inline_item_s(std::pmr::memory_resource* r=std::pmr::get_default_resource()):text(r),transform_edits(r){}
     bool is_atomic = false;
     bool is_line_break = false;
     // Collection-time marker: flattened inline decoration disables the entire

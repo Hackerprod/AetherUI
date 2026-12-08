@@ -3389,10 +3389,16 @@ static void collect_text_items(aether_node_s* owner,
         // display-list builder apply the HOST's font-size to ::before/::after text
         // (e.g. a weather-widget degree symbol measured at 40px but painted at the
         // host's 80px). Selector combinators still navigate via style_origin.
+        // TT: the transform runs on UTF-8 code points (full Unicode case mapping); the byte edit map for the
+        // length-changing code points (sharp s => SS, ...) rides on the item. This is one of the only two call sites
+        // (the other is the form control value/placeholder in form_controls.cpp).
         if(style.text_transform==AETHER_TEXT_TRANSFORM_NONE)
             output.push_back(inline_item_s::text_item(owner,style,text,output.get_allocator().resource()));
-        else output.push_back(inline_item_s::text_item(owner,style,
-            aether_apply_text_transform(text, style.text_transform, context.starts_word),output.get_allocator().resource()));
+        else {
+            auto mapped = aether_apply_text_transform_mapped(text, style.text_transform, context.starts_word);
+            output.push_back(inline_item_s::text_item(owner,style,mapped.text,output.get_allocator().resource()));
+            output.back().transform_edits.assign(mapped.edits.begin(), mapped.edits.end());
+        }
         output.back().source_node = source;
         output.back().source_end = text.size();
         context.starts_word = aether::presentation_space_byte(static_cast<unsigned char>(output.back().text.back())) != 0;

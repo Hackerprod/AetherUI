@@ -308,13 +308,14 @@ static void sequence(Case& c,bool ctx) {
     c.api(aether_element_set_attribute(f.node,"value",""));f.m.secret="";f.m.expected="Type here";f.refresh();auto l4=f.layout();paint(f,l4,"Type here");f.dom("");
     auto box=aether_layout_result_find_primary_box(l0,f.node);c.need(box!=nullptr);
     scan(f,retained.value,B2,true,0,aether_layout_box_get_content_box(box),12);c.check(18,true);
+    // TT: lowercase of the placeholder A + U+00C9 is now a + U+00E9 (UTF-8 aware text-transform; was ASCII-only).
     c.api(aether_element_set_attribute(f.node,"placeholder","A\xC3\x89"));
     c.api(aether_element_set_attribute(f.node,"style","text-transform:lowercase"));
-    f.m.hidden=false;f.m.expected="a\xC3\x89";f.refresh();auto l5=f.layout();
-    paint(f,l5,"a\xC3\x89");f.dom("");
+    f.m.hidden=false;f.m.expected="a\xC3\xA9";f.refresh();auto l5=f.layout();
+    paint(f,l5,"a\xC3\xA9");f.dom("");
     c.api(aether_element_set_attribute(f.node,"style","text-transform:none"));
     f.m.expected="A\xC3\x89";f.refresh();auto l6=f.layout();paint(f,l6,"A\xC3\x89");
-    if(ctx)paint(f,l5,"a\xC3\x89");
+    if(ctx)paint(f,l5,"a\xC3\xA9");
     c.check(19,f.m.calls>0);c.check(2,f.m.calls>0);
 }
 static void callback_case(Case& c,bool ctx,bool caret,int action) {
@@ -394,10 +395,12 @@ int main(int argc,char** argv) {
     });
     for(bool ctx:{false,true})run("locale","bytes",ctx,[&](Case& c){
         const std::string css="input{text-transform:lowercase;}";
-        basic(c,ctx,"A\xC3\x89","a\xC3\x89","text",nullptr,css,false);
-        basic(c,ctx,"","a\xC3\x89","text","A\xC3\x89",css,false);
+        // TT: lowercase of U+00C9 is U+00E9 now that text-transform works on UTF-8 code points (the pre-TT engine
+        // left every non-ASCII byte alone: "a\xC3\x89"). The DOM originals ("A\xC3\x89") are unchanged.
+        basic(c,ctx,"A\xC3\x89","a\xC3\xA9","text",nullptr,css,false);
+        basic(c,ctx,"","a\xC3\xA9","text","A\xC3\x89",css,false);
         basic(c,ctx,"A\xC3\x89",B2,"password",nullptr,css);
-        basic(c,ctx,"","a\xC3\x89","password","A\xC3\x89",css,false);
+        basic(c,ctx,"","a\xC3\xA9","password","A\xC3\x89",css,false);
         basic(c,ctx,"A\xC3\x89","A\xC3\x89","text",nullptr,"input{text-transform:none;}",false);
     });
     for(bool ctx:{false,true})for(unsigned i=0;i<4;++i){char n[4];std::snprintf(n,sizeof(n),"%u",i);run("geometry",n,ctx,[&](Case& c){

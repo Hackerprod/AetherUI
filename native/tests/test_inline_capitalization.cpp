@@ -1022,6 +1022,10 @@ static void verify_span_boxes(State& s, aether_layout_box_t box, std::string& jo
     for (int i = 0; i < aether_layout_box_get_child_count(box); ++i)
         verify_span_boxes(s, aether_layout_box_get_child(box, i), joined, fragments, width);
 }
+// TT (text-transform on UTF-8 code points): lowercase of U+00C9 now yields U+00E9 (Chrome/ICU), so the expected
+// transformed bytes below are "a\xC3\xA9" (a + e acute) instead of the old ASCII-only "a\xC3\x89" (the pre-TT
+// engine left every non-ASCII byte alone). DOM originals ("A\xC3\x89") are unchanged; the per-byte measurer widths are
+// identical (both bytes of the pair are "other bytes = 5").
 constexpr const char* input_html = "<html><body><input id='probe' value='A\xC3\x89'></body></html>";
 constexpr const char* input_css = "html,body{display:block;margin:0;padding:0}input{display:inline-block;"
     "width:120px;height:30px;border:0;padding:0;text-transform:lowercase;font-size:16px;line-height:20px}";
@@ -1031,13 +1035,13 @@ static void fixed_input(State& s, const std::string& selected) {
     initialize(s, o, input_html, input_css, false);
     auto node = aether_doc_get_element_by_id(o.doc, "probe");
     s.need(node != nullptr, "fixed input node");
-    verify_paint(s, o, o.result, "a\xC3\x89", 1, 5);
+    verify_paint(s, o, o.result, "a\xC3\xA9", 1, 5);
     attribute(s, node, "value", "A\xC3\x89"); unchanged(s, c);
     select(s, selected.c_str());
-    verify_paint(s, o, o.result, "a\xC3\x89", 1, 5);
+    verify_paint(s, o, o.result, "a\xC3\xA9", 1, 5);
     attribute(s, node, "value", "A\xC3\x89"); unchanged(s, selected);
     select(s, "C");
-    verify_paint(s, o, o.result, "a\xC3\x89", 1, 5);
+    verify_paint(s, o, o.result, "a\xC3\xA9", 1, 5);
     attribute(s, node, "value", "A\xC3\x89"); unchanged(s, c);
     select(s, selected.c_str());
     s.api(aether_element_set_attribute(node, "value", "i I"));
@@ -1053,10 +1057,10 @@ static void measured_span(State& s, const std::string& selected) {
         initialize(s, o, "<html><body><div id='probe'><span>A\xC3\x89\viI</span></div></body></html>",
             "*{margin:0;padding:0;border:0}html,body,div{display:block}"
             "#probe{width:200px;font-size:16px;line-height:20px;text-transform:lowercase}", false);
-        s.need(o.capture.count > 0 && o.capture.saw("a\xC3\x89") && o.capture.saw("ii") &&
+        s.need(o.capture.count > 0 && o.capture.saw("a\xC3\xA9") && o.capture.saw("ii") &&
             !o.capture.saw("a\xE3\x89"), "literal measured bytes, not corrupted variant");
         for (unsigned i = 0; i < o.capture.count; ++i)
-            s.need(std::strcmp(o.capture.observations[i], "a\xC3\x89") == 0 ||
+            s.need(std::strcmp(o.capture.observations[i], "a\xC3\xA9") == 0 ||
                    std::strcmp(o.capture.observations[i], "ii") == 0 ||
                    std::strcmp(o.capture.observations[i], " ") == 0,
                    "every measured span observation matches a literal token");
@@ -1067,10 +1071,10 @@ static void measured_span(State& s, const std::string& selected) {
         unsigned fragments = 0;
         float width = 0;
         verify_span_boxes(s, box, joined, fragments, width);
-        s.need(joined == "a\xC3\x89 ii" && fragments == 3 && std::fabs(width - 34.f) < .01f,
+        s.need(joined == "a\xC3\xA9 ii" && fragments == 3 && std::fabs(width - 34.f) < .01f,
             "span literal layout bytes and metric width");
         s.need(std::fabs(aether_layout_box_get_height(box) - 20.f) < .01f, "span line height");
-        verify_paint(s, o, o.result, "a\xC3\x89 ii", 3);
+        verify_paint(s, o, o.result, "a\xC3\xA9 ii", 3);
         String source;
         auto span = aether_node_get_child(node, 0);
         s.need(span != nullptr, "span DOM element");
@@ -1091,14 +1095,14 @@ static void retained_context(State& s, const std::string& selected) {
     s.need(!o.capture.error, "capture after legacy counterpart layout");
     auto node = aether_doc_get_element_by_id(o.doc, "probe");
     s.need(node != nullptr, "snapshot input");
-    verify_paint(s, o, o.result, "a\xC3\x89", 1, 5);
-    verify_paint(s, o, o.legacy_result, "a\xC3\x89", 1, 5); unchanged(s, c);
+    verify_paint(s, o, o.result, "a\xC3\xA9", 1, 5);
+    verify_paint(s, o, o.legacy_result, "a\xC3\xA9", 1, 5); unchanged(s, c);
     select(s, selected.c_str());
-    verify_paint(s, o, o.result, "a\xC3\x89", 1, 5);
+    verify_paint(s, o, o.result, "a\xC3\xA9", 1, 5);
     s.api(aether_element_set_attribute(node, "value", ""));
     s.api(aether_element_set_attribute(node, "placeholder", "B\xC3\x89 I"));
-    verify_paint(s, o, o.result, "a\xC3\x89", 1, 5);
-    verify_paint(s, o, o.legacy_result, "b\xC3\x89 i", 1, 5);
+    verify_paint(s, o, o.result, "a\xC3\xA9", 1, 5);
+    verify_paint(s, o, o.legacy_result, "b\xC3\xA9 i", 1, 5);
     attribute(s, node, "value", "");
     attribute(s, node, "placeholder", "B\xC3\x89 I"); unchanged(s, selected);
     ++s.completed;

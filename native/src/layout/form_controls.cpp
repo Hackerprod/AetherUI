@@ -95,6 +95,9 @@ std::string aether_opaque_control_display_text(
         const auto type = element->attributes.find("type");
         if (type != element->attributes.end() && aether::ascii_iequals(type->second, "password"))
             return password_display_text(value->second);
+        // TT: Blink applies text-transform to the text of the inner editor (value and placeholder) with the same
+        // ComputedStyle::ApplyTextTransform (core/style/computed_style.cc:1980-2034); the transform is UTF-8 aware here.
+        // Password values bypass it above (-webkit-text-security masks after the transform, layout_text.cc:864-935).
         return aether_apply_text_transform(value->second, style.text_transform);
     }
     const auto placeholder = element->attributes.find("placeholder");

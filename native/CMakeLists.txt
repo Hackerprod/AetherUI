@@ -1074,6 +1074,14 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_text_transform_test PRIVATE AetherUI::Core)
     add_test(NAME aether.text-transform COMMAND aether_text_transform_test)
 
+    # TT: UTF-8 text-transform (full Unicode case mapping) against the Chrome oracle, edit-map round trips, and layout twins.
+    add_executable(aether_text_transform_unicode_test tests/test_text_transform_unicode.cpp src/css/text_transform.cpp)
+    target_link_libraries(aether_text_transform_unicode_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.text-transform-unicode COMMAND aether_text_transform_unicode_test)
+    add_executable(aether_text_transform_layout_test tests/test_text_transform_layout.cpp)
+    target_link_libraries(aether_text_transform_layout_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.text-transform-layout COMMAND aether_text_transform_layout_test)
+
     add_executable(aether_unicode_case_tables_test tests/test_unicode_case_tables.cpp)
     target_link_libraries(aether_unicode_case_tables_test PRIVATE AetherUI::Core)
     add_test(NAME aether.unicode-case-tables COMMAND aether_unicode_case_tables_test)
