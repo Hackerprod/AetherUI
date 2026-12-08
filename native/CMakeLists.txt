@@ -1074,6 +1074,10 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_text_transform_test PRIVATE AetherUI::Core)
     add_test(NAME aether.text-transform COMMAND aether_text_transform_test)
 
+    add_executable(aether_unicode_case_tables_test tests/test_unicode_case_tables.cpp)
+    target_link_libraries(aether_unicode_case_tables_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.unicode-case-tables COMMAND aether_unicode_case_tables_test)
+
     add_executable(aether_text_justify_test tests/test_text_justify.cpp src/layout/text_justify.cpp)
     target_link_libraries(aether_text_justify_test PRIVATE AetherUI::Core)
     add_test(NAME aether.text-justify COMMAND aether_text_justify_test)
