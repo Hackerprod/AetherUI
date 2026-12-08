@@ -1,3 +1,4 @@
+using AetherUI.Css;
 using AetherUI.Primitives;
 
 namespace AetherUI.Runtime;
@@ -14,6 +15,17 @@ public readonly record struct WindowBounds(int X, int Y, int Width, int Height)
 public sealed class UiHostOptions
 {
     public string Title { get; init; } = "AetherUI";
+
+    /// <summary>
+    /// Receives CSS diagnostics reported by the native engine (AETHER-CSS-*: ignored declarations, @font-face src entries the
+    /// engine cannot decode, ...) and by the host (AETHER-HOST-*: font load/decode/no-src failures). Invoked synchronously on the
+    /// thread that loads or resolves the document (the UI thread), never marshalled. It must not call back into the host;
+    /// exceptions it throws are swallowed. Each distinct (code, property, value) is reported once per document load; after a
+    /// large number of distinct ones a single AETHER-HOST-DIAG-LIMIT is reported and the rest are dropped. Null (default) disables
+    /// the native callback entirely. The AETHER-CSS-FONT-FORMAT / AETHER-HOST-FONT-* codes are AetherUI additions (Blink reports
+    /// only "Failed to decode downloaded font", remote_font_face_source.cc:227-232).
+    /// </summary>
+    public Action<CssStyleDiagnostic>? CssDiagnosticSink { get; init; }
     public int Width { get; init; } = 960;
     public int Height { get; init; } = 640;
     public int MinimumWidth { get; init; } = 420;

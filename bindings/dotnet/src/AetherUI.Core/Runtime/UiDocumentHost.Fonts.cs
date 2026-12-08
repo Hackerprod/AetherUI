@@ -71,14 +71,34 @@ public sealed partial class UiDocumentHost
             {
                 // local() is recorded by the engine but never loaded; unsupported formats (woff/woff2/svg/eot) are skipped.
                 if (src.Kind != 0 || !src.Supported) continue;
-                if (!FontFaceSources.TryResolve(src.UrlOrName, _options, out var source)) continue;
-                if (!_fontRegistry.TryPrepareFont(source.Key, source.Read)) continue;
+                // Host diagnostics are our own addition. Resource failure: Blink has no font-specific text for it. Decode failure:
+                // remote_font_face_source.cc:227-232 ("Failed to decode downloaded font: <url>", kDecodeError).
+                if (!FontFaceSources.TryResolve(src.UrlOrName, _options, out var source))
+                {
+                    _nativeStyleRuntime.ReportHostDiagnostic("AETHER-HOST-FONT-LOAD", "src", src.UrlOrName,
+                        $"Failed to load font: {src.UrlOrName} (file not found, unsupported scheme or no base path).");
+                    continue;
+                }
+
+                if (!_fontRegistry.TryPrepareFont(source.Key, source.Read))
+                {
+                    _nativeStyleRuntime.ReportHostDiagnostic("AETHER-HOST-FONT-DECODE", "src", src.UrlOrName,
+                        $"Failed to decode downloaded font: {src.UrlOrName}");
+                    continue;
+                }
+
                 registrations.Add(new FontFaceRegistration(face.FaceId, source.Key));
                 keys[face.FaceId] = source.Key;
                 state = 1;
                 break;
             }
 
+            // Ran out of sources: Blink sets kError only once the src list is exhausted (css_font_face.cc:203-211, 270-272) and the
+            // family falls back. Reported here, not at compile time, because only the host knows whether a src loads (local() is a
+            // valid Blink source, css_font_face.cc:256-260, but this host never loads it).
+            if (state == 2)
+                _nativeStyleRuntime.ReportHostDiagnostic("AETHER-HOST-FONT-NO-SRC", "font-family", face.Family,
+                    $"@font-face '{face.Family}': no src could be loaded by this host; text falls back to the next font-family.");
             results.Add((face.FaceId, state));
         }
 

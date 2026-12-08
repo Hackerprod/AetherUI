@@ -112,9 +112,37 @@ public sealed unsafe class StyleRuntimeInterop : IDisposable
     private FontProbeCallback? _fontProbeThunk;
     private Func<string, bool>? _fontProbe;
 
-    public StyleRuntimeInterop(float width, float height, float dpiScale)
+    // Diagnostics sink (FONT-DIAG / DIAG-NET). The thunk is created BEFORE aether_style_runtime_create and stays rooted in this
+    // field until aether_style_runtime_destroy has returned: native stores the raw function pointer (runtime->diag_cb) and a
+    // staged add_stylesheet transaction may hold it by value, so it must outlive every native call that can report.
+    // Everything below runs on the thread that owns the runtime (the native owner-thread rule covers add/resolve; the host
+    // pump runs on the same thread); nothing here is synchronized and nothing is marshalled.
+    private StyleDiagnosticCallback? _diagnosticThunk;
+    private readonly Action<string, string, string, string>? _diagnosticSink;
+    private readonly HashSet<(string Code, string Property, string Value)> _diagnosticsSeen = [];
+    private bool _diagnosticLimitReported;
+    // Note: the native AETHER_EFFECT_CAPTURE build option (OFF) casts diag_user_data to its own struct whenever a callback is set
+    // (style_runtime_core.cpp effect_begin); this sink passes null user data and would not be compatible with that option.
+
+    /// <summary>Per-runtime cap on distinct (code, property, value) diagnostics forwarded to the sink between two loads (ours, not Blink's).</summary>
+    internal const int DiagnosticDedupeCap = 1024;
+    private const int DiagnosticKeyValueLimit = 256;
+
+    public StyleRuntimeInterop(float width, float height, float dpiScale) : this(width, height, dpiScale, null)
+    {
+    }
+
+    /// <summary>
+    /// Creates the runtime. <paramref name="diagnosticSink"/> (code, property, value, message) receives the native AETHER-* diagnostics
+    /// and the host diagnostics given to <see cref="ReportHostDiagnostic"/>, synchronously on the owner thread, de-duplicated per
+    /// (code, property, value) and reset by every <c>Load</c>. It must not call back into the runtime; exceptions it throws are swallowed.
+    /// The native engine does not call the sink after <see cref="Dispose"/>.
+    /// </summary>
+    public StyleRuntimeInterop(float width, float height, float dpiScale, Action<string, string, string, string>? diagnosticSink)
     {
         NativeAbiContract.EnsureCompatible();
+        _diagnosticSink = diagnosticSink;
+        if (diagnosticSink is not null) _diagnosticThunk = OnNativeDiagnostic;
         var options = new RuntimeOptions { MaxVariableDepth = 32, MaxVariableExpansionLength = 65536 };
         var environment = new RuntimeEnvironment(width, height, dpiScale, 16 * dpiScale, 0, 0, 0);
         var optionsPtr = Marshal.AllocHGlobal(sizeof(RuntimeOptions));
@@ -123,12 +151,67 @@ public sealed unsafe class StyleRuntimeInterop : IDisposable
         {
             Marshal.StructureToPtr(options, optionsPtr, false);
             Marshal.StructureToPtr(environment, environmentPtr, false);
-            Throw(NativeMethods.StyleRuntimeCreate(optionsPtr, environmentPtr, null, IntPtr.Zero, out _runtime));
+            Throw(NativeMethods.StyleRuntimeCreate(optionsPtr, environmentPtr, _diagnosticThunk, IntPtr.Zero, out _runtime));
         }
         finally
         {
             Marshal.FreeHGlobal(optionsPtr);
             Marshal.FreeHGlobal(environmentPtr);
+        }
+    }
+
+    /// <summary>
+    /// Reports a diagnostic that originates in the host (AETHER-HOST-*) through the same sink and de-duplication as the native ones.
+    /// No-op without a sink or after dispose; never throws.
+    /// </summary>
+    public void ReportHostDiagnostic(string code, string property, string value, string message)
+    {
+        if (_disposed || _diagnosticSink is null) return;
+        Dispatch(code ?? string.Empty, property ?? string.Empty, value ?? string.Empty, message ?? string.Empty);
+    }
+
+    // aether_style_diagnostic_fn: strings are borrowed for the call (copied here); any of them may be null (staged replay).
+    // report() during resolve has no native try/catch, so nothing may escape this method.
+    private void OnNativeDiagnostic(IntPtr code, IntPtr property, IntPtr value, IntPtr message, IntPtr userData)
+    {
+        try
+        {
+            if (_disposed || _diagnosticSink is null) return;
+            Dispatch(
+                Marshal.PtrToStringUTF8(code) ?? string.Empty,
+                Marshal.PtrToStringUTF8(property) ?? string.Empty,
+                Marshal.PtrToStringUTF8(value) ?? string.Empty,
+                Marshal.PtrToStringUTF8(message) ?? string.Empty);
+        }
+        catch
+        {
+            // An exception must never unwind through native frames (undefined behaviour); OutOfMemory is dropped too.
+        }
+    }
+
+    private void Dispatch(string code, string property, string value, string message)
+    {
+        try
+        {
+            var sink = _diagnosticSink;
+            if (sink is null) return;
+            var key = (code, property, value.Length > DiagnosticKeyValueLimit ? value[..DiagnosticKeyValueLimit] : value);
+            if (_diagnosticsSeen.Contains(key)) return;
+            if (_diagnosticsSeen.Count >= DiagnosticDedupeCap)
+            {
+                if (_diagnosticLimitReported) return;
+                _diagnosticLimitReported = true;
+                sink("AETHER-HOST-DIAG-LIMIT", string.Empty, string.Empty,
+                    $"More than {DiagnosticDedupeCap} distinct diagnostics were reported since the last load; further ones are dropped.");
+                return;
+            }
+
+            _diagnosticsSeen.Add(key);
+            sink(code, property, value, message);
+        }
+        catch
+        {
+            // The sink is user code: swallow everything, never rethrow.
         }
     }
 
@@ -148,6 +231,8 @@ public sealed unsafe class StyleRuntimeInterop : IDisposable
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(document);
         _document = document.Handle;
+        _diagnosticsSeen.Clear();
+        _diagnosticLimitReported = false;
         NativeMethods.StyleRuntimeClearCache(_runtime);
         _styles.Clear();
         if (_defaults != 0 && NativeMethods.StyleRuntimeRemoveStyleSheet(_runtime, _defaults) == 0)
@@ -412,7 +497,16 @@ public sealed unsafe class StyleRuntimeInterop : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        if (_runtime != IntPtr.Zero) NativeMethods.StyleRuntimeDestroy(_runtime);
+        var diagnosticThunk = _diagnosticThunk;
+        if (_runtime != IntPtr.Zero)
+        {
+            // Redundant (destroy never calls back) but symmetric with SetFontProbe; then destroy, and only afterwards release the thunk.
+            if (diagnosticThunk is not null) NativeMethods.StyleRuntimeSetDiagnosticsCallback(_runtime, null, IntPtr.Zero);
+            NativeMethods.StyleRuntimeDestroy(_runtime);
+        }
+
+        _diagnosticThunk = null;
+        GC.KeepAlive(diagnosticThunk);
         _ownedDocument?.Dispose();
         _ownedDocument = null;
         _runtime = _document = IntPtr.Zero;

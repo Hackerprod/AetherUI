@@ -109,7 +109,10 @@ public sealed partial class UiDocumentHost : IDisposable
             _imageResolver?.TryGetDimensions(source, out var dimensions) == true
                 ? (dimensions.Width, dimensions.Height) : null);
         _viewport = new SizeF(_options.Width, _options.Height);
-        _nativeStyleRuntime = new StyleRuntimeInterop(_viewport.Width, _viewport.Height, _dpiScale);
+        var diagnosticSink = _options.CssDiagnosticSink;
+        _nativeStyleRuntime = new StyleRuntimeInterop(_viewport.Width, _viewport.Height, _dpiScale,
+            diagnosticSink is null ? null : (code, property, value, message) =>
+                diagnosticSink(new CssStyleDiagnostic(code, property, value, message)));
         _transitionRuntime = new TransitionRuntimeInterop();
         _renderingInterop.SetTransitionRuntime(_transitionRuntime.Handle);
         _fontRegistry = renderer as IFontFaceRegistry ?? textMeasurer as IFontFaceRegistry;
