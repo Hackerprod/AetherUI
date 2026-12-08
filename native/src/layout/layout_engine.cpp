@@ -650,10 +650,22 @@ static aether_layout_box_s* layout_element_pass(
         : used_width("width", style.width);
     float border_width = specified_width;
 
+    // TABLES T2: a table's used inline size is the normal block width resolution with GRIDMIN as the floor and, for width:auto,
+    // shrink-to-fit between GRIDMIN and GRIDMAX (Blink table_layout_algorithm.cc:254 ComputeAssignableTableInlineSize,
+    // length_utils.cc:623 ComputeUsedInlineSizeForTableFragment + :799 "Tables can't shrink below their min-intrinsic size").
+    // A forced inline size (flex / grid items) is not floored: the columns then distribute inside it (space.IsFixedInlineSize()).
+    const bool table_used_width = style.display == AETHER_DISPLAY_TABLE && !has_forced_border_width && !box->is_initial_canvas;
+    intrinsic_widths_s table_grid{};
+    if (table_used_width)
+        table_grid = measure_table_grid(engine, styles, element, containing_block.width,
+                                        aether_thicknessf_horizontal(border) + aether_thicknessf_horizontal(sz_pad), true, result);
+
     if (box->is_initial_canvas && !is_keyword("width")) {
         border_width = canvas.width + aether_thicknessf_horizontal(padding) + aether_thicknessf_horizontal(border);
     } else if (has_forced_border_width) {
         border_width = forced_border_width;
+    } else if (!std::isfinite(border_width) && table_used_width) {
+        border_width = std::min(std::max(table_grid.min_content, available_border_width), table_grid.max_content);
     } else if (!std::isfinite(border_width)) {
         // UA-CB: a block-level checkbox/radio keeps its intrinsic width (m3: display:block stays 13, like any replaced element).
         border_width = (force_available_width && aether_form_control_checkable_kind(element) == AETHER_CHECKABLE_NONE)
@@ -681,6 +693,7 @@ static aether_layout_box_s* layout_element_pass(
             : min_width;
         border_width = std::max(border_width, min_border);
     }
+    if (table_used_width) border_width = std::max(border_width, table_grid.min_content);   // the min-content floor
 
     // A definite CSS width is not limited by the containing block.  It may
     // legitimately overflow in either normal flow or out-of-flow positioning;
@@ -1263,11 +1276,13 @@ static bool collect_anonymous_flex_text_items(
 
 /* ── LayoutFlowChildren ────────────────────────────────────────────── */
 
-// Block-level children whose vertical margins take part in parent/child collapsing. Tables and the other block-level
-// kinds stay outside (D11: table margins are left to a follow-up).
+// Block-level children whose vertical margins take part in parent/child collapsing. TABLES T2: a table is a block-level box in the
+// parent's flow (its wrapper's margins collapse with the parent's and with siblings, Chrome 159 G5/table_first: the 20px top margin
+// of a first-child table lands on the parent); only its OWN contents never collapse through it (it establishes a BFC, so an empty
+// table does not margin-collapse through either: layout_element_pass keeps display:table out of the margin-through branch).
 static bool flow_box_takes_part_in_parent_collapse(const aether_layout_box_s* box) {
     return box && box->kind == LAYOUT_BOX_ELEMENT && box->element &&
-        (box->style.display == AETHER_DISPLAY_BLOCK ||
+        (box->style.display == AETHER_DISPLAY_BLOCK || box->style.display == AETHER_DISPLAY_TABLE ||
          (box->style.display == AETHER_DISPLAY_FLEX && !box->style.inline_flex));
 }
 
@@ -3813,7 +3828,11 @@ static intrinsic_child_width_s measure_child_intrinsic_width_parts(
     // preferred/intrinsic size or its conversion to a border-box contribution.
     if (request.minimum) checked(widths.min_content);
     if (request.maximum) checked(widths.max_content);
-    if (!table_box) {
+    // TABLES T2: a TABLE (not its rows / cells) now takes part in the min-width / max-width clamp like any block and then keeps its
+    // min-content (GRIDMIN) as a floor (Blink length_utils.cc:799 "Tables can't shrink below their min-intrinsic size": Chrome 159
+    // table{min-width:300px} contributes 300, table{max-width:80px} still contributes its 230 min-content).
+    const bool table_element = child_style.display == AETHER_DISPLAY_TABLE;
+    if (!table_box || table_element) {
         // This is a descendant's contribution, not the raw intrinsic size of
         // the flex root. Table boxes retain their existing sizing policy; the
         // exclusion is local, after recursively measuring their descendants.
@@ -3844,6 +3863,11 @@ static intrinsic_child_width_s measure_child_intrinsic_width_parts(
         };
         if (request.minimum) widths.min_content = clamp(widths.min_content, phase_for(true));
         if (request.maximum) widths.max_content = clamp(widths.max_content, phase_for(false));
+        if (table_element) {
+            const auto grid = measure_table_grid(engine, styles, child, maximum, decorations, false, result);
+            if (request.minimum) widths.min_content = std::max(widths.min_content, grid.min_content);
+            if (request.maximum) widths.max_content = std::max(widths.max_content, grid.min_content);
+        }
     }
     return {widths, checked(aether_thicknessf_horizontal(child_margin)), raw_min_content,
             child_padding, child_border};

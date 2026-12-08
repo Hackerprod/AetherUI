@@ -1,12 +1,25 @@
-/* ── Table layout (phase 1: unspanned automatic columns) ────────────── */
+/* ── Table layout (TABLES T2: Blink column algorithm, colspan / rowspan, fixed layout) ─────────────────────────────────────── */
 #include "layout_internal.h"
+#include "table_layout.h"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
+using table_lu::unit;
+
+// One table cell placed on the grid. Blink: ColspanCellTabulator (table_layout_utils.cc:1645-1680) assigns `column`; the HTML
+// span attributes are parsed like HTMLTableCellElement::colSpan/rowSpan (html_table_cell_element.cc:44-62).
+struct table_cell_s {
+    aether_node_s* node = nullptr;
+    size_t row = 0;        // table row index (all sections)
+    size_t column = 0;
+    size_t colspan = 1;    // as authored, 1..1000 (clipped to the real column count where it is used)
+    size_t rowspan = 1;    // effective: the authored value (0 = to the end of the section) clamped to the section's rows
+};
 struct table_row_s {
     aether_node_s* element = nullptr;
-    std::vector<aether_node_s*> cells;
+    std::vector<table_cell_s> cells;
 };
 
 // A row group (thead / tbody / tfoot element) or an anonymous run of rows that are direct table children.
@@ -17,6 +30,19 @@ struct table_section_s {
     aether_node_s* element = nullptr;
     table_section_role_e role = table_section_role_e::body;
     std::vector<table_row_s> rows;
+    size_t first_row = 0;
+    bool has_rowspan = false;   // some cell of this section spans more than one row
+};
+
+// The structure of one table (sections, rows, placed cells) plus its column constraints; cached per layout result so a table (and
+// every nested table) measures each of its cells once, however many times its widths are asked for (see table_columns()).
+struct table_model_s {
+    std::vector<table_section_s> sections;
+    size_t row_count = 0;
+    size_t column_count = 0;
+    bool fixed = false;       // table-layout:fixed with a definite width (ComputedStyle::IsFixedTableLayout)
+    bool columns_ready = false;
+    std::vector<table_column_s> columns;
 };
 
 static void collect_table_rows(const StyleLookup* styles, aether_node_s* container,
@@ -33,7 +59,9 @@ static void collect_table_rows(const StyleLookup* styles, aether_node_s* contain
                 if (candidate->type != AETHER_NODE_ELEMENT) continue;
                 const auto cell_style = get_style(styles, candidate);
                 if (cell_style.display == AETHER_DISPLAY_TABLE_CELL) {
-                    row.cells.push_back(candidate);
+                    table_cell_s cell{};
+                    cell.node = candidate;
+                    row.cells.push_back(cell);
                 }
             }
             if (row.cells.empty()) continue;
@@ -77,6 +105,83 @@ static std::vector<table_section_s> collect_table_sections(const StyleLookup* st
     return ordered;
 }
 
+// html_parser_idioms.cc:223 ParseHTMLClampedNonNegativeInteger (leading HTML space, optional '+', digits, trailing garbage allowed).
+static size_t parse_span_attribute(const aether_node_s* node, const char* name, size_t minimum, size_t maximum, size_t fallback) {
+    const auto found = node->attributes.find(name);
+    if (found == node->attributes.end()) return fallback;
+    const std::string& text = found->second;
+    size_t i = 0;
+    while (i < text.size() && (text[i] == ' ' || text[i] == '\t' || text[i] == '\n' || text[i] == '\f' || text[i] == '\r')) ++i;
+    if (i < text.size() && text[i] == '+') ++i;
+    if (i >= text.size() || text[i] < '0' || text[i] > '9') return fallback;
+    size_t value = 0;
+    for (; i < text.size() && text[i] >= '0' && text[i] <= '9'; ++i) {
+        value = value * 10 + static_cast<size_t>(text[i] - '0');
+        if (value > maximum) return maximum;
+    }
+    return std::max(minimum, std::min(value, maximum));
+}
+static bool is_table_cell_element(const aether_node_s* node) { return node->tag_name == "td" || node->tag_name == "th"; }
+
+// table_layout_utils.cc:1645-1680 ColspanCellTabulator: a cell goes to the first column that no earlier rowspan cell of the same
+// row group occupies. Blink counts an effective rowspan 0 as "all remaining rows" (layout_table_cell.h:25 ComputedRowSpan).
+static void place_table_cells(table_model_s& model) {
+    constexpr size_t kMaxColSpan = 1000, kMaxRowSpan = 65534;   // html/table_constants.h
+    size_t row_index = 0;
+    for (auto& section : model.sections) {
+        section.first_row = row_index;
+        struct occupied_s { size_t start, span, remaining; };
+        std::vector<occupied_s> occupied;
+        for (size_t r = 0; r < section.rows.size(); ++r) {
+            size_t current = 0;
+            for (auto& cell : section.rows[r].cells) {
+                for (const auto& o : occupied)                 // FindNextFreeColumn
+                    if (o.start <= current && o.start + o.span > current) current = o.start + o.span;
+                cell.row = row_index;
+                cell.column = current;
+                const bool html_cell = is_table_cell_element(cell.node);
+                cell.colspan = html_cell ? parse_span_attribute(cell.node, "colspan", 1, kMaxColSpan, 1) : 1;
+                size_t rowspan = html_cell ? parse_span_attribute(cell.node, "rowspan", 0, kMaxRowSpan, 1) : 1;
+                if (rowspan == 0) rowspan = kMaxRowSpan;
+                cell.rowspan = std::min(rowspan, section.rows.size() - r);
+                if (rowspan > 1) occupied.push_back({current, cell.colspan, rowspan});
+                if (cell.rowspan > 1) section.has_rowspan = true;
+                current += cell.colspan;
+            }
+            for (size_t i = 0; i < occupied.size();) {         // EndRow
+                if (--occupied[i].remaining == 0) occupied.erase(occupied.begin() + static_cast<std::ptrdiff_t>(i)); else ++i;
+            }
+            std::sort(occupied.begin(), occupied.end(), [](const occupied_s& a, const occupied_s& b) { return a.start < b.start; });
+            ++row_index;
+        }
+    }
+    model.row_count = row_index;
+    // Blink table_borders.cc:130-152 / ComputeMaxColumn: an automatic table has one column per cell START column, a fixed table
+    // keeps every spanned column.
+    for (const auto& section : model.sections)
+        for (const auto& row : section.rows)
+            for (const auto& cell : row.cells)
+                model.column_count = std::max(model.column_count, model.fixed ? cell.column + cell.colspan : cell.column + 1);
+}
+
+static std::shared_ptr<table_model_s> table_structure(const StyleLookup* styles, aether_node_s* table, aether_layout_result_s* result) {
+    if (result) {
+        const auto found = result->table_models.find(table);
+        if (found != result->table_models.end()) return found->second;
+    }
+    auto model = std::make_shared<table_model_s>();
+    const auto style = get_style(styles, table);
+    // ComputedStyle::IsFixedTableLayout (computed_style.h:2138): the fixed algorithm applies only to a table with a definite width;
+    // a width:auto (or an intrinsic keyword) table-layout:fixed table lays out as automatic (measured w09: 93px).
+    const auto measures = layout_measures(styles, table);
+    const bool keyword = measures && measures->intrinsic_keyword("width") != aether::css::intrinsic_size_keyword::none;
+    model->fixed = style.table_style().table_layout == 1 && style.width.unit != AETHER_CSS_UNIT_AUTO && !keyword;
+    model->sections = collect_table_sections(styles, table);
+    place_table_cells(*model);
+    if (result) result->table_models[table] = model;
+    return model;
+}
+
 // border-spacing of the SEPARATED border model. Blink: a collapsed table has no spacing (ComputedStyle::TableBorderSpacing
 // is only read when !collapsed; table_borders.cc is_collapsed_), so T1a returns 0 for border-collapse:collapse.
 struct table_spacing_s { float x = 0.f, y = 0.f; };
@@ -94,9 +199,11 @@ static table_spacing_s table_border_spacing(const StyleLookup* styles, aether_no
 // outset -> groove, inset -> ridge, ComputedStyle::CollapsedBorderStyle); on a full tie the source merged first stays (cells win
 // over rows over groups over the table, and the left / upper cell over its neighbour). Layout uses HALF of the winning width on
 // each side of the grid line (GetCellBorders :335-386, "/= 2"); the table border is the outer halves (UpdateTableBorder :389).
-// Not implemented (T2, no page uses it): colspan / rowspan marking (MarkInnerBordersAsDoNotFill), col / colgroup sources.
+// T2: spanning cells merge over their whole perimeter and mark the inner edges do-not-fill (MergeBorders :460-503,
+// MarkInnerBordersAsDoNotFill :590). Not implemented: col / colgroup sources (no page uses them).
 struct tb_edge_s {
     bool set = false;
+    bool do_not_fill = false;   // inside a spanning cell: no later source may claim the edge (IsSourceMoreSpecificThanEdge :27)
     int32_t style = AETHER_BORDER_STYLE_NONE;
     float width = 0.f;
     aether_color_rgba color{};
@@ -147,7 +254,7 @@ static tb_source_s tb_source_of(const aether_layout_engine_s* engine, const BoxS
 // table_borders.cc:24 IsSourceMoreSpecificThanEdge + MergeRowAxisBorder / MergeColumnAxisBorder (:505-551).
 static void tb_merge(tb_edge_s& edge, const tb_source_s& source, int side, int order) {
     const int32_t style = source.style[side];
-    if (style == AETHER_BORDER_STYLE_NONE) return;
+    if (style == AETHER_BORDER_STYLE_NONE || edge.do_not_fill) return;
     const float width = source.width[side];
     bool wins;
     if (!edge.set || style == AETHER_BORDER_STYLE_HIDDEN) wins = true;
@@ -159,35 +266,46 @@ static void tb_merge(tb_edge_s& edge, const tb_source_s& source, int side, int o
     edge.set = true; edge.style = style; edge.width = width; edge.color = source.color[side]; edge.order = order; edge.side = side;
 }
 
+// table_borders.cc:460-503 MergeBorders for a cell (clamped spans) and :590 MarkInnerBordersAsDoNotFill.
+static void tb_merge_cell(table_border_grid_s& g, const tb_source_s& source, size_t row, size_t column, size_t rowspan, size_t colspan,
+                          int order) {
+    for (size_t k = 0; k < colspan; ++k) {
+        tb_merge(g.h(row, column + k), source, 0, order);
+        tb_merge(g.h(row + rowspan, column + k), source, 2, order);
+    }
+    for (size_t k = 0; k < rowspan; ++k) {
+        tb_merge(g.v(row + k, column), source, 3, order);
+        tb_merge(g.v(row + k, column + colspan), source, 1, order);
+    }
+    if (rowspan > 1 || colspan > 1) {
+        for (size_t k = 0; k < rowspan; ++k)                      // inner vertical lines of every spanned row
+            for (size_t c = column + 1; c < column + colspan; ++c)
+                if (!g.v(row + k, c).set) g.v(row + k, c).do_not_fill = true;
+        for (size_t k = 1; k < rowspan; ++k)                      // inner horizontal lines
+            for (size_t c = column; c < column + colspan; ++c)
+                if (!g.h(row + k, c).set) g.h(row + k, c).do_not_fill = true;
+    }
+}
+
 static std::shared_ptr<table_border_grid_s> tb_build_grid(
-    const aether_layout_engine_s* engine, const StyleLookup* styles, aether_node_s* table,
-    const std::vector<table_section_s>& sections)
+    const aether_layout_engine_s* engine, const StyleLookup* styles, aether_node_s* table, const table_model_s& model)
 {
     auto grid = std::make_shared<table_border_grid_s>();
-    for (const auto& section : sections)
-        for (const auto& row : section.rows) {
-            ++grid->rows;
-            grid->columns = std::max(grid->columns, row.cells.size());
-        }
+    grid->rows = model.row_count;
+    grid->columns = model.column_count;
     grid->horizontal.assign((grid->rows + 1) * grid->columns, {});
     grid->vertical.assign(grid->rows * (grid->columns + 1), {});
     const size_t R = grid->rows, C = grid->columns;
     int order = 0;
-    size_t row_index = 0;
-    for (const auto& section : sections)          // cells, in table order (:135-168)
-        for (const auto& row : section.rows) {
-            for (size_t c = 0; c < row.cells.size(); ++c) {
-                const auto source = tb_source_of(engine, get_style(styles, row.cells[c]));
+    for (const auto& section : model.sections)    // cells, in table order (:135-168; spans clamped to the column count)
+        for (const auto& row : section.rows)
+            for (const auto& cell : row.cells) {
+                const auto source = tb_source_of(engine, get_style(styles, cell.node));
                 ++order;
-                tb_merge(grid->h(row_index, c), source, 0, order);
-                tb_merge(grid->h(row_index + 1, c), source, 2, order);
-                tb_merge(grid->v(row_index, c), source, 3, order);
-                tb_merge(grid->v(row_index, c + 1), source, 1, order);
+                tb_merge_cell(*grid, source, cell.row, cell.column, cell.rowspan, std::min(cell.colspan, C - cell.column), order);
             }
-            ++row_index;
-        }
-    row_index = 0;
-    for (const auto& section : sections)          // rows (:200-210)
+    size_t row_index = 0;
+    for (const auto& section : model.sections)    // rows (:200-210)
         for (const auto& row : section.rows) {
             const auto source = tb_source_of(engine, get_style(styles, row.element));
             ++order;
@@ -197,7 +315,7 @@ static std::shared_ptr<table_border_grid_s> tb_build_grid(
             ++row_index;
         }
     row_index = 0;
-    for (const auto& section : sections) {        // row groups (:212-224); an anonymous group has no style
+    for (const auto& section : model.sections) {  // row groups (:212-224); an anonymous group has no style
         const size_t count = section.rows.size();
         if (section.element) {
             const auto source = tb_source_of(engine, get_style(styles, section.element));
@@ -216,10 +334,18 @@ static std::shared_ptr<table_border_grid_s> tb_build_grid(
     return grid;
 }
 
-// Blink GetCellBorders for a 1x1 cell.
-static aether_thicknessf tb_cell_border(const table_border_grid_s& g, size_t row, size_t column) {
-    return {tb_width(g.v(row, column)) / 2.f, tb_width(g.h(row, column)) / 2.f,
-            tb_width(g.v(row, column + 1)) / 2.f, tb_width(g.h(row + 1, column)) / 2.f};
+// Blink GetCellBorders (table_borders.cc:335-386): the widest edge on each side of the (spanning) cell, halved.
+static aether_thicknessf tb_cell_border(const table_border_grid_s& g, size_t row, size_t column, size_t rowspan, size_t colspan) {
+    aether_thicknessf border{};
+    for (size_t i = 0; i < rowspan; ++i) {
+        border.left = std::max(border.left, tb_width(g.v(row + i, column)));
+        border.right = std::max(border.right, tb_width(g.v(row + i, column + colspan)));
+    }
+    for (size_t i = 0; i < colspan; ++i) {
+        border.top = std::max(border.top, tb_width(g.h(row, column + i)));
+        border.bottom = std::max(border.bottom, tb_width(g.h(row + rowspan, column + i)));
+    }
+    return {border.left / 2.f, border.top / 2.f, border.right / 2.f, border.bottom / 2.f};
 }
 // Blink UpdateTableBorder: the outer halves.
 static aether_thicknessf tb_table_border(const table_border_grid_s& g) {
@@ -240,15 +366,13 @@ void table_prepare_collapsed_borders(const aether_layout_engine_s* engine, const
 {
     if (!result || result->collapsed_grids.count(table)) return;
     if (!get_style(styles, table).table_style().border_collapse) return;
-    const auto sections = collect_table_sections(styles, table);
-    auto grid = tb_build_grid(engine, styles, table, sections);
-    size_t row_index = 0;
-    for (const auto& section : sections)
-        for (const auto& row : section.rows) {
-            for (size_t c = 0; c < row.cells.size(); ++c)
-                result->collapsed_borders[row.cells[c]] = tb_cell_border(*grid, row_index, c);
-            ++row_index;
-        }
+    const auto model = table_structure(styles, table, result);
+    auto grid = tb_build_grid(engine, styles, table, *model);
+    for (const auto& section : model->sections)
+        for (const auto& row : section.rows)
+            for (const auto& cell : row.cells)
+                result->collapsed_borders[cell.node] = tb_cell_border(*grid, cell.row, cell.column, cell.rowspan,
+                                                                      std::min(cell.colspan, grid->columns - cell.column));
     result->collapsed_borders[table] = tb_table_border(*grid);
     result->collapsed_grids[table] = std::move(grid);
 }
@@ -323,27 +447,134 @@ static void tb_build_edges(const table_border_grid_s& g, const std::vector<float
         }
 }
 
-static std::vector<aether_table_column_contribution_s> measure_table_columns(
-    const aether_layout_engine_s* engine,
-    const StyleLookup* styles,
-    const std::vector<table_section_s>& sections,
-    float maximum,
-    aether_layout_result_s* result)
-{
-    size_t column_count = 0;
-    for (const auto& section : sections)
-        for (const auto& row : section.rows) column_count = std::max(column_count, row.cells.size());
-    std::vector<aether_table_column_contribution_s> columns(column_count);
-    for (const auto& section : sections) for (const auto& row : section.rows) {
-        for (size_t column = 0; column < row.cells.size(); ++column) {
-            const auto widths = measure_child_natural_widths(
-                engine, styles, row.cells[column], maximum, result,
-                {true, true}, child_width_context_e::intrinsic_contribution);
-            columns[column].min_content = std::max(columns[column].min_content, widths.min_content);
-            columns[column].max_content = std::max(columns[column].max_content, widths.max_content);
-        }
+
+// ═══ Column constraints (Blink table_layout_algorithm_types.cc:19-80 InlineSizesFromStyle, :121 CreateCellInlineConstraint) ═══════
+static unit lu_round(float value) { return static_cast<unit>(std::lround(value * static_cast<float>(table_lu::kOne))); }
+
+// A px (non-percentage, non-keyword, non-auto) length: Blink Length::IsFixed(). Intrinsic keywords, percentages and auto are not.
+static bool table_fixed_length(const aether_layout_engine_s* engine, const std::optional<aether::style::MeasuresReadView>& measures,
+                               const BoxStyleSnapshot& style, const char* property, aether_css_length length, float& out) {
+    if (length.unit == AETHER_CSS_UNIT_AUTO || length.unit == AETHER_CSS_UNIT_PERCENT) return false;
+    if (measures && measures->intrinsic_keyword(property) != aether::css::intrinsic_size_keyword::none) return false;
+    if (layout_measure_has_percentage(measures, property, length)) return false;
+    const float value = resolve(engine, length, 0.f, style);
+    if (!std::isfinite(value)) return false;
+    out = value;
+    return true;
+}
+
+static table_cell_constraint_s table_cell_constraint(const aether_layout_engine_s* engine, const StyleLookup* styles, aether_node_s* node,
+                                                     bool fixed_layout, float maximum, aether_layout_result_s* result) {
+    const auto style = get_style(styles, node);
+    const auto measures = layout_measures(styles, node);
+    // The cell border used for measuring is the already halved collapsed border (:121 cell_border).
+    aether_thicknessf border;
+    if (!table_collapsed_border_override(result, node, border)) border = resolve_border_edges(engine, style, maximum);
+    // Blink TableBorders::CellPaddingForMeasure (table_borders.cc:418): while measuring, percentage padding resolves against an
+    // INDEFINITE size, i.e. contributes nothing (Chrome 159: td{padding:0 10%} adds 0 to the column constraint).
+    const auto padding = resolve_padding_edges(engine, style.padding, maximum, style, padding_resolution_phase_e::intrinsic_cyclic);
+    const unit border_padding = lu_round(aether_thicknessf_horizontal(border) + aether_thicknessf_horizontal(padding));
+    const bool content_box = style.box_sizing == AETHER_BOX_SIZING_CONTENT_BOX;
+    const auto with_border_padding = [&](float px) {
+        const unit size = lu_round(px);
+        return content_box ? size + border_padding : std::max(size, border_padding);
+    };
+    float px = 0.f;
+    bool has_size = false, has_min = false, has_max = false;
+    unit css_size = 0, css_min = 0, css_max = 0;
+    if (table_fixed_length(engine, measures, style, "width", style.width, px)) { has_size = true; css_size = with_border_padding(px); }
+    if (table_fixed_length(engine, measures, style, "min-width", style.min_width, px)) { has_min = true; css_min = with_border_padding(px); }
+    if (table_fixed_length(engine, measures, style, "max-width", style.max_width, px)) {
+        has_max = true; css_max = with_border_padding(px);
+        if (has_min) css_max = std::max(css_min, css_max);
     }
-    return columns;
+    table_cell_constraint_s constraint;
+    if (style.width.unit == AETHER_CSS_UNIT_PERCENT) {
+        constraint.has_percent = true;
+        constraint.percent = style.width.value;
+        if (style.max_width.unit == AETHER_CSS_UNIT_PERCENT) constraint.percent = std::min(constraint.percent, style.max_width.value);
+    }
+    // Lazy like Blink: the content sizes are only measured when they are needed.
+    intrinsic_widths_s content{};
+    const bool need_min = !fixed_layout, need_max = !has_size;
+    if (need_min || need_max)
+        content = measure_intrinsic_widths(engine, styles, node, style, padding, border, maximum, result, {need_min, need_max});
+    unit resolved_min = 0;
+    if (!fixed_layout) resolved_min = std::max(table_lu::from_float_ceil(content.min_content), has_min ? css_min : 0);
+    unit content_max = has_size ? css_size : table_lu::from_float_ceil(content.max_content);
+    if (has_max) {
+        content_max = std::min(content_max, css_max);
+        resolved_min = std::min(resolved_min, css_max);
+    }
+    constraint.min = resolved_min;
+    constraint.max = std::max(resolved_min, content_max);
+    constraint.is_constrained = has_size;
+    // Only fixed tables use border + padding in percentage size computations (:200).
+    if (fixed_layout && constraint.has_percent && content_box) constraint.percent_border_padding = border_padding;
+    return constraint;
+}
+
+// table_layout_utils.cc:1453 ComputeColumnConstraints + :400 ComputeSectionInlineConstraints (no <col> / <colgroup> input).
+static void table_columns(const aether_layout_engine_s* engine, const StyleLookup* styles, aether_node_s* table, table_model_s& model,
+                          float maximum, aether_layout_result_s* result) {
+    if (model.columns_ready) return;
+    table_prepare_collapsed_borders(engine, styles, table, result);
+    std::vector<table_cell_slot_s> slots;
+    std::vector<table_colspan_cell_s> colspan_cells;
+    bool first_section = true;
+    for (const auto& section : model.sections) {
+        bool first_row = true;
+        for (const auto& row : section.rows) {
+            for (const auto& cell : row.cells) {
+                const size_t max_column = model.fixed ? cell.column + cell.colspan : cell.column + 1;
+                if (slots.size() < max_column) slots.resize(max_column);
+                const bool ignore = model.fixed && (!first_section || !first_row);   // fixed layout reads the first row only
+                if (ignore) continue;
+                const auto constraint = table_cell_constraint(engine, styles, cell.node, model.fixed, maximum, result);
+                if (cell.colspan == 1) {
+                    auto& slot = slots[cell.column];
+                    if (slot.present) table_cell_encompass(slot.constraint, constraint);
+                    else { slot.present = true; slot.constraint = constraint; }
+                } else {
+                    colspan_cells.push_back({constraint, static_cast<uint32_t>(cell.column), static_cast<uint32_t>(cell.colspan)});
+                }
+            }
+            first_row = false;
+        }
+        first_section = false;
+    }
+    const auto spacing = table_border_spacing(styles, table);
+    model.columns = table_build_columns(slots, std::move(colspan_cells), lu_round(spacing.x), model.fixed);
+    model.columns_ready = true;
+}
+
+// Blink TableNode::AllowColumnPercentages (table_node.cc:59): while MEASURING (not the layout pass) a table inside a table cell, a
+// flex container or a grid container ignores its percentage columns.
+static bool table_allow_column_percentages(const StyleLookup* styles, aether_node_s* table, bool layout_pass) {
+    const auto measures = layout_measures(styles, table);
+    if (measures && measures->intrinsic_keyword("width") == aether::css::intrinsic_size_keyword::max_content) return false;
+    if (layout_pass) return true;
+    for (auto* ancestor = table->parent; ancestor && ancestor->type == AETHER_NODE_ELEMENT; ancestor = ancestor->parent) {
+        const auto style = get_style(styles, ancestor);
+        if (style.display == AETHER_DISPLAY_TABLE_CELL || style.display == AETHER_DISPLAY_FLEX || style.grid) return false;
+    }
+    return true;
+}
+
+// GRIDMIN / GRIDMAX of the table, `decoration` (table border + padding) included. layout_pass: Blink's used-width computation
+// (ComputeAssignableTableInlineSize) as opposed to a min/max-content contribution.
+intrinsic_widths_s measure_table_grid(const aether_layout_engine_s* engine, const StyleLookup* styles, aether_node_s* table,
+                                      float maximum, float decoration, bool layout_pass, aether_layout_result_s* result) {
+    const auto model = table_structure(styles, table, result);
+    if (model->sections.empty()) return {decoration, decoration};
+    table_columns(engine, styles, table, *model, maximum, result);
+    const auto spacing = table_border_spacing(styles, table);
+    bool any_percent = false;
+    for (const auto& column : model->columns) any_percent |= column.has_percent;
+    const bool allow = !any_percent || table_allow_column_percentages(styles, table, layout_pass);
+    const unit undistributable = table_undistributable_space(model->columns, lu_round(decoration), lu_round(spacing.x));
+    const auto grid = table_grid_min_max(model->columns, undistributable, model->fixed, allow);
+    return {table_lu::to_float(grid.min), table_lu::to_float(grid.max)};
 }
 
 intrinsic_widths_s measure_intrinsic_table_widths(
@@ -354,20 +585,36 @@ intrinsic_widths_s measure_intrinsic_table_widths(
     aether_layout_result_s* result)
 {
     table_prepare_collapsed_borders(engine, styles, table, result);
-    const auto sections = collect_table_sections(styles, table);
-    const auto columns = measure_table_columns(engine, styles, sections, maximum, result);
-    intrinsic_widths_s widths;
-    for (const auto& column : columns) {
-        widths.min_content += column.min_content;
-        widths.max_content += column.max_content;
-    }
-    if (!columns.empty()) {
-        // Blink table_layout_algorithm.cc:203 ComputeUndistributableTableSpace: (columns + 1) * border-spacing-x.
-        const float spacing = table_border_spacing(styles, table).x * static_cast<float>(columns.size() + 1);
-        widths.min_content += spacing;
-        widths.max_content += spacing;
-    }
-    return widths;
+    return measure_table_grid(engine, styles, table, maximum, 0.f, false, result);
+}
+
+
+// A cell that is laid out but not completed yet (its row height / rowspan allocation is still open).
+struct table_cell_state_s {
+    const table_cell_s* cell = nullptr;
+    element_completion_s completion;
+    size_t flow_begin = 0, flow_end = 0;
+    size_t tail_begin = 0, tail_end = 0;
+    float provisional_y = 0.f;
+};
+struct table_row_state_s {
+    aether_layout_box_s* box = nullptr;
+    std::vector<table_cell_state_s> cells;
+    float y = 0.f, height = 0.f;
+    size_t order_index = 0;   // paint_order slot of the row box
+};
+struct table_rowspan_cell_s { size_t row = 0, count = 1; unit min_block = 0; };
+
+// table_layout_utils.cc: TableTypes::RowspanCell::operator< (the legacy distribution order): cells spanning the same rows, the taller
+// first; an enclosed cell before the cell that encloses it; otherwise the lower row first.
+static bool rowspan_cell_before(const table_rowspan_cell_s& a, const table_rowspan_cell_s& b) {
+    const auto enclosed = [](const table_rowspan_cell_s& c1, const table_rowspan_cell_s& c2) {
+        return c1.row >= c2.row && c1.row + c1.count <= c2.row + c2.count;
+    };
+    if (a.row == b.row && a.count == b.count) return a.min_block > b.min_block;
+    if (enclosed(a, b)) return true;
+    if (enclosed(b, a)) return false;
+    return a.row < b.row;
 }
 
 float layout_table_children(
@@ -380,25 +627,30 @@ float layout_table_children(
     aether_layout_result_s* result)
 {
     table_prepare_collapsed_borders(engine, styles, table, result);
-    const auto sections = collect_table_sections(styles, table);
-    if (sections.empty()) return 0.f;
+    const auto model_ptr = table_structure(styles, table, result);
+    auto& model = *model_ptr;
+    if (model.sections.empty()) return 0.f;
     const auto spacing = table_border_spacing(styles, table);
 
-    const auto contributions = measure_table_columns(engine, styles, sections, content.width, result);
-    // Blink table_layout_algorithm.cc:203/:254: the columns share the width minus (columns + 1) border-spacing-x.
-    const float column_space = std::max(0.f, content.width - spacing.x * static_cast<float>(contributions.size() + 1));
-    const auto column_widths = aether_resolve_auto_table_columns(contributions, column_space);
-    float grid_width = 0.f;
-    for (const float width : column_widths) grid_width += width;
-    grid_width += spacing.x * static_cast<float>(column_widths.size() - 1);
+    // Blink table_layout_algorithm.cc:203 / :254: the columns share the used width minus the undistributable space
+    // ((columns + 1) border-spacing-x), and sit at the offsets of ComputeLocationsFromColumns.
+    table_columns(engine, styles, table, model, content.width, result);
+    const unit spacing_x = lu_round(spacing.x), spacing_y = lu_round(spacing.y);
+    const unit undistributable = table_undistributable_space(model.columns, 0, spacing_x);
+    const unit assignable = std::max<unit>(0, lu_round(content.width) - undistributable);
+    const auto sizes = table_synchronize_columns(assignable, model.fixed, model.columns);
+    const auto locations = table_column_locations(model.columns, sizes, spacing_x);
+    const size_t column_total = locations.size();
+    const auto column_x = [&](size_t column) { return content.x + table_lu::to_float(locations[column].offset); };
     // Blink table_layout_algorithm.cc:1097: sections start at border-spacing-x inside the table content box; every
     // section is preceded by border-spacing-y, and the last one is followed by it (:996, :1385). Rows inside a
     // section are separated by border-spacing-y only (table_section_layout_algorithm.cc).
-    const float grid_x = content.x + spacing.x;
+    const float grid_x = content.x + table_lu::to_float(locations.front().offset);
+    const float grid_width = std::max(0.f, table_lu::to_float(locations.back().offset + locations.back().size - locations.front().offset));
     float cursor_y = content.y;
     std::vector<float> row_boundaries;   // collapsed borders: top of every row, then the bottom of the last
 
-    for (const auto& section : sections) {
+    for (const auto& section : model.sections) {
         cursor_y += spacing.y;
         aether_layout_box_s* section_box = nullptr;
         if (section.element) {
@@ -412,77 +664,159 @@ float layout_table_children(
         }
         aether_layout_box_s* row_parent = section_box ? section_box : parent_box;
         const float section_top = cursor_y;
-        bool first_row = true;
-        for (const auto& row : section.rows) {
-            if (!first_row) cursor_y += spacing.y;
-            first_row = false;
-            row_boundaries.push_back(cursor_y);
+        // A section with a rowspan cell is finished at its end (the rows that a spanning cell covers are only known then);
+        // every other section completes row by row, exactly as before T2.
+        const bool deferred = section.has_rowspan;
+        const size_t section_order_begin = result->paint_order.size();
+        std::vector<table_row_state_s> rows(section.rows.size());
+        std::vector<table_row_block_s> blocks(section.rows.size());
+        std::vector<table_rowspan_cell_s> spans;
+
+        const auto complete_cells = [&](table_row_state_s& state, const std::vector<float>& allocated_heights) {
+            for (size_t i = 0; i < state.cells.size(); ++i) {
+                auto& cell = state.cells[i];
+                auto* box = cell.completion.box;
+                auto allocated = box->border_box;
+                const float decorations = aether_thicknessf_vertical(cell.completion.padding) +
+                                          aether_thicknessf_vertical(cell.completion.border);
+                allocated.height = std::max(decorations, allocated_heights[i] -
+                    aether_thicknessf_vertical(cell.completion.margin));
+                cell.tail_begin = result->paint_order.size();
+                layout_complete_element(engine, styles, cell.completion, allocated, result, true);
+                cell.tail_end = result->paint_order.size();
+            }
+        };
+        const auto finish_row_box = [&](table_row_state_s& state, const table_row_s& row) {
+            (void)row;
+            auto* row_box = state.box;
+            row_box->content_box = {grid_x, state.y, grid_width, state.height};
+            row_box->padding_box = row_box->content_box;
+            row_box->border_box = row_box->content_box;
+            row_box->margin_box = row_box->content_box;
+        };
+
+        for (size_t r = 0; r < section.rows.size(); ++r) {
+            const auto& row = section.rows[r];
+            auto& state = rows[r];
+            if (r > 0) cursor_y += spacing.y;
+            state.y = cursor_y;
             const auto row_style = get_style(styles, row.element);
             auto* row_box = result->create_box();
             row_box->kind = LAYOUT_BOX_ELEMENT;
             row_box->element = row.element;
             row_box->style = row_style;
             row_box->table_part = 2;
+            state.order_index = result->paint_order.size();
             register_box(result, row_box);
+            state.box = row_box;
 
-            struct cell_completion_s {
-                element_completion_s completion;
-                size_t flow_begin = 0, flow_end = 0;
-                size_t tail_begin = 0, tail_end = 0;
-            };
-            std::vector<cell_completion_s> cells;
-            cells.reserve(row.cells.size());
+            state.cells.reserve(row.cells.size());
             const size_t row_flow_begin = result->paint_order.size();
-            float cursor_x = grid_x;
             float row_height = 0.f;
-            for (size_t column = 0; column < row.cells.size(); ++column) {
-                const float column_width = column_widths[column];
-                cell_completion_s cell;
-                cell.flow_begin = result->paint_order.size();
-                auto* cell_box = layout_element(engine, styles, row.cells[column],
-                                                {cursor_x, cursor_y, column_width, content.height}, containing_height,
+            for (const auto& cell : row.cells) {
+                const size_t last_column = std::min(cell.column + cell.colspan, column_total) - 1;
+                const float cell_x = column_x(cell.column);
+                const float cell_width = table_lu::to_float(locations[last_column].offset + locations[last_column].size -
+                                                            locations[cell.column].offset);
+                table_cell_state_s cell_state;
+                cell_state.cell = &cell;
+                cell_state.provisional_y = cursor_y;
+                cell_state.flow_begin = result->paint_order.size();
+                // The percentage basis of a cell is the table's content box (Blink ComputeRows cell_percentage_inline_size,
+                // table_layout_algorithm.cc:673), not the width of its column; the used width is forced below.
+                auto* cell_box = layout_element(engine, styles, cell.node,
+                                                {cell_x, cursor_y, content.width, content.height}, containing_height,
                                                 cursor_y, true,
-                                                column_width, true, 0.f, forced_height_kind_e::none, true, result,
-                                                nullptr, &cell.completion);
-                cell.flow_end = result->paint_order.size();
-                row_height = std::max(row_height, cell_box->margin_box.height);
+                                                cell_width, true, 0.f, forced_height_kind_e::none, true, result,
+                                                nullptr, &cell_state.completion);
+                cell_state.flow_end = result->paint_order.size();
+                if (cell.rowspan == 1) row_height = std::max(row_height, cell_box->margin_box.height);
+                else spans.push_back({r, cell.rowspan, lu_round(cell_box->margin_box.height)});
                 row_box->add_child(cell_box);
-                cells.push_back(std::move(cell));
-                cursor_x += column_width + spacing.x;
+                state.cells.push_back(std::move(cell_state));
             }
+            // A fixed css height of the row is a floor (table_layout_utils.cc:292 row_specified_block_length.IsFixed()).
+            float row_css_height = 0.f;
+            const auto row_measures = layout_measures(styles, row.element);
+            const bool row_constrained = table_fixed_length(engine, row_measures, row_style, "height", row_style.height, row_css_height);
+            if (row_constrained) row_height = std::max(row_height, row_css_height);
+            blocks[r].size = lu_round(row_height);
+            blocks[r].is_constrained = row_constrained;
+            for (const auto& cell : row.cells) if (cell.rowspan > 1) blocks[r].has_rowspan_start = true;
 
-            row_box->content_box = {grid_x, cursor_y, grid_width, row_height};
-            row_box->padding_box = row_box->content_box;
-            row_box->border_box = row_box->content_box;
-            row_box->margin_box = row_box->content_box;
-            const size_t tail_begin = result->paint_order.size();
-            for (auto& cell : cells) {
-                auto* box = cell.completion.box;
-                auto allocated = box->border_box;
-                const float decorations = aether_thicknessf_vertical(cell.completion.padding) +
-                                          aether_thicknessf_vertical(cell.completion.border);
-                allocated.height = std::max(decorations, row_height -
-                    aether_thicknessf_vertical(cell.completion.margin));
-                cell.tail_begin = result->paint_order.size();
-                layout_complete_element(engine, styles, cell.completion, allocated, result, true);
-                cell.tail_end = result->paint_order.size();
-            }
-            if (result->records_boxes && result->paint_order.size() != tail_begin) {
-                // Restore cell flow + completion registration chronology with one
-                // linear scratch copy. Numeric boundaries survive vector growth.
-                std::vector<aether_layout_box_s*> ordered;
-                ordered.reserve(result->paint_order.size() - row_flow_begin);
-                for (const auto& cell : cells) {
-                    ordered.insert(ordered.end(), result->paint_order.begin() + cell.flow_begin,
-                                   result->paint_order.begin() + cell.flow_end);
-                    ordered.insert(ordered.end(), result->paint_order.begin() + cell.tail_begin,
-                                   result->paint_order.begin() + cell.tail_end);
+            if (!deferred) {
+                state.height = row_height;
+                finish_row_box(state, row);
+                const size_t tail_begin = result->paint_order.size();
+                std::vector<float> heights(state.cells.size(), row_height);
+                complete_cells(state, heights);
+                if (result->records_boxes && result->paint_order.size() != tail_begin) {
+                    // Restore cell flow + completion registration chronology with one
+                    // linear scratch copy. Numeric boundaries survive vector growth.
+                    std::vector<aether_layout_box_s*> ordered;
+                    ordered.reserve(result->paint_order.size() - row_flow_begin);
+                    for (const auto& cell : state.cells) {
+                        ordered.insert(ordered.end(), result->paint_order.begin() + cell.flow_begin,
+                                       result->paint_order.begin() + cell.flow_end);
+                        ordered.insert(ordered.end(), result->paint_order.begin() + cell.tail_begin,
+                                       result->paint_order.begin() + cell.tail_end);
+                    }
+                    std::copy(ordered.begin(), ordered.end(), result->paint_order.begin() + row_flow_begin);
                 }
-                std::copy(ordered.begin(), ordered.end(), result->paint_order.begin() + row_flow_begin);
+                row_parent->add_child(row_box);
+                cursor_y += row_height;
+            } else {
+                row_parent->add_child(row_box);
+                cursor_y += row_height;   // provisional: the rows of the cells that follow are placed from this
             }
-            row_parent->add_child(row_box);
-            cursor_y += row_height;
         }
+
+        if (deferred) {
+            // Blink table_layout_utils.cc:1547 + DistributeRowspanCellToRows: spanning cells grow the rows they cover.
+            std::stable_sort(spans.begin(), spans.end(), rowspan_cell_before);
+            for (const auto& span : spans)
+                table_distribute_rowspan(blocks, span.row, span.count, span.min_block, spacing_y);
+            float y = section_top;
+            for (size_t r = 0; r < rows.size(); ++r) {
+                if (r > 0) y += spacing.y;
+                rows[r].y = y;
+                rows[r].height = table_lu::to_float(blocks[r].size);
+                y += rows[r].height;
+            }
+            // A cell moves with its row (the rows above it may have grown) and spans the rows it covers.
+            std::vector<std::vector<float>> allocated(rows.size());
+            for (size_t r = 0; r < rows.size(); ++r) {
+                for (auto& cell : rows[r].cells) {
+                    const float dy = rows[r].y - cell.provisional_y;
+                    if (dy != 0.f) offset_box(cell.completion.box, 0.f, dy);
+                    float height = 0.f;
+                    for (size_t k = 0; k < cell.cell->rowspan; ++k) height += rows[r + k].height + (k ? spacing.y : 0.f);
+                    allocated[r].push_back(height);
+                }
+            }
+            for (size_t r = 0; r < rows.size(); ++r) {
+                complete_cells(rows[r], allocated[r]);
+                finish_row_box(rows[r], section.rows[r]);
+            }
+            if (result->records_boxes) {
+                // Same chronology as the row by row path: row box, then every cell's flow and completion registrations.
+                std::vector<aether_layout_box_s*> ordered;
+                ordered.reserve(result->paint_order.size() - section_order_begin);
+                for (const auto& state : rows) {
+                    ordered.push_back(result->paint_order[state.order_index]);
+                    for (const auto& cell : state.cells) {
+                        ordered.insert(ordered.end(), result->paint_order.begin() + cell.flow_begin,
+                                       result->paint_order.begin() + cell.flow_end);
+                        ordered.insert(ordered.end(), result->paint_order.begin() + cell.tail_begin,
+                                       result->paint_order.begin() + cell.tail_end);
+                    }
+                }
+                if (ordered.size() == result->paint_order.size() - section_order_begin)
+                    std::copy(ordered.begin(), ordered.end(), result->paint_order.begin() + section_order_begin);
+            }
+            cursor_y = y;
+        }
+        for (const auto& state : rows) row_boundaries.push_back(state.y);
         if (section_box) {
             section_box->content_box = {grid_x, section_top, grid_width, cursor_y - section_top};
             section_box->padding_box = section_box->content_box;
@@ -493,8 +827,9 @@ float layout_table_children(
     cursor_y += spacing.y;
     // Collapsed borders: build the edge bands once the final grid lines are known.
     if (const auto found = result->collapsed_grids.find(table); found != result->collapsed_grids.end()) {
-        std::vector<float> xs(column_widths.size() + 1, grid_x);
-        for (size_t c = 0; c < column_widths.size(); ++c) xs[c + 1] = xs[c] + column_widths[c];
+        std::vector<float> xs(column_total + 1, grid_x);
+        for (size_t c = 0; c < column_total; ++c) xs[c] = column_x(c);
+        xs[column_total] = xs[column_total - 1] + table_lu::to_float(locations.back().size);
         row_boundaries.push_back(cursor_y);
         parent_box->collapsed_edges.clear();
         tb_build_edges(*found->second, xs, row_boundaries, content.x, content.y, parent_box->collapsed_edges);

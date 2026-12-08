@@ -59,5 +59,21 @@ struct Page {
             ++failures;
         }
     }
+    // Cells made of inline-block boxes: the engine's line box height around an inline-block with a zero strut is not the subject of the
+    // table tests (inline layout), so only the inline axis (x, width) and optionally y are compared.
+    void expect_xw(const char* id, float x, float w, float eps = 0.02f) {
+        const auto r = rect(id);
+        if (std::fabs(r.x - x) > eps || std::fabs(r.width - w) > eps) {
+            std::fprintf(stderr, "FAIL #%s: engine x=%g w=%g chrome x=%g w=%g\n", id, r.x, r.width, x, w);
+            ++failures;
+        }
+    }
+    void expect_xyw(const char* id, float x, float y, float w, float eps = 0.02f) {
+        const auto r = rect(id);
+        if (std::fabs(r.x - x) > eps || std::fabs(r.y - y) > eps || std::fabs(r.width - w) > eps) {
+            std::fprintf(stderr, "FAIL #%s: engine [%g %g w=%g] chrome [%g %g w=%g]\n", id, r.x, r.y, r.width, x, y, w);
+            ++failures;
+        }
+    }
 };
 }

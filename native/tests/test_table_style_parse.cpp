@@ -51,6 +51,11 @@ struct page {
         return out;
     }
 };
+void check_layout(page& p, const char* id, int layout) {
+    const auto got = p.get(id);
+    expect(got.table_layout == layout, std::string("#") + id + ": table-layout got " + std::to_string(got.table_layout) +
+        " want " + std::to_string(layout));
+}
 void check(page& p, const char* id, int collapse, float x, float y) {
     const auto got = p.get(id);
     expect(got.border_collapse == collapse && got.border_spacing_x == x && got.border_spacing_y == y,
@@ -104,12 +109,30 @@ html{font-size:20px}
         check(p, "c3", 1, 10, 3); check(p, "c4", 0, 0, 0); check(p, "c5", 1, 10, 3);
         check(p, "q", 0, 7, 7); check(p, "d1", 1, 7, 7); check(p, "d2", 1, 7, 7);
     }
+    {   // TABLES T2: table-layout (auto | fixed) lives in the same sidecar and is NOT inherited
+        page p(R"CSS(
+#a{table-layout:fixed} #b{table-layout:FIXED} #c{table-layout:fixed;table-layout:foo} #d{table-layout:fixed;table-layout:auto}
+#e{table-layout:fixed;table-layout:} #f{table-layout:fixed;table-layout:fixed auto}
+#p{table-layout:fixed;border-collapse:collapse}
+#i1{table-layout:inherit} #i2{table-layout:initial} #i3{table-layout:unset}
+#j{border-collapse:collapse}
+)CSS", "<div id=a></div><div id=b></div><div id=c></div><div id=d></div><div id=e></div><div id=f></div>"
+           "<div id=p><div id=c1></div><div id=i1></div><div id=i2></div><div id=i3></div></div><div id=j><div id=j1></div></div>");
+        check_layout(p, "a", 1); check_layout(p, "b", 1); check_layout(p, "c", 1); check_layout(p, "d", 0);
+        check_layout(p, "e", 1); check_layout(p, "f", 1);
+        check_layout(p, "p", 1); check_layout(p, "c1", 0);                // not inherited
+        check_layout(p, "i1", 1); check_layout(p, "i2", 0); check_layout(p, "i3", 0);   // inherit takes the parent's value
+        check(p, "c1", 1, 0, 0);                                           // the inherited fields still inherit next to it
+        check_layout(p, "j", 0); check_layout(p, "j1", 0);
+    }
     {   // the style diff sees a change of either property (own + inherited impact, sidecar inventory row `table_style`)
         page a("#x{border-collapse:collapse}", "<div id=x></div>");
         page b("#x{border-spacing:1px}", "<div id=x></div>");
         expect(a.get("x") != b.get("x"), "table_style differs between the two styles");
+        page c("#x{table-layout:fixed}", "<div id=x></div>");
+        expect(c.get("x") != a.get("x") && !c.get("x").initial(), "table-layout alone changes the sidecar");
     }
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
-    std::puts("PASS table style: border-collapse / border-spacing parse, cascade, inheritance, css-wide keywords, invalid dropped, style copy");
+    std::puts("PASS table style: border-collapse / border-spacing / table-layout parse, cascade, inheritance, css-wide keywords, invalid dropped, style copy");
     return 0;
 }

@@ -178,10 +178,14 @@ static void simple_cells(int mode) {
             }
             html += "</tr><tr id='next'><td id='nextcell'><div style='height:10px'></div></td></tr></table>";
             Fixture f("columns-order-multiple",mode,html,"");
-            const float width = 200.f / count;
+            // TABLES T2: column widths are Blink LayoutUnit values (1/64 px): the equal share of 200px over `count` columns is
+            // truncated to 1/64 and the rounding remainder goes to the LAST column (table_layout_utils.cc kAboveMax,
+            // "remaining_deficit"). Chrome 159: 3 columns of a 200px table are 66.65625 / 66.65625 / 66.6875 (was 66.6667 each).
+            const float width = std::floor(200.f / count * 64.f) / 64.f;
+            const float last_width = 200.f - width * static_cast<float>(count - 1);
             for (int i=0;i<count;++i) {
                 const std::string id = "c"+std::to_string(i), child = "f"+std::to_string(i);
-                rect(id.c_str(),f.border(id.c_str()),{i*width,0,width,80});
+                rect(id.c_str(),f.border(id.c_str()),{i*width,0,i == count-1 ? last_width : width,80});
                 number("cell margin allocation",aether_layout_box_get_margin_box(f.box(id.c_str())).height,80);
                 f.height(child.c_str(),i == (reverse ? 0 : count-1) ? 80 : 20);
             }
@@ -194,8 +198,19 @@ static void simple_cells(int mode) {
         f.height("cell",20); f.height("tall",20); number("next",f.border("next").y,20);
     }
     {
+        // TABLES T2: an EMPTY cell has max-content 0, so the surplus of the 200px table goes entirely to the other auto column
+        // (above-max distribution is proportional to max-content): Chrome 159 gives the empty cell 0 and #tall 200 (the former
+        // equal split gave 90 / 110). The variant below keeps the former scenario (a painted, hit-testable empty cell) with an
+        // authored width, for which Chrome 159 gives exactly the former numbers (cell 90, #tall 110).
         Fixture f("empty",mode,positioned(""),"#flow{display:none}");
+        rect("empty cell",f.border("cell"),{0,0,0,80});
+        rect("empty cell column neighbour",f.border("tall"),{0,0,200,80});
+        f.hit(50,50,"tall");
+    }
+    {
+        Fixture f("empty-fixed-width",mode,positioned(""),"#flow{display:none}#cell{width:90px}");
         rect("empty cell",f.border("cell"),{0,0,90,80});
+        rect("empty cell column neighbour",f.border("tall"),{90,0,110,80});
         f.hit(50,50,"cell"); f.paint({0,0,90,80});
     }
     {

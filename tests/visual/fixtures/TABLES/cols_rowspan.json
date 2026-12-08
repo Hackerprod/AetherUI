@@ -1,0 +1,17 @@
+{
+  "viewports": [
+    [
+      400,
+      300
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "hit:40,90",
+      "reason": "The managed LayoutResult.HitTest compared by the harness is a simplified paint-order query (LayoutTypes.cs: 'does not reproduce native clipping, pointer eligibility or local stacking'): the row box of row 2 is registered after the rowspan cell of row 1 and wins. The native hit test the host uses (aether_layout_result_hit_test, recorded as hitsNative: td[0]>div[3] = Chrome) is covered by aether.table-spans."
+    }
+  ]
+}

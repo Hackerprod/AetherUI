@@ -132,15 +132,20 @@ static void table_probe(const char* name, const char* extra, float expected_a, f
 }
 static void sealed_table_cases(){
  table_probe("guard table own maximum","#table{max-width:80px;}",230,200);
- table_probe("guard cell own maximum","#cell{max-width:80px;}",230,200);
- table_probe("guard table and cell maxima","#table,#cell{max-width:80px;}",230,200);
+ // TABLES T2: a table CELL's max-width is a column constraint in Blink (CreateCellInlineConstraint: content_max = min(content_max,
+ // css_max), min = min(min, css_max)), so it narrows the table contribution: Chrome 159 measures A = 110 / second column at 80
+ // (the 2px UA border-spacing of Chrome subtracted) where the pre-T2 engine ignored the cell's own max-width (230 / 200).
+ // The TABLE's own max-width stays outside the contribution (it clamps the used width, not the contribution) and keeps 230 / 200.
+ table_probe("guard cell own maximum","#cell{max-width:80px;}",110,80);
+ table_probe("guard table and cell maxima","#table,#cell{max-width:80px;}",110,80);
  table_probe("guard nested table maximum","#nested{max-width:80px;}",230,200,false,true);
  table_probe("ordinary block maximum inside cell","#ca{max-width:80px;}",110,80);
  table_probe("ordinary atomic maximum inside cell","#ca{max-width:80px;}",110,80,true);
  table_probe("ordinary minimum inside cell","#ca{width:50px;min-width:100px;}",130,100);
  table_probe("ordinary min wins max inside cell","#ca{width:50px;min-width:100px;max-width:80px;}",130,100);
  table_probe("normal maximum crosses nested table","#ca{max-width:80px;}",110,80,false,true);
- table_probe("local exclusion with descendant maximum","#table,#cell{max-width:40px;}#ca{max-width:80px;}",110,80);
+ // T2: the cell's max-width:40px now applies (Chrome 159: A = 70, second column at 40) instead of being excluded (110 / 80).
+ table_probe("local exclusion with descendant maximum","#table,#cell{max-width:40px;}#ca{max-width:80px;}",70,40);
 
 }
 
@@ -318,16 +323,29 @@ static void column_control() {
 
 static void table_scope_matrix() {
     // Preserve the pre-existing specified-width route for table/cell nodes.
-    table_probe("table specified width remains separate", "#table{width:150px;max-width:80px;}",150,200);
-    table_probe("cell specified width remains separate", "#cell{width:150px;max-width:80px;}",180,150);
+    // T2 (Chrome 159, border-spacing:0): a table with width:150px;max-width:80px still contributes its min-content floor (GRIDMIN =
+    // 230, ComputeMinMaxInlineSizes "Tables can't shrink below their min-intrinsic size"), where the engine contributed the
+    // specified 150; a cell with width:150px;max-width:80px is a column of max min(150, 80) = 80 (A = 110, second column at 80).
+    table_probe("table specified width remains separate", "#table{width:150px;max-width:80px;}",230,200);
+    table_probe("cell specified width remains separate", "#cell{width:150px;max-width:80px;}",110,80);
     for(const char* limit:{"max-width:80px;", "max-width:50%;", "max-width:calc(50% + 80px);", "max-width:calc(0% + 80px);", "max-width:calc(80px);", "min-width:300px;", "min-width:50%;", "min-width:calc(50% + 80px);", "min-width:calc(0% + 80px);", "min-width:calc(80px);"}) {
         for(const char* target:{"#table", "#cell", "tr", "#table,#cell,tr"}) {
             const std::string name=std::string("local table exclusion ")+target+limit;
-            // A table minimum expands final columns by 35px each; this is
-            // existing table layout, separate from its 230px contribution.
-            const float column = std::strcmp(limit,"min-width:300px;")==0 &&
-                std::strstr(target,"#table") ? 235.f : 200.f;
-            table_probe(name.c_str(),(std::string(target)+"{"+limit+"}").c_str(),230,column);
+            // TABLES T2 (Chrome 159, border-spacing:0 numbers):
+            //  * a table CELL's px max-width / min-width is a column constraint (CreateCellInlineConstraint): max-width:80px
+            //    narrows the contribution to 110 (second column at 80), min-width:300px widens it to 330 (second column at
+            //    300); percentage and calc(% ...) limits are not Length::IsFixed() and stay out of the constraint (230 / 200);
+            //  * a table's own min-width:300px is part of its contribution (300; max-width:80px is not: GRIDMIN 230 is the floor);
+            //  * a table minimum expands final columns in proportion to their max-content (above-max distribution): the 70px
+            //    surplus over 200 + 30 gives the first column 200 + 70 * 200 / 230 = 260.859375 (LayoutUnit), not +35 each.
+            const bool cell_target = std::strstr(target,"#cell") != nullptr;
+            float expected_a = 230.f, column = 200.f;
+            if (cell_target && (std::strcmp(limit,"max-width:80px;")==0 || std::strcmp(limit,"max-width:calc(80px);")==0)) { expected_a = 110.f; column = 80.f; }
+            if (std::strcmp(limit,"min-width:300px;")==0) {
+                if (cell_target) { expected_a = 330.f; column = 300.f; }
+                else if (std::strstr(target,"#table")) { expected_a = 300.f; column = 260.859375f; }   // table{min-width:300px} contributes 300 (Chrome 159)
+            }
+            table_probe(name.c_str(),(std::string(target)+"{"+limit+"}").c_str(),expected_a,column);
         }
     }
     for(bool css_table:{false,true}) for(bool nested:{false,true}) {
@@ -342,8 +360,11 @@ static void table_scope_matrix() {
         const std::string css=std::string(reset)+"body{display:flex;width:500px;}#a{flex:0 1 content;min-width:0;}.table{display:table;max-width:40px;}.row{display:table-row;max-width:40px;}.cell{display:table-cell;max-width:40px;}#ca{width:200px;max-width:80px;height:10px;}#cb{width:30px;height:10px;}";
         Fixture f(html.c_str(),css.c_str());auto r=f.layout(700,500);
         const std::string name=std::string(css_table?"CSS table":"HTML table")+(nested?" nested":" direct");
-        expect(f.rect(r,"a").width,110,name.c_str(),"ordinary descendant contribution");
-        expect(f.rect(r,"second").x-f.rect(r,"a").x,80,name.c_str(),"second column position");
+        // TABLES T2: the cell's own max-width:40px is a column constraint (Blink CreateCellInlineConstraint), so the column is 40
+        // wide and A = 40 + 30: Chrome 159 measures A = 70 / second cell at x = 40 for the HTML and the display:table variants,
+        // direct and nested (it was 110 / 80 while the cell's own max-width was excluded from the contribution).
+        expect(f.rect(r,"a").width,70,name.c_str(),"ordinary descendant contribution");
+        expect(f.rect(r,"second").x-f.rect(r,"a").x,40,name.c_str(),"second column position");
         aether_layout_result_destroy(r);
     }
     // Tag identity must not exempt table/td nodes with computed display:block.
@@ -361,7 +382,14 @@ static void table_scope_matrix() {
             const std::string css=std::string(reset)+(minimum?"body{display:flex;width:1px;}#a{flex:0 1 content;}":"body{display:flex;width:700px;}#a{flex:0 1 content;min-width:0;}")+"table{display:table;}tr{display:table-row;}td{display:table-cell;}table,td{"+limit+"}"+(descendant?"#ca{max-width:30px;}":"");
             Fixture f(html.c_str(),css.c_str(),measure_text);auto r=f.layout(700,500);
             const std::string name=std::string("table text ")+mode+limit+(descendant?" descendant max":" own only");
-            expect(f.rect(r,"a").width,descendant?60.f:(minimum?70.f:95.f),name.c_str(),"table intrinsic contribution");
+            // TABLES T2: the px max-width / min-width of the CELL are column constraints and the table keeps its GRIDMIN floor
+            // (Blink CreateCellInlineConstraint + ComputeMinMaxInlineSizes): Chrome 159 for table,td{max-width:10px} contributes
+            // 20 (10 + 10, min-content and max-content alike) and for table,td{min-width:300px} 600 (300 + 300); percentage and
+            // calc(0% + ...) limits are not Length::IsFixed() and keep the text contributions below.
+            float expected_text = descendant ? 60.f : (minimum ? 70.f : 95.f);
+            if (std::strcmp(limit,"max-width:10px;") == 0) expected_text = 20.f;
+            if (std::strcmp(limit,"min-width:300px;") == 0) expected_text = 600.f;
+            expect(f.rect(r,"a").width,expected_text,name.c_str(),"table intrinsic contribution");
             aether_layout_result_destroy(r);
         }
     }

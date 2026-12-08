@@ -138,7 +138,7 @@ static std::vector<Case> cases(){
     out.push_back({"outer-flex-internal",host(previous+"<div id='item'><div id='inner'></div></div>"),"#item{display:flex}#inner{width:10px;height:6px}",{{"item",{0,30,40,20}},{"inner",{0,30,10,6}},{"prev",{0,0,80,30},true}}});
     out.push_back({"outer-table",host(previous+"<table id='item'></table>"),"#item{display:table}",{{"item",{0,30,40,20}},{"prev",{0,0,80,30},true}}});
     out.push_back({"static-intermediate",host("<div id='nested'>"+previous+item+"</div>"),"#nested{margin-left:25px;padding-top:10px;width:200px;height:100px}",{{"item",{25,40,40,20}},{"prev",{25,10,80,30},true},{"nested",{25,0,200,110},true},{"host",{0,0,300,200},true}}});
-    out.push_back({"deferred-cell","<table id='table'><tr><td id='host'>"+previous+item+"</td><td id='tall'></td></tr></table>","table{display:table;width:400px}tr{display:table-row}td{display:table-cell}#host{width:200px;height:auto;padding:10px}#tall{width:200px;height:100px}",{{"item",{10,40,40,20}},{"prev",{10,10,80,30},true},{"host",{0,0,220,100},true}},false});
+    out.push_back({"deferred-cell","<table id='table'><tr><td id='host'>"+previous+item+"</td><td id='tall'></td></tr></table>","table{display:table;width:400px}tr{display:table-row}td{display:table-cell}#host{width:200px;height:auto;padding:10px}#tall{width:200px;height:100px}",{{"item",{10,40,40,20}},{"prev",{10,10,80,30},true},{"host",{0,0,212.5f,100},true}},false});   /* TABLES T2: Chrome 159 host td = 212.5 (fixed columns grow in proportion to max - min, kSpecifiedGuess), was 220 */
     return out;
 }
 struct TextBox{std::string text;aether_rectf border;};

@@ -8,30 +8,5 @@
   "fonts": [
     "Arial"
   ],
-  "xfail": [
-    {
-      "id": "box:body>table[0]>thead[0]>tr[0]>th[1]",
-      "reason": "T2 (column distribution), not collapsed borders: the outer columns carry the 4px table border half (2px) so the three columns have unequal min widths; Chrome spreads the surplus proportional to max-content (middle column 96.5 wide) while the engine splits it equally (97.67). Rows, y positions and all edge pixels match."
-    },
-    {
-      "id": "box:body>table[0]>tbody[1]>tr[0]>td[1]",
-      "reason": "T2 (column distribution), not collapsed borders: the outer columns carry the 4px table border half (2px) so the three columns have unequal min widths; Chrome spreads the surplus proportional to max-content (middle column 96.5 wide) while the engine splits it equally (97.67). Rows, y positions and all edge pixels match."
-    },
-    {
-      "id": "box:body>table[0]>tbody[1]>tr[1]>td[1]",
-      "reason": "T2 (column distribution), not collapsed borders: the outer columns carry the 4px table border half (2px) so the three columns have unequal min widths; Chrome spreads the surplus proportional to max-content (middle column 96.5 wide) while the engine splits it equally (97.67). Rows, y positions and all edge pixels match."
-    },
-    {
-      "id": "pixels:text-bbox:body>table[0]>thead[0]>tr[0]>th[1]:0",
-      "reason": "T2 (column distribution), not collapsed borders: the outer columns carry the 4px table border half (2px) so the three columns have unequal min widths; Chrome spreads the surplus proportional to max-content (middle column 96.5 wide) while the engine splits it equally (97.67). Rows, y positions and all edge pixels match."
-    },
-    {
-      "id": "pixels:text-bbox:body>table[0]>tbody[1]>tr[0]>td[1]:0",
-      "reason": "T2 (column distribution), not collapsed borders: the outer columns carry the 4px table border half (2px) so the three columns have unequal min widths; Chrome spreads the surplus proportional to max-content (middle column 96.5 wide) while the engine splits it equally (97.67). Rows, y positions and all edge pixels match."
-    },
-    {
-      "id": "pixels:text-bbox:body>table[0]>tbody[1]>tr[1]>td[1]:0",
-      "reason": "T2 (column distribution), not collapsed borders: the outer columns carry the 4px table border half (2px) so the three columns have unequal min widths; Chrome spreads the surplus proportional to max-content (middle column 96.5 wide) while the engine splits it equally (97.67). Rows, y positions and all edge pixels match."
-    }
-  ]
+  "xfail": []
 }

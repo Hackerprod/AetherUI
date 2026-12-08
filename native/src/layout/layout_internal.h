@@ -336,6 +336,11 @@ intrinsic_widths_s measure_child_natural_widths(
     aether_node_s* child, float maximum, aether_layout_result_s* result,
     intrinsic_width_request_s request, child_width_context_e context);
 
+// TABLES T2: GRIDMIN / GRIDMAX of a table (Blink ComputeGridInlineMinMax, table_layout_utils.cc:1746), `decoration` = table border +
+// padding included. layout_pass selects the used-width computation (percentage columns allowed) over a contribution measurement.
+intrinsic_widths_s measure_table_grid(const aether_layout_engine_s* engine, const StyleLookup* styles, aether_node_s* table,
+                                      float maximum, float decoration, bool layout_pass, aether_layout_result_s* result);
+
 intrinsic_widths_s measure_intrinsic_table_widths(
     const aether_layout_engine_s* engine,
     const StyleLookup* styles,

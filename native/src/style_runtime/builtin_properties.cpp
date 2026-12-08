@@ -1440,6 +1440,28 @@ void builtin_properties_register(style_property_registry_s* reg) {
         context.measures->set_property_dependencies(MEASURE_PARENT);
     };
 
+    // TABLES T2: table-layout (auto | fixed), NOT inherited, stored in the table_style sidecar next to the inherited fields.
+    // Blink: core/css/properties/longhands table_layout (keywords auto|fixed), ComputedStyle::IsFixedTableLayout.
+    reg->register_property("table-layout", false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "auto",
+        [](const char* source, std::string& out) {
+            static const char* const kw[] = {"auto", "fixed"};
+            return bi_try_keyword(source, kw, 2, out);
+        }, [](aether_computed_style_t*, const std::string&) {});
+    reg->definitions.back().css_wide = bi_origin_css_wide;
+    reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
+        if (!context.measures) return;
+        auto table = context.measures->read().table_style();
+        table.table_layout = value == "fixed" ? 1 : 0;
+        context.measures->set_table_style(table);
+    };
+    reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView,
+                                                const MeasuresReadView* parent) {
+        if (!context.measures) return;
+        auto table = context.measures->read().table_style();
+        table.table_layout = parent ? parent->table_style().table_layout : 0;
+        context.measures->set_table_style(table);
+    };
+
     // UA-CB: appearance / -webkit-appearance. Parse-only: the keyword list of css-ui-4 plus the -webkit-* compat forms;
     // the only distinction layout/paint needs is none vs not-none (Blink layout_theme.cc:210-290: every other value maps to
     // the element's own auto appearance). Sidecar bit APPEARANCE_NONE, not inherited, no ABI field.

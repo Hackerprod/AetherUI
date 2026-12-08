@@ -195,6 +195,7 @@ void payloads() {
 // SCROLL-GUTTER: scrollbar (scrollbar-width / -gutter / -color + ::-webkit-scrollbar thickness, NOT inherited, layout+paint+hit-test) is the 25th (24 -> 25).
 // UA-CB: box_flags (BLOCKIFIED_FROM_INLINE | APPEARANCE_NONE, NOT inherited, layout+paint+hit-test) is the 26th (25 -> 26).
 // TABLES S0: table_style (border-collapse + border-spacing, both INHERITED, layout+paint+hit-test) is the 27th (26 -> 27).
+// TABLES T2 adds the non-inherited table-layout field to the SAME sidecar: the count stays 27.
 static_assert(static_cast<size_t>(StyleSidecar::count) == 27);
 static_assert(static_cast<size_t>(StylePayload::count) == 6);
 #define CHECK_SIDECAR(name, expected_kind, mask, inherit) \
@@ -292,6 +293,8 @@ void sidecars() {
     f.measures.table_style.border_collapse = 1; f.expect(7,7,true,true); f.measures.table_style.border_collapse = 0;
     f.measures.table_style.border_spacing_x = 2.f; f.expect(7,7,true,true); f.measures.table_style.border_spacing_x = 0.f;
     f.measures.table_style.border_spacing_y = 2.f; f.expect(7,7,true,true); f.measures.table_style.border_spacing_y = 0.f;
+    // TABLES T2: table-layout lives in the same sidecar (NOT inherited, but the row keeps the sidecar's inherited policy: conservative).
+    f.measures.table_style.table_layout = 1; f.expect(7,7,true,true); f.measures.table_style.table_layout = 0;
     mutations(f,f.measures.row_gap,17,false,true,true);mutations(f,f.measures.column_gap,17,false,true,true);
     f.measures.line_height.kind=measure_line_height_kind_e::number;f.expect(81,81,true,true);
     f.measures.line_height.kind=measure_line_height_kind_e::normal;

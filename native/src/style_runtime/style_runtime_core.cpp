@@ -619,6 +619,7 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
         measures->word_break = parent->measures->word_break;
         measures->overflow_wrap = parent->measures->overflow_wrap;
         measures->table_style = parent->measures->table_style;   // TABLES S0: border-collapse/border-spacing are inherited
+        measures->table_style.table_layout = 0;                   // TABLES T2: table-layout is NOT inherited
         measure_set_property_dependencies(*measures, "line-height", MEASURE_PARENT);
     }
     const bool document_element = !node->is_generated && node->type == AETHER_NODE_ELEMENT &&

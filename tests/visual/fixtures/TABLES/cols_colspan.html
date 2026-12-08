@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TABLES T2 cols_colspan</title>
+<style>
+/* TABLES T2 (colspan: spanning cells distribute their min/max over the spanned columns after the single-column cells). Arial only. */
+html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial}
+body{font-size:16px;line-height:20px;padding:10px}
+table{border-spacing:0;border-collapse:collapse;margin-bottom:12px}
+td,th{padding:2px 6px;text-align:left;vertical-align:top;border:1px solid #666;background:#eef}
+</style>
+</head>
+<body>
+<table style="width:300px"><tbody><tr><td>aaa</td><td>bbbbbb</td><td>cc</td></tr><tr><td colspan="2">wide spanning cell content</td><td>d</td></tr><tr><td>e</td><td colspan="2">spanning the last two columns here</td></tr></tbody></table>
+<table><tbody><tr><td>x</td><td>y</td></tr><tr><td colspan="2">a spanning cell wider than both columns</td></tr></tbody></table>
+</body>
+</html>

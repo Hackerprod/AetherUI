@@ -7,9 +7,11 @@ struct layout_input_hit_t {
 };
 
 // Reverse the painter's local scopes: own chrome, children, own content.
+// mode (TABLES T2): 0 the box and its subtree; 1 the subtree only; 2 only the box's own content. A table paints its rows / row groups
+// UNDER every cell, so the cells of all rows are tested before the rows' own area (a rowspan cell wins over the row it spans into).
 inline layout_input_hit_t layout_hit_test_input(const aether_layout_result_s* layout,
     const aether_layout_box_s* box, const StyleLookup& styles, BoxStylePolicy policy, float x, float y,
-    aether_scroll_offset_fn offsets, void* data) {
+    aether_scroll_offset_fn offsets, void* data, int mode = 0) {
     if (!box || (layout && layout->assets && !layout->assets->structure_valid()) || !layout_box_input_alive(box) || box->ellipsis_hidden || !layout_box_unmap_visual(box, x, y)) return {};
     const auto style_view = layout_box_style(box, styles, policy);
     const auto& style = style_view.scalars();
@@ -23,7 +25,7 @@ inline layout_input_hit_t layout_hit_test_input(const aether_layout_result_s* la
     if (offsets && box->element) offset = offsets(box->element, data);
     offset.x = std::clamp(offset.x, 0.f, box->scroll.scrollable_overflow_x);
     offset.y = std::clamp(offset.y, 0.f, box->scroll.scrollable_overflow_y);
-    if (inside_clip) {
+    if (inside_clip && mode != 2) {
         if (eligible && box->kind != LAYOUT_BOX_TEXT &&
             box->border_box.width > 0.f && box->border_box.height > 0.f) {
             const auto g = aether_resolve_scrollbar_geometry(*box, offset);
@@ -40,21 +42,29 @@ inline layout_input_hit_t layout_hit_test_input(const aether_layout_result_s* la
             const bool dynamic = layout_box_has_dynamic_scroll(layout, box);
             const float child_x = x + (dynamic ? offset.x : 0.f);
             const float child_y = y + (dynamic ? offset.y : 0.f);
-            const auto visit = [&](const aether_layout_box_s* child) {
-                return layout_hit_test_input(layout, child, styles, policy, child_x, child_y, offsets, data);
-            };
             const auto order = layout_hit_order(box, styles, policy);
-            if (order.empty()) {
-                for (auto it = box->children.rbegin(); it != box->children.rend(); ++it) {
-                    const auto hit = visit(*it); if (hit.part != AETHER_INPUT_HIT_NONE) return hit;
+            const bool table_like = box->table_part == 1 || (box->kind == LAYOUT_BOX_ELEMENT && style.display == AETHER_DISPLAY_TABLE);
+            const auto pass = [&](bool own_pass) -> layout_input_hit_t {
+                const auto visit = [&](const aether_layout_box_s* child) -> layout_input_hit_t {
+                    if (!table_like) return layout_hit_test_input(layout, child, styles, policy, child_x, child_y, offsets, data);
+                    if (own_pass) return child->table_part ? layout_hit_test_input(layout, child, styles, policy, child_x, child_y, offsets, data, 2) : layout_input_hit_t{};
+                    return layout_hit_test_input(layout, child, styles, policy, child_x, child_y, offsets, data, child->table_part ? 1 : 0);
+                };
+                if (order.empty()) {
+                    for (auto it = box->children.rbegin(); it != box->children.rend(); ++it) {
+                        const auto hit = visit(*it); if (hit.part != AETHER_INPUT_HIT_NONE) return hit;
+                    }
+                } else {
+                    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+                        const auto hit = visit(box->children[it->dom_index]); if (hit.part != AETHER_INPUT_HIT_NONE) return hit;
+                    }
                 }
-            } else {
-                for (auto it = order.rbegin(); it != order.rend(); ++it) {
-                    const auto hit = visit(box->children[it->dom_index]); if (hit.part != AETHER_INPUT_HIT_NONE) return hit;
-                }
-            }
+                return {};
+            };
+            if (const auto hit = pass(false); hit.part != AETHER_INPUT_HIT_NONE) return hit;
+            if (table_like) if (const auto hit = pass(true); hit.part != AETHER_INPUT_HIT_NONE) return hit;
         }
     }
-    if (eligible && layout_box_contains_own_content(box, x, y)) return {AETHER_INPUT_HIT_CONTENT, owner};
+    if (mode != 1 && eligible && layout_box_contains_own_content(box, x, y)) return {AETHER_INPUT_HIT_CONTENT, owner};
     return {};
 }

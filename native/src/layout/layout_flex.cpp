@@ -90,7 +90,9 @@ static aether_node_s* create_anonymous_flex_item(
         values.flex_order = 0; // Anonymous flex items do not inherit order.
         values.box_flags = 0; // UA-CB: non-inherited; the anonymous item is neither blockified nor appearance:none.
         values.text_overflow = 0; // P0-07: non-inherited; the anonymous item is overflow:visible anyway.
-        // TABLES S0: table_style (border-collapse / border-spacing) is INHERITED, so the anonymous item keeps the parent value.
+        // TABLES S0: table_style (border-collapse / border-spacing) is INHERITED, so the anonymous item keeps the parent value;
+        // TABLES T2: table-layout is not inherited.
+        values.table_style.table_layout = 0;
         const auto positions = parent_measures->background_positions();
         const auto sizes = parent_measures->background_sizes();
         const auto dependencies = parent_measures->property_dependencies();

@@ -328,7 +328,11 @@ static void current_table_policy_controls() {
             target+"{"+edge+"-left:10%;"+edge+"-right:10%;}";
         Fixture f("<body><div id='a'><div id='table'><div id='row'><div id='cell'><div id='leaf'></div></div></div></div></div><div id='b'><div id='cb'></div></div></body>",css.c_str());auto r=f.layout(900,700);
         const std::string name=std::string("policy only computed ")+target+" "+edge;
-        const float expected=std::strcmp(target,"#row")==0?100:200;
+        // TABLES T2: a table CELL no longer carries its percentage edges into the column constraint: Blink ignores cell margins and
+        // measures cell padding against an indefinite size (CellPaddingForMeasure, table_borders.cc:418). Chrome 159 for
+        // #cell{margin|padding:0 10%} gives A = 100 (the cell padding is applied later, against the table width, at layout).
+        // The TABLE's own edges keep the earlier policy (200).
+        const float expected=(std::strcmp(target,"#row")==0||std::strcmp(target,"#cell")==0)?100:200;
         expect(f.rect(r,"a").width,expected,name.c_str(),"unchanged own-edge contribution");
         expect(f.rect(r,"b").width,100,name.c_str(),"B width");
         expect(f.rect(r,"b").x-f.rect(r,"a").x,expected,name.c_str(),"B offset");
@@ -346,7 +350,9 @@ static void local_table_exclusion_with_ordinary_edges() {
         Fixture f("<body><div id='a'><div id='table'><div id='row'><div id='cell'><div id='leaf'></div></div><div id='second'><div id='other'></div></div></div></div></div><div id='b'><div id='cb'></div></div></body>",css.c_str());
         auto r=f.layout(900,700);
         const std::string name=std::string("local table policy plus ordinary ")+target+" "+edge;
-        const float expected=std::strcmp(target,"#row")==0?130:230;
+        // TABLES T2: the percentage padding of a table CELL contributes nothing (Chrome 159 A = 130 for #cell{padding:0 10%} with an
+        // ordinary leaf edge as well); only the TABLE's own edges keep the earlier policy (230).
+        const float expected=(std::strcmp(target,"#row")==0||std::strcmp(target,"#cell")==0)?130:230;
         expect(f.rect(r,"a").width,expected,name.c_str(),"local exclusion contribution");
         expect(f.rect(r,"b").width,100,name.c_str(),"B width");
         expect(f.rect(r,"b").x-f.rect(r,"a").x,expected,name.c_str(),"B offset");

@@ -11,71 +11,31 @@
   "xfail": [
     {
       "id": "elements:missing:body>div[0]>table[0]>tbody[0]",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
+      "reason": "T3b (implicit <tbody>): the HTML parser does not insert the implicit tbody Chrome creates, so Chrome has a tbody box and the engine has the row directly in the table. The geometry (margin collapse of the table first child, shrink-to-fit width, cell) matches since TABLES T2."
     },
     {
       "id": "elements:missing:body>div[0]>table[0]>tbody[0]>tr[0]",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
+      "reason": "T3b (implicit <tbody>): the HTML parser does not insert the implicit tbody Chrome creates, so Chrome has a tbody box and the engine has the row directly in the table. The geometry (margin collapse of the table first child, shrink-to-fit width, cell) matches since TABLES T2."
     },
     {
       "id": "elements:missing:body>div[0]>table[0]>tbody[0]>tr[0]>td[0]",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
+      "reason": "T3b (implicit <tbody>): the HTML parser does not insert the implicit tbody Chrome creates, so Chrome has a tbody box and the engine has the row directly in the table. The geometry (margin collapse of the table first child, shrink-to-fit width, cell) matches since TABLES T2."
     },
     {
       "id": "elements:extra:body>div[0]>table[0]>tr[0]",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
+      "reason": "T3b (implicit <tbody>): the HTML parser does not insert the implicit tbody Chrome creates, so Chrome has a tbody box and the engine has the row directly in the table. The geometry (margin collapse of the table first child, shrink-to-fit width, cell) matches since TABLES T2."
     },
     {
       "id": "elements:extra:body>div[0]>table[0]>tr[0]>td[0]",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
-    },
-    {
-      "id": "box:body",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
-    },
-    {
-      "id": "box:#p",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
-    },
-    {
-      "id": "box:#t",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
-    },
-    {
-      "id": "hit:40,30",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
-    },
-    {
-      "id": "hit:120,30",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
-    },
-    {
-      "id": "hit:200,30",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
-    },
-    {
-      "id": "hit:280,30",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
-    },
-    {
-      "id": "hit:360,30",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
+      "reason": "T3b (implicit <tbody>): the HTML parser does not insert the implicit tbody Chrome creates, so Chrome has a tbody box and the engine has the row directly in the table. The geometry (margin collapse of the table first child, shrink-to-fit width, cell) matches since TABLES T2."
     },
     {
       "id": "text:body>div[0]>table[0]>tbody[0]>tr[0]>td[0]:missing",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
+      "reason": "T3b (implicit <tbody>): the HTML parser does not insert the implicit tbody Chrome creates, so Chrome has a tbody box and the engine has the row directly in the table. The geometry (margin collapse of the table first child, shrink-to-fit width, cell) matches since TABLES T2."
     },
     {
       "id": "text:body>div[0]>table[0]>tr[0]>td[0]:extra",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
-    },
-    {
-      "id": "pixels:flat:html",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
-    },
-    {
-      "id": "pixels:text-bbox:body>div[0]>table[0]>tbody[0]>tr[0]>td[0]:0",
-      "reason": "Engine gap, not G5 (validator D11): a display:table first child does not take part in parent/child margin collapsing (the engine treats it as non-collapsing content) and its shrink-to-fit width/anonymous tbody differ. Follow-up with table layout phase 2 (P1-10); do not add table to the collapsing kinds without checking layout_table_children."
+      "reason": "T3b (implicit <tbody>): the HTML parser does not insert the implicit tbody Chrome creates, so Chrome has a tbody box and the engine has the row directly in the table. The geometry (margin collapse of the table first child, shrink-to-fit width, cell) matches since TABLES T2."
     }
   ]
 }

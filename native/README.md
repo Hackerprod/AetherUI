@@ -1013,11 +1013,39 @@ callbacks. There is no callback ordering guarantee; measurement callbacks must
 remain deterministic under the existing contract. Row completion does not repeat
 in-flow nested-table layout. It uses row-local continuation records and, when
 positioned boxes were indexed, linear pointer scratch to restore cell flow then
-completion paint-index ordering. No persistent layout cache is introduced.
+completion paint-index ordering. No persistent layout cache is introduced (the T2 table model
+below lives only as long as one layout result).
 
-Spans, row-group sizing, table/row authored-height distribution, border collapse
-or spacing, anonymous table construction, baseline/vertical alignment,
-fragmentation and vertical writing remain outside this phase.
+Row-group sizing against an authored table height, anonymous table construction,
+baseline/vertical alignment, caption, col/colgroup, fragmentation and vertical writing
+remain outside this phase.
+
+### Table columns, spans and used width (TABLES T2)
+
+The column algorithm is a port of Blink's automatic and fixed table layout
+(`table_layout_algorithm.cc`, `table_layout_utils.cc`, `table_layout_algorithm_types.cc`)
+in `src/layout/table_layout.{h,cpp}` (engine independent, LayoutUnit 1/64 arithmetic) and
+`src/layout/layout_table.cpp` (grid, cell constraints, layout):
+
+* Cells are placed on a grid with `colspan` / `rowspan` (HTML attributes of `td` / `th`: 1..1000
+  and 0..65534, rowspan 0 = to the end of the row group, spans clipped to the real columns / rows).
+* Each cell has a min / max constraint (min-content and max-content including its padding and the
+  halved collapsed border, a px `width` is the max, `min-width` / `max-width` clamp, `width: N%` makes
+  a percentage column, intrinsic keywords count as `auto`). Cells of one column are merged
+  (`Encompass`), colspan cells distribute their min and max over the spanned columns afterwards.
+* The assignable width is distributed with the five-guess algorithm; ABOVE the max-content widths
+  the surplus goes to the auto columns in proportion to their max-content (not equally).
+* A table with `width:auto` is shrink-to-fit (min(max(GRIDMIN, available), GRIDMAX)); every table
+  keeps GRIDMIN as its floor against `width` / `max-width`. A flex / grid item with a forced size is
+  not floored (the columns distribute inside it). `margin:auto` centres the shrink-to-fit table.
+* `table-layout:fixed` (a sidecar field of `table_style`, not inherited) only applies with a definite
+  `width`; the first row alone decides the columns. With `width:auto` the table lays out as automatic.
+* A rowspan cell grows the rows it covers (`DistributeExcessBlockSizeToRows`, rowspan case); sections
+  that contain one are completed at their end, all others row by row exactly as before.
+* The structure and the column constraints of a table are cached per layout result: each cell is
+  measured once however often the widths are asked for (nested tables measure linearly).
+* Collapsed borders merge spanning cells over their whole perimeter and mark the inner edges
+  do-not-fill.
 
 ## Atomic shorthand declarations
 

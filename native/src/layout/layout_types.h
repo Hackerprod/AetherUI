@@ -58,6 +58,7 @@ struct table_collapsed_edge_s {
     aether_color_rgba color{};
 };
 struct table_border_grid_s;
+struct table_model_s;   // TABLES T2: sections / rows / placed cells / column constraints of one table (layout_table.cpp)
 struct aether_style_map_s;
 struct aether_layout_box_s;
 
@@ -468,6 +469,8 @@ struct aether_layout_result_s {
     // TABLES T1b: collapsed-border grids by table node, and the half borders they assign to the table and its cells.
     std::unordered_map<const aether_node_s*, std::shared_ptr<table_border_grid_s>> collapsed_grids;
     std::unordered_map<const aether_node_s*, aether_thicknessf> collapsed_borders;
+    // TABLES T2: table structure + column constraints by table node (every cell is measured once per result).
+    std::unordered_map<const aether_node_s*, std::shared_ptr<table_model_s>> table_models;
     size_t live_box_count = 0;
     bool abandoned = false;
     LayoutBoxRegistry allocated_boxes;
@@ -515,9 +518,11 @@ private:
     friend struct aether_layout_box_s;
     const std::unordered_set<const aether_layout_box_s*>* discarding_ = nullptr;
     void release_box(aether_layout_box_s* box) noexcept;
+    // mode 0: the box and its subtree; 1: the subtree only (a table row / section whose own area is tested later); 2: only the
+    // box's own content (the second pass over rows / sections).
     static aether_node_s* hit_test_recursive(aether_layout_box_s* box, float x, float y,
                                               const StyleLookup& styles, BoxStylePolicy policy,
-                                              aether_scroll_offset_fn offsets, void* data) {
+                                              aether_scroll_offset_fn offsets, void* data, int mode = 0) {
         if (!layout_box_input_alive(box) || box->ellipsis_hidden || !layout_box_unmap_visual(box, x, y)) return nullptr;
         const auto style_view = layout_box_style(box, styles, policy);
         const auto& style = style_view.scalars();
@@ -537,19 +542,34 @@ private:
         const bool clips_children =
             style.overflow_x != AETHER_OVERFLOW_VISIBLE ||
             style.overflow_y != AETHER_OVERFLOW_VISIBLE;
-        if (!clips_children || ((style.overflow_x == AETHER_OVERFLOW_VISIBLE || (x >= box->padding_box.x && x <= box->padding_box.x + box->padding_box.width)) && (style.overflow_y == AETHER_OVERFLOW_VISIBLE || (y >= box->padding_box.y && y <= box->padding_box.y + box->padding_box.height)))) {
+        if (mode != 2 && (!clips_children || ((style.overflow_x == AETHER_OVERFLOW_VISIBLE || (x >= box->padding_box.x && x <= box->padding_box.x + box->padding_box.width)) && (style.overflow_y == AETHER_OVERFLOW_VISIBLE || (y >= box->padding_box.y && y <= box->padding_box.y + box->padding_box.height))))) {
             const auto order = layout_hit_order(box, styles, policy);
-            if (order.empty()) {
-                for (auto it = box->children.rbegin(); it != box->children.rend(); ++it) {
-                    if (auto* found = hit_test_recursive(*it, child_x, child_y, styles, policy, offsets, data)) return found;
+            // TABLES T2: the area of a row / row group is painted UNDER every cell (Blink paints cell backgrounds above the
+            // rows), so a cell of an earlier row that spans down into a later row must win over that row's own box. Cells of
+            // every row first (mode 1), the rows' own content afterwards (mode 2).
+            const bool table_like = box->table_part == 1 || (box->kind == LAYOUT_BOX_ELEMENT && style.display == AETHER_DISPLAY_TABLE);
+            const auto each_child = [&](auto&& visit) -> aether_node_s* {   // reverse paint order
+                if (order.empty()) {
+                    for (auto it = box->children.rbegin(); it != box->children.rend(); ++it)
+                        if (auto* found = visit(*it)) return found;
+                } else {
+                    for (auto it = order.rbegin(); it != order.rend(); ++it)
+                        if (auto* found = visit(box->children[it->dom_index])) return found;
                 }
-            } else {
-                for (auto it = order.rbegin(); it != order.rend(); ++it) {
-                    if (auto* found = hit_test_recursive(box->children[it->dom_index], child_x, child_y, styles, policy, offsets, data)) return found;
-                }
-            }
+                return nullptr;
+            };
+            if (table_like) {
+                if (auto* found = each_child([&](aether_layout_box_s* child) {
+                        return hit_test_recursive(child, child_x, child_y, styles, policy, offsets, data, child->table_part ? 1 : 0); }))
+                    return found;
+                if (auto* found = each_child([&](aether_layout_box_s* child) -> aether_node_s* {
+                        return child->table_part ? hit_test_recursive(child, child_x, child_y, styles, policy, offsets, data, 2) : nullptr; }))
+                    return found;
+            } else if (auto* found = each_child([&](aether_layout_box_s* child) {
+                        return hit_test_recursive(child, child_x, child_y, styles, policy, offsets, data); }))
+                return found;
         }
-        if (presentation.visible && presentation.pointer_events != AETHER_POINTER_EVENTS_NONE &&
+        if (mode != 1 && presentation.visible && presentation.pointer_events != AETHER_POINTER_EVENTS_NONE &&
             layout_box_contains_own_content(box, x, y)) return layout_box_hit_owner(box);
         return nullptr;
     }

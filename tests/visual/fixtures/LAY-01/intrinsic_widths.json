@@ -11,63 +11,27 @@
   "xfail": [
     {
       "id": "elements:missing:body>div[18]>table[0]>tbody[0]",
-      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+      "reason": "T3b (implicit <tbody>): the HTML parser does not insert the implicit tbody Chrome creates (Chrome has a tbody box, the engine has the row directly in the table). The table widths and the min/max-content cells match since TABLES T2."
     },
     {
       "id": "elements:missing:body>div[18]>table[0]>tbody[0]>tr[0]",
-      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+      "reason": "T3b (implicit <tbody>): the HTML parser does not insert the implicit tbody Chrome creates (Chrome has a tbody box, the engine has the row directly in the table). The table widths and the min/max-content cells match since TABLES T2."
     },
     {
       "id": "elements:missing:body>div[19]>table[0]>tbody[0]",
-      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+      "reason": "T3b (implicit <tbody>): the HTML parser does not insert the implicit tbody Chrome creates (Chrome has a tbody box, the engine has the row directly in the table). The table widths and the min/max-content cells match since TABLES T2."
     },
     {
       "id": "elements:missing:body>div[19]>table[0]>tbody[0]>tr[0]",
-      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+      "reason": "T3b (implicit <tbody>): the HTML parser does not insert the implicit tbody Chrome creates (Chrome has a tbody box, the engine has the row directly in the table). The table widths and the min/max-content cells match since TABLES T2."
     },
     {
       "id": "elements:extra:body>div[18]>table[0]>tr[0]",
-      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
+      "reason": "T3b (implicit <tbody>): the HTML parser does not insert the implicit tbody Chrome creates (Chrome has a tbody box, the engine has the row directly in the table). The table widths and the min/max-content cells match since TABLES T2."
     },
     {
       "id": "elements:extra:body>div[19]>table[0]>tr[0]",
-      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
-    },
-    {
-      "id": "box:#t18",
-      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
-    },
-    {
-      "id": "box:#b18",
-      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
-    },
-    {
-      "id": "box:#a19",
-      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
-    },
-    {
-      "id": "box:#b19",
-      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
-    },
-    {
-      "id": "text:#b18:0:x",
-      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
-    },
-    {
-      "id": "text:#b19:0:x",
-      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
-    },
-    {
-      "id": "pixels:flat:body>div[18]",
-      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
-    },
-    {
-      "id": "pixels:flat:#a19",
-      "reason": "Table auto layout is not Chrome's (P0-10 scope: no tbody wrapper, auto table width is the full container, min-content cell width is not a lower bound only). The keyword itself is honoured on the cell (#a18 matches); table width distribution is the gap."
-    },
-    {
-      "id": "box:#a18",
-      "reason": "TABLES T1a: a table cell now takes its column's width (Chrome: the cell fills the column). The table itself is still full-container width instead of Chrome's shrink-to-fit (T2: ComputeUsedInlineSizeForTableFragment), so the single column of #t18 is 257px wide and the max-content cell stretches with it (Chrome 104.94). Before T1a the cell kept its own width and matched by accident."
+      "reason": "T3b (implicit <tbody>): the HTML parser does not insert the implicit tbody Chrome creates (Chrome has a tbody box, the engine has the row directly in the table). The table widths and the min/max-content cells match since TABLES T2."
     }
   ]
 }

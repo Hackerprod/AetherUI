@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TABLES T2 cols_nested</title>
+<style>
+/* TABLES T2 (nested tables: the inner table contributes its min/max-content to the outer cell). Arial only. */
+html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial}
+body{font-size:16px;line-height:20px;padding:10px}
+table{border-spacing:0;border-collapse:collapse;margin-bottom:12px}
+td,th{padding:2px 6px;text-align:left;vertical-align:top;border:1px solid #666;background:#eef}
+</style>
+</head>
+<body>
+<table><tbody><tr><td>outer</td><td><table style="margin:0"><tbody><tr><td>inner a</td><td>inner b longer</td></tr></tbody></table></td></tr></tbody></table>
+<table style="width:380px"><tbody><tr><td>left</td><td><table style="width:100%;margin:0"><tbody><tr><td>x</td><td>y</td></tr></tbody></table></td></tr></tbody></table>
+</body>
+</html>

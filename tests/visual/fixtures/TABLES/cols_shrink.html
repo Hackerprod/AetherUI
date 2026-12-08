@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TABLES T2 cols_shrink</title>
+<style>
+/* TABLES T2 (shrink-to-fit: width:auto tables are as wide as their max-content (clamped to the container), margin:auto centres them). Arial only. */
+html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial}
+body{font-size:16px;line-height:20px;padding:10px}
+table{border-spacing:0;border-collapse:collapse;margin-bottom:12px}
+td,th{padding:2px 6px;text-align:left;vertical-align:top;border:1px solid #666;background:#eef}
+.c{margin-left:auto;margin-right:auto}</style>
+</head>
+<body>
+<table><tbody><tr><td>one</td><td>two words</td></tr></tbody></table>
+<table class="c"><tbody><tr><td>centred</td><td>table with auto margins</td></tr></tbody></table>
+<table><tbody><tr><td>a considerably longer text that does not fit in the available width of the container and wraps</td><td>short</td></tr></tbody></table>
+</body>
+</html>

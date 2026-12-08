@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TABLES T2 cols_fixed</title>
+<style>
+/* TABLES T2 (table-layout:fixed with a definite width: the first row decides, the content does not (auto width falls back to auto)). Arial only. */
+html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial}
+body{font-size:16px;line-height:20px;padding:10px}
+table{border-spacing:0;border-collapse:collapse;margin-bottom:12px}
+td,th{padding:2px 6px;text-align:left;vertical-align:top;border:1px solid #666;background:#eef}
+table.f{table-layout:fixed;width:300px}</style>
+</head>
+<body>
+<table class="f"><tbody><tr><td style="width:60px">a very long first cell text</td><td>b</td><td>short</td></tr><tr><td>row 2</td><td>unbreakable</td><td>x</td></tr></tbody></table>
+<table style="table-layout:fixed"><tbody><tr><td style="width:60px">auto width</td><td>falls back to auto</td></tr></tbody></table>
+</body>
+</html>

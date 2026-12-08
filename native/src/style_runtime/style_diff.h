@@ -287,6 +287,7 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"scrollbar-color", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"scrollbar-gutter", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"scrollbar-width", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"table-layout", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"text-align", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"text-fill-color", DependencyPercentagePolicy::metadata, PropertyStatePolicy::alias},
     {"text-overflow", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
