@@ -67,6 +67,9 @@ std::string text_splitter_remove_comments(const std::string& source) {
 
 struct declaration_compilation_result {
     bool typography_discarded = false;
+    // The family/style/size/weight/line-height outcome is unknown (font, all, rejected longhand).
+    // Implies typography_discarded. Benign discards (below) leave it false.
+    bool typography_family_lost = false;
     std::vector<compiled_property_declaration_s> properties;
     std::vector<custom_property_declaration_s> custom;
     std::vector<compiled_content_declaration_s> content;
@@ -762,9 +765,11 @@ static declaration_compilation_result compile_declarations(
 
         if (value.empty()) { accounting.loss(style_source_loss::rejected_declaration); continue; }
         name = str_to_lower(name);
-        if (name == "font" || name == "all" || name == "font-stretch" ||
-            name == "font-feature-settings" || name == "font-variation-settings" ||
-            name == "word-spacing" || name == "unicode-bidi") result.typography_discarded = true;
+        if (name == "font" || name == "all") result.typography_discarded = result.typography_family_lost = true;
+        // Benign: unsupported, but they cannot change family, style, weight or size. Residual: a face
+        // declared with a font-stretch descriptor is not told apart by the engine (no stretch axis).
+        else if (name == "font-stretch" || name == "font-feature-settings" || name == "font-variation-settings" ||
+                 name == "word-spacing" || name == "unicode-bidi") result.typography_discarded = true;
         if (name == "backdrop-filter" || name == "-webkit-backdrop-filter") {
             value = original.substr(segment.colon + 1, segment.end - segment.colon - 1);
             css_strip_important(value);
@@ -808,7 +813,7 @@ static declaration_compilation_result compile_declarations(
           else accounting.loss(style_source_loss::rejected_declaration);
           if (name == "font-family" || name == "font-style" || name == "letter-spacing" ||
         name == "font-size" || name == "font-weight" || name == "line-height")
-            result.typography_discarded = true;
+            result.typography_discarded = result.typography_family_lost = true;
         }
     }
 
@@ -1098,6 +1103,7 @@ static aether_status_t compile_range(
                 rule.selector = std::move(sel);
                 rule.condition = frame.condition;
                 rule.typography_discarded = declarations.typography_discarded;
+                rule.typography_family_lost = declarations.typography_family_lost;
                 rule.declarations = declarations.properties;
                 rule.custom_declarations = declarations.custom;
                 rule.content_declarations = declarations.content;
@@ -1215,7 +1221,7 @@ aether_status_t style_source_compile_inline(
     std::vector<compiled_shorthand_declaration_s>& out_shorthands,
     aether_style_diagnostic_fn diagnostics_callback,
     void* diagnostics_user_data, bool* typography_discarded, style_source_accounting_s* accounting,
-    style_source_budget_s* budget, style_source_work_s* work)
+    style_source_budget_s* budget, style_source_work_s* work, bool* typography_family_lost)
 try {
     if (!source) return AETHER_ERROR_NULL_ARG;
     style_source_budget_s staged_budget = budget ? *budget : style_source_budget_s{};
@@ -1235,6 +1241,7 @@ try {
 
     charge_expansion(result,1,false,staged_budget,staged_accounting);
     if (typography_discarded) *typography_discarded = result.typography_discarded;
+    if (typography_family_lost) *typography_family_lost = result.typography_family_lost;
     out_properties = std::move(result.properties);
     out_custom = std::move(result.custom);
     out_shorthands = std::move(result.shorthands);

@@ -424,6 +424,7 @@ struct paused_keyframes_s;
 namespace aether::fontface { struct def_s; }
 struct compiled_rule_s {
     bool typography_discarded = false;
+    bool typography_family_lost = false; // implies typography_discarded
     std::shared_ptr<const paused_keyframes_s> keyframes;
     // @font-face rule (no selector/declarations): rule_id doubles as the stable face id.
     std::shared_ptr<const aether::fontface::def_s> font_face;
@@ -594,7 +595,8 @@ aether_status_t style_source_compile_inline(
     std::vector<compiled_shorthand_declaration_s>& out_shorthands,
     aether_style_diagnostic_fn diagnostics_callback,
     void* diagnostics_user_data, bool* typography_discarded = nullptr, style_source_accounting_s* accounting = nullptr,
-    style_source_budget_s* budget = nullptr, style_source_work_s* work = nullptr);
+    style_source_budget_s* budget = nullptr, style_source_work_s* work = nullptr,
+    bool* typography_family_lost = nullptr);
 
 // Internal transactional compiler shared by stylesheet, inline and substitution.
 struct style_shorthand_definition_s;

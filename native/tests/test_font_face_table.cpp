@@ -631,6 +631,58 @@ void media_face_used() {
     r = f.resolve(true);
     require(r["a"].used == token_for(id), "active again, state kept");
 }
+
+// BTN-FONT-FACE: Tailwind preflight flags every control with benign typography declarations
+// (font-feature-settings, font-variation-settings). That must not lose the used face.
+const char* kPreflightControls =
+    "button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;"
+    "font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}";
+
+void used_family_controls() {
+    Fixture f("<button id='k'>x<span id='s'>y</span></button><input id='i'><select id='e'></select><textarea id='t'></textarea>"
+              "<optgroup id='o'></optgroup><span id='p'>z</span><button id='w' style='font-feature-settings:inherit'>a</button>"
+              "<button id='x'>x<span id='xs'>y</span></button><button id='m'>m</button>");
+    f.add(std::string(kSyn) + "body{font-family:Syn;font-weight:400}" + kPreflightControls +
+          "#s{font-weight:700}#xs{font-weight:900}#m{word-spacing:2px;unicode-bidi:normal;font-stretch:condensed}");
+    const auto id400 = f.load("syn400.ttf");
+    const auto id900 = f.load("syn900.ttf");
+    auto r = f.resolve();
+    for (const char* id : {"k", "i", "e", "t", "o", "w", "p", "m"})
+        require(r[id].used == token_for(id400), std::string("control ") + id + " keeps the 400 face: [" + r[id].used + "]");
+    require(r["s"].used == token_for(id900) && r["s"].family == "Syn", "span 700 inside a button re-selects the 900 face: [" + r["s"].used + "]");
+    require(r["xs"].used == token_for(id900), "span 900 inside a button: [" + r["xs"].used + "]");
+
+    // A family-losing declaration (font shorthand is not understood) still publishes nothing.
+    Fixture g("<button id='k'>x<span id='s'>y</span></button>");
+    g.add(std::string(kSyn) + "body{font-family:Syn;font-weight:400}" + kPreflightControls + "#k{font:12px Arial}");
+    g.load("syn400.ttf"); g.load("syn900.ttf");
+    auto q = g.resolve();
+    require(q["k"].used.empty(), "font shorthand loses the family: [" + q["k"].used + "]");
+}
+
+void used_family_html_flagged() {
+    Fixture f("<div id='d'>x<span id='s'>y</span></div>");
+    f.add(std::string(kSyn) + "html{font-family:Syn;font-weight:400;font-feature-settings:normal;font-variation-settings:normal}#s{font-weight:900}");
+    const auto id400 = f.load("syn400.ttf");
+    const auto id900 = f.load("syn900.ttf");
+    auto r = f.resolve();
+    require(r["d"].used == token_for(id400), "body-level div under a flagged html keeps the 400 face: [" + r["d"].used + "]");
+    require(r["s"].used == token_for(id900), "span under it re-selects 900: [" + r["s"].used + "]");
+}
+
+void used_family_italic_through_controls() {
+    Fixture f("<div id='d'><button id='k'>x<span id='s'>y</span></button></div><button id='n'>n<span id='ns'>y</span></button>");
+    f.add(std::string(kSyn) + "@font-face{font-family:Syn;font-style:italic;font-weight:400;src:url(syn400i.ttf)}"
+          "body{font-family:Syn;font-weight:400}#d{font-style:italic}" + kPreflightControls);
+    f.load("syn400.ttf");
+    const auto id900 = f.load("syn900.ttf");
+    const auto idi = f.load("syn400i.ttf");
+    auto r = f.resolve();
+    require(r["k"].used == token_for(idi), "italic button gets the italic face: [" + r["k"].used + "]");
+    require(r["s"].used == token_for(idi), "span inside an italic button keeps the italic face: [" + r["s"].used + "]");
+    require(r["n"].used != token_for(idi) && !r["n"].used.empty(), "non-italic button does not get the italic face");
+    (void)id900;
+}
 } // namespace
 
 int main() {
@@ -643,6 +695,8 @@ int main() {
         {"used_family_with_faces", used_family_with_faces}, {"used_family_probe_only", used_family_probe_only},
         {"byte_identical_without_faces", byte_identical_without_faces}, {"invalidation", invalidation},
         {"transaction_candidate", transaction_candidate}, {"media_face_used", media_face_used},
+        {"used_family_controls", used_family_controls}, {"used_family_html_flagged", used_family_html_flagged},
+        {"used_family_italic_through_controls", used_family_italic_through_controls},
     };
     int failed = 0;
     for (const auto& c : cases) {

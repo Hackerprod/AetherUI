@@ -589,6 +589,7 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
     } else typography.noop_absence.fill(NoopAbsenceProof::local_absence);
 
     bool typography_discarded = false;
+    bool typography_family_lost = false;
     auto typography_set = [&](const std::string& name, const std::string& source) {
         if (name == "font-family") typography_parse_family(source, typography);
         else if (name == "font-style") typography_parse_style(source, typography);
@@ -630,6 +631,7 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
         AETHER_HP_ADD(matcher_calls,1);
         if (!selector_match(rule->selector, node, selector_context)) continue;
         typography_discarded = typography_discarded || rule->typography_discarded;
+        typography_family_lost = typography_family_lost || rule->typography_family_lost;
         for (const auto& declaration : rule->declarations) {
             cascade_priority_t priority{
                 declaration.important, false, rule->layer, rule->selector.specificity,
@@ -656,6 +658,7 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
     }
 
     bool typography_discarded_inline=false;
+    bool typography_family_lost_inline=false;
     std::vector<compiled_property_declaration_s> inline_properties;
     std::vector<custom_property_declaration_s> inline_custom;
     std::vector<compiled_shorthand_declaration_s> inline_shorthands;
@@ -670,7 +673,7 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
         inline_effect.inline_budget_before=runtime->source_budget;
 #endif
         const auto inline_status=style_source_compile_inline(it->second.c_str(), inline_properties, inline_custom, inline_shorthands,
-                                    runtime->diag_cb, runtime->diag_user_data, &typography_discarded_inline, &inline_accounting, &runtime->source_budget);
+                                    runtime->diag_cb, runtime->diag_user_data, &typography_discarded_inline, &inline_accounting, &runtime->source_budget, nullptr, &typography_family_lost_inline);
         require_style_status(inline_status);
 #if AETHER_EFFECT_CAPTURE
         inline_effect.inline_local=inline_accounting;
@@ -678,6 +681,7 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
 #endif
         runtime->source_accounting.merge(inline_accounting);
         typography_discarded = typography_discarded || typography_discarded_inline;
+        typography_family_lost = typography_family_lost || typography_family_lost_inline;
         for (const auto& declaration : inline_properties) {
             cascade_priority_t priority{
                 declaration.important, true, style_sheet_layer::author,
@@ -1128,7 +1132,7 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
     measure_recompute_dependencies(*measures);
     // P0-09 phase 2: the family text is measured/painted with. Nothing is published (field stays
     // empty, output byte-identical) unless the document declares @font-face or a host probe exists.
-    if ((!runtime->fonts.rules.empty() || runtime->fonts.probe) && !typography_discarded &&
+    if ((!runtime->fonts.rules.empty() || runtime->fonts.probe) && !typography_family_lost &&
         typography.family_state==TypographyFieldState::known && !typography.families.empty()) {
         if (!runtime->fonts.effective_valid) {
             runtime->fonts.effective = runtime->effective_font_faces();
@@ -1168,7 +1172,18 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
         runtime->same_stage_test_hooks->base(runtime->same_stage_test_hooks->context,node,diff.own_impact,diff.inherited_value_impact);
 #endif
     // Compare P with P, retaining genuine discarded-typography uncertainty.
-    if (typography_discarded) { typography=TypographyEvidence{}; typography.coverage_gaps |= 2; }
+    if (typography_discarded) {
+        // Benign discards (font-feature-settings, word-spacing, ...) cannot change family or style:
+        // keep them so descendants still select their own face. Everything else stays unknown and
+        // the coverage gap stays set, so every proof consumer remains conservative.
+        TypographyEvidence kept;
+        if (!typography_family_lost) {
+            kept.family_state = typography.family_state; kept.families = std::move(typography.families);
+            kept.style_state = typography.style_state; kept.font_style = std::move(typography.font_style);
+        }
+        typography = std::move(kept);
+        typography.coverage_gaps |= 2;
+    }
     const auto* previous_typography = !is_new_node &&
         found->second->node_lifetime() == node->identity &&
         found->second->node_identity() == aether_node_identity(node)
