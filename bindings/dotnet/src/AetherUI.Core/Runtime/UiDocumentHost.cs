@@ -144,6 +144,8 @@ public sealed partial class UiDocumentHost : IDisposable
         return _transitionRuntime.HasActive;
     }
     public float DpiScale => _dpiScale;
+    /// <summary>DPI-01: the layout/viewport unit is PHYSICAL pixels (the engine applies the dpi). CSS (logical) size = physical / <see cref="DpiScale"/>.</summary>
+    public SizeF LogicalViewport => new(_viewport.Width / _dpiScale, _viewport.Height / _dpiScale);
     /// <summary>Pipeline counters for deterministic performance regression tests.</summary>
     public UiDocumentHostMetrics Metrics => new(
         Interlocked.Read(ref _styleResolutionCount),
@@ -196,13 +198,16 @@ public sealed partial class UiDocumentHost : IDisposable
         }
 
         CancelScrollbarDrag();
-        var logical = new SizeF(pixelWidth / dpiScale, pixelHeight / dpiScale);
+        // DPI-01 (physical contract): the ENGINE owns the device scale. The viewport handed to the style environment is the
+        // PHYSICAL pixel size together with the dpi; the engine multiplies CSS px lengths, fonts and rem by the dpi and evaluates
+        // media queries against viewport/dpi. Nothing in the host scales again: the renderer draws display-list coordinates 1:1.
+        var logical = new SizeF(pixelWidth, pixelHeight);
         // vh/dvh/vw and media queries resolve against the style environment, which is only handed to the engine by a FULL
         // style resolve. Re-resolve when the logical size or the dpi really changed (WM_SIZE repeats the same size).
         var environmentChanged = logical != _viewport || dpiScale != _dpiScale;
         _dpiScale = dpiScale;
         _viewport = logical;
-        _renderer.Resize(pixelWidth, pixelHeight, dpiScale);
+        _renderer.Resize(pixelWidth, pixelHeight, 1f);   // display list is already physical: the backend must not apply the dpi again
         if (environmentChanged)
         {
             _styleEnvironmentDirty = true;

@@ -31,6 +31,7 @@ internal static class Program
         ("CSS variables respect string tokens and bounded expansion", CssVariableStringTests.Run),
         ("Calc retains dimensional types in length and line-height contexts", CalcDimensionalTests.Run),
         ("Viewport units vmin/vmax/dvh map and resolve in the managed binding", ViewportUnitTests.Run),
+        ("DPI-01 guard: host never scales twice (physical viewport, renderer at dpi 1, layout = dpi x dpr-1 layout)", DpiGuardTests.HostDoesNotScaleTwice),
         ("Relative percentages use the initial containing block height", RelativePercentageTests.Run),
         ("Prepared fixed context follows static and transition boundaries", FixedViewportContextBoundaries),
         ("Visibility retains layout and rebuilds contextual paint", VisibilityRetainsLayoutAndContext),
@@ -2367,13 +2368,13 @@ internal static class Program
         Assert.True(wide.ScrollableOverflowX < narrow.ScrollableOverflowX);
         Assert.Equal(narrow.ScrollableOverflowY, wide.ScrollableOverflowY);
 
-        // 480 physical pixels at 1.5 DPI remains the same 320 logical-pixel viewport.
+        // 480 physical pixels at 1.5 DPI remains the same 320 CSS-pixel viewport.
         host.SetViewport(480, 240, 1.5f);
         host.Render();
         var dpiAdjusted = Assert.NotNull(host.Layout?.FindPrimaryBox(Assert.NotNull(host.Document?.GetElementById("scroller"))));
         Assert.True(dpiAdjusted.ScrollableOverflowX > wide.ScrollableOverflowX);
         // P0-11 B3: a dpi change now re-resolves styles (before, the old environment was kept, so this used to be 140 = wide). The style
-        // runtime produces physical-pixel lengths for the environment dpi, so the range must equal a fresh host loaded at 1.5 dpi.
+        // runtime produces physical-pixel lengths for the environment dpi (and, since DPI-01, the viewport is physical too), so the range must equal a fresh host loaded at 1.5 dpi.
         using var freshRenderer = new RecordingRenderer();
         using var fresh = new UiDocumentHost(new RawMarkupComponent(markup), new ApproximateTextMeasurer(), freshRenderer, new UiHostOptions());
         fresh.SetViewport(480, 240, 1.5f);
@@ -2381,6 +2382,15 @@ internal static class Program
         var freshBox = Assert.NotNull(fresh.Layout?.FindPrimaryBox(Assert.NotNull(fresh.Document?.GetElementById("scroller"))));
         Assert.Equal(freshBox.ScrollableOverflowY, dpiAdjusted.ScrollableOverflowY);
         Assert.Equal(freshBox.ScrollableOverflowX, dpiAdjusted.ScrollableOverflowX);
+        // DPI-01 (physical contract): layout units are PHYSICAL pixels. 210 / 420 are the physical values and stay: the content is
+        // 240 x 1.5 = 360 tall inside a 100 x 1.5 = 150 scroller (210), and 900 - 480 = 420 wide (viewport 480 physical = 320 CSS px).
+        // In CSS px that is 140 / 280. (Before DPI-01 the host viewport was logical, 320, so X mixed units: 900 - 320 = 580.)
+        Assert.Equal(210f, dpiAdjusted.ScrollableOverflowY);
+        Assert.Equal(420f, dpiAdjusted.ScrollableOverflowX);
+        Assert.Equal(140f, dpiAdjusted.ScrollableOverflowY / host.DpiScale);
+        Assert.Equal(280f, dpiAdjusted.ScrollableOverflowX / host.DpiScale);
+        Assert.Equal(480f, host.Layout!.Viewport.Width);
+        Assert.Equal(240f, host.Layout!.Viewport.Height);
     }
 
     private static void NativeScrollbarChromeSupportsTwoAxisInteractionAndChaining()

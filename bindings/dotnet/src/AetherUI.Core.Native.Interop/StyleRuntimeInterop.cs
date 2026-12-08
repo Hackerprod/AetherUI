@@ -116,7 +116,7 @@ public sealed unsafe class StyleRuntimeInterop : IDisposable
     {
         NativeAbiContract.EnsureCompatible();
         var options = new RuntimeOptions { MaxVariableDepth = 32, MaxVariableExpansionLength = 65536 };
-        var environment = new RuntimeEnvironment(width, height, dpiScale, 16, 0, 0, 0);
+        var environment = new RuntimeEnvironment(width, height, dpiScale, 16 * dpiScale, 0, 0, 0);
         var optionsPtr = Marshal.AllocHGlobal(sizeof(RuntimeOptions));
         var environmentPtr = Marshal.AllocHGlobal(sizeof(RuntimeEnvironment));
         try
@@ -173,7 +173,7 @@ public sealed unsafe class StyleRuntimeInterop : IDisposable
         for (var i = 0; i < states.Count; i++)
             NativeMethods.ElementSetState(_elements[i], states[i]);
 
-        var environment = new RuntimeEnvironment(width, height, dpiScale, 16, 0, 0, 0);
+        var environment = new RuntimeEnvironment(width, height, dpiScale, 16 * dpiScale, 0, 0, 0);
         var envPtr = Marshal.AllocHGlobal(sizeof(RuntimeEnvironment));
         try
         {

@@ -188,3 +188,10 @@ Unit checks of the gates (including the P0-07 ellipsis line: accepted, spurious 
 ellipsis past the content edge, `U+2026`-only owner ignored), then four end-to-end runs (identical page passes; Chrome page with a block shifted 3 px fails on `#a`; 2/255 colour error fails on
 `#a`; 1/255 passes), strict-xfail through the full pipeline, an ABI-mismatch simulation (a copy of the DLL whose `aether_abi_version()` is patched one minor
 lower must exit 2, never 77) and the skip policy (nonexistent `CHROME_PATH`: 77, with `AETHER_VISUAL_REQUIRE=1`: 2).
+
+## Device scale (DPI-01)
+A fixture json may carry `"dpr": 1.25` (default 1, key absent = unchanged behaviour). `viewports` stay logical (CSS px). Chrome runs with
+`--force-device-scale-factor=dpr` and both sides render `round(w*dpr) x round(h*dpr)` device pixels; the capture tool is called with the
+physical `--width/--height` plus `--dpr` (the engine owns the scale: physical viewport and root font in the style environment, Direct2D at
+dpi 1). Geometry is reported and compared in CSS px, pixel gates run on device pixels. Chrome needs a logical width >= 500.
+`tests/visual/fixtures/DPI-01` is the same page at dpr 1, 1.25, 1.5 and 2.

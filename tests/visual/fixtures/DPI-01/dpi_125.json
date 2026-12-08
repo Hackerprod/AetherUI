@@ -1,0 +1,23 @@
+{
+ "viewports": [
+  [
+   500,
+   420
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "pixels:edge-away:#bg",
+   "reason": "DPI-04: device-pixel snapping at fractional dpr. A 20 CSS px background tile is 25 device px; the 50% hard colour stop falls at 12.5 device px, Chrome snaps the tile/stop to a whole device pixel, the engine anti-aliases it (two-colour edge column off by up to 128/255)."
+  },
+  {
+   "id": "pixels:text-bbox:#txt:1",
+   "reason": "Text advance difference at fractional dpr: the second line of the 20 device px paragraph is 5 px (1.5%) wider in the engine ink bbox than in Chrome (x1 351 vs 346); line breaks, line count and line boxes are equal. Chrome lays text out at the unrounded subpixel scale, the engine at the whole-pixel font size (see the font/line-height rounding decision, DPI-05 candidate); at dpr 1 and 2 this line matches."
+  }
+ ],
+ "note": "DPI-01 device-scale family: same page at devicePixelRatio 1.25. Viewport is logical (CSS px); both sides render round(500*dpr) x round(420*dpr) device px. Geometry compared in CSS px.",
+ "dpr": 1.25
+}

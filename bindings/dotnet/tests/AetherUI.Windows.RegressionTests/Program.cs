@@ -72,6 +72,8 @@ VerifyScrollTileCacheMetrics();
 Console.WriteLine("OK: Direct2D scroll tile cache metrics passed");
 VerifyRoundedAvatarPixelsThroughSwapChain();
 Console.WriteLine("OK: Direct2D WARP avatar-radius swap-chain probe passed");
+VerifyHostScalesOnceThroughDirect2D();
+Console.WriteLine("OK: UiDocumentHost scales once at dpi 1/1.25/1.5/2 through Direct2D (DPI-01 guard) passed");
 VerifyFullKanbanAvatarComposition();
 return 0;
 
@@ -153,6 +155,48 @@ static void VerifyRoundedAvatarPixelsThroughSwapChain()
             throw new InvalidOperationException(
                 $"A 24x40 box with 50% radii must remain an ellipse at dpi={dpiScale:F2}: {ellipseBounds}.");
         }
+    }
+}
+
+static void VerifyHostScalesOnceThroughDirect2D()
+{
+    // DPI-01 guard (the Windows 150% bug): the ENGINE owns the device scale, the host hands the engine the PHYSICAL viewport and the
+    // renderer draws 1:1 (dpi 1). A 100x40 CSS px red box must therefore measure round(100*dpi) x round(40*dpi) device pixels and a 40px
+    // text line must have dpi times the ink height of the dpi 1 render (+-1 px). Before the fix the box was 1.5x too large at 150%.
+    const string markup = "<style>html,body{margin:0;background:#fff}#b{width:100px;height:40px;background:#ff0000}" +
+        "#t{font-family:Arial;font-size:40px;line-height:50px;color:#000;margin-top:20px}</style><body><div id='b'></div><div id='t'>HEH</div></body>";
+    var red = new ColorRgba(1, 0, 0, 1);
+    float? baseInk = null;
+    foreach (var dpi in new[] { 1f, 1.25f, 1.5f, 2f })
+    {
+        var pw = (int)MathF.Round(300 * dpi);
+        var ph = (int)MathF.Round(200 * dpi);
+        using var window = HiddenWindow.Create(pw, ph);
+        using var renderer = new Direct2DRenderBackend(window.Handle, pw, ph, 1f, DriverType.Warp);
+        using var host = new UiDocumentHost(new RawMarkupComponent(markup), renderer, renderer, new UiHostOptions());
+        host.SetViewport(pw, ph, dpi);
+        renderer.RequestBackBufferCaptureForDiagnostics();
+        host.Render();
+        var pixels = renderer.TakeBackBufferCaptureForDiagnostics();
+        var box = FindSolidColorBounds(pixels, pw, ph, red);
+        var ew = (int)MathF.Round(100 * dpi);
+        var eh = (int)MathF.Round(40 * dpi);
+        if (box.Width != ew || box.Height != eh)
+            throw new InvalidOperationException($"DPI-01: red 100x40 box at dpi {dpi:F2} must be {ew}x{eh} device px, got {box.Width}x{box.Height}.");
+        int top = ph, bottom = -1;
+        for (var y = (int)MathF.Round(60 * dpi); y < ph; ++y)
+            for (var x = 0; x < pw; ++x)
+            {
+                var o = ((y * pw) + x) * 4;
+                if (pixels[o] < 100 && pixels[o + 1] < 100 && pixels[o + 2] < 100) { top = Math.Min(top, y); bottom = Math.Max(bottom, y); }
+            }
+        if (bottom < top) throw new InvalidOperationException($"DPI-01: no text ink at dpi {dpi:F2}.");
+        var ink = bottom - top + 1;
+        baseInk ??= ink;
+        var expected = baseInk.Value * dpi;
+        Console.WriteLine($"DPI-01 host dpi={dpi:F2}: red box {box.Width}x{box.Height}, text ink height {ink} (dpi 1: {baseInk}, expected ~{expected:F1})");
+        if (MathF.Abs(ink - expected) > 1.5f)
+            throw new InvalidOperationException($"DPI-01: text ink height at dpi {dpi:F2} is {ink}, expected {expected:F1} +-1.5 (scaled twice?).");
     }
 }
 

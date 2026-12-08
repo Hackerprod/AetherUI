@@ -27,6 +27,10 @@ internal static class TreeDump
         public List<string> TextStrings = [];
     }
 
+    // DPI-01: the engine lays out in PHYSICAL px (engine-owned scale). The dump is logical (CSS px, like getBoundingClientRect)
+    // so golden comparisons stay unit-independent: every length is divided by the capture dpr (identity at dpr 1).
+    public static float Dpr = 1f;
+
     public static (object Tree, int Count) Build(UiDocumentHost host, LayoutResult layout, DocumentNode doc)
     {
         var recs = new List<Rec>();
@@ -41,7 +45,7 @@ internal static class TreeDump
             if (!byNode.TryGetValue(box.Element, out var rec)) continue;
             var b = box.BorderBox;
             var (tx, ty) = Shift(host, layout, box.Element, true);
-            rec.TextRects.Add([R(b.X - tx), R(b.Y - ty), R(b.Width), R(b.Height)]);
+            rec.TextRects.Add([P(b.X - tx), P(b.Y - ty), P(b.Width), P(b.Height)]);
             rec.TextStrings.Add(box.Text);
         }
 
@@ -64,7 +68,7 @@ internal static class TreeDump
             {
                 var (sx, sy) = Shift(host, layout, r.Node.Parent as ElementNode, true);
                 var b = r.Box.BorderBox;
-                sub[r.Parent] = Union(sub[r.Parent], [R(b.X - sx), R(b.Y - sy), R(b.Width), R(b.Height)]);
+                sub[r.Parent] = Union(sub[r.Parent], [P(b.X - sx), P(b.Y - sy), P(b.Width), P(b.Height)]);
             }
         }
 
@@ -85,20 +89,20 @@ internal static class TreeDump
             }
             var s = box.Style;
             var (sx, sy) = s.Position == PositionKind.Fixed ? (0f, 0f) : Shift(host, layout, e.Parent as ElementNode, true);
-            float[] Rect(RectF rc) => [R(rc.X - sx), R(rc.Y - sy), R(rc.Width), R(rc.Height)];
+            float[] Rect(RectF rc) => [P(rc.X - sx), P(rc.Y - sy), P(rc.Width), P(rc.Height)];
             var off = host.GetScrollOffset(e);
             var pb = box.PaddingBox;
             elements.Add(new
             {
                 i = r.Index, tag = e.TagName, parent = r.Parent, id = e.Id ?? "", cls, hasBox = true,
                 border = Rect(box.BorderBox), margin = Rect(box.MarginBox), padding = Rect(box.PaddingBox), content = Rect(box.ContentBox),
-                sw = R(pb.Width + box.ScrollableOverflowX), sh = R(pb.Height + box.ScrollableOverflowY), cw = R(pb.Width), ch = R(pb.Height),
-                scrollTop = R(off.Y), scrollLeft = R(off.X),
+                sw = P(pb.Width + box.ScrollableOverflowX), sh = P(pb.Height + box.ScrollableOverflowY), cw = P(pb.Width), ch = P(pb.Height),
+                scrollTop = P(off.Y), scrollLeft = P(off.X),
                 text = r.TextRects, textStr = r.TextStrings,
                 transforms = s.Transforms.Select(t => new
                 {
                     kind = t.Kind.ToString().ToLowerInvariant(), x = Len(t.X), y = Len(t.Y), sx = t.ScalarX, sy = t.ScalarY, angle = t.AngleRadians,
-                    m = new[] { t.MatrixA, t.MatrixB, t.MatrixC, t.MatrixD, t.MatrixE, t.MatrixF },
+                    m = new[] { t.MatrixA, t.MatrixB, t.MatrixC, t.MatrixD, t.MatrixE / Dpr, t.MatrixF / Dpr },
                 }).ToArray(),
                 origin = new[] { Len(s.TransformOrigin.X), Len(s.TransformOrigin.Y) },
                 style = StyleOf(s),
@@ -111,20 +115,20 @@ internal static class TreeDump
             if (r.Box is null) continue;
             var bar = host.GetScrollbarGeometry(r.Node);
             foreach (var (visible, rect) in new[] { (bar.HorizontalVisible, bar.HorizontalTrack), (bar.VerticalVisible, bar.VerticalTrack) })
-                if (visible) scrollbars.Add(new { x = rect.X, y = rect.Y, w = rect.Width, h = rect.Height });
-            if (bar.Corner.Width > 0 && bar.Corner.Height > 0) scrollbars.Add(new { x = bar.Corner.X, y = bar.Corner.Y, w = bar.Corner.Width, h = bar.Corner.Height });
+                if (visible) scrollbars.Add(new { x = P(rect.X), y = P(rect.Y), w = P(rect.Width), h = P(rect.Height) });
+            if (bar.Corner.Width > 0 && bar.Corner.Height > 0) scrollbars.Add(new { x = P(bar.Corner.X), y = P(bar.Corner.Y), w = P(bar.Corner.Width), h = P(bar.Corner.Height) });
         }
 
         var body = doc.Body;
         var rootBox = body is null ? null : layout.FindPrimaryBox(body);
-        var w = layout.Viewport.Width; var h = layout.Viewport.Height;
+        var w = layout.Viewport.Width / Dpr; var h = layout.Viewport.Height / Dpr;
         return (new
         {
             n = elements.Count, elements, scrollbars,
             doc = new
             {
-                sw = Math.Max(w, (rootBox?.PaddingBox.Width ?? w) + (rootBox?.ScrollableOverflowX ?? 0f)),
-                sh = Math.Max(h, h + (rootBox?.ScrollableOverflowY ?? 0f)),
+                sw = Math.Max(w, ((rootBox?.PaddingBox.Width ?? layout.Viewport.Width) + (rootBox?.ScrollableOverflowX ?? 0f)) / Dpr),
+                sh = Math.Max(h, h + (rootBox?.ScrollableOverflowY ?? 0f) / Dpr),
             },
         }, elements.Count);
     }
@@ -149,6 +153,7 @@ internal static class TreeDump
     }
 
     private static float R(float v) => MathF.Round(v, 3);
+    private static float P(float v) => MathF.Round(v / Dpr, 3);
 
     // same rule as Program.ScrollShift: sum of the scroll offsets of the element chain, stopping below a position:fixed box
     private static (float X, float Y) Shift(UiDocumentHost host, LayoutResult layout, ElementNode? from, bool includeSelf)
@@ -172,8 +177,8 @@ internal static class TreeDump
             _ => "linear",
         };
         return l.Unit == CssUnit.Linear
-            ? new object[] { MathF.Round(l.Value, 4), unit, l.LinearPercent, l.LinearEm, l.LinearRem, l.LinearViewportWidth, l.LinearViewportHeight }
-            : new object[] { MathF.Round(l.Value, 4), unit };
+            ? new object[] { MathF.Round(l.Value / Dpr, 4), unit, l.LinearPercent, l.LinearEm, l.LinearRem, l.LinearViewportWidth, l.LinearViewportHeight }
+            : new object[] { MathF.Round(l.Unit == CssUnit.Pixels ? l.Value / Dpr : l.Value, 4), unit };
     }
 
     private static double[] Rgba(ColorRgba c) =>
@@ -193,17 +198,17 @@ internal static class TreeDump
             s.BorderStyles.Right.ToString().ToLowerInvariant(), s.BorderStyles.Bottom.ToString().ToLowerInvariant() },
         borderRadii = new[] { Corner(s.BorderRadii.TopLeft), Corner(s.BorderRadii.TopRight), Corner(s.BorderRadii.BottomRight), Corner(s.BorderRadii.BottomLeft) },
         borderRadius = Len(s.BorderRadius),
-        fontSize = s.FontSize, fontWeight = (int)s.FontWeight, fontFamily = s.FontFamily, fontUsedFamily = s.FontUsedFamily,
-        lineHeight = s.LineHeight,
+        fontSize = s.FontSize / Dpr, fontWeight = (int)s.FontWeight, fontFamily = s.FontFamily, fontUsedFamily = s.FontUsedFamily,
+        lineHeight = s.LineHeight,  // factor or px depending on the declaration: reported as computed (not divided)
         textAlign = s.TextAlign.ToString().ToLowerInvariant(), textTransform = s.TextTransform.ToString().ToLowerInvariant(),
         cursor = s.Cursor.ToString().ToLowerInvariant(), pointerEvents = s.PointerEvents.ToString().ToLowerInvariant(), visible = s.Visible,
         flexDirection = s.FlexDirection.ToString(), flexWrap = s.FlexWrap, flexGrow = s.FlexGrow, flexShrink = s.FlexShrink,
         flexBasis = new object[] { s.FlexBasis.Kind.ToString().ToLowerInvariant(), Len(s.FlexBasis.Length) },
         alignItems = s.AlignItems.ToString(), alignSelf = s.AlignSelf.ToString(), justifyContent = s.JustifyContent.ToString(),
-        gap = s.Gap,
+        gap = s.Gap / Dpr,
         inset = new[] { Len(s.Inset.Left), Len(s.Inset.Top), Len(s.Inset.Right), Len(s.Inset.Bottom) },
         boxSizing = s.BoxSizing.ToString().ToLowerInvariant(),
-        boxShadows = s.BoxShadows.Select(b => new { b.OffsetX, b.OffsetY, blur = b.BlurRadius, spread = b.SpreadRadius, color = Rgba(b.Color), b.Inset }).ToArray(),
+        boxShadows = s.BoxShadows.Select(b => new { OffsetX = b.OffsetX / Dpr, OffsetY = b.OffsetY / Dpr, blur = b.BlurRadius / Dpr, spread = b.SpreadRadius / Dpr, color = Rgba(b.Color), b.Inset }).ToArray(),
         transition = new { props = s.TransitionProperties, duration = s.TransitionDuration, delay = s.TransitionDelay },
     };
 }

@@ -282,11 +282,15 @@ def tool_abi_check(exe: Path, work: Path, dll_info: dict, tag: str = "print-abi"
 
 
 def aether_capture(exe: Path, html: Path, w: int, h: int, out_png: Path, out_json: Path, work: Path, tag: str,
-                   scroll: dict | None = None, points: list | None = None) -> dict:
+                   scroll: dict | None = None, points: list | None = None, dpr: float = 1) -> dict:
+    """DPI-01: w,h are PHYSICAL pixels (the capture tool renders at dpi 1 and the engine scales by `dpr`); dpr is appended only when != 1,
+    so the command line of every pre-existing fixture is unchanged."""
     out_png.parent.mkdir(parents=True, exist_ok=True)
     for p in (out_png, out_json):
         p.unlink(missing_ok=True)
     cmd = [str(exe), "--html", str(html), "--width", str(w), "--height", str(h), "--out-png", str(out_png), "--out-json", str(out_json)]
+    if dpr != 1:
+        cmd += ["--dpr", repr(float(dpr))]
     if scroll:
         cmd += ["--scroll", ";".join(f"{k}={v[0]},{v[1]}" for k, v in scroll.items())]
     if points:

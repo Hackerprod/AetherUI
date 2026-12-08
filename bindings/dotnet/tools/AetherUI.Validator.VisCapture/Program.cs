@@ -83,7 +83,11 @@ internal static class Program
         var w = o.Width; var h = o.Height;
         var dpiOk = HiddenWindow.TryConfigureDpi();
         using var window = new HiddenWindow(w, h);
-        using var backend = new Direct2DRenderBackend(window.Handle, w, h, o.Dpr, DriverType.Warp);
+        // DPI-01 (physical contract): --width/--height are PHYSICAL pixels; the engine scales by `dpr` through the style
+        // environment, the backend draws the display list 1:1 (dpi 1). Reported geometry is divided by dpr (CSS px).
+        var dpr = o.Dpr;
+        TreeDump.Dpr = dpr;
+        using var backend = new Direct2DRenderBackend(window.Handle, w, h, 1f, DriverType.Warp);
         var component = new AetherUI.Validator.RawHtmlFileComponent(html);
         using var host = new UiDocumentHost(component, backend, backend,
             new UiHostOptions
@@ -92,7 +96,7 @@ internal static class Program
                 // @font-face url() values in the page resolve against the HTML file's directory, like in Chrome.
                 FontBasePath = Path.GetDirectoryName(Path.GetFullPath(o.Html)),
             });
-        host.SetViewport(w, h, o.Dpr);
+        host.SetViewport(w, h, dpr);
 
         var frames = 0;
         do { host.Render(); frames++; } while ((host.NeedsRender || host.HasActiveTransitions) && frames < 8);
@@ -109,13 +113,13 @@ internal static class Program
                 var xy = entry[(eq + 1)..].Split(',');
                 var target = ResolveTarget(document, entry[..eq]) ?? throw new InvalidOperationException("scroll target not found: " + entry[..eq]);
                 host.SetScrollOffset(target, new ScrollOffset(
-                    float.Parse(xy[0], CultureInfo.InvariantCulture), float.Parse(xy[1], CultureInfo.InvariantCulture)));
+                    float.Parse(xy[0], CultureInfo.InvariantCulture) * dpr, float.Parse(xy[1], CultureInfo.InvariantCulture) * dpr));
                 do { host.Render(); frames++; } while ((host.NeedsRender || host.HasActiveTransitions) && frames < 24);
             }
             if (host.NeedsRender || host.HasActiveTransitions) return Fail(3, $"render did not settle after scrolling ({frames} frames)");
         }
 
-        backend.BeginDiagnosticCapture(new CaptureRequest(1, w, h, o.Dpr));
+        backend.BeginDiagnosticCapture(new CaptureRequest(1, w, h, 1f));
         host.Render();
         var frame = backend.TakeDiagnosticCapture(1);
         if (frame.PixelWidth != w || frame.PixelHeight != h) return Fail(4, $"captured {frame.PixelWidth}x{frame.PixelHeight}, expected {w}x{h}");
@@ -129,7 +133,7 @@ internal static class Program
         var elements = new List<object>();
         var keys = new Dictionary<ElementNode, string>();
         var scrollbars = new List<object>();
-        Walk(host, body, "body", layout, elements, keys, scrollbars, 0f, 0f);
+        Walk(host, body, "body", layout, elements, keys, scrollbars, 0f, 0f, dpr);
 
         var text = new List<object>();
         foreach (var box in layout.Root.DescendantsAndSelf())
@@ -138,16 +142,17 @@ internal static class Program
             if (!keys.TryGetValue(box.Element, out var owner)) continue;
             var b = box.BorderBox;
             var (tx, ty) = ScrollShift(host, layout, box.Element, includeSelf: true);
-            text.Add(new { owner, text = box.Text, x = b.X - tx, y = b.Y - ty, w = b.Width, h = b.Height });
+            text.Add(new { owner, text = box.Text, x = (b.X - tx) / dpr, y = (b.Y - ty) / dpr, w = b.Width / dpr, h = b.Height / dpr });
         }
 
         var hits = new List<object>();
         var hitsNative = new List<object>();
         var points = new List<(float X, float Y)>();
+        var lw = w / dpr; var lh = h / dpr;   // logical (CSS) viewport; hit points are CSS px like Chrome's
         for (var iy = 0; iy < FixedGrid; iy++)
             for (var ix = 0; ix < FixedGrid; ix++)
                 // integer points; the harness skips points within 1 px of a box edge (engine HitTest is edge-inclusive, Chrome is half-open and fuzzy at fractions)
-                points.Add((MathF.Floor(w * (ix * 2 + 1) / (FixedGrid * 2f)), MathF.Floor(h * (iy * 2 + 1) / (FixedGrid * 2f))));
+                points.Add((MathF.Floor(lw * (ix * 2 + 1) / (FixedGrid * 2f)), MathF.Floor(lh * (iy * 2 + 1) / (FixedGrid * 2f))));
         if (o.Points is not null)
             foreach (var pair in o.Points.Split(';', StringSplitOptions.RemoveEmptyEntries))
             {
@@ -157,10 +162,10 @@ internal static class Program
         foreach (var (x, y) in points)
         {
             // `hits`: the managed LayoutResult.HitTest (no clip, no scroll offsets; what every pre-P0-11 fixture is tuned to).
-            var hit = layout.HitTest(new PointF(x, y));
+            var hit = layout.HitTest(new PointF(x * dpr, y * dpr));
             hits.Add(new { x, y, key = hit is not null && keys.TryGetValue(hit, out var k) ? k : "html" });
             // `hitsNative`: the host's real pointer hit test (native, clip- and scroll-aware); gated only by fixtures with "hit": "native".
-            var nativeHit = host.ElementFromPoint(new PointF(x, y));
+            var nativeHit = host.ElementFromPoint(new PointF(x * dpr, y * dpr));
             hitsNative.Add(new { x, y, key = nativeHit is not null && keys.TryGetValue(nativeHit, out var nk) ? nk : "html" });
         }
 
@@ -168,14 +173,14 @@ internal static class Program
         var rootBox = layout.FindPrimaryBox(body);
         var docSize = new
         {
-            sw = Math.Max(w, (rootBox?.PaddingBox.Width ?? w) + (rootBox?.ScrollableOverflowX ?? 0f)),
-            sh = Math.Max(h, h + (rootBox?.ScrollableOverflowY ?? 0f)),
+            sw = Math.Max(lw, ((rootBox?.PaddingBox.Width ?? w) + (rootBox?.ScrollableOverflowX ?? 0f)) / dpr),
+            sh = Math.Max(lh, lh + (rootBox?.ScrollableOverflowY ?? 0f) / dpr),
         };
 
         var abi = Abi();
         File.WriteAllText(o.OutJson, JsonSerializer.Serialize(new
         {
-            ok = true, width = w, height = h, dpr = o.Dpr, dpiAwarenessSet = dpiOk, frames, abi,
+            ok = true, width = w, height = h, dpr, dpiAwarenessSet = dpiOk, frames, abi,
             overflowX = layout.ViewportOverflowX.ToString(), overflowY = layout.ViewportOverflowY.ToString(),
             elements, text, hits, hitsNative, doc = docSize, scrollbars,
         }, Json));
@@ -207,11 +212,11 @@ internal static class Program
                 var stem = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(o.OutPng))!, Path.GetFileNameWithoutExtension(o.OutPng));
                 foreach (var y in o.ScrollSteps[(eq + 1)..].Split(',', StringSplitOptions.RemoveEmptyEntries))
                 {
-                    host.SetScrollOffset(target, new ScrollOffset(0, float.Parse(y, CultureInfo.InvariantCulture)));
+                    host.SetScrollOffset(target, new ScrollOffset(0, float.Parse(y, CultureInfo.InvariantCulture) * TreeDump.Dpr));
                     var f = 0;
                     do { host.Render(); f++; } while ((host.NeedsRender || host.HasActiveTransitions) && f < 24);
                     var captureId = (long)(steps + 2);  // ids must increase monotonically; the first capture used 1
-                    backend.BeginDiagnosticCapture(new CaptureRequest(captureId, w, h, o.Dpr));
+                    backend.BeginDiagnosticCapture(new CaptureRequest(captureId, w, h, 1f));
                     host.Render();
                     var frame = backend.TakeDiagnosticCapture(captureId);
                     if (frame.PixelWidth != w || frame.PixelHeight != h) return Fail(4, $"captured {frame.PixelWidth}x{frame.PixelHeight}, expected {w}x{h}");
@@ -240,7 +245,7 @@ internal static class Program
     }
 
     private static void Walk(UiDocumentHost host, ElementNode e, string path, LayoutResult layout, List<object> output, Dictionary<ElementNode, string> keys,
-                             List<object> scrollbars, float shiftX, float shiftY)
+                             List<object> scrollbars, float shiftX, float shiftY, float dpr)
     {
         var id = e.Id;
         var key = string.IsNullOrEmpty(id) ? path : "#" + id;
@@ -258,14 +263,14 @@ internal static class Program
             childX += offset.X; childY += offset.Y;
             var bar = host.GetScrollbarGeometry(e);
             foreach (var (visible, rect) in new[] { (bar.HorizontalVisible, bar.HorizontalTrack), (bar.VerticalVisible, bar.VerticalTrack) })
-                if (visible) scrollbars.Add(new { x = rect.X, y = rect.Y, w = rect.Width, h = rect.Height });
-            if (bar.Corner.Width > 0 && bar.Corner.Height > 0) scrollbars.Add(new { x = bar.Corner.X, y = bar.Corner.Y, w = bar.Corner.Width, h = bar.Corner.Height });
+                if (visible) scrollbars.Add(new { x = rect.X / dpr, y = rect.Y / dpr, w = rect.Width / dpr, h = rect.Height / dpr });
+            if (bar.Corner.Width > 0 && bar.Corner.Height > 0) scrollbars.Add(new { x = bar.Corner.X / dpr, y = bar.Corner.Y / dpr, w = bar.Corner.Width / dpr, h = bar.Corner.Height / dpr });
             output.Add(new
             {
-                key, tag = e.TagName, x = b.X - sx, y = b.Y - sy, w = b.Width, h = b.Height,
+                key, tag = e.TagName, x = (b.X - sx) / dpr, y = (b.Y - sy) / dpr, w = b.Width / dpr, h = b.Height / dpr,
                 // P0-11 scroll metrics (compared by the harness only when the Chrome side has them): scrollWidth/Height = padding box + overflow
-                sw = pb.Width + box.ScrollableOverflowX, sh = pb.Height + box.ScrollableOverflowY,
-                cw = pb.Width, ch = pb.Height, ox = offset.X, oy = offset.Y,
+                sw = (pb.Width + box.ScrollableOverflowX) / dpr, sh = (pb.Height + box.ScrollableOverflowY) / dpr,
+                cw = pb.Width / dpr, ch = pb.Height / dpr, ox = offset.X / dpr, oy = offset.Y / dpr,
                 style = new
                 {
                     display = DisplayName(s.Display), position = s.Position.ToString().ToLowerInvariant(),
@@ -278,7 +283,7 @@ internal static class Program
         foreach (var child in e.Children)
         {
             if (child is not ElementNode ce) continue;
-            Walk(host, ce, $"{path}>{ce.TagName}[{index}]", layout, output, keys, scrollbars, childX, childY);
+            Walk(host, ce, $"{path}>{ce.TagName}[{index}]", layout, output, keys, scrollbars, childX, childY, dpr);
             index++;
         }
     }

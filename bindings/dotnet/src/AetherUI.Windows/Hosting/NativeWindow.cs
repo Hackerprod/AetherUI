@@ -426,7 +426,7 @@ internal sealed class NativeWindow : IDisposable
             Y = unchecked((short)(((long)lParam >> 16) & 0xffff)),
         };
         _ = NativeMethods.ScreenToClient(_windowHandle, ref screenPoint);
-        var point = new PointF(screenPoint.X / _dpiScale, screenPoint.Y / _dpiScale);
+        var point = new PointF(screenPoint.X, screenPoint.Y);   // DPI-01: physical px (the engine owns the scale)
         if (horizontal)
         {
             _host?.MouseHorizontalWheelScrolled(point, notches);
@@ -497,7 +497,7 @@ internal sealed class NativeWindow : IDisposable
         var packed = unchecked((long)lParam);
         var x = unchecked((short)(packed & 0xffff));
         var y = unchecked((short)((packed >> 16) & 0xffff));
-        return new PointF(x / _dpiScale, y / _dpiScale);
+        return new PointF(x, y);   // DPI-01: physical client px, same unit as the engine layout
     }
 
     private static UiKey? MapKey(uint key) => key switch

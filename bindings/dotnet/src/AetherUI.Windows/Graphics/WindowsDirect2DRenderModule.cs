@@ -19,6 +19,6 @@ public sealed class WindowsDirect2DRenderModule : IRenderModule<WindowsRenderTar
     {
         // Direct2DRenderBackend validates the HWND and owns all partial-allocation cleanup.
         return new Direct2DRenderBackend(target.WindowHandle,
-            viewport.PixelWidth, viewport.PixelHeight, viewport.DpiScale);
+            viewport.PixelWidth, viewport.PixelHeight, 1f);   // DPI-01: the engine scales (style environment); the backend draws 1:1
     }
 }

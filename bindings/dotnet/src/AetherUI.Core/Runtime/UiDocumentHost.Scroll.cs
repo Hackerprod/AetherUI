@@ -103,14 +103,14 @@ public sealed partial class UiDocumentHost
     /// </summary>
     public void MouseWheelScrolled(PointF point, float notches)
     {
-        ScrollByWheel(point, ScrollAxis.Vertical, -notches * 48f);
+        ScrollByWheel(point, ScrollAxis.Vertical, -notches * 48f * _dpiScale);
     }
 
     /// <summary>Routes a horizontal wheel gesture, including Shift+wheel, through nested overflow.</summary>
     public void MouseHorizontalWheelScrolled(PointF point, float notches)
     {
         // WM_MOUSEHWHEEL reports positive deltas for motion towards the right.
-        ScrollByWheel(point, ScrollAxis.Horizontal, notches * 48f);
+        ScrollByWheel(point, ScrollAxis.Horizontal, notches * 48f * _dpiScale);
     }
 
     private void ScrollByWheel(PointF point, ScrollAxis axis, float delta)

@@ -151,12 +151,14 @@ class Chrome:
         self.profiles: list[Path] = []
 
     # ------------------------------------------------------------------------------------------ process handling
-    def _flags(self, profile: Path, w: int, h: int) -> list[str]:
+    def _flags(self, profile: Path, w: int, h: int, dpr: float = 1) -> list[str]:
+        # DPI-01: dpr (fixture "dpr" key, default 1) is the Chrome deviceScaleFactor; w,h stay logical (CSS px)
+        factor = "1" if dpr == 1 else repr(float(dpr))
         return [str(self.exe), "--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions",
-                "--allow-file-access-from-files", "--force-device-scale-factor=1", "--disable-lcd-text", "--hide-scrollbars",
+                f"--allow-file-access-from-files", f"--force-device-scale-factor={factor}", "--disable-lcd-text", "--hide-scrollbars",
                 f"--user-data-dir={profile}", f"--window-size={w + 120},{h + 200}"]
 
-    def _launch(self, args: list[str], out_file: Path | None, w: int, h: int, tag: str) -> None:
+    def _launch(self, args: list[str], out_file: Path | None, w: int, h: int, tag: str, dpr: float = 1) -> None:
         """One Chrome launch with a hard timeout and one retry. out_file receives stdout (dump-dom) when given."""
         last = ""
         for attempt in (1, 2):
@@ -167,7 +169,7 @@ class Chrome:
             log.parent.mkdir(parents=True, exist_ok=True)
             stdout_path = out_file if out_file else self.work / "logs" / f"chrome-{tag}-{attempt}.out.txt"
             with open(stdout_path, "wb") as so, open(log, "wb") as se:
-                p = subprocess.Popen(self._flags(profile, w, h) + args, stdout=so, stderr=se, stdin=subprocess.DEVNULL)
+                p = subprocess.Popen(self._flags(profile, w, h, dpr) + args, stdout=so, stderr=se, stdin=subprocess.DEVNULL)
                 try:
                     rc = p.wait(timeout=LAUNCH_TIMEOUT)
                     last = f"exit {rc}"
@@ -224,8 +226,9 @@ class Chrome:
         return self._extract(dom)["fonts"]
 
     def capture(self, html: Path, w: int, h: int, tag: str, out_png: Path, scroll: dict | None = None, metrics: bool = False,
-                points: list | None = None) -> dict:
-        """Returns the geometry dict; writes the screenshot cropped to exactly WxH at out_png.
+                points: list | None = None, dpr: float = 1) -> dict:
+        """Returns the geometry dict (CSS px); writes the screenshot cropped to exactly WxH CSS px = round(W*dpr) x round(H*dpr) device px at out_png.
+        DPI-01: `dpr` > 1 runs Chrome with --force-device-scale-factor=dpr; geometry stays logical, the PNG is physical.
         P0-11: `scroll` = {element id: [x, y]} applied (scrollLeft/scrollTop) before the screenshot AND before the DOM dump (two launches);
         `metrics` adds sw/sh/cw/ch/ox/oy per element and `doc`; `points` = extra hit-test points [[x, y], ...] appended to `hits`."""
         from PIL import Image
@@ -237,19 +240,20 @@ class Chrome:
                            encoding="utf-8")
         shot = self.work / "wrappers" / f"{tag}.full.png"
         shot.unlink(missing_ok=True)
-        self._launch([f"--screenshot={shot}", wrapper.as_uri()], None, w, h, tag + "-shot")
+        self._launch([f"--screenshot={shot}", wrapper.as_uri()], None, w, h, tag + "-shot", dpr)
         if not shot.is_file():
             raise SetupError(f"Chrome produced no screenshot for {tag}")
         im = Image.open(shot)
-        if im.size[0] < w or im.size[1] < h:
-            raise SetupError(f"Chrome screenshot {im.size} smaller than the viewport {w}x{h} ({tag})")
+        pw, ph = round(w * dpr), round(h * dpr)
+        if im.size[0] < pw or im.size[1] < ph:
+            raise SetupError(f"Chrome screenshot {im.size} smaller than the viewport {pw}x{ph} ({tag})")
         out_png.parent.mkdir(parents=True, exist_ok=True)
-        im.convert("RGB").crop((0, 0, w, h)).save(out_png)
+        im.convert("RGB").crop((0, 0, pw, ph)).save(out_png)
         dom = self.work / "wrappers" / f"{tag}.dom.txt"
-        self._launch(["--virtual-time-budget=3000", "--dump-dom", wrapper.as_uri()], dom, w, h, tag + "-geo")
+        self._launch(["--virtual-time-budget=3000", "--dump-dom", wrapper.as_uri()], dom, w, h, tag + "-geo", dpr)
         geo = self._extract(dom)
         if not geo.get("ok"):
             raise SetupError(f"Chrome geometry script failed for {tag}: {geo.get('error')}")
-        if (geo["iw"], geo["ih"]) != (w, h) or geo["dpr"] != 1:
-            raise SetupError(f"Chrome iframe viewport is {geo['iw']}x{geo['ih']} dpr {geo['dpr']}, expected {w}x{h} dpr 1 ({tag})")
+        if (geo["iw"], geo["ih"]) != (w, h) or abs(geo["dpr"] - dpr) > 1e-6:
+            raise SetupError(f"Chrome iframe viewport is {geo['iw']}x{geo['ih']} dpr {geo['dpr']}, expected {w}x{h} dpr {dpr} ({tag})")
         return geo

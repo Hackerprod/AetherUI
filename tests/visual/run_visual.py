@@ -76,6 +76,10 @@ def run_case(ctx: Context, item: str, name: str, html: Path, spec: dict, w: int,
     # P0-11 fixture keys (all optional): "scroll" {id: [x, y]} offsets applied on both sides, "scroll_metrics" (default: true when "scroll"
     # is declared) adds the scroll metric gates, "hit_points" extra hit-test points, "hit": "native" gates the host's native hit test.
     scroll = spec.get("scroll") or {}
+    # DPI-01: optional "dpr" (default 1, unchanged behaviour). Viewports stay logical (CSS px); the images are physical round(w*dpr) x round(h*dpr);
+    # geometry (both sides) is compared in logical px, pixels in device px.
+    dpr = float(spec.get("dpr", 1))
+    pw, ph = (w, h) if dpr == 1 else (round(w * dpr), round(h * dpr))
     metrics = bool(spec.get("scroll_metrics", bool(scroll)))
     points = spec.get("hit_points") or []
     t0 = time.time()
@@ -86,7 +90,7 @@ def run_case(ctx: Context, item: str, name: str, html: Path, spec: dict, w: int,
         chrome_geo = json.loads(exp_geo.read_text("utf-8"))
     else:
         chrome_geo = ctx.chrome.capture(chrome_html or html, w, h, tag.replace("@", "_"), chrome_png,
-                                        scroll=scroll, metrics=metrics, points=points)
+                                        scroll=scroll, metrics=metrics, points=points, dpr=dpr)
         if ctx.update:
             exp_png.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(chrome_png, exp_png)
@@ -98,8 +102,8 @@ def run_case(ctx: Context, item: str, name: str, html: Path, spec: dict, w: int,
     t1 = time.time()
 
     aether_png, aether_json = out / f"{name}@{vp}.aether.png", out / f"{name}@{vp}.aether.json"
-    aether = vis_env.aether_capture(ctx.exe, html, w, h, aether_png, aether_json, ctx.work, tag.replace("@", "_"),
-                                    scroll=scroll, points=points)
+    aether = vis_env.aether_capture(ctx.exe, html, pw, ph, aether_png, aether_json, ctx.work, tag.replace("@", "_"),
+                                    scroll=scroll, points=points, dpr=dpr)
     t2 = time.time()
 
     tol = vc.load_tolerances(ctx.tol_default, spec)
@@ -108,13 +112,17 @@ def run_case(ctx: Context, item: str, name: str, html: Path, spec: dict, w: int,
     txt = vc.compare_text(chrome_geo, aether, tol)
     c_rgb = np.asarray(Image.open(chrome_png).convert("RGB"))
     a_rgba = np.asarray(Image.open(aether_png).convert("RGBA"))
-    pix, diff = vc.compare_pixels(c_rgb, a_rgba, chrome_geo, tol, aether.get("scrollbars"))
+    if dpr == 1:
+        pix, diff = vc.compare_pixels(c_rgb, a_rgba, chrome_geo, tol, aether.get("scrollbars"))
+    else:
+        pix, diff = vc.compare_pixels(c_rgb, a_rgba, vc.scale_geometry(chrome_geo, dpr), tol,
+                                      vc.scale_rects(aether.get("scrollbars"), dpr))
     findings = geo.findings + txt.findings + pix.findings
     Image.fromarray(diff).save(out / f"{name}@{vp}.diff.png")
-    montage = Image.new("RGB", (w * 3 + 8, h), (40, 40, 40))
+    montage = Image.new("RGB", (pw * 3 + 8, ph), (40, 40, 40))
     montage.paste(Image.fromarray(c_rgb), (0, 0))
-    montage.paste(Image.fromarray(a_rgba[:, :, :3]), (w + 4, 0))
-    montage.paste(Image.fromarray(diff), (2 * w + 8, 0))
+    montage.paste(Image.fromarray(a_rgba[:, :, :3]), (pw + 4, 0))
+    montage.paste(Image.fromarray(diff), (2 * pw + 8, 0))
     montage.save(out / f"{name}@{vp}.cmp.png")
 
     xf = spec.get("xfail", []) if xfail_override is None else xfail_override

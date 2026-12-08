@@ -252,6 +252,26 @@ def compare_text(chrome: dict, aether: dict, tol: dict) -> Result:
 
 # ------------------------------------------------------------------------------------------------ pixels
 
+def scale_geometry(geo: dict, dpr: float) -> dict:
+    """DPI-01: Chrome geometry is logical (CSS px); the pixel gates work on device pixels, so every rect is multiplied by dpr.
+    Only used when a fixture declares dpr != 1."""
+    out = copy.deepcopy(geo)
+    for e in out["elements"]:
+        for k in ("x", "y", "w", "h", "px", "py", "pw", "ph"):
+            if k in e:
+                e[k] = e[k] * dpr
+    for t in out["text"]:
+        for k in ("x", "y", "w", "h"):
+            t[k] = t[k] * dpr
+    return out
+
+
+def scale_rects(rects: list[dict] | None, dpr: float) -> list[dict] | None:
+    if not rects:
+        return rects
+    return [{"x": r["x"] * dpr, "y": r["y"] * dpr, "w": r["w"] * dpr, "h": r["h"] * dpr} for r in rects]
+
+
 def _spread_mask(c: np.ndarray, thr: int) -> np.ndarray:
     h, w = c.shape[:2]
     p = np.pad(c, ((1, 1), (1, 1), (0, 0)), mode="edge")

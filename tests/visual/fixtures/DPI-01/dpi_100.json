@@ -1,0 +1,13 @@
+{
+ "viewports": [
+  [
+   500,
+   420
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [],
+ "note": "DPI-01 device-scale family: same page at devicePixelRatio 1. Viewport is logical (CSS px); both sides render round(500*dpr) x round(420*dpr) device px. Geometry compared in CSS px."
+}

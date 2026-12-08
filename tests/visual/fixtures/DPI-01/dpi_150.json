@@ -1,0 +1,27 @@
+{
+ "viewports": [
+  [
+   500,
+   420
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "box:#brd",
+   "reason": "DPI-04: device-pixel snapping of borders at fractional dpr. Chrome floors the 1px border to 1 device px (0.667 CSS px), so #brd is 81.333 x 25.333 CSS px; the engine keeps 1.5 device px (82 x 26). The box itself differs."
+  },
+  {
+   "id": "box:#media",
+   "reason": "DPI-04: device-pixel snapping of borders at fractional dpr. Chrome floors the 1px border to 1 device px (0.667 CSS px), so #brd is 81.333 x 25.333 CSS px; the engine keeps 1.5 device px (82 x 26). Everything below #brd is shifted by the 0.667 CSS px accumulated difference (#media)."
+  },
+  {
+   "id": "box:#bg",
+   "reason": "DPI-04: device-pixel snapping of borders at fractional dpr. Chrome floors the 1px border to 1 device px (0.667 CSS px), so #brd is 81.333 x 25.333 CSS px; the engine keeps 1.5 device px (82 x 26). Everything below #brd is shifted by the 0.667 CSS px accumulated difference (#bg)."
+  }
+ ],
+ "note": "DPI-01 device-scale family: same page at devicePixelRatio 1.5. Viewport is logical (CSS px); both sides render round(500*dpr) x round(420*dpr) device px. Geometry compared in CSS px.",
+ "dpr": 1.5
+}
