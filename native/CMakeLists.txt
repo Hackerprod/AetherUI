@@ -1564,6 +1564,10 @@ if(AETHERUI_BUILD_TESTS)
     target_include_directories(aether_font_face_table_test PRIVATE src)
     target_link_libraries(aether_font_face_table_test PRIVATE AetherUI::Core)
     add_test(NAME aether.font-face-table COMMAND aether_font_face_table_test)
+    add_executable(aether_font_face_diagnostics_test tests/test_font_face_diagnostics.cpp src/style_runtime/css_variable_tokens.cpp)
+    target_include_directories(aether_font_face_diagnostics_test PRIVATE src)
+    target_link_libraries(aether_font_face_diagnostics_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.font-face-diagnostics COMMAND aether_font_face_diagnostics_test)
 
     # Token equivalence and deterministic work-limit tests stay private.
     add_executable(aether_css_variable_boundaries_test tests/test_css_variable_boundaries.cpp
