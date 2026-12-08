@@ -170,6 +170,10 @@ struct aether_layout_box_s {
     // atomic inline box (NaN otherwise). Translates with the box geometry; used as the static position of
     // out-of-flow siblings, which stay at the line top while the in-flow content shifts to the baseline.
     float inline_line_top = NAN;
+    // V1a: vertical offset (down positive) of the baseline of this fragment / atomic box from the baseline of the line it sits on, set by
+    // `vertical-align` (its own shift plus its ancestors'). Container baselines (inline-block, flex item) subtract it: Blink takes the baseline
+    // of the LAST LINE, not of a shifted box in it. Translates with nothing (an offset, not a position).
+    float inline_baseline_shift = 0.f;
     // P0-05b: a flex item of the FIRST line of a horizontal-tb row container that participates in baseline
     // alignment (the container's own baseline then comes from it, CSS Flexbox 8.5). Never set for grid/column.
     bool flex_baseline_item = false;
@@ -624,6 +628,8 @@ inline LayoutHitOrderView layout_hit_order(const aether_layout_box_s* box,
 /* ── Layout engine (stateless; mutable per-layout scratch) ──────── */
 
 struct initial_canvas_dimensions { float width, height; };
+// V1a (ABI 0.48): host font metrics of one font (CSS px). Resolved by layout_font_metrics.
+struct layout_font_metrics_s { float ascent = 0.f, descent = 0.f, x_height = 0.f; };
 struct aether_layout_engine_s {
 private:
     friend class aether::layout::SyntheticTextTestIssuer;
@@ -667,6 +673,11 @@ public:
     // SCROLL-GUTTER (ABI 0.47): default overlay (bars take no layout space).
     bool                    scrollbar_classic = false;
     float                   scrollbar_auto_px = 15.f;
+    // V1a (ABI 0.48): host font metrics for vertical-align. The cache lives for one layout call (cleared when it starts), so a changed
+    // @font-face registry between layouts never sees stale data.
+    aether_font_metrics_fn  font_metrics_fn = nullptr;
+    void*                   font_metrics_data = nullptr;
+    mutable std::unordered_map<std::string, layout_font_metrics_s> font_metrics_cache;
 };
 
 bool aether_overflow_is_scroll_container(int32_t overflow);
@@ -694,7 +705,7 @@ inline bool layout_box_has_dynamic_scroll(const aether_layout_result_s* layout,
 /* Complete independent C callback copies; pinned immutable input is never exposed. */
 inline aether_text_metrics_t engine_measure_text(
     const aether_layout_engine_s* e, const char* text,
-    const BoxStyleSnapshot* style, float max_width, aether_node_s* node = nullptr)
+    const BoxStyleSnapshot* style, float max_width, aether_node_s* node = nullptr, bool force_normal_line_height = false)
 {
     if (e && e->html_ltr_bridge()) {
         if (e->text_selection() || e->contextual_text_measurer || e->text_measurer)
@@ -718,7 +729,8 @@ inline aether_text_metrics_t engine_measure_text(
     if (e->contextual_text_measurer) {
         const auto measures = e->measure_styles ? e->measure_styles->lookup_measures(node) : std::nullopt;
         float used = aether::style::measure_used_line_height(measures ? &*measures : nullptr, style->scalars());
-        if ((e->text_measure_options & AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE) && measures && measures->line_height().kind == measure_line_height_kind_e::normal) used = -1.f;
+        if ((e->text_measure_options & AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE) &&
+            ((measures && measures->line_height().kind == measure_line_height_kind_e::normal) || force_normal_line_height)) used = -1.f;
         if (!std::isfinite(used)) throw std::overflow_error("Non-finite callback line height");
         const auto callback = e->contextual_text_measurer; void* data = e->contextual_text_measurer_data;
         metrics = callback(text, copy.get(), used, max_width, data);
@@ -735,6 +747,56 @@ inline aether_text_metrics_t engine_measure_text(
     return metrics;
 }
 
+
+// V1a (ABI 0.48): font ascent / descent / x-height of `style` for `vertical-align` (middle: parent x-height; text-top / text-bottom:
+// parent ascent / descent). Blink: platform/fonts/simple_font_data.cc:147-167 (ascent / descent rounded to whole px, fXHeight raw, and
+// `ascent * 0.56` when the face has no x-height), inline_box_state.cc:1419-1426 (middle reads the raw XHeight()). One host call per distinct
+// font and layout call. A missing callback, a non-OK status or a non-finite / non-positive value is "unknown": ascent / descent then come
+// from the host's `normal` strut of the same style (baseline = A + floor(gap / 2), height = A + D + gap: exact for a face without line gap,
+// A is off by floor(gap / 2) and D by ceil(gap / 2) otherwise) and the x-height is 0.56 x ascent.
+inline layout_font_metrics_s layout_font_metrics(const aether_layout_engine_s* e, const BoxStyleSnapshot& style, aether_node_s* node = nullptr) {
+    std::string key = style.text_family();
+    key.push_back('\0');
+    const float size = style.font_size;
+    key.append(reinterpret_cast<const char*>(&size), sizeof(size));
+    key.append(reinterpret_cast<const char*>(&style.font_weight), sizeof(style.font_weight));
+    const auto cached = e->font_metrics_cache.find(key);
+    if (cached != e->font_metrics_cache.end()) return cached->second;
+    layout_font_metrics_s out;
+    if (e->font_metrics_fn) {
+        const auto lifetime = e->measure_document;
+        const CallbackEpochGuard guard(lifetime);
+        std::shared_ptr<node_identity_s> identity;
+        if (node && e->measure_styles) {
+            if (const auto* record = e->measure_styles->lookup_record(node)) identity = record->node_lifetime();
+        }
+        const auto valid_node = [&]() { return !identity || (identity->owner == node && identity->alive && identity->attached); };
+        if (!valid_node()) throw std::runtime_error("Retired font metrics node");
+        aether::style::CallbackStyleCopy copy;
+        const auto status = copy.prepare(style.view());
+        if (status == AETHER_ERROR_OUT_OF_MEMORY) throw std::bad_alloc();
+        if (status != AETHER_OK) throw std::runtime_error("Invalid callback style");
+        aether_font_metrics_t host{};
+        host.size = sizeof(host);
+        const auto callback = e->font_metrics_fn; void* data = e->font_metrics_data;
+        const auto result = callback(copy.get(), &host, data);
+        if (!guard.valid() || !valid_node()) throw std::runtime_error("DOM mutated during font metrics");
+        if (result == AETHER_OK) {
+            const auto usable = [](float v) { return std::isfinite(v) && v > 0.f; };
+            if (usable(host.ascent)) out.ascent = host.ascent;
+            if (usable(host.descent)) out.descent = host.descent;
+            if (usable(host.x_height)) out.x_height = host.x_height;
+        }
+    }
+    if (!(out.ascent > 0.f) || !(out.descent > 0.f)) {
+        const auto strut = engine_measure_text(e, "", &style, 0.f, node, true);
+        if (!(out.ascent > 0.f)) out.ascent = strut.baseline;
+        if (!(out.descent > 0.f)) out.descent = std::max(0.f, strut.height - strut.baseline);
+    }
+    if (!(out.x_height > 0.f)) out.x_height = 0.56f * out.ascent;
+    e->font_metrics_cache.emplace(std::move(key), out);
+    return out;
+}
 
 // Intrinsic and final fragments use this same explicit selection. Legacy is
 // the default; choosing native is never permission to fall back to callbacks.

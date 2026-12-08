@@ -23,6 +23,10 @@ public readonly record struct NativeRect(float X, float Y, float Width, float He
 [StructLayout(LayoutKind.Sequential)]
 public readonly record struct NativeScrollOffset(float X, float Y);
 
+/// <summary>aether_font_metrics_t (ABI 0.48, aether_contextual_layout.h): { uint32 size; float ascent; float descent; float x_height }, 16 bytes. The engine sets Size.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public readonly record struct NativeFontMetrics(uint Size, float Ascent, float Descent, float XHeight);
+
 /// <summary>aether_scrollbar_model_t (ABI 0.47, aether_contextual_layout.h): { uint32 size; int32 classic; float auto_px; uint32 reserved }.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct NativeScrollbarModel(uint Size, int Classic, float AutoPx, uint Reserved);
@@ -207,6 +211,9 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(Lib, EntryPoint = "aether_layout_set_scrollbar_model")]
     internal static partial int LayoutSetScrollbarModel(IntPtr engine, in NativeScrollbarModel model);
+
+    [LibraryImport(Lib, EntryPoint = "aether_layout_set_font_metrics")]
+    internal static partial int LayoutSetFontMetrics(IntPtr engine, IntPtr callback, IntPtr data);
 
     [LibraryImport(Lib, EntryPoint = "aether_layout_destroy")]
     internal static partial void LayoutDestroy(IntPtr engine);

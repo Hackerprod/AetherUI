@@ -2047,6 +2047,12 @@ if(AETHERUI_BUILD_TESTS)
     target_include_directories(aether_table_style_parse_test PRIVATE include src)
     target_compile_definitions(aether_table_style_parse_test PRIVATE AETHER_EXPORTS)
     add_test(NAME aether.table-style-parse COMMAND aether_table_style_parse_test)
+    # V1a (ABI 0.48): aether_layout_set_font_metrics, capability bit 12, the engine helper (cache, fallbacks) reads private layout state.
+    add_executable(aether_font_metrics_abi_test tests/test_font_metrics_abi.cpp
+        $<TARGET_OBJECTS:aether_flex_text_test_core>)
+    target_include_directories(aether_font_metrics_abi_test PRIVATE include src)
+    target_compile_definitions(aether_font_metrics_abi_test PRIVATE AETHER_EXPORTS)
+    add_test(NAME aether.font-metrics-abi COMMAND aether_font_metrics_abi_test)
     # V1a: vertical-align parsing / cascade / non-inheritance / UA sub+sup read the private measure sidecar.
     add_executable(aether_valign_parse_test tests/test_valign_parse.cpp
         $<TARGET_OBJECTS:aether_flex_text_test_core>)

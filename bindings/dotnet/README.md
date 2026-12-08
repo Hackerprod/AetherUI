@@ -240,8 +240,8 @@ regression suite is not evidence that .NET integration or rendering tests ran.
 
 `AetherUI.Core.Native.Interop` validates `aether_abi_version()` and the capability bits the managed
 pipeline requires (including input-hit-test bit 5 and layout-transition-context bit 6, required mask `0x7F`, known mask `0x7FF`) before any native handle is created — a mismatch fails at startup, not partway
-through a render. The binding expects exactly ABI 0.46.0 (`NativeAbiContract.ExpectedMajor/Minor/Patch`)
-and required mask `0x7F` (the full known mask is `0x7FF`, see `NativeAbiContract.KnownCapabilities`); the 0.35-0.46 additions (surface, html-ltr, interaction, b0 source
+through a render. The binding expects exactly ABI 0.48.0 (`NativeAbiContract.ExpectedMajor/Minor/Patch`)
+and required mask `0x7F` (the full known mask is `0x1FFF`, see `NativeAbiContract.KnownCapabilities`); the 0.35-0.48 additions (surface, html-ltr, interaction, b0 source
 APIs, @font-face face table / `font_used_family`, capability bits 7/8/10; 0.45 appends enum values only: `JustifyContent.SpaceAround/SpaceEvenly`, `AlignItems/AlignSelf.Baseline`, no capability bit; 0.46 appends `float letter_spacing` to the computed style (1416 -> 1424 bytes) and to the three text payloads (command offsets 128/140/148, command size unchanged), no capability bit: the engine adds `letter_spacing x grapheme clusters` to every measured width, so a host measurer must NOT add it again and only applies it when painting; bit 9 text-measure options is opt-in at runtime: the Windows host registers it only when its measurer implements `ITextMeasurerLineHeight`) are additive and not bound by .NET. An older runtime reporting
 `0x1F` fails the version/capability check before the new symbol is called.
 
@@ -263,6 +263,16 @@ by one font size, `TextPaintExtent`). Other measurers (`ApproximateTextMeasurer`
 Known gaps: Linux/Pango not converted; form controls keep their `max(1.1 fs, 1.2 fs)` minimum height (19.2 against Chrome's 18 for a 16px `normal`
 input); the UA `body` rule shadows an author `html { line-height; font-family }` (LH-03); atomic inline boxes are top-aligned instead of
 baseline-aligned and the strut is a minimum height, not an ascent/descent pair (LH-02).
+
+### Font metrics and `vertical-align` (V1a, ABI 0.48)
+
+0.47 added the opt-in scrollbar model (capability bit 11, `NativeLayoutInterop.SetScrollbarModel`); 0.48 adds capability bit 12 and
+`aether_layout_set_font_metrics`: a host whose measurer implements `ITextMeasurerLineHeight` AND `ITextMeasurerFontMetrics` (the Windows Direct2D
+backend does) answers the engine with the face's ascent / descent (whole px, no leading) and x-height (`IDWriteFontFace.Metrics.xHeight`, the OS/2
+sxHeight, not rounded), resolved like the line metrics (generic families, `@aether-face` tokens, weight; cached per family and weight). The engine asks
+once per distinct font and layout call, only for `vertical-align: middle` (parent x-height) and `text-top` / `text-bottom` (parent ascent / descent).
+A host that answers 0 / does not implement it gets the documented fallback (ascent / descent from the `normal` strut, x-height 0.56 x ascent, Blink
+`simple_font_data.cc:165`). Cairo/Pango (Linux) never enters the baseline model, so `vertical-align` is inert there and the callback is not implemented.
 
 ### `@font-face` ttf/otf on the Windows host (P0-09 phase 3, ABI 0.42)
 

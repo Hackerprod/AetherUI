@@ -61,6 +61,8 @@ VerifyFontFacesThroughDirectWrite();
 Console.WriteLine("OK: @font-face faces through DirectWrite (P0-09 phase 3) passed");
 VerifyGenericFamiliesThroughDirectWrite();
 Console.WriteLine("OK: generic family mapping and family lists through DirectWrite (P0-09 phase 4) passed");
+VerifyFontMetricsThroughBackend();
+Console.WriteLine("OK: DirectWrite host answers font metrics (x-height, ascent, descent) for vertical-align (V1a, ABI 0.48) passed");
 VerifyMeasureTextIgnoresLetterSpacing();
 VerifyLetterSpacingInk();
 VerifyLetterSpacingKeepsKerning();
@@ -823,6 +825,40 @@ static void VerifyGenericFamiliesThroughDirectWrite()
     }
 }
 
+static void VerifyFontMetricsThroughBackend()
+{
+    // V1a (ABI 0.48): the host answers the native font metrics callback from the DirectWrite face (IDWriteFontFace.Metrics: ascent / descent
+    // rounded like Blink's SimpleFontData, x-height = the OS/2 sxHeight NOT rounded). Reference: Chrome 159 `ex` probes (width of `1ex`
+    // at 2048 px): Arial 1062, Segoe UI 1024; fonts without sxHeight (the synthetic test fonts) report 0.5 em in DirectWrite AND Chrome.
+    using var window = HiddenWindow.Create();
+    using var backend = new Direct2DRenderBackend(window.Handle, 96, 64, 1);
+    ITextMeasurerFontMetrics host = backend;
+    FontFaceMetrics Of(string family, float size, UiFontWeight weight = UiFontWeight.Normal, string used = "") =>
+        host.GetFontMetrics(new ComputedStyle { FontFamily = family, FontUsedFamily = used, FontSize = size, FontWeight = weight });
+    void Near(float actual, float expected, string what, float tolerance = .001f)
+    {
+        if (MathF.Abs(actual - expected) > tolerance) throw new InvalidOperationException($"font metrics {what}: expected {expected}, got {actual}");
+    }
+
+    var arial16 = Of("Arial", 16);
+    Near(arial16.XHeight, 16f * 1062f / 2048f, "Arial 16px x-height (8.2969)");
+    Near(arial16.Ascent, 14f, "Arial 16px ascent (round(.9053 x 16))");
+    Near(arial16.Descent, 3f, "Arial 16px descent (round(.2119 x 16))");
+    Near(Of("Arial", 2048).XHeight, 1062f, "Arial at 2048px = the Chrome `ex` probe", .01f);
+    Near(Of("Arial", 50).XHeight, 50f * 1062f / 2048f, "Arial 50px x-height is not rounded", .002f);
+    Near(Of("Segoe UI", 2048).XHeight, 1024f, "Segoe UI at 2048px = the Chrome `ex` probe", .01f);
+    Near(Of("Segoe UI", 16).XHeight, 8f, "Segoe UI 16px x-height = 0.5 em");
+    var bold = Of("Arial", 16, UiFontWeight.Bold);
+    if (!(bold.XHeight > 0f && bold.Ascent > 0f && bold.Descent > 0f)) throw new InvalidOperationException("font metrics: Arial Bold must resolve");
+    var generic = Of("sans-serif", 16);
+    if (!(generic.XHeight > 0f && generic.Ascent > 0f)) throw new InvalidOperationException("font metrics: a generic family must resolve through the font name resolver");
+    var unknown = Of("Definitely Not A Font", 16);
+    if (!(unknown.Ascent >= 0f && unknown.XHeight >= 0f)) throw new InvalidOperationException("font metrics: an unknown family must answer (0 = unknown, the engine falls back)");
+    // The line metrics of the same face stay the single source of ascent / descent (no second rounding rule).
+    var line = ((ITextMeasurerLineHeight)backend).MeasureText("", new ComputedStyle { FontFamily = "Arial", FontSize = 16 }, -1);
+    Near(arial16.Ascent + arial16.Descent + 1f, line.Height, "ascent + descent + gap = the `normal` strut height of Arial 16px");
+}
+
 static void VerifyFontFacesThroughDirectWrite()
 {
     // Synthetic fonts (units-per-em 1000, rectangles): AetherSyn 400 A600 B500 C400 space300, AetherSyn 900 A700 B600 C500 space300,
@@ -895,6 +931,16 @@ static void VerifyFontFacesThroughDirectWrite()
     var empty = Measure(4, "", used: -1);
     Near(empty.Width, 0, "empty text width");
     Near(empty.Height, 140, "the strut of the tall face");
+
+    // V1a (ABI 0.48): font metrics of the token families. These fonts carry no OS/2 sxHeight: DirectWrite (and Chrome's `ex`) say 0.5 em.
+    ITextMeasurerFontMetrics faceMetrics = backend;
+    FontFaceMetrics TokenMetrics(uint id, float size = 100) => faceMetrics.GetFontMetrics(Style(id, size));
+    var synMetrics = TokenMetrics(1);
+    Near(synMetrics.XHeight, 50, "AetherSyn x-height 0.5 em"); Near(synMetrics.Ascent, 80, "AetherSyn ascent"); Near(synMetrics.Descent, 20, "AetherSyn descent");
+    var tallMetrics = TokenMetrics(4);
+    Near(tallMetrics.XHeight, 50, "AetherTall x-height 0.5 em"); Near(tallMetrics.Ascent, 100, "AetherTall ascent"); Near(tallMetrics.Descent, 40, "AetherTall descent");
+    Near(TokenMetrics(3, 20).XHeight, 10, "AetherIcons x-height at 20px", .01f);
+    Near(TokenMetrics(99).Ascent, faceMetrics.GetFontMetrics(new ComputedStyle { FontFamily = "Segoe UI", FontSize = 100 }).Ascent, "an unknown token uses Segoe UI metrics");
 
     // Distinct tokens, and a family list of an unregistered token degrades to the default face instead of throwing.
     var stale = measurer.MeasureText("AB", new ComputedStyle { FontFamily = "Arial", FontUsedFamily = FontFaceToken.Name(99), FontSize = 100 }, -1);

@@ -114,6 +114,7 @@ aether_layout_box_s* clone_box_tree(aether_layout_result_s* destination, const a
     box->margin_before_set = source->margin_before_set; box->margin_after_set = source->margin_after_set;
     box->own_relative_dx = source->own_relative_dx; box->own_relative_dy = source->own_relative_dy;
     box->inline_line_top = source->inline_line_top;
+    box->inline_baseline_shift = source->inline_baseline_shift;
     box->flex_baseline_item = source->flex_baseline_item;
     box->ellipsis_hidden = source->ellipsis_hidden;
     box->used_border = source->used_border; box->margin_box = source->margin_box;

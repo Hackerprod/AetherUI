@@ -9,7 +9,7 @@ namespace AetherUI.Windows.Graphics;
 /// Design-unit metrics of the DirectWrite face that draws a family/weight (IDWriteFontFace.Metrics: the same
 /// data Chrome's Skia backend uses, e.g. the win metrics of Consolas/Calibri, typo metrics of Inter).
 /// </summary>
-internal readonly record struct DirectWriteFaceMetrics(float Ascent, float Descent, float LineGap, float UnitsPerEm)
+internal readonly record struct DirectWriteFaceMetrics(float Ascent, float Descent, float LineGap, float UnitsPerEm, float XHeight = 0f)
 {
     /// <summary>Spacing is not forced for a rectangle taller than this many natural lines (form-control content boxes).</summary>
     internal const float MaximumLinesPerRectangle = 4f;
@@ -34,7 +34,7 @@ internal readonly record struct DirectWriteFaceMetrics(float Ascent, float Desce
                     (DWriteFontWeight)(ushort)weight, FontStretch.Normal, Vortice.DirectWrite.FontStyle.Normal);
                 using var face = font.CreateFontFace();
                 var m = face.Metrics;
-                return m.DesignUnitsPerEm == 0 ? null : new DirectWriteFaceMetrics(m.Ascent, m.Descent, m.LineGap, m.DesignUnitsPerEm);
+                return m.DesignUnitsPerEm == 0 ? null : new DirectWriteFaceMetrics(m.Ascent, m.Descent, m.LineGap, m.DesignUnitsPerEm, m.XHeight);
             }
             finally
             {
@@ -46,6 +46,12 @@ internal readonly record struct DirectWriteFaceMetrics(float Ascent, float Desce
             return null;
         }
     }
+
+    /// <summary>
+    /// x-height at <paramref name="size"/> CSS px (IDWriteFontFace.Metrics.xHeight = the OS/2 sxHeight, the value Skia reports as
+    /// fXHeight and Chrome reads for <c>vertical-align: middle</c> and <c>ex</c>); 0 when the face reports none or the family is unresolved.
+    /// </summary>
+    internal float XHeightAt(float size) => XHeight > 0f && UnitsPerEm > 0f ? XHeight / UnitsPerEm * size : 0f;
 
     internal ChromeLineMetrics.Result Line(float size, float usedLineHeight) =>
         ChromeLineMetrics.Compute(Ascent, Descent, LineGap, UnitsPerEm, size, usedLineHeight);

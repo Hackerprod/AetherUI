@@ -411,7 +411,7 @@ int main() {
         EXPECT(aether_layout_set_scrollbar_model(f.engine, &bad) == AETHER_ERROR_INVALID_ARGUMENT, "short struct rejected");
         EXPECT(aether_layout_set_scrollbar_model(f.engine, nullptr) == AETHER_ERROR_NULL_ARG, "null model");
         EXPECT((aether_abi_capabilities() & AETHER_CAPABILITY_SCROLLBAR_MODEL) != 0 && AETHER_CAPABILITY_SCROLLBAR_MODEL == (UINT64_C(1) << 11), "capability bit 11");
-        EXPECT(AETHER_ABI_VERSION_MINOR == 47, "ABI 0.47");
+        EXPECT(AETHER_ABI_VERSION_MINOR >= 47, "ABI 0.47 or newer (0.48 added the font metrics callback)");
     }
 
     // -- cost guard: a discarded pass of a big subtree is freed in one sweep (bulk unregister) --------------------------------

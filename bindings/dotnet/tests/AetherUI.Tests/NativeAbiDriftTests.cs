@@ -131,14 +131,32 @@ internal static class NativeAbiDriftTests
         var aether = ReadAetherHeader();
         var m = Regex.Match(aether, @"#\s*define\s+AETHER_CAPABILITY_SCROLLBAR_MODEL\s+\(\s*UINT64_C\(\s*1\s*\)\s*<<\s*(\d+)\s*\)");
         Require(m.Success && int.Parse(m.Groups[1].Value) == 11, "AETHER_CAPABILITY_SCROLLBAR_MODEL must be capability bit 11 in aether.h (ABI 0.47).");
-        Require(NativeAbiContract.KnownCapabilities == 0xFFF, "KnownCapabilities must be 0xFFF for ABI 0.47.");
-        Require(NativeAbiContract.ExpectedMinor == 47 && NativeAbiContract.ExpectedVersionText == "0.47.0", "NativeAbiContract must expect ABI 0.47.0.");
+        Require((NativeAbiContract.KnownCapabilities & 0xFFF) == 0xFFF, "KnownCapabilities must include bits 0..11 (0xFFF since ABI 0.47; 0.48 widened the mask to 0x1FFF).");
+        Require(NativeAbiContract.ExpectedMinor >= 47, "NativeAbiContract must expect ABI 0.47 or newer (0.48 added bit 12).");
         Require((NativeMethods.AbiCapabilities() & (1UL << 11)) != 0, "Loaded runtime does not advertise the scrollbar-model capability.");
         Require((NativeAbiContract.RequiredCapabilities & (1UL << 11)) == 0, "RequiredCapabilities must not require the opt-in scrollbar-model bit.");
         var layoutHeader = File.ReadAllText(Path.Combine(HeaderDirectory(), "aether_contextual_layout.h"));
         Require(Regex.IsMatch(layoutHeader, @"AETHER_API\s+aether_status_t\s+aether_layout_set_scrollbar_model\s*\("), "aether_layout_set_scrollbar_model is not declared in aether_contextual_layout.h.");
         Require(Regex.IsMatch(layoutHeader, @"uint32_t\s+size;\s*int32_t\s+classic;\s*float\s+auto_px;\s*uint32_t\s+reserved;\s*\}\s*aether_scrollbar_model_t"), "aether_scrollbar_model_t layout drifted from NativeScrollbarModel.");
         Require(System.Runtime.InteropServices.Marshal.SizeOf<NativeScrollbarModel>() == 16, "NativeScrollbarModel must be 16 bytes.");
+    }
+
+    /// <summary>V1a (ABI 0.48): capability bit 12, mask 0x1FFF, the font metrics setter and the 16-byte versioned struct; not required by the pipeline.</summary>
+    internal static void FontMetricsMirrorsHeader()
+    {
+        var aether = ReadAetherHeader();
+        var m = Regex.Match(aether, @"#\s*define\s+AETHER_CAPABILITY_FONT_METRICS\s+\(\s*UINT64_C\(\s*1\s*\)\s*<<\s*(\d+)\s*\)");
+        Require(m.Success && int.Parse(m.Groups[1].Value) == 12, "AETHER_CAPABILITY_FONT_METRICS must be capability bit 12 in aether.h (ABI 0.48).");
+        Require(NativeAbiContract.KnownCapabilities == 0x1FFF, "KnownCapabilities must be 0x1FFF for ABI 0.48.");
+        Require(NativeAbiContract.ExpectedMinor == 48 && NativeAbiContract.ExpectedVersionText == "0.48.0", "NativeAbiContract must expect ABI 0.48.0.");
+        var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) == 48, "aether.h must define AETHER_ABI_VERSION_MINOR 48u.");
+        Require((NativeMethods.AbiCapabilities() & (1UL << 12)) != 0, "Loaded runtime does not advertise the font-metrics capability.");
+        Require((NativeAbiContract.RequiredCapabilities & (1UL << 12)) == 0, "RequiredCapabilities must not require the opt-in font-metrics bit.");
+        var layoutHeader = File.ReadAllText(Path.Combine(HeaderDirectory(), "aether_contextual_layout.h"));
+        Require(Regex.IsMatch(layoutHeader, @"AETHER_API\s+aether_status_t\s+aether_layout_set_font_metrics\s*\("), "aether_layout_set_font_metrics is not declared in aether_contextual_layout.h.");
+        Require(Regex.IsMatch(layoutHeader, @"uint32_t\s+size;\s*float\s+ascent;\s*float\s+descent;\s*float\s+x_height;\s*\}\s*aether_font_metrics_t"), "aether_font_metrics_t layout drifted from NativeFontMetrics.");
+        Require(Marshal.SizeOf<NativeFontMetrics>() == 16, "NativeFontMetrics must be 16 bytes.");
     }
 
     internal static void EntryPointsAreExportedAndDeclared()

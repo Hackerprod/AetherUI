@@ -12,7 +12,7 @@ namespace AetherUI.Windows.Graphics;
 /// the used line-height as the line pitch and the baseline Chrome computes from the face metrics, and
 /// DrawText places glyphs on that baseline (uniform DirectWrite line spacing).
 /// </summary>
-public sealed partial class Direct2DRenderBackend : ITextMeasurerLineHeight
+public sealed partial class Direct2DRenderBackend : ITextMeasurerLineHeight, ITextMeasurerFontMetrics
 {
     private readonly record struct FaceMetricsKey(string Family, UiFontWeight Weight);
 
@@ -80,6 +80,23 @@ public sealed partial class Direct2DRenderBackend : ITextMeasurerLineHeight
             MathF.Max(0, layout.Metrics.WidthIncludingTrailingWhitespace),
             MathF.Max(1, lineCount) * line.Pitch,
             line.Baseline);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// V1a (ABI 0.48): ascent / descent are the rounded Chrome values of <see cref="ChromeLineMetrics"/> (no leading), the x-height is the
+    /// DirectWrite face's sxHeight scaled to the size and NOT rounded. The face is resolved exactly like the line metrics (generic families,
+    /// @aether-face tokens, weight) and cached per (family, weight) in <c>_faceMetrics</c>; italic is not part of the key (same limitation as
+    /// the line metrics). An unresolvable family reports x-height 0 so the engine falls back to 0.56 x ascent.
+    /// </remarks>
+    public FontFaceMetrics GetFontMetrics(ComputedStyle style)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(style);
+        var size = float.IsFinite(style.FontSize) && style.FontSize > 0 ? style.FontSize : 16f;
+        var face = ResolveFaceMetrics(style.EffectiveFontFamily, style.FontWeight);
+        var line = face.Line(size, -1f);
+        return new FontFaceMetrics(line.Ascent, line.Descent, face.XHeightAt(size));
     }
 
     /// <summary>Applies Chrome's baseline to a single-line draw layout; true when the rule applied.</summary>

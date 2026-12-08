@@ -16,6 +16,7 @@ internal sealed class LayoutInterop : IDisposable
         _textMeasurer = textMeasurer ?? throw new ArgumentNullException(nameof(textMeasurer));
         _native = textMeasurer is ITextMeasurerLineHeight ? new NativeLayoutInterop(Measure, MeasureContextual) : new NativeLayoutInterop(Measure);
         if (classicScrollbars) _native.SetScrollbarModel(true, scrollbarThicknessPx);
+        if (textMeasurer is ITextMeasurerLineHeight && textMeasurer is ITextMeasurerFontMetrics) _native.SetFontMetrics(FontMetricsFor);
     }
 
     public bool PrepareTransitionContext(TransitionRuntimeInterop? runtime, NativeStyleMap currentStyles,
@@ -123,6 +124,13 @@ internal sealed class LayoutInterop : IDisposable
         }
 
         return box;
+    }
+
+    private NativeFontMetrics? FontMetricsFor(NativeComputedStyle style)
+    {
+        var managedStyle = StyleRuntimeBridge.ToComputedStyle(style, new ElementNode("span"));
+        var metrics = ((ITextMeasurerFontMetrics)_textMeasurer).GetFontMetrics(managedStyle);
+        return new NativeFontMetrics((uint)System.Runtime.InteropServices.Marshal.SizeOf<NativeFontMetrics>(), metrics.Ascent, metrics.Descent, metrics.XHeight);
     }
 
     private NativeTextMetrics MeasureContextual(string text, NativeComputedStyle style, float usedLineHeight, float maxWidth)

@@ -4122,6 +4122,7 @@ AETHER_API aether_status_t aether_layout_layout(
     if (!engine) return AETHER_ERROR_NULL_ARG;
     if (engine->layout_in_progress) return AETHER_ERROR_INVALID_STATE;
     engine->layout_in_progress = true;
+    engine->font_metrics_cache.clear();   // V1a: one host answer per distinct font and layout call
     g_atom_memo.metrics.clear();
     struct layout_scope_s { aether_layout_engine_s* e; ~layout_scope_s() { e->layout_in_progress = false; } } layout_scope{engine};
     const bool prepared = std::exchange(engine->transition_context_prepared, false);
@@ -4324,6 +4325,14 @@ AETHER_API aether_status_t aether_layout_set_scrollbar_model(aether_layout_engin
         return AETHER_ERROR_INVALID_ARGUMENT;
     engine->scrollbar_classic = model->classic == 1;
     engine->scrollbar_auto_px = model->auto_px;
+    return AETHER_OK;
+}
+AETHER_API aether_status_t aether_layout_set_font_metrics(aether_layout_engine_t engine, aether_font_metrics_fn fn, void* user_data) {
+    if (!engine) return AETHER_ERROR_NULL_ARG;
+    if (engine->layout_in_progress) return AETHER_ERROR_INVALID_STATE;
+    engine->font_metrics_fn = fn;
+    engine->font_metrics_data = fn ? user_data : nullptr;
+    engine->font_metrics_cache.clear();
     return AETHER_OK;
 }
 AETHER_API void aether_layout_set_text_measure_options(aether_layout_engine_t engine, uint32_t options) {

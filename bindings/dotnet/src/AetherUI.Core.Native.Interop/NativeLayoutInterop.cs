@@ -27,6 +27,9 @@ public readonly record struct NativeInputHit(NativeInputHitPart Part, IntPtr Own
 public sealed class NativeLayoutInterop : IDisposable
 {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int FontMetricsDelegate(IntPtr style, IntPtr output, IntPtr userData);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate NativeTextMetrics MeasureDelegate(IntPtr text, IntPtr style, float maxWidth, IntPtr userData);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -42,6 +45,8 @@ public sealed class NativeLayoutInterop : IDisposable
     private readonly GCHandle _self;
     private readonly ContextualMeasureDelegate? _contextualDelegate;
     private readonly Func<string, NativeComputedStyle, float, float, NativeTextMetrics>? _contextual;
+    private FontMetricsDelegate? _fontMetricsDelegate;
+    private Func<NativeComputedStyle, NativeFontMetrics?>? _fontMetrics;
     private Func<IntPtr, NativeScrollOffset>? _scroll;
     private IntPtr _engine;
 
@@ -83,6 +88,44 @@ public sealed class NativeLayoutInterop : IDisposable
         ObjectDisposedException.ThrowIf(_engine == IntPtr.Zero, this);
         var model = new NativeScrollbarModel((uint)Marshal.SizeOf<NativeScrollbarModel>(), classic ? 1 : 0, autoPx, 0);
         Throw(NativeMethods.LayoutSetScrollbarModel(_engine, in model));
+    }
+
+    /// <summary>
+    /// Registers the font metrics callback (native ABI 0.48, AETHER_CAPABILITY_FONT_METRICS): ascent / descent (whole CSS px, no
+    /// leading) and x-height of the font a style resolves to, used by <c>vertical-align: middle | text-top | text-bottom</c>. Returning
+    /// <c>null</c> (or throwing) tells the engine the metrics are unknown (it then derives them from the line strut, x-height 0.56 x ascent).
+    /// Pass <c>null</c> to clear. Must not be called while a layout is in progress.
+    /// </summary>
+    public void SetFontMetrics(Func<NativeComputedStyle, NativeFontMetrics?>? provider)
+    {
+        ObjectDisposedException.ThrowIf(_engine == IntPtr.Zero, this);
+        _fontMetrics = provider;
+        _fontMetricsDelegate = provider is null ? null : FontMetricsCallback;
+        Throw(NativeMethods.LayoutSetFontMetrics(_engine,
+            _fontMetricsDelegate is null ? IntPtr.Zero : Marshal.GetFunctionPointerForDelegate(_fontMetricsDelegate),
+            provider is null ? IntPtr.Zero : GCHandle.ToIntPtr(_self)));
+    }
+
+    private const int StatusOk = 0, StatusInvalidArgument = -6;
+
+    private static int FontMetricsCallback(IntPtr style, IntPtr output, IntPtr userData)
+    {
+        try
+        {
+            var self = (NativeLayoutInterop)GCHandle.FromIntPtr(userData).Target!;
+            var provider = self._fontMetrics;
+            if (provider is null || output == IntPtr.Zero) return StatusInvalidArgument;
+            var current = Marshal.PtrToStructure<NativeFontMetrics>(output);
+            if (current.Size < (uint)Marshal.SizeOf<NativeFontMetrics>()) return StatusInvalidArgument;
+            var answer = provider(StyleRuntimeInterop.ReadStylePointer(style));
+            if (answer is null) return StatusInvalidArgument;
+            Marshal.StructureToPtr(current with { Ascent = answer.Value.Ascent, Descent = answer.Value.Descent, XHeight = answer.Value.XHeight }, output, false);
+            return StatusOk;
+        }
+        catch
+        {
+            return StatusInvalidArgument;
+        }
     }
 
     /// <summary>Native scrollbar thickness in CSS px used by Chrome headless (Fluent track constant 15, ui/native_theme/native_theme_fluent.h:35).</summary>
