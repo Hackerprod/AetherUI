@@ -217,87 +217,183 @@ inline bool source_is_supported(const src_s& src) {
     return ends_with_ci(path, ".ttf") || ends_with_ci(path, ".otf");
 }
 
-// Decodes a (possibly quoted) argument of format()/local(). False when malformed.
-inline bool decode_function_argument(const std::string& inner_raw, std::string& out) {
-    const auto inner = str_trim(inner_raw);
-    if (inner.empty()) return false;
-    if (inner.front() == '"' || inner.front() == '\'') {
-        css_variable_lexer lexer(inner.data(), inner.size());
-        return lexer.decode_string(out);
-    }
-    // Unquoted: one or more identifiers (local(Arial Narrow), format(truetype)).
-    css_component_cursor cursor(inner);
-    css_component_value c;
-    std::string name;
-    size_t idents = 0;
-    while (cursor.next(c)) {
-        if (c.token.kind != css_variable_token_kind::ident) return false;
-        std::string id;
-        css_variable_lexer decoder(inner.data() + c.begin, c.end - c.begin);
-        std::string piece;
-        if (!decoder.decode_identifier([](void* p, const char* b, size_t n) {
-                static_cast<std::string*>(p)->append(b, n); return true; }, &piece)) return false;
-        if (idents++) name += ' ';
-        name += piece;
-    }
-    if (!cursor.valid() || name.empty()) return false;
-    out = std::move(name);
+// Body text of a function component ("name(" ... ")"), empty when malformed.
+inline bool function_inner(const std::string& text, std::string& inner) {
+    const auto open = text.find('(');
+    if (open == std::string::npos || text.back() != ')') return false;
+    inner = text.substr(open + 1, text.size() - open - 2);
     return true;
 }
 
-// src: <url|local()> [format()] [tech()] , ... Every entry must be well formed, otherwise the whole
-// descriptor is rejected. NOTE: this is NOT what Blink does: ConsumeFontFaceSrc skips a bad entry up to
-// the next comma and keeps the others (at_rule_descriptor_parser.cc:241-277, "values->length() ? values :
-// nullptr"). Known divergence, tracked as backlog item FONT-SRC-PARSE. woff2 and friends are kept, only
-// marked unsupported.
+inline bool decode_ident_text(const std::string& text, std::string& out) {
+    css_variable_lexer decoder(text.data(), text.size());
+    std::string piece;
+    if (!decoder.decode_identifier([](void* p, const char* b, size_t n) {
+            static_cast<std::string*>(p)->append(b, n); return true; }, &piece)) return false;
+    out = std::move(piece);
+    return true;
+}
+
+// ConsumeFontFaceSrcLocal (at_rule_descriptor_parser.cc:195-217): local(<string>) or local(<ident>+) with
+// nothing else inside; ConcatenateFamilyName (css_parsing_utils.cc:6353-6369) joins the idents with a single
+// space and rejects a lone CSS-wide / "default" keyword.
+inline bool parse_src_local(const std::string& inner, std::string& family) {
+    bool valid = false;
+    const auto parts = css_split_components(inner, &valid);
+    if (!valid || parts.empty()) return false;
+    css_component_cursor cursor(inner);
+    css_component_value c;
+    if (!cursor.next(c)) return false;
+    if (c.token.serialization == css_variable_serialization::string) {
+        if (parts.size() != 1) return false;
+        css_variable_lexer lexer(parts[0].data(), parts[0].size());
+        return lexer.decode_string(family);
+    }
+    std::string name;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        css_component_cursor one(parts[i]);
+        css_component_value oc;
+        if (!one.next(oc) || oc.token.kind != css_variable_token_kind::ident) return false;
+        std::string piece;
+        if (!decode_ident_text(parts[i], piece)) return false;
+        if (i) name += ' ';
+        name += piece;
+    }
+    if (parts.size() == 1) {
+        const auto lower = ascii_lower(name);
+        if (lower == "initial" || lower == "inherit" || lower == "unset" || lower == "revert" ||
+            lower == "revert-layer" || lower == "revert-rule" || lower == "default") return false;
+    }
+    if (name.empty()) return false;
+    family = std::move(name);
+    return true;
+}
+
+// format() argument of ConsumeFontFaceSrcURI (at_rule_descriptor_parser.cc:128-160): one ident from
+// ConsumeFontFormatIdent (css_parsing_utils.cc:6727-6731) or one string, which must then pass
+// IsSupportedFontFormat (at_rule_descriptor_parser.cc:85-91 with IsSupportedKeywordFormat,
+// css_parsing_utils.cc:6768-6775: collection/opentype/truetype/woff/woff2 and the four -variations
+// spellings; embedded-opentype and svg are recognised but unsupported). False drops the entry.
+inline bool parse_src_format(const std::string& inner, std::string& format) {
+    bool valid = false;
+    const auto parts = css_split_components(inner, &valid);
+    if (!valid || parts.size() != 1) return false;
+    css_component_cursor cursor(parts[0]);
+    css_component_value c;
+    if (!cursor.next(c)) return false;
+    std::string text;
+    if (c.token.kind == css_variable_token_kind::ident) {
+        if (!decode_ident_text(parts[0], text)) return false;
+        text = ascii_lower(text);
+        if (text != "collection" && text != "embedded-opentype" && text != "opentype" && text != "truetype" &&
+            text != "svg" && text != "woff" && text != "woff2") return false;
+    } else if (c.token.serialization == css_variable_serialization::string) {
+        css_variable_lexer lexer(parts[0].data(), parts[0].size());
+        if (!lexer.decode_string(text)) return false;
+        text = ascii_lower(text);
+    } else return false;
+    static const char* const supported[] = {"collection", "opentype", "truetype", "woff", "woff2",
+                                            "woff-variations", "truetype-variations", "opentype-variations",
+                                            "woff2-variations"};
+    bool ok = false;
+    for (const char* name : supported) if (text == name) ok = true;
+    if (!ok) return false;
+    format = std::move(text);
+    return true;
+}
+
+// tech() argument (at_rule_descriptor_parser.cc:162-184): one or more comma separated idents from
+// ConsumeFontTechIdent (css_parsing_utils.cc:6716-6724), each of which must pass IsSupportedKeywordTech
+// (css_parsing_utils.cc:6745-6766). features-graphite and color-svg parse but are unsupported;
+// incremental is behind the experimental IncrementalFontTransfer flag (off in stable Chrome), avar2 is not
+// an accepted ident at all. Any failure drops the entry.
+inline bool parse_src_tech(const std::string& inner) {
+    bool valid = false;
+    const auto items = css_split_component_delimited(inner, ',', &valid);
+    if (!valid || items.empty()) return false;
+    for (const auto& item : items) {
+        bool one_valid = false;
+        const auto parts = css_split_components(item, &one_valid);
+        if (!one_valid || parts.size() != 1) return false;
+        css_component_cursor cursor(parts[0]);
+        css_component_value c;
+        if (!cursor.next(c) || c.token.kind != css_variable_token_kind::ident) return false;
+        std::string id;
+        if (!decode_ident_text(parts[0], id)) return false;
+        id = ascii_lower(id);
+        if (id != "features-opentype" && id != "features-aat" && id != "color-colrv0" && id != "color-colrv1" &&
+            id != "color-sbix" && id != "color-cbdt" && id != "variations" && id != "palettes") return false;
+    }
+    return true;
+}
+
+// One comma separated entry: ConsumeFontFaceSrcLocal when it starts with local(), otherwise
+// ConsumeFontFaceSrcURI (at_rule_descriptor_parser.cc:93-193): url [format(...)] [tech(...)] and nothing
+// after it. ConsumeFontFaceSrcSkipToComma (:219-231) requires the entry to end at the comma/end.
+inline bool parse_src_entry(const std::string& part, src_s& entry) {
+    css_component_cursor cursor(part);
+    css_component_value c;
+    if (!cursor.next(c)) return false;
+    const auto text_of = [&](const css_component_value& v) { return part.substr(v.begin, v.end - v.begin); };
+    auto text = text_of(c);
+    auto lower = ascii_lower(text);
+    std::string inner;
+    if (c.token.kind == css_variable_token_kind::function && lower.rfind("local(", 0) == 0) {
+        if (!function_inner(text, inner)) return false;
+        std::string family;
+        if (!parse_src_local(inner, family)) return false;
+        entry.kind = 1;
+        entry.value = std::move(family);
+        css_component_value extra;
+        if (cursor.next(extra) || !cursor.valid()) return false;
+        return true;
+    }
+    if (c.token.serialization == css_variable_serialization::url ||
+        (c.token.kind == css_variable_token_kind::function && lower.rfind("url(", 0) == 0)) {
+        css_variable_lexer lexer(text.data(), text.size());
+        std::string url;
+        if (!lexer.decode_url(url)) return false;
+        entry.kind = 0;
+        entry.value = std::move(url);
+    } else return false;
+    bool next = cursor.next(c);
+    if (next && c.token.kind == css_variable_token_kind::function) {
+        text = text_of(c);
+        lower = ascii_lower(text);
+        if (lower.rfind("format(", 0) == 0) {
+            if (!function_inner(text, inner) || !parse_src_format(inner, entry.format)) return false;
+            next = cursor.next(c);
+        }
+    }
+    if (next && c.token.kind == css_variable_token_kind::function) {
+        text = text_of(c);
+        lower = ascii_lower(text);
+        if (lower.rfind("tech(", 0) == 0) {
+            if (!function_inner(text, inner) || !parse_src_tech(inner)) return false;
+            next = cursor.next(c);
+        }
+    }
+    return !next && cursor.valid();
+}
+
+// src: ConsumeFontFaceSrc (at_rule_descriptor_parser.cc:233-262, ConsumeFontFaceSrcSkipToComma :219-231). Each
+// comma separated entry is parsed on its own; a bad entry is skipped up to the next top-level comma and the
+// others are kept. The descriptor is valid when at least one entry survives ("values->length() ? values :
+// nullptr"). woff2 and friends are kept, only marked unsupported (host decodes sfnt only).
+// Not ported: a value that does not tokenise as balanced component values (stray close bracket, bad string)
+// still rejects the whole descriptor here, whereas Blink's token stream would only skip the affected entry.
 inline bool parse_src_descriptor(const std::string& value, std::vector<src_s>& out) {
     bool valid = false;
     const auto parts = css_split_component_delimited(value, ',', &valid);
     if (!valid || parts.empty()) return false;
     std::vector<src_s> entries;
     for (const auto& part : parts) {
-        css_component_cursor cursor(part);
-        css_component_value c;
         src_s entry;
-        bool have_source = false;
-        while (cursor.next(c)) {
-            const auto text = part.substr(c.begin, c.end - c.begin);
-            const auto lower = ascii_lower(text);
-            if (c.token.serialization == css_variable_serialization::url ||
-                (c.token.kind == css_variable_token_kind::function && lower.rfind("url(", 0) == 0)) {
-                if (have_source) return false;
-                css_variable_lexer lexer(text.data(), text.size());
-                std::string url;
-                if (!lexer.decode_url(url)) return false;
-                entry.kind = 0;
-                entry.value = std::move(url);
-                have_source = true;
-            } else if (c.token.kind == css_variable_token_kind::function) {
-                const auto open = text.find('(');
-                if (open == std::string::npos || text.back() != ')') return false;
-                const auto name = lower.substr(0, open);
-                const auto inner = text.substr(open + 1, text.size() - open - 2);
-                if (name == "local") {
-                    if (have_source) return false;
-                    std::string family;
-                    if (!decode_function_argument(inner, family)) return false;
-                    entry.kind = 1;
-                    entry.value = std::move(family);
-                    have_source = true;
-                } else if (name == "format") {
-                    if (!have_source) return false;
-                    std::string fmt;
-                    if (!decode_function_argument(inner, fmt)) return false;
-                    entry.format = ascii_lower(fmt);
-                } else if (name == "tech") {
-                    if (!have_source) return false;
-                } else return false;
-            } else return false;
-        }
-        if (!cursor.valid() || !have_source) return false;
+        if (!parse_src_entry(part, entry)) continue;
         entry.supported = source_is_supported(entry);
         entries.push_back(std::move(entry));
     }
+    if (entries.empty()) return false;
     out = std::move(entries);
     return true;
 }

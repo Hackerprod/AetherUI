@@ -203,12 +203,18 @@ void dropped_rules() {
     // no src / no family / generic family / !important in a descriptor / malformed or src-less -> no face
     for (const char* css : {"font-family:A", "src:url(a.ttf)", "font-family:serif;src:url(a.ttf)", "font-family:sans-serif;src:url(a.ttf)",
                             "font-family:A;src:url(a.ttf)!important", "font-family:A!important;src:url(a.ttf)",
-                            "font-family:A;src:foo", "font-family:A;src:url(a.ttf), foo", "font-family:A;src:format(\"truetype\")",
+                            "font-family:A;src:foo", "font-family:A;src:format(\"truetype\")",
                             "font-family:A;src:", "font-family:A B C D;src:url(a.ttf) bogus(1)", "font-family:inherit;src:url(a.ttf)"}) {
         const auto one = parse_one(face_css(css));
         require(one.faces.empty(), std::string("rule dropped: ") + css);
         require(one.diagnostics == 1, std::string("diagnostic for dropped rule: ") + css);
     }
+    // Inverted (was: `src:url(a.ttf), foo` dropped the rule). Blink's ConsumeFontFaceSrc skips only the bad entry up to
+    // the next comma and keeps the descriptor when any entry survives (at_rule_descriptor_parser.cc:219-262,
+    // "values->length() ? values : nullptr"), so the face keeps a.ttf.
+    const auto keeps = parse_one(face_css("font-family:A;src:url(a.ttf), foo"));
+    require(keeps.faces.size() == 1 && keeps.faces[0].srcs.size() == 1 && keeps.faces[0].srcs[0].value == "a.ttf" &&
+            keeps.diagnostics == 0, "bad trailing entry skipped, a.ttf kept");
     // A later valid descriptor repairs an earlier invalid one; a quoted generic keyword is an ordinary name.
     require(parse_one(face_css("font-family:serif;font-family:Good;src:url(a.ttf)")).faces.size() == 1, "later valid family wins");
     require(parse_one(face_css("font-family:\"serif\";src:url(a.ttf)")).faces.size() == 1, "quoted generic accepted");
@@ -241,7 +247,7 @@ void src_descriptors() {
             q.faces[0].srcs[1].format == "opentype" && q.faces[0].srcs[1].supported == 1, "quoted url, format, tech");
     struct U { const char* src; int supported; const char* fmt; };
     for (const U& u : {U{"url(a.TTF?v=1#x)", 1, ""}, U{"url(a.otf)", 1, ""}, U{"url(a.woff2)", 0, ""}, U{"url(a.woff)", 0, ""},
-                       U{"url(a.svg)", 0, ""}, U{"url(a)", 0, ""}, U{"url(a.eot) format(\"embedded-opentype\")", 0, "embedded-opentype"},
+                       U{"url(a.svg)", 0, ""}, U{"url(a)", 0, ""}, 
                        U{"url(a.bin) format(\"truetype\")", 1, "truetype"}, U{"url(a.ttf) format(\"woff2\")", 0, "woff2"},
                        U{"url(data:font/ttf;base64,AAAA)", 1, ""}, U{"url(data:application/octet-stream;base64,AAAA)", 0, ""},
                        U{"url(data:text/plain,hello)", 0, ""}}) {
@@ -249,6 +255,11 @@ void src_descriptors() {
         require(one.faces.size() == 1 && one.faces[0].srcs.size() == 1, std::string("src parsed: ") + u.src);
         require(one.faces[0].srcs[0].supported == u.supported && one.faces[0].srcs[0].format == u.fmt, std::string("supported flag: ") + u.src);
     }
+    // Flipped (was: url(a.eot) format("embedded-opentype") kept as an unsupported entry). Blink drops the entry:
+    // IsSupportedFontFormat is false for embedded-opentype/svg (at_rule_descriptor_parser.cc:85-91,
+    // css_parsing_utils.cc:6768-6775) and ConsumeFontFaceSrcURI returns nullptr (at_rule_descriptor_parser.cc:150-153),
+    // so a rule whose only entry is eot has no src and is dropped.
+    require(parse_one(face_css("font-family:F;src:url(a.eot) format(\"embedded-opentype\")")).faces.empty(), "eot-only rule dropped");
     // The woff2-first launcher list resolves to the ttf entry (first supported entry).
     const auto both = parse_one(face_css("font-family:F;src:url(f.woff2) format(\"woff2\"),url(f.ttf) format(\"truetype\")"));
     int first_supported = -1;
