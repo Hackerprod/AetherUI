@@ -1,0 +1,41 @@
+{
+ "viewports": [
+  [
+   300,
+   560
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "xfail": [
+  {
+   "id": "style:#c3:display",
+   "reason": "Computed display of a blockified flex item: Chrome reports `block`, the engine keeps the specified `inline` (layout is blockified, geometry equal); computed-style gap, same class as P0-05/chip_basic style:#i0:display."
+  },
+  {
+   "id": "style:#c7:display",
+   "reason": "Computed display of a blockified flex item: Chrome reports `block`, the engine keeps the specified `inline` (layout is blockified, geometry equal); computed-style gap, same class as P0-05/chip_basic style:#i0:display."
+  },
+  {
+   "id": "style:#c11:display",
+   "reason": "Computed display of a blockified flex item: Chrome reports `block`, the engine keeps the specified `inline` (layout is blockified, geometry equal); computed-style gap, same class as P0-05/chip_basic style:#i0:display."
+  },
+  {
+   "id": "text:#c1:missing",
+   "reason": "Bare text directly inside a display:inline-flex container (anonymous flex item): Chrome reports the text lines under the chip, the engine has no text record for it; the chip box height (the wrap this fixture is about) is still gated by the box comparison."
+  },
+  {
+   "id": "text:#c5:missing",
+   "reason": "Bare text directly inside a display:inline-flex container (anonymous flex item): Chrome reports the text lines under the chip, the engine has no text record for it; the chip box height (the wrap this fixture is about) is still gated by the box comparison."
+  },
+  {
+   "id": "text:#c9:missing",
+   "reason": "Bare text directly inside a display:inline-flex container (anonymous flex item): Chrome reports the text lines under the chip, the engine has no text record for it; the chip box height (the wrap this fixture is about) is still gated by the box comparison."
+  },
+  {
+   "id": "text:#c13:missing",
+   "reason": "Bare text directly inside a display:inline-flex container (anonymous flex item): Chrome reports the text lines under the chip, the engine has no text record for it; the chip box height (the wrap this fixture is about) is still gated by the box comparison."
+  }
+ ]
+}

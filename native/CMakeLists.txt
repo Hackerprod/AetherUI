@@ -1883,6 +1883,12 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_letter_spacing_test PRIVATE AetherUI::Core)
     add_test(NAME aether.letter-spacing COMMAND aether_letter_spacing_test)
 
+    # LAYOUT-FIT-EPS: soft-wrap fit decisions use Chrome's LayoutUnit slack (line_fit_limit); flex-wrap has none (pinned).
+    add_executable(aether_layout_fit_eps_test tests/test_layout_fit_eps.cpp src/layout/inline_break.cpp)
+    target_include_directories(aether_layout_fit_eps_test PRIVATE src)
+    target_link_libraries(aether_layout_fit_eps_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.layout-fit-eps COMMAND aether_layout_fit_eps_test)
+
     add_executable(aether_flex_baseline_test tests/test_flex_baseline.cpp)
     target_include_directories(aether_flex_baseline_test PRIVATE src)
     target_link_libraries(aether_flex_baseline_test PRIVATE AetherUI::Core)

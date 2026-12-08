@@ -1950,7 +1950,7 @@ static float resolve_source_inline_lines(
                 {whole_fragment.metrics.width, whole_fragment.metrics.height, whole_fragment.metrics.baseline},
                 whole_fragment.native_text.run};
             split_text_run(engine, item, std::string_view(whole_fragment.text), whole, break_pass,
-                [&]() { return available_width - resolver.physical_width() - pending.width; },
+                [&]() { return line_fit_limit(available_width) - resolver.physical_width() - pending.width; },
                 [&]() { return !resolver.empty(); },
                 [&](std::string_view text, const aether::rendering::text::Measurement& measured, bool first_piece) {
                     place({whole_fragment.item_index, text,
@@ -1992,7 +1992,7 @@ static float resolve_source_inline_lines(
             }
         }
         const auto overflows = [&]() {
-            return resolver.physical_width() + checked_inline_sum(pending.width, unit.width) > available_width;
+            return resolver.physical_width() + checked_inline_sum(pending.width, unit.width) > line_fit_limit(available_width);
         };
         const bool skip_prebreak = policy_active && fill_first && overflows();
         if (!skip_prebreak && wrap && !pending.fragments.empty() &&
@@ -2259,7 +2259,7 @@ static float resolve_hanging_inline_lines(
                 {fragment.metrics.width, fragment.metrics.height, fragment.metrics.baseline}, fragment.native_text.run};
             const std::string text(fragment.text);
             split_text_run(engine, item, text, whole, break_pass,
-                [&]() { return available_width - resolver.physical_width(); },
+                [&]() { return line_fit_limit(available_width) - resolver.physical_width(); },
                 [&]() { return !resolver.empty(); },
                 [&](std::string_view piece, const aether::rendering::text::Measurement& measured, bool) {
                     accept(measured_inline_fragment{fragment.item_index, piece,
@@ -2283,7 +2283,7 @@ static float resolve_hanging_inline_lines(
                 {{fragment.metrics.width, fragment.metrics.height, fragment.metrics.baseline}, fragment.native_text.run}});
         }
         split_atom_run(engine, std::span<const text_part_s>(parts), opportunities, item_break_policy(*parts.front().item).emergency, break_pass,
-            [&]() { return available_width - resolver.physical_width(); },
+            [&]() { return line_fit_limit(available_width) - resolver.physical_width(); },
             [&]() { return !resolver.empty(); },
             [&](size_t part, std::string_view piece, const aether::rendering::text::Measurement& measured) {
                 const auto& item = *parts[part].item;
@@ -2302,7 +2302,7 @@ static float resolve_hanging_inline_lines(
             policy_active |= policy.active() && aether_white_space_allows_soft_wrap(item.style.white_space);
             if (index == 0) fill_first = policy.all_opportunity;
         }
-        const auto overflows = [&]() { return resolver.physical_width() + unit_width > available_width; };
+        const auto overflows = [&]() { return resolver.physical_width() + unit_width > line_fit_limit(available_width); };
         const bool opportunity_here = opportunity && (preserved_opportunity || unit_can_wrap);
         std::vector<uint32_t> atom_opportunities;
         if (unit_can_wrap && !(policy_active && fill_first) && overflows()) {
@@ -2417,7 +2417,7 @@ static int apply_text_overflow_line(const aether_layout_engine_s* engine, aether
     const auto right_of = [](const aether_layout_box_s* box) { return box->margin_box.x + box->margin_box.width; };
     float extent = -std::numeric_limits<float>::infinity();
     for (int i = first; i <= last; ++i) extent = std::max(extent, right_of(kids[i]));
-    if (!(extent > limit_x + ellipsis_tolerance)) return 0;
+    if (!(extent > line_fit_limit(limit_x))) return 0;   // LAYOUT-FIT-EPS: same 1/64 slack as soft wrapping; the cut positions below keep ellipsis_tolerance
 
     if (!pass.measured) {
         pass.ellipsis = engine_measure_text_transport(engine, "\xE2\x80\xA6", &parent_style, 0.f, parent_box->element);
@@ -2754,7 +2754,7 @@ float layout_inline_items(
                                               cursor_y, false,
                                               std::isfinite(fit) ? fit : 0.f, std::isfinite(fit), 0, forced_height_kind_e::none, true, result);
             float w = provisional->margin_box.width;
-            if (cursor_x > start_x && cursor_x + w > start_x + available_width) {
+            if (cursor_x > start_x && cursor_x - start_x + w > line_fit_limit(available_width)) {
                 const float old_y = normal_flow_margin_box(provisional).y;
                 finish_line(false);
                 offset_box(provisional, 0, cursor_y - old_y);
@@ -2785,7 +2785,7 @@ float layout_inline_items(
             // P0-06: overflow-wrap / word-break policy of a word that does not fit the room left.
             const auto policy = allow_wrap && token.kind == aether_inline_text_token_kind_e::word ?
                 item_break_policy(item) : tb::policy{};
-            const bool overflows_line = cursor_x + metrics.width > start_x + available_width;
+            const bool overflows_line = cursor_x - start_x + metrics.width > line_fit_limit(available_width);
             // P0-06b: a word with line-break opportunities that does not fit is cut at its atoms (no pre-break).
             const bool atom_word = overflows_line && allow_wrap && token.kind == aether_inline_text_token_kind_e::word &&
                 !policy.all_opportunity && lbk::has_opportunity(token.text, {policy.keep_all});
@@ -2817,9 +2817,9 @@ float layout_inline_items(
                 prefix_ascent = std::max(prefix_ascent, piece_metrics.baseline);
                 prefix_descent = std::max(prefix_descent, piece_metrics.height - piece_metrics.baseline);
             };
-            if (split_word && cursor_x + metrics.width > start_x + available_width) {
+            if (split_word && cursor_x - start_x + metrics.width > line_fit_limit(available_width)) {
                 split_text_run(engine, item, token.text, measured, break_pass,
-                    [&]() { return start_x + available_width - cursor_x; },
+                    [&]() { return line_fit_limit(available_width) - (cursor_x - start_x); },
                     [&]() { return cursor_x > start_x; },
                     [&](std::string_view text, const aether::rendering::text::Measurement& piece, bool) {
                         place_text(text, piece);
@@ -3350,7 +3350,7 @@ static float measure_inline_items_height(
         // Preserved spaces contribute width and metrics even at line start,
         // but retain their whitespace classification for soft wrapping.
         if (discard_at_line_start && !has_line_content) return false;
-        if (allow_wrap && !whitespace && has_line_content && cursor_x + width > available_width) finish_line(false);
+        if (allow_wrap && !whitespace && has_line_content && cursor_x + width > line_fit_limit(available_width)) finish_line(false);
         cursor_x += width;
         line_height = std::max(line_height, height);
         has_line_content = true;
@@ -3393,9 +3393,9 @@ static float measure_inline_items_height(
             // P0-06: the same break policy and piece loop as final inline layout.
             const bool allow_wrap = aether_white_space_allows_soft_wrap(item.style.white_space);
             const auto policy = allow_wrap && !whitespace ? item_break_policy(item) : tb::policy{};
-            const bool atom_word = allow_wrap && !whitespace && cursor_x + metrics.width > available_width &&
+            const bool atom_word = allow_wrap && !whitespace && cursor_x + metrics.width > line_fit_limit(available_width) &&
                 !policy.all_opportunity && lbk::has_opportunity(token.text, {policy.keep_all});
-            if ((policy.active() || atom_word) && cursor_x + metrics.width > available_width) {
+            if ((policy.active() || atom_word) && cursor_x + metrics.width > line_fit_limit(available_width)) {
                 const auto place_piece = [&](std::string_view, const aether::rendering::text::Measurement& piece, bool) {
                     cursor_x += piece.metrics.width;
                     line_height = std::max(line_height, piece.metrics.height);
@@ -3404,9 +3404,9 @@ static float measure_inline_items_height(
                     line_descent = std::max(line_descent, piece.metrics.height - piece.metrics.baseline);
                 };
                 if (!policy.all_opportunity && !atom_word && has_line_content) finish_line(false);
-                if (cursor_x + metrics.width > available_width)
+                if (cursor_x + metrics.width > line_fit_limit(available_width))
                     split_text_run(engine, item, token.text, measured, break_pass,
-                        [&]() { return available_width - cursor_x; }, [&]() { return has_line_content; },
+                        [&]() { return line_fit_limit(available_width) - cursor_x; }, [&]() { return has_line_content; },
                         place_piece, [&]() { finish_line(false); });
                 else place_piece({}, measured, true);
                 if (has_line_content) previous_collapsible_space = collapsible;

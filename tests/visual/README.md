@@ -126,6 +126,10 @@ Fixture rules (from the validation):
    (`break_synth`, `break_prewrap_synth`, `min_content_synth`) use integer advances (A=6 B=5 C=4 space=3 at 10px) and keep every decision >= 2px away. Hyphens and
    `?` inside long tokens are break opportunities since P0-06b (Chrome `normal` breaks `aaaa-bbbb` after the hyphen), see rule 12; slashes, dots, colons, `&`, `=` and `_` are not.
    Text records of a word that Chrome breaks across lines are split per line segment by the harness (`vis_chrome.py`, self-test `wrap:`), like the engine's pieces.
+   Documented exception (LAYOUT-FIT-EPS, `fixtures/LAYOUT-FIT-EPS/fit_boundary`): the item is the wrap boundary itself. Every row sits 1/128 px steps around the width of its own text
+   (`S - 6/128 ... S + 2/128`, S = the Chrome nowrap width ceiled to 1/64, widths printed with 6 decimals), on purpose and with no margin: Chrome wraps for `d <= -3/128` and fits from `-2/128`
+   (a line holds text up to one LayoutUnit wider than the container, floored to 1/64), the engine must agree row by row (`line_fit_limit`). Tolerances are not loosened; the synthetic
+   font has exact advances, so the only moving part is the 1/64 rule. `fit_chips` keeps rule 5 off for the same reason (shrink-to-fit chips are exactly as wide as their text) and uses Arial 400/700 at integer px.
 6. Prefer integer coordinates unless the fractional case is the point (`VIS-01/flex_rem`). Content taller than the viewport is fine (`--hide-scrollbars`).
 7. Tailwind-like pages: include the preflight `*{border-width:0;border-style:solid}` if the page relies on it (the engine does not apply the CSS initial
    `medium` border width, see `VIS-01/border_default_width`).
