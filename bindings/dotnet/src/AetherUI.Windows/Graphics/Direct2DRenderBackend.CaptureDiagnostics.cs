@@ -29,6 +29,8 @@ public sealed partial class Direct2DRenderBackend
     internal int DiagnosticTargetPixelWidth => _targetPixelWidth;
     internal int DiagnosticTargetPixelHeight => _targetPixelHeight;
     internal float DiagnosticTargetDpiScale => _targetDpiScale;
+    /// <summary>DPI-05 regression hook: the DXGI scaling mode of the live swap chain (must be None, never Stretch).</summary>
+    internal Vortice.DXGI.Scaling DiagnosticSwapChainScaling => _swapChain is null ? Vortice.DXGI.Scaling.Stretch : _swapChain.Description1.Scaling;
 
     internal void BeginDiagnosticCapture(CaptureRequest request)
     {

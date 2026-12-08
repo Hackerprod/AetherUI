@@ -903,7 +903,11 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
                 false,
                 Usage.RenderTargetOutput,
                 2,
-                Scaling.Stretch,
+                // DPI-05: never let DWM stretch a stale frame. The window is routinely resized (and moved across dpi) between two
+                // presents; with Stretch the previous bitmap, laid out for the OLD size, was blown up to the new client size
+                // (a 634px/423 CSS frame shown over 938px = the 1.5x "magnified" flash). None shows it 1:1 (cropped/uncovered)
+                // until the next frame, which is laid out for the new size, is presented.
+                Scaling.None,
                 SwapEffect.FlipSequential,
                 AlphaMode.Ignore,
                 SwapChainFlags.None));

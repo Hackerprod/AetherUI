@@ -275,7 +275,20 @@ internal sealed class NativeWindow : IDisposable
                 return nint.Zero;
             case NativeMethods.WmSize:
                 QueueDpiAndViewport();
-                RequestRender();
+                if (_host is not null && (wParam & 0xffff) != 1)
+                {
+                    // DPI-05: present a frame laid out for the new client size right away instead of waiting for the render
+                    // timer/WM_PAINT, so the window does not keep showing the previous frame at the wrong size.
+                    // (Skipped while minimized: SIZE_MINIMIZED = 1.)
+                    DisarmRenderTimer();
+                    _renderPending = false;
+                    ApplyPendingViewport();
+                    _host.Render();
+                }
+                else
+                {
+                    RequestRender();
+                }
                 return nint.Zero;
             case NativeMethods.WmDpiChanged:
                 ApplyDpiChange(wParam, lParam);

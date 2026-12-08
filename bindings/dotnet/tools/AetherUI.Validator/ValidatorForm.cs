@@ -204,6 +204,12 @@ public sealed class ValidatorForm : Form
 
     private void StartNativeWindow(string markup)
     {
+        // DPI-05: create the native window already at the WebView client size so no resize (and no stale-frame flash) is needed at
+        // startup. NativeWindow is created with a 96-dpi frame and its Width/Height become client pixels one to one (the engine
+        // derives CSS px = client / dpiScale), so the physical WebView client size is passed as is. SyncNativeViewport
+        // still handles later moves/resizes (and the few pixels of frame difference between 96 dpi and the monitor dpi).
+        var startWidth = Math.Max(100, _webView.ClientSize.Width);
+        var startHeight = Math.Max(100, _webView.ClientSize.Height);
         _nativeThread = new Thread(() =>
         {
             try
@@ -218,7 +224,7 @@ public sealed class ValidatorForm : Form
                 if (_closing) { _component.Dispose(); return; }
                 WindowsUiApplication.Run(() => _component, new UiHostOptions
                 {
-                    Title = _nativeTitle, Width = _options.Width ?? 640, Height = _options.Height ?? 640,
+                    Title = _nativeTitle, Width = startWidth, Height = startHeight,
                     MinimumWidth = 100, MinimumHeight = 100,
                     ClearColor = new ColorRgba(0.5f, 0.5f, 0.5f, 1f), ImageResolver = images,
                     MetricsSink = _perf is null ? null : _perf.Report,

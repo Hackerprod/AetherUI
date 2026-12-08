@@ -23,6 +23,8 @@ using UiTextMetrics = AetherUI.Layout.TextMetrics;
 const int width = 960;
 const int height = 600;
 VerifyRenderModuleContract();
+VerifySwapChainNeverStretchesStaleFrames();
+Console.WriteLine("OK: DPI-05 swap chain never stretches a stale frame passed");
 var pixels = RenderWindowShadow();
 var hash = Fnv1a64(pixels);
 // aether_os.html .window: 600x400 at (300,100), 12px radii and
@@ -116,6 +118,24 @@ static void VerifyRenderModuleContract()
     owned.Dispose();
     owned.Dispose();
     Console.WriteLine("OK: Windows module identity, incremental capability and legacy viewport semantics passed");
+}
+
+static void VerifySwapChainNeverStretchesStaleFrames()
+{
+    // DPI-05: a host window is created at its default size, presents a first frame laid out for that size and is then resized
+    // (Validator: SetWindowPos to the WebView client, 634x623 -> 938x952 at 150%) before the next frame exists. With
+    // DXGI_SCALING_STRETCH the DWM blows the old frame up to the new client size for a few frames (1.48x "magnified" page).
+    // The swap chain must never ask the compositor to scale: None presents the old frame 1:1 until the new one arrives.
+    using var window = HiddenWindow.Create(634, 623);
+    using var backend = new Direct2DRenderBackend(window.Handle, 634, 623, 1f, DriverType.Warp);
+    var frame = new DisplayList([new FillRoundedRectangleCommand(new RectF(0, 0, 40, 40), CornerRadii.Zero, ColorRgba.White)]);
+    _ = backend.RenderAndCaptureBackBufferForDiagnostics(frame, new ColorRgba(0, 0, 0, 1));
+    if (backend.DiagnosticSwapChainScaling != Scaling.None)
+        throw new InvalidOperationException($"DPI-05: swap chain scaling must be None (no compositor stretch), was {backend.DiagnosticSwapChainScaling}.");
+    backend.Resize(938, 952, 1f);
+    _ = backend.RenderAndCaptureBackBufferForDiagnostics(frame, new ColorRgba(0, 0, 0, 1));
+    if (backend.DiagnosticSwapChainScaling != Scaling.None)
+        throw new InvalidOperationException($"DPI-05: swap chain scaling must stay None after a resize, was {backend.DiagnosticSwapChainScaling}.");
 }
 
 static void VerifyRoundedAvatarPixelsThroughSwapChain()
