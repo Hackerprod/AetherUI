@@ -1153,6 +1153,13 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
     measure_compute_paint_lengths(next, *measures);
     resolve_symbolic_colors(next, color_references);
     normalize_overflow_axes(next);
+    // UA-C 2: `th{text-align:-internal-center}` takes the immediate parent's computed text-align unless that is the initial
+    // value (`start`), in which case it is `center`. Blink css/properties/longhands/longhands_custom.cc:9987-9997 (parent =
+    // ParentStyle(), initial = InitialTextAlign() = start; a `tr{text-align:start}` under a `left` table is therefore center).
+    if (next.text_align == AETHER_TEXT_ALIGN_INTERNAL_CENTER) {
+        const int32_t parent_align = parent_view ? parent_view->scalars().text_align : AETHER_TEXT_ALIGN_START;
+        next.text_align = parent_align != AETHER_TEXT_ALIGN_START ? parent_align : AETHER_TEXT_ALIGN_CENTER;
+    }
     // G4: a border width that was not explicitly resolved is the CSS initial `medium` (3px) when the side's
     // border-style occupies space and 0 otherwise (Chrome computes 0 for style none/hidden). Explicit widths,
     // including ones kept under style none, are never touched.

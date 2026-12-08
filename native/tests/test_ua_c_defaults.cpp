@@ -134,8 +134,61 @@ static void t1_cursor() {
     }
 }
 
+// ---- 2. th text-align (-internal-center) -----------------------------------------------------------------------
+static int ta(Page& p, const char* id) { return p.S(id).text_align; }
+
+static void t2_th_text_align() {
+    // Chrome 159 matrix (getComputedStyle, table > tr > th): the th takes the immediate parent's text-align unless it is the
+    // initial `start`, in which case it is center (Blink longhands_custom.cc:9987-9997).
+    Page p(R"(<body>
+<table id="t0"><tr><th id="h0">a</th></tr></table>
+<table id="tl" style="text-align:left"><tr><th id="hl">a</th></tr></table>
+<table id="tr" style="text-align:right"><tr><th id="hr">a</th></tr></table>
+<table id="tc" style="text-align:center"><tr><th id="hc">a</th></tr></table>
+<table id="tj" style="text-align:justify"><tr><th id="hj">a</th></tr></table>
+<table id="ts" style="text-align:start"><tr><th id="hs">a</th></tr></table>
+<table id="te" style="text-align:end"><tr><th id="he">a</th></tr></table>
+<table style="text-align:left"><tr style="text-align:start"><th id="hrs">a</th></tr></table>
+<table style="text-align:left"><thead><tr><th id="hth">a</th></tr></thead></table>
+<table style="text-align:right"><tr><th id="hn"><span id="sn">x</span></th><td id="td">d</td></tr></table>
+<div style="text-align:right"><table><tr><th id="hdiv">a</th></tr></table></div>
+<table style="text-align:left"><tr><th id="hexp" style="text-align:right">a</th><th id="hinh" style="text-align:inherit">b</th></tr></table>
+</body>)", "");
+    check(p.ok, "t2 setup");
+    check(ta(p, "h0") == AETHER_TEXT_ALIGN_CENTER, "plain th center");
+    check(ta(p, "hl") == AETHER_TEXT_ALIGN_LEFT, "th under left table -> left");
+    check(ta(p, "hr") == AETHER_TEXT_ALIGN_RIGHT, "th under right table -> right");
+    check(ta(p, "hc") == AETHER_TEXT_ALIGN_CENTER, "th under center table -> center");
+    check(ta(p, "hj") == AETHER_TEXT_ALIGN_JUSTIFY, "th under justify table -> justify");
+    check(ta(p, "hs") == AETHER_TEXT_ALIGN_CENTER, "th under explicit start -> center");
+    check(ta(p, "he") == AETHER_TEXT_ALIGN_END, "th under end table -> end (not the initial value)");
+    check(ta(p, "hrs") == AETHER_TEXT_ALIGN_CENTER, "tr{start} under a left table: only the immediate parent counts -> center");
+    check(ta(p, "hth") == AETHER_TEXT_ALIGN_LEFT, "left reaches th through thead/tr by inheritance");
+    check(ta(p, "hn") == AETHER_TEXT_ALIGN_RIGHT && ta(p, "sn") == AETHER_TEXT_ALIGN_RIGHT, "th under right table, children inherit the resolved value");
+    check(ta(p, "td") == AETHER_TEXT_ALIGN_RIGHT, "td has no UA alignment: inherits right");
+    check(ta(p, "hdiv") == AETHER_TEXT_ALIGN_RIGHT, "right from a div ancestor reaches the th");
+    check(ta(p, "hexp") == AETHER_TEXT_ALIGN_RIGHT, "author text-align on the th wins");
+    check(ta(p, "hinh") == AETHER_TEXT_ALIGN_LEFT, "th{text-align:inherit} = parent's left");
+    for (const char* id : {"h0", "hl", "hr", "hc", "hj", "hs", "he", "hrs", "hth", "hn", "sn", "td", "hdiv", "hexp", "hinh"})
+        check(p.S(id).text_align != 100, std::string("private keyword never leaks on #") + id);
+    {
+        // Author th{text-align:inherit} under a start parent reads start (Chrome: start).
+        Page q(R"(<body><table><tr><th id="h">a</th></tr></table></body>)", "th{text-align:inherit}");
+        check(ta(q, "h") == AETHER_TEXT_ALIGN_START, "author th{text-align:inherit} under start parent = start");
+    }
+    {
+        // Re-resolving after the parent alignment changes re-resolves the th.
+        Page q(R"(<body><table id="t"><tr><th id="h">a</th></tr></table></body>)");
+        check(ta(q, "h") == AETHER_TEXT_ALIGN_CENTER, "th center before");
+        aether_element_set_attribute(node_of(q, "t"), "style", "text-align:right");
+        q.resolve();
+        check(ta(q, "h") == AETHER_TEXT_ALIGN_RIGHT, "th follows the parent's new alignment on re-resolve");
+    }
+}
+
 int main() {
     t1_cursor();
+    t2_th_text_align();
     if (g_failures) { std::fprintf(stderr, "%d failure(s)\n", g_failures); return 1; }
     std::puts("OK: UA-C defaults");
     return 0;

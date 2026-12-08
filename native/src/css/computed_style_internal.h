@@ -15,6 +15,10 @@ aether_status_t computed_style_inherit_checked(const aether_computed_style_t* pa
                                                 aether_computed_style_t* out);
 
 #include "style_read_view.h"
+// UA-C 2: private text-align keyword `-internal-center` (the `th` UA rule). It exists only between the cascade and the end of
+// compute_node, where it is resolved against the parent's computed text-align; it never reaches a frozen style, the ABI or a child.
+// Outside the public enum range (AETHER_TEXT_ALIGN_START..JUSTIFY).
+inline constexpr int32_t AETHER_TEXT_ALIGN_INTERNAL_CENTER = 100;
 // Additive Frozen readers. Legacy flat overloads retain their existing semantics.
 aether_status_t computed_style_deep_copy(aether::style::ComputedStyleReadView, aether_computed_style_t*) noexcept;
 aether_status_t computed_style_inherit_checked(const aether::style::ComputedStyleReadView*, aether_computed_style_t*) noexcept;

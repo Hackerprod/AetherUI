@@ -1,0 +1,36 @@
+{
+ "viewports": [
+  [
+   400,
+   260
+  ]
+ ],
+ "fonts": [
+  "Arial"
+ ],
+ "style_extra": [
+  "textAlign"
+ ],
+ "xfail": [
+  {
+   "id": "elements:missing:body>table[0]>tbody[0]",
+   "reason": "Engine gap, not UA-C: table row groups (the tbody the HTML parser inserts) are transparent in table layout phase 1 and get no layout box (layout_table.cpp, see P0-10 ua_defaults); Chrome has a box. The th alignment is checked on the cells."
+  },
+  {
+   "id": "elements:missing:body>table[1]>tbody[0]",
+   "reason": "Engine gap, not UA-C: table row groups (the tbody the HTML parser inserts) are transparent in table layout phase 1 and get no layout box (layout_table.cpp, see P0-10 ua_defaults); Chrome has a box. The th alignment is checked on the cells."
+  },
+  {
+   "id": "elements:missing:body>div[2]>table[0]>tbody[0]",
+   "reason": "Engine gap, not UA-C: table row groups (the tbody the HTML parser inserts) are transparent in table layout phase 1 and get no layout box (layout_table.cpp, see P0-10 ua_defaults); Chrome has a box. The th alignment is checked on the cells."
+  },
+  {
+   "id": "elements:missing:body>table[3]>tbody[0]",
+   "reason": "Engine gap, not UA-C: table row groups (the tbody the HTML parser inserts) are transparent in table layout phase 1 and get no layout box (layout_table.cpp, see P0-10 ua_defaults); Chrome has a box. The th alignment is checked on the cells."
+  },
+  {
+   "id": "elements:missing:body>table[4]>tbody[0]",
+   "reason": "Engine gap, not UA-C: table row groups (the tbody the HTML parser inserts) are transparent in table layout phase 1 and get no layout box (layout_table.cpp, see P0-10 ua_defaults); Chrome has a box. The th alignment is checked on the cells."
+  }
+ ]
+}

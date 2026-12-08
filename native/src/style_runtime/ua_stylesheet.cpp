@@ -62,7 +62,7 @@ hr { margin: .5em auto; border: 1px inset #808080; color: #808080; overflow: hid
 h5 { font-size: .83em; font-weight: 700; margin: 1.67em 0; }
 h6 { font-size: .67em; font-weight: 700; margin: 2.33em 0; }
 td, th { padding: 1px; }
-th { font-weight: 700; text-align: center; }
+th { font-weight: 700; text-align: -internal-center; }
 b, strong { font-weight: 700; }
 i, em { font-style: italic; }
 small, sub, sup { font-size: smaller; }

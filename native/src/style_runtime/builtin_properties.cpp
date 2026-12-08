@@ -1650,18 +1650,21 @@ void builtin_properties_register(style_property_registry_s* reg) {
 
     // text-align
     {
-        static const char* kw[] = { "start","end","left","right","center","justify" };
+        // `-internal-center` (Blink html.css:316-319 `th{text-align:-internal-center}`) is a private value resolved in compute_node
+        // (longhands_custom.cc:9987-9997). Blink rejects it from author CSS; the engine accepts it (unreachable from real CSS).
+        static const char* kw[] = { "start","end","left","right","center","justify","-internal-center" };
         static const int32_t vals[] = {
             AETHER_TEXT_ALIGN_START,AETHER_TEXT_ALIGN_END,AETHER_TEXT_ALIGN_LEFT,
-            AETHER_TEXT_ALIGN_RIGHT,AETHER_TEXT_ALIGN_CENTER,AETHER_TEXT_ALIGN_JUSTIFY
+            AETHER_TEXT_ALIGN_RIGHT,AETHER_TEXT_ALIGN_CENTER,AETHER_TEXT_ALIGN_JUSTIFY,
+            AETHER_TEXT_ALIGN_INTERNAL_CENTER
         };
         reg->register_property("text-align", true,
             STYLE_IMPACT_TEXT_LAYOUT | STYLE_IMPACT_PAINT,
             "start",
             [](const char* s, std::string& o) -> bool {
                 std::string v;
-                if (!bi_try_keyword(s, kw, 6, v)) return false;
-                for (int i = 0; i < 6; ++i)
+                if (!bi_try_keyword(s, kw, 7, v)) return false;
+                for (int i = 0; i < 7; ++i)
                     if (str_iequals(v, kw[i])) { o = std::to_string(vals[i]); return true; }
                 return false;
             },

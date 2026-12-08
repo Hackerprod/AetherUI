@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UA-C th text-align</title>
+<style>
+/* Registered with the VIS-01 harness (th_align.json, style_extra: textAlign). The th alignment is the UA default under test
+   (th{text-align:-internal-center}: the parent's text-align unless it is `start`, then center). Only table geometry is neutralised. */
+html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial}
+body{font-size:14px;line-height:18px;width:380px}
+table{border-collapse:collapse;width:300px;margin:0}
+th,td{width:92px;padding:2px 4px;font-size:14px;font-weight:400}
+</style>
+</head>
+<body>
+<table id="t1"><tr id="r1"><th id="h1">Plain</th><td id="d1">cell</td><td id="e1">cell</td></tr></table>
+<table id="t2" style="text-align:left"><tr id="r2"><th id="h2">Left</th><td id="d2">cell</td><td id="e2">cell</td></tr></table>
+<div id="box3" style="text-align:right"><table id="t3"><tr id="r3"><th id="h3">Right</th><td id="d3">cell</td><td id="e3">cell</td></tr></table></div>
+<table id="t4" style="text-align:left"><tr id="r4" style="text-align:start"><th id="h4">Start row</th><td id="d4">cell</td><td id="e4">cell</td></tr></table>
+<table id="t5" style="text-align:center"><tr id="r5"><th id="h5">Center</th><td id="d5">cell</td><td id="e5">cell</td></tr></table>
+</body>
+</html>

@@ -229,7 +229,8 @@ static void t1_display_and_box() {
     // Weights: Chrome b/strong 700 under a 400 parent (bolder/lighter is not implemented, see report).
     check(p.S("b").font_weight == 700 && p.S("strong").font_weight == 700, "b/strong 700");
     check(p.S("th").font_weight == 700 && p.S("td").font_weight == 400, "th 700, td 400");
-    // th text-align: plain center (Chrome: -internal-center, inherits an explicit ancestor alignment; documented divergence).
+    // th text-align: plain center. UA-C 2 removed the old divergence: th is `-internal-center` like Chrome, so an explicit
+    // ancestor alignment is inherited (matrix in test_ua_c_defaults.cpp); with nothing set the result is still center.
     check(p.S("th").text_align == AETHER_TEXT_ALIGN_CENTER, "th text-align center");
     check(p.S("cap").text_align == AETHER_TEXT_ALIGN_CENTER, "caption text-align center");
     // h5 / h6 (Chrome: 13.28px / 10.72px, margins 22.1776 / 24.9776, bold).
