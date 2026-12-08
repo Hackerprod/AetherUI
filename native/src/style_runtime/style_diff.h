@@ -122,6 +122,7 @@ AETHER_STYLE_PAYLOAD_POLICIES(AETHER_PAYLOAD_POLICY)
     X(text_overflow) \
     X(scrollbar) \
     X(box_flags) \
+    X(table_style) \
     X(row_gap) \
     X(column_gap) \
     X(background_positions) \
@@ -160,6 +161,7 @@ AETHER_SIDECAR_POLICY(overflow_wrap, value, 81, true)
 AETHER_SIDECAR_POLICY(text_overflow, value, 7, false)
 AETHER_SIDECAR_POLICY(scrollbar, value, 7, false)
 AETHER_SIDECAR_POLICY(box_flags, value, 7, false)
+AETHER_SIDECAR_POLICY(table_style, value, 7, true)
 AETHER_SIDECAR_POLICY(row_gap, value, 17, false)
 AETHER_SIDECAR_POLICY(column_gap, value, 17, false)
 AETHER_SIDECAR_POLICY(background_positions, metadata, 0, false)
@@ -214,6 +216,7 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"border-bottom-right-radius", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-bottom-style", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-bottom-width", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"border-collapse", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-left-color", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-left-style", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-left-width", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
@@ -222,6 +225,7 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"border-right-style", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-right-width", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-top-color", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"border-spacing", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-top-left-radius", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-top-right-radius", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-top-style", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},

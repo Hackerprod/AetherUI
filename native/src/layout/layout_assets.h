@@ -63,6 +63,8 @@ public:
     // UA-CB: 0 when no sidecar exists == both bits clear.
     bool blockified_from_inline() const noexcept { return measures_ && (measures_->scalars().box_flags & BOX_FLAG_BLOCKIFIED_FROM_INLINE) != 0; }
     bool appearance_none() const noexcept { return measures_ && (measures_->scalars().box_flags & BOX_FLAG_APPEARANCE_NONE) != 0; }
+    // TABLES S0: border-collapse / border-spacing (inherited); initial values when no sidecar exists.
+    table_style_s table_style() const noexcept { return measures_ ? measures_->scalars().table_style : table_style_s{}; }
     // SCROLL-GUTTER: default (all initial) when no sidecar exists.
     scrollbar_style_s scrollbar() const noexcept { return measures_ ? measures_->scalars().scrollbar : scrollbar_style_s{}; }
     const FrozenMeasuresRef& measures_owner() const noexcept { return measures_; }

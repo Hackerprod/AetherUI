@@ -77,6 +77,22 @@ static bool bi_try_non_negative_length(const char* src, std::string& out) {
     return false;
 }
 
+// TABLES S0: splits a space separated value list at top level (parentheses of calc() are not split).
+static bool bi_split_spacing_tokens(const std::string& text, std::vector<std::string>& tokens) {
+    int depth = 0;
+    std::string current;
+    for (const char c : text) {
+        if (c == '(') ++depth;
+        if (c == ')' && --depth < 0) return false;
+        if (depth == 0 && std::isspace(static_cast<unsigned char>(c))) {
+            if (!current.empty()) { tokens.push_back(current); current.clear(); }
+        } else current += c;
+    }
+    if (depth != 0) return false;
+    if (!current.empty()) tokens.push_back(current);
+    return true;
+}
+
 static bool bi_contextual_length(const std::string& value, aether::css::math_tree& tree);
 static bool bi_try_gap_length(const char* source, std::string& out) {
     if (!source) return false;
@@ -1352,6 +1368,76 @@ void builtin_properties_register(style_property_registry_s* reg) {
     reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView,
                                                 const MeasuresReadView* parent) {
         if (context.measures) context.measures->set_text_overflow(parent ? parent->text_overflow() : 0);
+    };
+
+    // TABLES S0: border-collapse and border-spacing. BOTH are inherited and live only in the table_style sidecar (no
+    // flat ABI field). Blink: ComputedStyle border_collapse / border_horizontal_spacing / border_vertical_spacing are
+    // inherited ("inherited": true in core/style/computed_style_extra_fields.json5); CSSValue parse in
+    // core/css/properties/longhands/border_spacing_custom (1-2 non-negative <length>, percentages are invalid).
+    // Unsupported grammar fails parse() so the declaration is dropped and the previous cascade value stays.
+    reg->register_property("border-collapse", true, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "separate",
+        [](const char* source, std::string& out) {
+            static const char* const kw[] = {"separate", "collapse"};
+            return bi_try_keyword(source, kw, 2, out);
+        }, [](aether_computed_style_t*, const std::string&) {});
+    reg->definitions.back().css_wide = bi_origin_css_wide;
+    reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
+        if (!context.measures) return;
+        auto table = context.measures->read().table_style();
+        table.border_collapse = value == "collapse" ? 1 : 0;
+        context.measures->set_table_style(table);
+    };
+    reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView,
+                                                const MeasuresReadView* parent) {
+        if (!context.measures) return;
+        auto table = context.measures->read().table_style();
+        table.border_collapse = parent ? parent->table_style().border_collapse : 0;
+        context.measures->set_table_style(table);
+    };
+    reg->register_property("border-spacing", true, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "0",
+        [](const char* source, std::string& out) {
+            if (!source) return false;
+            std::vector<std::string> tokens;
+            if (!bi_split_spacing_tokens(str_trim(source), tokens) || tokens.empty() || tokens.size() > 2) return false;
+            std::string canonical;
+            for (const auto& token : tokens) {
+                aether_css_length length;
+                if (!bi_css_length(token, length, true, false)) return false;
+                canonical += (canonical.empty() ? "" : " ") + token;
+            }
+            out = canonical;
+            return true;
+        }, [](aether_computed_style_t*, const std::string&) {});
+    reg->definitions.back().css_wide = bi_origin_css_wide;
+    reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
+        if (!context.measures) return;
+        auto& m = *context.measures;
+        m.set_property_dependencies(measure_source_dependencies(value));
+        std::vector<std::string> tokens;
+        if (!bi_split_spacing_tokens(value, tokens) || tokens.empty() || tokens.size() > 2)
+            throw std::invalid_argument("Invalid border-spacing");
+        float px[2] = {0.f, 0.f};
+        for (size_t i = 0; i < tokens.size(); ++i) {
+            aether_css_length parsed;
+            if (!bi_css_length(tokens[i], parsed, true, false)) throw std::invalid_argument("Invalid border-spacing");
+            const auto computed = measure_compute_length(parsed, m.read().inputs());   // throws on overflow: declaration dropped
+            if (!std::isfinite(computed.value)) throw std::overflow_error("Non-finite computed border-spacing");
+            px[i] = std::max(0.f, computed.value);
+        }
+        auto table = m.read().table_style();
+        table.border_spacing_x = px[0];
+        table.border_spacing_y = tokens.size() == 2 ? px[1] : px[0];
+        m.set_table_style(table);
+    };
+    reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView,
+                                                const MeasuresReadView* parent) {
+        if (!context.measures) return;
+        auto table = context.measures->read().table_style();
+        const auto from = parent ? parent->table_style() : table_style_s{};
+        table.border_spacing_x = from.border_spacing_x;
+        table.border_spacing_y = from.border_spacing_y;
+        context.measures->set_table_style(table);
+        context.measures->set_property_dependencies(MEASURE_PARENT);
     };
 
     // UA-CB: appearance / -webkit-appearance. Parse-only: the keyword list of css-ui-4 plus the -webkit-* compat forms;

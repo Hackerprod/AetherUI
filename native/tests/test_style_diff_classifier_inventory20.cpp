@@ -194,7 +194,8 @@ void payloads() {
 // P0-07: text_overflow (NOT inherited, layout+paint+hit-test like flex_order) is the 24th (23 -> 24).
 // SCROLL-GUTTER: scrollbar (scrollbar-width / -gutter / -color + ::-webkit-scrollbar thickness, NOT inherited, layout+paint+hit-test) is the 25th (24 -> 25).
 // UA-CB: box_flags (BLOCKIFIED_FROM_INLINE | APPEARANCE_NONE, NOT inherited, layout+paint+hit-test) is the 26th (25 -> 26).
-static_assert(static_cast<size_t>(StyleSidecar::count) == 26);
+// TABLES S0: table_style (border-collapse + border-spacing, both INHERITED, layout+paint+hit-test) is the 27th (26 -> 27).
+static_assert(static_cast<size_t>(StyleSidecar::count) == 27);
 static_assert(static_cast<size_t>(StylePayload::count) == 6);
 #define CHECK_SIDECAR(name, expected_kind, mask, inherit) \
     static_assert(StyleSidecarPolicy<StyleSidecar::name>::kind == SidecarPolicyKind::expected_kind); \
@@ -217,6 +218,7 @@ CHECK_SIDECAR(overflow_wrap, value, 81, true)
 CHECK_SIDECAR(text_overflow, value, 7, false)
 CHECK_SIDECAR(scrollbar, value, 7, false)
 CHECK_SIDECAR(box_flags, value, 7, false)
+CHECK_SIDECAR(table_style, value, 7, true)
 CHECK_SIDECAR(row_gap, value, 17, false)
 CHECK_SIDECAR(column_gap, value, 17, false)
 CHECK_SIDECAR(background_positions, metadata, 0, false)
@@ -287,6 +289,9 @@ void sidecars() {
     f.measures.text_overflow = 1; f.expect(7,0,true,true); f.measures.text_overflow = 0;
     f.measures.scrollbar.width_kind = 2; f.expect(7,0,true,true); f.measures.scrollbar.width_kind = 0;
     f.measures.box_flags = BOX_FLAG_BLOCKIFIED_FROM_INLINE; f.expect(7,0,true,true); f.measures.box_flags = BOX_FLAG_APPEARANCE_NONE; f.expect(7,0,true,true); f.measures.box_flags = 0;
+    f.measures.table_style.border_collapse = 1; f.expect(7,7,true,true); f.measures.table_style.border_collapse = 0;
+    f.measures.table_style.border_spacing_x = 2.f; f.expect(7,7,true,true); f.measures.table_style.border_spacing_x = 0.f;
+    f.measures.table_style.border_spacing_y = 2.f; f.expect(7,7,true,true); f.measures.table_style.border_spacing_y = 0.f;
     mutations(f,f.measures.row_gap,17,false,true,true);mutations(f,f.measures.column_gap,17,false,true,true);
     f.measures.line_height.kind=measure_line_height_kind_e::number;f.expect(81,81,true,true);
     f.measures.line_height.kind=measure_line_height_kind_e::normal;

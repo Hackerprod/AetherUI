@@ -2041,6 +2041,12 @@ if(AETHERUI_BUILD_TESTS)
     target_include_directories(aether_text_overflow_parse_test PRIVATE include src)
     target_compile_definitions(aether_text_overflow_parse_test PRIVATE AETHER_EXPORTS)
     add_test(NAME aether.text-overflow-parse COMMAND aether_text_overflow_parse_test)
+    # TABLES S0: border-collapse / border-spacing parsing, cascade and inheritance read the private measure sidecar.
+    add_executable(aether_table_style_parse_test tests/test_table_style_parse.cpp
+        $<TARGET_OBJECTS:aether_flex_text_test_core>)
+    target_include_directories(aether_table_style_parse_test PRIVATE include src)
+    target_compile_definitions(aether_table_style_parse_test PRIVATE AETHER_EXPORTS)
+    add_test(NAME aether.table-style-parse COMMAND aether_table_style_parse_test)
     add_executable(aether_style_semantic_diff_test tests/test_style_semantic_diff.cpp src/css/frozen_c_string.cpp)
     target_link_libraries(aether_style_semantic_diff_test PRIVATE AetherUI::Core)
     add_test(NAME aether.style-semantic-diff COMMAND aether_style_semantic_diff_test)

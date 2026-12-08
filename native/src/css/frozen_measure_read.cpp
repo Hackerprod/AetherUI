@@ -33,6 +33,7 @@ int32_t MeasuresReadView::text_overflow() const { return frozen_ ? frozen_->scal
 float MeasuresReadView::dpi_scale() const { return frozen_ ? frozen_->document().values().dpi_scale : builder_.value().inputs().dpi_scale; }
 int32_t MeasuresReadView::box_flags() const { return frozen_ ? frozen_->scalars().box_flags : builder_.value().box_flags(); }
 scrollbar_style_s MeasuresReadView::scrollbar() const { return frozen_ ? frozen_->scalars().scrollbar : builder_.value().scrollbar(); }
+table_style_s MeasuresReadView::table_style() const { return frozen_ ? frozen_->scalars().table_style : builder_.value().table_style(); }
 int32_t MeasuresReadView::flex_order() const { return frozen_ ? frozen_->scalars().flex_order : builder_.value().flex_order(); }
 aether_css_length MeasuresReadView::row_gap() const { return frozen_ ? frozen_->scalars().row_gap : builder_.value().row_gap(); }
 aether_css_length MeasuresReadView::column_gap() const { return frozen_ ? frozen_->scalars().column_gap : builder_.value().column_gap(); }
@@ -72,7 +73,7 @@ aether_status_t freeze_runtime_measures(const measure_state_s& source, FrozenDoc
     try {
         if(!document || source.background_positions.empty() || source.background_sizes.empty()) return AETHER_ERROR_INVALID_STATE;
         MeasureScalarValues scalars{source.parent_font_size,source.self_font_size,freeze_kind(source.line_height.kind),
-            source.line_height.value,source.row_gap,source.column_gap,source.dependencies,source.flex_order,source.direction_rtl,source.writing_mode,source.background_gradient,source.word_break,source.overflow_wrap,source.text_overflow,source.scrollbar,source.box_flags};
+            source.line_height.value,source.row_gap,source.column_gap,source.dependencies,source.flex_order,source.direction_rtl,source.writing_mode,source.background_gradient,source.word_break,source.overflow_wrap,source.text_overflow,source.scrollbar,source.box_flags,source.table_style};
         std::vector<MeasureBackgroundPosition> positions;
         positions.reserve(source.background_positions.size());
         for(const auto& p:source.background_positions) positions.push_back({p.x,p.y});

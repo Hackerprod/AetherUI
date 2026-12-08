@@ -26,6 +26,7 @@ public:
     int32_t text_overflow() const;
     scrollbar_style_s scrollbar() const;
     int32_t box_flags() const;
+    table_style_s table_style() const;
     float dpi_scale() const;   // UA-CB: document device scale (inputs() of a frozen view does not carry it)
     aether::css::GradientEvidence background_gradient() const;
     aether::css::intrinsic_size_keyword intrinsic_keyword(const std::string& name) const;

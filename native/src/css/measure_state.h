@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "scrollbar_style.h"
+#include "table_style.h"
 struct document_measure_context_s {
     float viewport_width = 0, viewport_height = 0;
     float initial_font_size = 16, root_font_size = 16;
@@ -60,6 +61,8 @@ struct measure_state_s {
     scrollbar_style_s scrollbar;
     // UA-CB: bit0 BLOCKIFIED_FROM_INLINE (Blink IsOriginalDisplayInlineType, style_resolver.cc:2113), bit1 APPEARANCE_NONE. Not inherited.
     int32_t box_flags = 0;
+    // TABLES S0: border-collapse + border-spacing (both INHERITED: a child state starts with the parent's value).
+    table_style_s table_style;
     std::shared_ptr<const document_measure_context_s> document;
     float parent_font_size = 16, self_font_size = 16;
     measure_line_height_s line_height;
@@ -114,6 +117,7 @@ struct measure_property_delta_s {
     std::optional<int32_t> text_overflow;
     std::optional<scrollbar_style_s> scrollbar;
     std::optional<int32_t> box_flags;
+    std::optional<table_style_s> table_style;
     std::optional<aether::css::GradientEvidence> background_gradient;
     std::optional<float> self_font_size;
     std::optional<measure_line_height_s> line_height;
@@ -177,6 +181,9 @@ public:
     }
     int32_t box_flags() const noexcept {
         return delta_ && delta_->box_flags ? *delta_->box_flags : base_->box_flags;
+    }
+    table_style_s table_style() const noexcept {
+        return delta_ && delta_->table_style ? *delta_->table_style : base_->table_style;
     }
     bool direction_rtl() const noexcept {
         return delta_ && delta_->direction_rtl ? *delta_->direction_rtl : base_->direction_rtl;
@@ -277,6 +284,9 @@ public:
     }
     void set_box_flags(int32_t value) noexcept {
         if (target_) target_->box_flags = value; else delta_->box_flags = value;
+    }
+    void set_table_style(const table_style_s& value) noexcept {
+        if (target_) target_->table_style = value; else delta_->table_style = value;
     }
     void set_direction_rtl(bool value) noexcept {
         if (target_) target_->direction_rtl = value; else delta_->direction_rtl = value;
