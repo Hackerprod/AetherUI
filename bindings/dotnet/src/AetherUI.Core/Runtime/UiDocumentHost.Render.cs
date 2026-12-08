@@ -19,6 +19,10 @@ public sealed partial class UiDocumentHost
     public void Render()
     {
         ThrowIfDisposed();
+        // A frame is being produced now: fold in invalidations posted from other threads (no extra RenderRequested, this IS the frame).
+        // Anything arriving after this line stays queued, which is what closes the lost-update window between the markup read and the
+        // dirty-flag clear in RebuildDocument (a foreign StateHasChanged there used to be overwritten by `_markupDirty = false`).
+        ApplyRemoteInvalidations(requestRender: false);
         var initialPlan = EvaluateRenderPlan();
         var scrollInvalidated = (initialPlan.NormalizedInvalidation & (uint)VisualInvalidation.Scroll) != 0;
         var scrollOnly = initialPlan.UseScrollComposition != 0;
@@ -136,14 +140,16 @@ public sealed partial class UiDocumentHost
 
     private void RequestRender() => RenderRequested?.Invoke(this, EventArgs.Empty);
 
+    // Raised by the image loader on its own thread (ImageResources.cs:83-95): same cross-thread rule as StateHasChanged.
     private void OnImageResourceChanged(object? sender, ImageResourceChangedEventArgs e)
     {
-        if (_hostSynchronizationContext is not null && SynchronizationContext.Current != _hostSynchronizationContext)
+        if (_dispatcher.CheckAccess())
         {
-            _hostSynchronizationContext.Post(static state => ((UiDocumentHost)state!).InvalidateDisplayList(), this);
+            InvalidateDisplayList();
             return;
         }
-        InvalidateDisplayList();
+
+        PostRemoteInvalidation(RemoteDisplayList);
     }
 
     private bool BuildDisplayList()

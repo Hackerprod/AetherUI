@@ -196,6 +196,7 @@ public sealed class UiDispatcher
     /// <summary>
     /// Marks the wake as consumed. A platform wake handler that has to do something between receiving the wake and draining (the Win32
     /// replacement-message dispatch) calls this first, as <c>ProcessPumpReplacementMessage</c> does at <c>message_pump_win.cc:690-700</c>.
+    /// It then calls <see cref="DrainPostedWork(bool)"/> with false.
     /// </summary>
     internal void ConsumeWake() => Volatile.Write(ref _wakePending, 0);
 
@@ -214,7 +215,14 @@ public sealed class UiDispatcher
     /// is rethrown with its original stack and several are rethrown as one <see cref="AggregateException"/>. Faults of
     /// <see cref="PostAsync"/>/<see cref="InvokeAsync{T}"/> work are captured into their tasks instead.
     /// </summary>
-    public void DrainPostedWork()
+    public void DrainPostedWork() => DrainPostedWork(consumeWake: true);
+
+    /// <summary>
+    /// <paramref name="consumeWake"/> false is for a platform handler that already consumed the wake itself and may have deliberately
+    /// re-armed one (Win32: the replacement-message step, <c>message_pump_win.cc:738-741</c>): clearing the flag again here would let
+    /// every posted task add a second wake message while that one is still queued.
+    /// </summary>
+    internal void DrainPostedWork(bool consumeWake)
     {
         VerifyAccess();
         if (_draining)
@@ -223,7 +231,7 @@ public sealed class UiDispatcher
             return;
         }
 
-        Volatile.Write(ref _wakePending, 0);
+        if (consumeWake) Volatile.Write(ref _wakePending, 0);
         int batch;
         lock (_gate) batch = _queue.Count;
         List<Exception>? failures = null;

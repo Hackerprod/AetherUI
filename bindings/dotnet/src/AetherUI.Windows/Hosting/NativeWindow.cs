@@ -34,6 +34,11 @@ internal sealed class NativeWindow : IDisposable
     private bool _renderTimerArmed;
     private bool _paintInvalidated;
     private bool _disposed;
+    // UI-POST: the UI thread is the thread that constructs the window (the native engine is affine to it). Every field above is
+    // owner-thread-only; RequestRender is the one entry a foreign thread could still reach (a third party raising RenderRequested).
+    private readonly int _uiThreadId = Environment.CurrentManagedThreadId;
+    private UiDispatcher? _dispatcher;
+    private Win32UiDispatcherWindow? _dispatcherWindow;
     private CursorKind _cursor = CursorKind.Default;
 
     public NativeWindow(UiHostOptions options)
@@ -41,9 +46,34 @@ internal sealed class NativeWindow : IDisposable
         _options = options ?? throw new ArgumentNullException(nameof(options));
     }
 
+    /// <summary>
+    /// Creates (once) the dispatcher of this window's UI thread and the message-only window that wakes it. Idempotent. Called by
+    /// <see cref="Create"/>; <see cref="WindowsUiApplication"/> may call it earlier so the dispatcher exists before the component factory.
+    /// </summary>
+    internal UiDispatcher EnsureDispatcher()
+    {
+        ThrowIfDisposed();
+        if (_dispatcher is { } existing) return existing;
+        var dispatcher = UiDispatcher.CreateForCurrentThread();
+        _dispatcherWindow = new Win32UiDispatcherWindow(dispatcher, OnDispatcherFault);
+        _dispatcher = dispatcher;
+        return dispatcher;
+    }
+
+    internal UiDispatcher? Dispatcher => _dispatcher;
+
+    // An exception from a posted task is as fatal as any other unhandled UI-thread exception (same policy as StaticWindowProcedure's
+    // catch below): remember it, end the loop, RunMessageLoop rethrows it.
+    private void OnDispatcherFault(Exception exception)
+    {
+        _fatalException = _fatalException is null ? exception : new AggregateException(_fatalException, exception);
+        NativeMethods.PostQuitMessage(1);
+    }
+
     public void Create()
     {
         ThrowIfDisposed();
+        _ = EnsureDispatcher();
         if (_windowHandle != nint.Zero)
         {
             throw new InvalidOperationException("La ventana ya fue creada.");
@@ -127,7 +157,7 @@ internal sealed class NativeWindow : IDisposable
                 new RenderViewport(Math.Max(1, client.Width), Math.Max(1, client.Height), _dpiScale));
             // SCROLL-GUTTER: the Windows host opts into Chrome's layout-taking scrollbars (native thickness 15 CSS px, like headless
             // Chrome and Blink's Fluent theme; real Chrome-on-Windows classic bars are 17 px at 100% but the engine keeps 15).
-            host = new UiDocumentHost(component, renderer, renderer, _options.WithClassicScrollbarsDefault(true));
+            host = new UiDocumentHost(component, renderer, renderer, _options.WithClassicScrollbarsDefault(true), EnsureDispatcher());
             host.RenderRequested += OnRenderRequested;
             _host = host;
             host = null;
@@ -168,6 +198,19 @@ internal sealed class NativeWindow : IDisposable
     public int RunMessageLoop()
     {
         ThrowIfDisposed();
+        try
+        {
+            return PumpMessages();
+        }
+        finally
+        {
+            // The loop ended (WM_QUIT): nothing will drain again, so release awaiters now instead of at Dispose.
+            _dispatcher?.Shutdown();
+        }
+    }
+
+    private int PumpMessages()
+    {
         while (true)
         {
             var result = NativeMethods.GetMessageW(out var message, nint.Zero, 0, 0);
@@ -547,6 +590,14 @@ internal sealed class NativeWindow : IDisposable
 
     private void RequestRender()
     {
+        if (Environment.CurrentManagedThreadId != _uiThreadId)
+        {
+            // Not the UI thread: the timer/paint flags below are plain fields and _windowHandle is zeroed by Dispose. Hop first
+            // (the host itself never raises RenderRequested off-thread; this guards third parties).
+            _ = _dispatcher?.Post(RequestRender);
+            return;
+        }
+
         if (_windowHandle == nint.Zero)
         {
             return;
@@ -610,6 +661,9 @@ internal sealed class NativeWindow : IDisposable
             return;
         }
 
+        // Shut the dispatcher down BEFORE any native free: pending posted work is discarded unrun, new Post returns false, so a foreign
+        // thread inside StateHasChanged can no longer reach host or window state while it is being torn down.
+        _dispatcher?.Shutdown();
         if (_host is not null)
         {
             _host.RenderRequested -= OnRenderRequested;
@@ -623,6 +677,10 @@ internal sealed class NativeWindow : IDisposable
             _ = NativeMethods.DestroyWindow(_windowHandle);
             _windowHandle = nint.Zero;
         }
+
+        // Destroyed last: a wake posted before Shutdown is still delivered and finds an empty queue.
+        _dispatcherWindow?.Dispose();
+        _dispatcherWindow = null;
 
         if (_selfHandle.IsAllocated)
         {

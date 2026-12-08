@@ -31,6 +31,11 @@ internal static class NativeMethods
     internal const uint WmMouseWheel = 0x020A;
     internal const uint WmMouseHWheel = 0x020E;
     internal const uint WmTimer = 0x0113;
+    internal const uint WmQuit = 0x0012;
+    internal const uint WmApp = 0x8000;
+    internal const uint PmRemove = 0x0001;
+    internal const int ErrorClassAlreadyExists = 1410;
+    internal static readonly nint HwndMessage = new(-3);
     internal const uint MkShift = 0x0004;
     internal const uint TmeLeave = 0x00000002;
     internal const uint DlGcWantArrows = 0x0001;
@@ -211,6 +216,21 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     internal static extern nint DispatchMessageW(ref Message message);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool PostMessageW(nint window, uint message, nuint wParam, nint lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool PeekMessageW(out Message message, nint window, uint minimum, uint maximum, uint removeFlags);
+
+    [DllImport("kernel32.dll")]
+    internal static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool PostThreadMessageW(uint threadId, uint message, nuint wParam, nint lParam);
 
     [DllImport("user32.dll")]
     internal static extern void PostQuitMessage(int exitCode);

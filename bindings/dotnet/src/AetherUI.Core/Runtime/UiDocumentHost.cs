@@ -25,7 +25,15 @@ public sealed partial class UiDocumentHost : IDisposable
     private readonly RenderingInterop _renderingInterop;
     private readonly StyleRuntimeInterop _nativeStyleRuntime;
     private readonly IImageResourceResolver? _imageResolver;
-    private readonly SynchronizationContext? _hostSynchronizationContext;
+    private readonly UiDispatcher _dispatcher;
+    private readonly bool _ownsDispatcher;
+    private readonly Action? _synchronizationContextWake;
+    private readonly Action _applyRemoteInvalidations;
+    // Invalidations that arrived on a foreign thread and are not applied yet (RemoteComponent / RemoteDisplayList bits). The only host
+    // state a foreign thread writes; everything else is owner-thread-only. Consumed by the queued dispatcher item or by Render().
+    private int _remoteInvalidation;
+    private const int RemoteComponent = 1;
+    private const int RemoteDisplayList = 2;
 
     private DocumentNode? _document;
     private DomInterop? _nativeDom;
@@ -59,7 +67,7 @@ public sealed partial class UiDocumentHost : IDisposable
     private long _displayListBuildTimestampTicks;
     private long _renderTimestampTicks;
     private NativeStyleImpact _lastStyleImpact;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     /// <summary>
     /// Live CSS transition runtime. Style-resolution passes call observe; the host clock drives
@@ -92,17 +100,78 @@ public sealed partial class UiDocumentHost : IDisposable
         Scroll = 1 << 4,
     }
 
+    /// <summary>
+    /// Creates a host that owns its own <see cref="UiDispatcher"/> bound to the constructing thread (the UI thread: the native engine
+    /// is thread-affine to it). Wake wiring precedence: (1) when the ambient <see cref="SynchronizationContext"/> is a
+    /// <see cref="UiDispatcher.AsSynchronizationContext"/> context of this thread, that dispatcher is adopted and nothing is wired (its owner
+    /// pumps it; wiring it again would loop wake -> sc.Post(drain) -> dispatcher.Post -> wake); (2) otherwise, when the ambient context is a
+    /// real UI context (WinForms, a test STA context; not null and not the base pool-posting <see cref="SynchronizationContext"/>), the
+    /// owned dispatcher's wake is posted to it so cross-thread invalidations drain there with no embedder code; (3) otherwise nothing is
+    /// wired and the embedder pumps (<see cref="UiDispatcher.WakeRequested"/> + <see cref="UiDispatcher.DrainPostedWork"/>), though
+    /// <see cref="Render"/> also applies a queued invalidation itself so a polling host (<see cref="NeedsRender"/> then <see cref="Render"/>)
+    /// works without a pump.
+    /// </summary>
     public UiDocumentHost(
         UiComponent component,
         ITextMeasurer textMeasurer,
         IRenderBackend renderer,
         UiHostOptions? options = null)
+        : this(component, textMeasurer, renderer, options, null, explicitDispatcher: false)
+    {
+    }
+
+    /// <summary>
+    /// Creates a host that uses an explicit <paramref name="dispatcher"/> (an embedder that already runs its own loop, such as
+    /// the Windows window host). The dispatcher must belong to the constructing thread; the host never auto-wires the ambient
+    /// SynchronizationContext to it and never shuts it down (its creator does), it only stops using it on <see cref="Dispose"/>.
+    /// Passed as a constructor argument, not through <see cref="UiHostOptions"/>, because option objects are routinely shared between hosts.
+    /// </summary>
+    public UiDocumentHost(
+        UiComponent component,
+        ITextMeasurer textMeasurer,
+        IRenderBackend renderer,
+        UiHostOptions? options,
+        UiDispatcher dispatcher)
+        : this(component, textMeasurer, renderer, options, dispatcher ?? throw new ArgumentNullException(nameof(dispatcher)), explicitDispatcher: true)
+    {
+    }
+
+    private UiDocumentHost(
+        UiComponent component,
+        ITextMeasurer textMeasurer,
+        IRenderBackend renderer,
+        UiHostOptions? options,
+        UiDispatcher? dispatcher,
+        bool explicitDispatcher)
     {
         _component = component ?? throw new ArgumentNullException(nameof(component));
         ArgumentNullException.ThrowIfNull(textMeasurer);
         _renderer = renderer ?? throw new ArgumentNullException(nameof(renderer));
         _options = options ?? new UiHostOptions();
-        _hostSynchronizationContext = SynchronizationContext.Current;
+        _applyRemoteInvalidations = () => ApplyRemoteInvalidations(requestRender: true);
+        var ambient = SynchronizationContext.Current;
+        if (explicitDispatcher)
+        {
+            // Native affinity: the style runtime below records THIS thread as its owner (style_runtime_core.cpp:196).
+            dispatcher!.VerifyAccess();
+            _dispatcher = dispatcher;
+        }
+        else if (ambient is UiSynchronizationContext { Dispatcher: { } adopted } && adopted.CheckAccess() && !adopted.IsShutdown)
+        {
+            _dispatcher = adopted;
+        }
+        else
+        {
+            _dispatcher = UiDispatcher.CreateForCurrentThread();
+            _ownsDispatcher = true;
+            if (ambient is not null && ambient is not UiSynchronizationContext && ambient.GetType() != typeof(SynchronizationContext))
+            {
+                var owned = _dispatcher;
+                _synchronizationContextWake = () => ambient.Post(static state => ((UiDispatcher)state!).DrainPostedWork(), owned);
+                _dispatcher.WakeRequested += _synchronizationContextWake;
+            }
+        }
+
         _imageResolver = _options.ImageResolver;
         _layoutInterop = new LayoutInterop(textMeasurer, _options.ClassicScrollbars, _options.ScrollbarThicknessPx, _options.InlineFragments);
         _renderingInterop = new RenderingInterop(textMeasurer, source =>
@@ -117,15 +186,26 @@ public sealed partial class UiDocumentHost : IDisposable
         _renderingInterop.SetTransitionRuntime(_transitionRuntime.Handle);
         _fontRegistry = renderer as IFontFaceRegistry ?? textMeasurer as IFontFaceRegistry;
         InstallFontProbe();
+        _component.AttachDispatcher(_dispatcher);
         _component.Invalidated += OnComponentInvalidated;
         if (_imageResolver is not null) _imageResolver.Changed += OnImageResourceChanged;
     }
 
     public UiHostOptions Options => _options;
+    /// <summary>
+    /// The task runner of the UI thread this host lives on. Everything on the host (Render, SetViewport, input) is UI-thread-only; other
+    /// threads reach it with <c>Dispatcher.Post</c>/<c>InvokeAsync</c>. See <see cref="UiDispatcher"/>.
+    /// </summary>
+    public UiDispatcher Dispatcher => _dispatcher;
     public DocumentNode? Document => _document;
     public LayoutResult? Layout => _layout;
     public ElementNode? FocusedElement => _focused;
-    public bool NeedsRender => _markupDirty || _invalidation != VisualInvalidation.None || _hasPendingPointerMove;
+    /// <summary>
+    /// True when a frame is needed. Includes an invalidation raised from another thread that is queued on the dispatcher and not applied
+    /// yet, so a poller that never pumps the dispatcher still sees it (and <see cref="Render"/> applies it).
+    /// </summary>
+    public bool NeedsRender => _markupDirty || _invalidation != VisualInvalidation.None || _hasPendingPointerMove ||
+        Volatile.Read(ref _remoteInvalidation) != 0;
     /// <summary>True while the CSS transition runtime is animating one or more properties.</summary>
     public bool HasActiveTransitions => _transitionRuntime?.HasActive == true;
 
@@ -411,11 +491,48 @@ public sealed partial class UiDocumentHost : IDisposable
         }
     }
 
+    /// <summary>
+    /// <c>UiComponent.StateHasChanged</c> arrives on any thread. On the UI thread the original synchronous body runs. From another thread
+    /// NO host state is touched there: the invalidation is recorded in one atomic word and a single dispatcher item applies it on the UI
+    /// thread (Blink: state is main-thread-only and other threads PostCrossThreadTask, post_cross_thread_task.h:19-23; the
+    /// invalidation then is the coalesced ScheduleAnimation of local_frame_view.cc:4358-4366 -> web_frame_widget_impl.cc:2103-2115).
+    /// </summary>
     private void OnComponentInvalidated(object? sender, EventArgs e)
     {
-        _markupDirty = true;
-        _invalidation |= VisualInvalidation.Style;
-        RequestRender();
+        if (_dispatcher.CheckAccess())
+        {
+            _markupDirty = true;
+            _invalidation |= VisualInvalidation.Style;
+            RequestRender();
+            return;
+        }
+
+        PostRemoteInvalidation(RemoteComponent);
+    }
+
+    private void PostRemoteInvalidation(int bit)
+    {
+        // Late events racing Dispose are ignored (web_frame_widget_impl.cc:2109-2111 returns when the widget is being destroyed).
+        if (_disposed) return;
+        // Not the first pending bit: an apply is already queued (or Render() will consume it). Coalescing is exact because the markup is
+        // rebuilt lazily from the component at Render(), so it observes every state change made before it.
+        if (Interlocked.Or(ref _remoteInvalidation, bit) != 0) return;
+        if (!_dispatcher.Post(_applyRemoteInvalidations)) Interlocked.Exchange(ref _remoteInvalidation, 0);
+    }
+
+    /// <summary>UI thread only. Consumes what <see cref="PostRemoteInvalidation"/> recorded (idempotent: the queued item may find nothing).</summary>
+    private void ApplyRemoteInvalidations(bool requestRender)
+    {
+        var bits = Interlocked.Exchange(ref _remoteInvalidation, 0);
+        if (bits == 0 || _disposed) return;
+        if ((bits & RemoteComponent) != 0)
+        {
+            _markupDirty = true;
+            _invalidation |= VisualInvalidation.Style;
+        }
+
+        if ((bits & RemoteDisplayList) != 0) _invalidation |= VisualInvalidation.DisplayList;
+        if (requestRender) RequestRender();
     }
 
     /// <summary>
@@ -510,6 +627,10 @@ public sealed partial class UiDocumentHost : IDisposable
         _disposed = true;
         _component.Invalidated -= OnComponentInvalidated;
         if (_imageResolver is not null) _imageResolver.Changed -= OnImageResourceChanged;
+        // Before any native free: a foreign poster then only ever sees a closed dispatcher (Post returns false). A dispatcher the host did
+        // not create is shut down by its creator.
+        if (_synchronizationContextWake is not null) _dispatcher.WakeRequested -= _synchronizationContextWake;
+        if (_ownsDispatcher) _dispatcher.Shutdown();
         try
         {
             _component.Dispose();
