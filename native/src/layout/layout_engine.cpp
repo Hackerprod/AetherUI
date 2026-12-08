@@ -614,6 +614,13 @@ static aether_layout_box_s* layout_element_pass(
     auto margin     = resolve_margin_edges(engine, style.margin, containing_block.width, style);
     auto padding    = resolve_padding_edges(engine, style.padding, containing_block.width, style);
     auto border     = resolve_border_edges(engine, style, containing_block.width);
+    // TABLES T1b: a collapsed table and its cells use the HALF collapsed widths and never paint their own border; the table's
+    // padding does not apply in the collapsed model (Blink table_borders / ComputePadding for a collapsed table).
+    if (style.display == AETHER_DISPLAY_TABLE) table_prepare_collapsed_borders(engine, styles, element, result);
+    if (table_collapsed_border_override(result, element, border)) {
+        box->border_painted_by_table = true;
+        if (style.display == AETHER_DISPLAY_TABLE) padding = {};
+    }
     // SCROLL-GUTTER: the reserved bars sit between the border and the padding. They are carved OUT of a definite size
     // (width/height include them: Blink length_utils.cc:40-110 sizes with border+padding only), they raise the floor of
     // the border box and grow an auto height. `sz_pad` == padding when nothing is reserved (bit-identical).
@@ -3771,6 +3778,9 @@ static intrinsic_child_width_s measure_child_intrinsic_width_parts(
         context == child_width_context_e::intrinsic_contribution && !table_box
             ? padding_resolution_phase_e::intrinsic_cyclic : padding_resolution_phase_e::used);
     auto child_border  = resolve_border_edges(engine, child_style, maximum);
+    if (child_style.display == AETHER_DISPLAY_TABLE) table_prepare_collapsed_borders(engine, styles, child, result);
+    if (table_collapsed_border_override(result, child, child_border) && child_style.display == AETHER_DISPLAY_TABLE)
+        child_padding = {};
     const float decorations = aether_thicknessf_horizontal(child_padding) +
                               aether_thicknessf_horizontal(child_border);
     const auto checked = checked_intrinsic_width;

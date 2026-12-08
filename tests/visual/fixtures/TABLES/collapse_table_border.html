@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TABLES T1b collapse_table_border</title>
+<style>
+/* TABLES T1b (collapsed border model). Arial only. All cells hold the same text width and all VERTICAL edges are equal, so the
+   column distribution (T2: surplus proportional to max-content in Chrome, equal in the engine) cannot differ. */
+html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial}
+body{font-size:16px;line-height:20px;padding:10px}
+table{border-collapse:collapse;width:300px}
+td,th{padding:3px 4px;text-align:left}
+table{border:4px solid #468}td,th{border:1px solid #888}th{background:#dde;border-bottom:2px solid #000}td{background:#efe}
+</style>
+</head>
+<body>
+<table><thead><tr><th>aaaa</th><th>aaaa</th><th>aaaa</th></tr></thead><tbody><tr><td>aaaa</td><td>aaaa</td><td>aaaa</td></tr><tr><td>aaaa</td><td>aaaa</td><td>aaaa</td></tr></tbody></table>
+</body>
+</html>

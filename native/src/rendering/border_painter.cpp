@@ -55,6 +55,11 @@ static void edge(std::vector<aether_paint_command_t>& out, aether_rectf rect, ae
     fill(out, rect, color);
 }
 
+void aether_paint_border_segment(aether_rectf rect, aether_border_side_t side, int32_t style, aether_color_rgba color,
+                                 std::vector<aether_paint_command_t>& out) {
+    edge(out, rect, side, style, color);
+}
+
 static void emit_side(std::vector<aether_paint_command_t>& out, aether_rectf outer,
                       aether_corner_radii outer_radii, aether_rectf inner,
                       aether_corner_radii inner_radii, aether_border_side_t side,

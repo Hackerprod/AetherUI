@@ -51,6 +51,13 @@ enum layout_scroll_completion_flag : uint8_t {
 };
 
 struct aether_layout_result_s;
+// TABLES T1b: one resolved collapsed edge segment (side: aether_border_side_t value of the winning source side).
+struct table_collapsed_edge_s {
+    aether_rectf rect{};
+    int32_t side = 0, style = 0;
+    aether_color_rgba color{};
+};
+struct table_border_grid_s;
 struct aether_style_map_s;
 struct aether_layout_box_s;
 
@@ -188,6 +195,12 @@ struct aether_layout_box_s {
     // cells): paint/table_painters.cc:731 TableSectionPainter::PaintBoxDecorationBackground -> :812 PaintTablePartBackgroundIntoCells
     // -> :883 TableCellPainter::PaintBackgroundForTablePart. The display list builder reads this flag.
     uint8_t table_part = 0;
+    // TABLES T1b: a cell / table of a border-collapse:collapse table. `used_border` then holds the HALF collapsed widths (they
+    // size the box, like Blink GetCellBorders table_borders.cc:335) and the box does NOT paint its own border: the table paints
+    // every collapsed edge (paint/table_painters.cc:518 PaintCollapsedBorders).
+    bool border_painted_by_table = false;
+    // The collapsed edge rectangles of a table box, RELATIVE to the table content box origin (they survive offset_box).
+    std::vector<table_collapsed_edge_s> collapsed_edges;
     // padding box minus the reserved bars: the scrollport / containing block of positioned descendants.
     aether_rectf client_box() const noexcept {
         return {padding_box.x + scrollbar_inset.left, padding_box.y + scrollbar_inset.top,
@@ -452,6 +465,9 @@ struct aether_layout_result_s {
     bool records_boxes = true;
     // Only published cells finished by the collected table algorithm enable repair.
     bool has_finalized_table_cells = false;
+    // TABLES T1b: collapsed-border grids by table node, and the half borders they assign to the table and its cells.
+    std::unordered_map<const aether_node_s*, std::shared_ptr<table_border_grid_s>> collapsed_grids;
+    std::unordered_map<const aether_node_s*, aether_thicknessf> collapsed_borders;
     size_t live_box_count = 0;
     bool abandoned = false;
     LayoutBoxRegistry allocated_boxes;

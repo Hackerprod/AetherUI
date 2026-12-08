@@ -86,6 +86,243 @@ static table_spacing_s table_border_spacing(const StyleLookup* styles, aether_no
     return {style.border_spacing_x, style.border_spacing_y};
 }
 
+// ═══ Collapsed borders (border-collapse:collapse) ═══════════════════════════════════════════════════════════
+// Blink core/layout/table/table_borders.cc. An edge grid of (rows + 1) x columns horizontal and rows x (columns + 1) vertical
+// edges; every border source (cell, row, row group, table) is merged in the order cell, row, section, table (:135-243) with the
+// CSS 2.1 17.6.2.1 / css-tables-3 conflict rule (:24-45): hidden wins, then the wider edge, then the later border-style in the
+// order none < hidden < inset < groove < outset < ridge < dotted < dashed < solid < double (with the collapsed mapping
+// outset -> groove, inset -> ridge, ComputedStyle::CollapsedBorderStyle); on a full tie the source merged first stays (cells win
+// over rows over groups over the table, and the left / upper cell over its neighbour). Layout uses HALF of the winning width on
+// each side of the grid line (GetCellBorders :335-386, "/= 2"); the table border is the outer halves (UpdateTableBorder :389).
+// Not implemented (T2, no page uses it): colspan / rowspan marking (MarkInnerBordersAsDoNotFill), col / colgroup sources.
+struct tb_edge_s {
+    bool set = false;
+    int32_t style = AETHER_BORDER_STYLE_NONE;
+    float width = 0.f;
+    aether_color_rgba color{};
+    int order = 0;
+    int side = 0;
+};
+struct tb_source_s { int32_t style[4]; float width[4]; aether_color_rgba color[4]; };   // top, right, bottom, left
+
+struct table_border_grid_s {
+    size_t rows = 0, columns = 0;
+    std::vector<tb_edge_s> horizontal, vertical;
+    tb_edge_s& h(size_t row, size_t column) { return horizontal[row * columns + column]; }
+    tb_edge_s& v(size_t row, size_t column) { return vertical[row * (columns + 1) + column]; }
+    const tb_edge_s& h(size_t row, size_t column) const { return horizontal[row * columns + column]; }
+    const tb_edge_s& v(size_t row, size_t column) const { return vertical[row * (columns + 1) + column]; }
+};
+
+static int tb_style_rank(int32_t style) {
+    switch (style) {
+    case AETHER_BORDER_STYLE_HIDDEN: return 1;
+    case AETHER_BORDER_STYLE_INSET: return 5;    // collapsed mapping: inset -> ridge
+    case AETHER_BORDER_STYLE_GROOVE: return 3;
+    case AETHER_BORDER_STYLE_OUTSET: return 3;   // collapsed mapping: outset -> groove
+    case AETHER_BORDER_STYLE_RIDGE: return 5;
+    case AETHER_BORDER_STYLE_DOTTED: return 6;
+    case AETHER_BORDER_STYLE_DASHED: return 7;
+    case AETHER_BORDER_STYLE_SOLID: return 8;
+    case AETHER_BORDER_STYLE_DOUBLE: return 9;
+    default: return 0;
+    }
+}
+static bool tb_can_paint(const tb_edge_s& e) {
+    return e.set && e.style != AETHER_BORDER_STYLE_NONE && e.style != AETHER_BORDER_STYLE_HIDDEN && e.width > 0.f;
+}
+static float tb_width(const tb_edge_s& e) { return tb_can_paint(e) ? e.width : 0.f; }
+
+static tb_source_s tb_source_of(const aether_layout_engine_s* engine, const BoxStyleSnapshot& style) {
+    const auto widths = resolve_border_edges(engine, style, 0.f);
+    tb_source_s source{};
+    source.style[0] = style.border_styles.top;  source.style[1] = style.border_styles.right;
+    source.style[2] = style.border_styles.bottom; source.style[3] = style.border_styles.left;
+    source.width[0] = widths.top; source.width[1] = widths.right; source.width[2] = widths.bottom; source.width[3] = widths.left;
+    source.color[0] = style.border_colors.top; source.color[1] = style.border_colors.right;
+    source.color[2] = style.border_colors.bottom; source.color[3] = style.border_colors.left;
+    return source;
+}
+
+// table_borders.cc:24 IsSourceMoreSpecificThanEdge + MergeRowAxisBorder / MergeColumnAxisBorder (:505-551).
+static void tb_merge(tb_edge_s& edge, const tb_source_s& source, int side, int order) {
+    const int32_t style = source.style[side];
+    if (style == AETHER_BORDER_STYLE_NONE) return;
+    const float width = source.width[side];
+    bool wins;
+    if (!edge.set || style == AETHER_BORDER_STYLE_HIDDEN) wins = true;
+    else if (edge.style == AETHER_BORDER_STYLE_HIDDEN) wins = false;
+    else if (width < edge.width) wins = false;
+    else if (width > edge.width) wins = true;
+    else wins = tb_style_rank(style) > tb_style_rank(edge.style);
+    if (!wins) return;
+    edge.set = true; edge.style = style; edge.width = width; edge.color = source.color[side]; edge.order = order; edge.side = side;
+}
+
+static std::shared_ptr<table_border_grid_s> tb_build_grid(
+    const aether_layout_engine_s* engine, const StyleLookup* styles, aether_node_s* table,
+    const std::vector<table_section_s>& sections)
+{
+    auto grid = std::make_shared<table_border_grid_s>();
+    for (const auto& section : sections)
+        for (const auto& row : section.rows) {
+            ++grid->rows;
+            grid->columns = std::max(grid->columns, row.cells.size());
+        }
+    grid->horizontal.assign((grid->rows + 1) * grid->columns, {});
+    grid->vertical.assign(grid->rows * (grid->columns + 1), {});
+    const size_t R = grid->rows, C = grid->columns;
+    int order = 0;
+    size_t row_index = 0;
+    for (const auto& section : sections)          // cells, in table order (:135-168)
+        for (const auto& row : section.rows) {
+            for (size_t c = 0; c < row.cells.size(); ++c) {
+                const auto source = tb_source_of(engine, get_style(styles, row.cells[c]));
+                ++order;
+                tb_merge(grid->h(row_index, c), source, 0, order);
+                tb_merge(grid->h(row_index + 1, c), source, 2, order);
+                tb_merge(grid->v(row_index, c), source, 3, order);
+                tb_merge(grid->v(row_index, c + 1), source, 1, order);
+            }
+            ++row_index;
+        }
+    row_index = 0;
+    for (const auto& section : sections)          // rows (:200-210)
+        for (const auto& row : section.rows) {
+            const auto source = tb_source_of(engine, get_style(styles, row.element));
+            ++order;
+            for (size_t c = 0; c < C; ++c) { tb_merge(grid->h(row_index, c), source, 0, order); tb_merge(grid->h(row_index + 1, c), source, 2, order); }
+            tb_merge(grid->v(row_index, 0), source, 3, order);
+            tb_merge(grid->v(row_index, C), source, 1, order);
+            ++row_index;
+        }
+    row_index = 0;
+    for (const auto& section : sections) {        // row groups (:212-224); an anonymous group has no style
+        const size_t count = section.rows.size();
+        if (section.element) {
+            const auto source = tb_source_of(engine, get_style(styles, section.element));
+            ++order;
+            for (size_t c = 0; c < C; ++c) { tb_merge(grid->h(row_index, c), source, 0, order); tb_merge(grid->h(row_index + count, c), source, 2, order); }
+            for (size_t r = 0; r < count; ++r) { tb_merge(grid->v(row_index + r, 0), source, 3, order); tb_merge(grid->v(row_index + r, C), source, 1, order); }
+        }
+        row_index += count;
+    }
+    {                                             // the table (:240-243)
+        const auto source = tb_source_of(engine, get_style(styles, table));
+        ++order;
+        for (size_t c = 0; c < C; ++c) { tb_merge(grid->h(0, c), source, 0, order); tb_merge(grid->h(R, c), source, 2, order); }
+        for (size_t r = 0; r < R; ++r) { tb_merge(grid->v(r, 0), source, 3, order); tb_merge(grid->v(r, C), source, 1, order); }
+    }
+    return grid;
+}
+
+// Blink GetCellBorders for a 1x1 cell.
+static aether_thicknessf tb_cell_border(const table_border_grid_s& g, size_t row, size_t column) {
+    return {tb_width(g.v(row, column)) / 2.f, tb_width(g.h(row, column)) / 2.f,
+            tb_width(g.v(row, column + 1)) / 2.f, tb_width(g.h(row + 1, column)) / 2.f};
+}
+// Blink UpdateTableBorder: the outer halves.
+static aether_thicknessf tb_table_border(const table_border_grid_s& g) {
+    aether_thicknessf border{};
+    for (size_t r = 0; r < g.rows; ++r) {
+        border.left = std::max(border.left, tb_width(g.v(r, 0)) / 2.f);
+        border.right = std::max(border.right, tb_width(g.v(r, g.columns)) / 2.f);
+    }
+    for (size_t c = 0; c < g.columns; ++c) {
+        border.top = std::max(border.top, tb_width(g.h(0, c)) / 2.f);
+        border.bottom = std::max(border.bottom, tb_width(g.h(g.rows, c)) / 2.f);
+    }
+    return border;
+}
+
+void table_prepare_collapsed_borders(const aether_layout_engine_s* engine, const StyleLookup* styles,
+                                     aether_node_s* table, aether_layout_result_s* result)
+{
+    if (!result || result->collapsed_grids.count(table)) return;
+    if (!get_style(styles, table).table_style().border_collapse) return;
+    const auto sections = collect_table_sections(styles, table);
+    auto grid = tb_build_grid(engine, styles, table, sections);
+    size_t row_index = 0;
+    for (const auto& section : sections)
+        for (const auto& row : section.rows) {
+            for (size_t c = 0; c < row.cells.size(); ++c)
+                result->collapsed_borders[row.cells[c]] = tb_cell_border(*grid, row_index, c);
+            ++row_index;
+        }
+    result->collapsed_borders[table] = tb_table_border(*grid);
+    result->collapsed_grids[table] = std::move(grid);
+}
+
+bool table_collapsed_border_override(const aether_layout_result_s* result, const aether_node_s* node, aether_thicknessf& border)
+{
+    if (!result || result->collapsed_borders.empty()) return false;
+    const auto found = result->collapsed_borders.find(node);
+    if (found == result->collapsed_borders.end()) return false;
+    border = found->second;
+    return true;
+}
+
+// Edge bands for the display list, relative to (origin_x, origin_y) = the table content origin. Joints follow the rule of
+// table_painters.cc:243 ComputeEdgeJoints in its common form: every vertex has a square (widest vertical x widest horizontal
+// incident edge) painted with the colour of the winning incident edge (width, then style rank, then earliest source); the
+// straight bands stop at those squares.
+static void tb_build_edges(const table_border_grid_s& g, const std::vector<float>& xs, const std::vector<float>& ys,
+                           float origin_x, float origin_y, std::vector<table_collapsed_edge_s>& out)
+{
+    const size_t R = g.rows, C = g.columns;
+    if (R == 0 || C == 0) return;
+    const auto at_h = [&](size_t r, size_t c) -> const tb_edge_s* { return c < C ? &g.h(r, c) : nullptr; };
+    const auto at_v = [&](size_t r, size_t c) -> const tb_edge_s* { return r < R ? &g.v(r, c) : nullptr; };
+    const auto vw = [&](size_t r, size_t c) {   // widest vertical edge meeting vertex (r, c)
+        float w = 0.f;
+        if (r > 0) w = std::max(w, tb_width(g.v(r - 1, c)));
+        if (r < R) w = std::max(w, tb_width(g.v(r, c)));
+        return w;
+    };
+    const auto hw = [&](size_t r, size_t c) {   // widest horizontal edge meeting vertex (r, c)
+        float w = 0.f;
+        if (c > 0) w = std::max(w, tb_width(g.h(r, c - 1)));
+        if (c < C) w = std::max(w, tb_width(g.h(r, c)));
+        return w;
+    };
+    const auto push = [&](float x0, float y0, float x1, float y1, const tb_edge_s& e, bool corner) {
+        if (x1 <= x0 || y1 <= y0) return;
+        table_collapsed_edge_s edge;
+        edge.rect = {x0 - origin_x, y0 - origin_y, x1 - x0, y1 - y0};
+        edge.side = e.side; edge.style = corner ? AETHER_BORDER_STYLE_SOLID : e.style; edge.color = e.color;
+        out.push_back(edge);
+    };
+    for (size_t r = 0; r <= R; ++r)
+        for (size_t c = 0; c < C; ++c) {
+            const auto& e = g.h(r, c);
+            if (!tb_can_paint(e)) continue;
+            push(xs[c] + vw(r, c) / 2.f, ys[r] - e.width / 2.f, xs[c + 1] - vw(r, c + 1) / 2.f, ys[r] + e.width / 2.f, e, false);
+        }
+    for (size_t r = 0; r < R; ++r)
+        for (size_t c = 0; c <= C; ++c) {
+            const auto& e = g.v(r, c);
+            if (!tb_can_paint(e)) continue;
+            push(xs[c] - e.width / 2.f, ys[r] + hw(r, c) / 2.f, xs[c] + e.width / 2.f, ys[r + 1] - hw(r + 1, c) / 2.f, e, false);
+        }
+    for (size_t r = 0; r <= R; ++r)
+        for (size_t c = 0; c <= C; ++c) {
+            const tb_edge_s* winner = nullptr;
+            const auto consider = [&](const tb_edge_s* e) {
+                if (!e || !tb_can_paint(*e)) return;
+                if (!winner || e->width > winner->width ||
+                    (e->width == winner->width && (tb_style_rank(e->style) > tb_style_rank(winner->style) ||
+                     (tb_style_rank(e->style) == tb_style_rank(winner->style) && e->order < winner->order)))) winner = e;
+            };
+            if (c > 0) consider(at_h(r, c - 1));
+            consider(at_h(r, c));
+            if (r > 0) consider(at_v(r - 1, c));
+            consider(at_v(r, c));
+            if (!winner) continue;
+            const float w = vw(r, c), h = hw(r, c);
+            push(xs[c] - w / 2.f, ys[r] - h / 2.f, xs[c] + w / 2.f, ys[r] + h / 2.f, *winner, true);
+        }
+}
+
 static std::vector<aether_table_column_contribution_s> measure_table_columns(
     const aether_layout_engine_s* engine,
     const StyleLookup* styles,
@@ -116,6 +353,7 @@ intrinsic_widths_s measure_intrinsic_table_widths(
     float maximum,
     aether_layout_result_s* result)
 {
+    table_prepare_collapsed_borders(engine, styles, table, result);
     const auto sections = collect_table_sections(styles, table);
     const auto columns = measure_table_columns(engine, styles, sections, maximum, result);
     intrinsic_widths_s widths;
@@ -141,6 +379,7 @@ float layout_table_children(
     percentage_height_s containing_height,
     aether_layout_result_s* result)
 {
+    table_prepare_collapsed_borders(engine, styles, table, result);
     const auto sections = collect_table_sections(styles, table);
     if (sections.empty()) return 0.f;
     const auto spacing = table_border_spacing(styles, table);
@@ -157,6 +396,7 @@ float layout_table_children(
     // section are separated by border-spacing-y only (table_section_layout_algorithm.cc).
     const float grid_x = content.x + spacing.x;
     float cursor_y = content.y;
+    std::vector<float> row_boundaries;   // collapsed borders: top of every row, then the bottom of the last
 
     for (const auto& section : sections) {
         cursor_y += spacing.y;
@@ -176,6 +416,7 @@ float layout_table_children(
         for (const auto& row : section.rows) {
             if (!first_row) cursor_y += spacing.y;
             first_row = false;
+            row_boundaries.push_back(cursor_y);
             const auto row_style = get_style(styles, row.element);
             auto* row_box = result->create_box();
             row_box->kind = LAYOUT_BOX_ELEMENT;
@@ -250,5 +491,13 @@ float layout_table_children(
         }
     }
     cursor_y += spacing.y;
+    // Collapsed borders: build the edge bands once the final grid lines are known.
+    if (const auto found = result->collapsed_grids.find(table); found != result->collapsed_grids.end()) {
+        std::vector<float> xs(column_widths.size() + 1, grid_x);
+        for (size_t c = 0; c < column_widths.size(); ++c) xs[c + 1] = xs[c] + column_widths[c];
+        row_boundaries.push_back(cursor_y);
+        parent_box->collapsed_edges.clear();
+        tb_build_edges(*found->second, xs, row_boundaries, content.x, content.y, parent_box->collapsed_edges);
+    }
     return std::max(0.f, cursor_y - content.y);
 }

@@ -79,6 +79,7 @@
     {"name": "justify-self", "initial": "auto"},
     {"name": "vertical-align", "initial": "baseline"},
     {"name": "border-collapse", "initial": "separate"},
+    {"name": "border-spacing", "initial": "0px 0px"},
     {"name": "text-decoration-line", "initial": "none"},
     {"name": "font-style", "initial": "normal"},
     {"name": "grid-template-columns", "initial": "none"},

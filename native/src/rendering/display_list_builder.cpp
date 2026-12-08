@@ -337,6 +337,8 @@ static void paint_background_and_border(aether_display_list_builder_s* builder, 
                                          std::vector<aether_paint_command_t>& cmds);
 static void paint_table_part_background(aether_display_list_builder_s* builder, aether_layout_box_s* box,
                                         const paint_context_s& ctx, std::vector<aether_paint_command_t>& cmds);
+static void paint_table_collapsed_edges(aether_layout_box_s* box, const paint_context_s& ctx,
+                                        std::vector<aether_paint_command_t>& cmds);
 
 static bool box_has_scrollbar_chrome(const aether_display_list_builder_s* builder,
                                      aether_layout_box_s* box);
@@ -680,6 +682,8 @@ static void paint_box(aether_display_list_builder_s* builder,
         if (visible) paint_control(builder, box, focused_element, ctx, cmds);
     } else {
         paint_children(builder, box, focused_element, ctx, cmds);
+        // TABLES T1b: collapsed borders paint after the cell backgrounds (Blink box_fragment_painter.cc:1137-1141).
+        if (visible && !box->collapsed_edges.empty()) paint_table_collapsed_edges(box, ctx, cmds);
     }
 
     if (dynamic_scroll) { emit_pop_scroll_offset(cmds); if(builder->opacity_events)--builder->native_scroll_depth; }
@@ -876,7 +880,8 @@ static void paint_background_and_border(aether_display_list_builder_s* builder, 
     // would square opacity for the very same element. Legacy output is unchanged.
     auto border_style = style;
     if (builder->opacity_events) border_style.opacity = 1.f;
-    aether_paint_border(border_style, box->border_box, radii, box->used_border, cmds);
+    // TABLES T1b: a collapsed table's cells and the table itself paint no border here; the table paints every edge band.
+    if (!box->border_painted_by_table) aether_paint_border(border_style, box->border_box, radii, box->used_border, cmds);
     if (builder->border_groups && cmds.size() > border_begin &&
         cmds[border_begin].tag == AETHER_PAINT_FILL_BORDER_SIDE)
         builder->border_groups->push_back({border_begin, cmds.size()-border_begin});
@@ -898,6 +903,21 @@ static void paint_table_part_background(aether_display_list_builder_s* builder, 
         }
     };
     cells(box);
+}
+
+// TABLES T1b: the resolved edge bands of a collapsed table (layout_table.cpp builds them relative to the content origin). Every
+// coordinate is pixel snapped, so adjacent bands share their snapped edge (Blink paints collapsed borders pixel snapped).
+static void paint_table_collapsed_edges(aether_layout_box_s* box, const paint_context_s& ctx,
+                                        std::vector<aether_paint_command_t>& cmds)
+{
+    const auto snap = [](float v) { return std::floor(v + 0.5f); };
+    for (const auto& edge : box->collapsed_edges) {
+        const float x0 = snap(box->content_box.x + edge.rect.x), x1 = snap(box->content_box.x + edge.rect.x + edge.rect.width);
+        const float y0 = snap(box->content_box.y + edge.rect.y), y1 = snap(box->content_box.y + edge.rect.y + edge.rect.height);
+        aether_rectf rect{x0, y0, std::max(x1 - x0, edge.rect.width > 0.f ? 1.f : 0.f), std::max(y1 - y0, edge.rect.height > 0.f ? 1.f : 0.f)};
+        aether_paint_border_segment(rect, static_cast<aether_border_side_t>(edge.side), edge.style,
+                                    apply_opacity(edge.color, ctx.effective_opacity), cmds);
+    }
 }
 
 static bool has_canvas_eligible_background(ComputedStyleReadView style) {

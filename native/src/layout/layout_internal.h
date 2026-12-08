@@ -366,6 +366,14 @@ aether_thicknessf resolve_border_edges(const aether_layout_engine_s* e,
                                        const BoxStyleSnapshot& style,
                                        float reference);
 
+// TABLES T1b (layout_table.cpp): resolves the collapsed-border grid of a border-collapse:collapse table once per layout result and
+// records the HALF widths of the table and of every cell in result->collapsed_borders; the override replaces a resolved border by
+// them (Blink TableBorders::GetCellBorders / UpdateTableBorder, table_borders.cc:335-398).
+void table_prepare_collapsed_borders(const aether_layout_engine_s* engine, const StyleLookup* styles,
+                                     aether_node_s* table, aether_layout_result_s* result);
+bool table_collapsed_border_override(const aether_layout_result_s* result, const aether_node_s* node,
+                                     aether_thicknessf& border);
+
 // Copies in the current parent coordinate space, excluding only the box's own inset.
 aether_rectf normal_flow_border_box(const aether_layout_box_s* box);
 aether_rectf normal_flow_margin_box(const aether_layout_box_s* box);

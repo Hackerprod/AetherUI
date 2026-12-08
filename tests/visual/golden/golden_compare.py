@@ -10,8 +10,10 @@ from collections import Counter
 import golden_norm as gn
 
 GEO_THRESHOLDS = (0.5, 1.0, 2.0, 4.0)
-# Chrome property -> (value that means "not used", note) for the engine-gap classification of failing elements
-UNSUPPORTED_USES = (("vertical-align", "baseline"), ("border-collapse", "separate"))
+# Chrome property -> (value that means "not used", note) for the engine-gap classification of failing elements.
+# TABLES T1b: border-collapse / border-spacing are implemented, so a failing element no longer gets `no-style-support:border-collapse`
+# (the property stays in golden_props.json `not_comparable`: the sidecar value has no flat computed-style field).
+UNSUPPORTED_USES = (("vertical-align", "baseline"),)
 
 
 # ---------------------------------------------------------------------------------------------- structure
