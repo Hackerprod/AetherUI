@@ -29,7 +29,7 @@ WRAPPER = r"""<!doctype html><html><head><meta charset="utf-8"></head>
 <script>
 (function(){
 const fr=document.getElementById('f');
-const SCROLL=__SCROLL__,METRICS=__METRICS__,POINTS=__POINTS__;
+const SCROLL=__SCROLL__,METRICS=__METRICS__,POINTS=__POINTS__,EXTRA=__EXTRA__;
 function applyScroll(){
   const d=fr.contentDocument;
   for(const id of Object.keys(SCROLL)){const e=d.getElementById(id);if(e){e.scrollLeft=SCROLL[id][0];e.scrollTop=SCROLL[id][1];}}
@@ -56,6 +56,8 @@ function dump(){
       out.elements.push({key:key,tag:e.tagName.toLowerCase(),px:r.x,py:r.y,pw:r.width,ph:r.height,hasText:hasText(e),
         style:{display:cs.display,position:cs.position,overflowX:cs.overflowX,overflowY:cs.overflowY,opacity:parseFloat(cs.opacity),
                color:color(cs.color),backgroundColor:color(cs.backgroundColor)}});
+      // UA-C: opt-in extra computed properties (fixture key "style_extra"); absent for every other fixture so expected files stay byte identical.
+      for(const p of EXTRA){out.elements[out.elements.length-1].style[p]=cs[p];}
     }
     let i=0;
     for(const c of e.children){walk(c,path+'>'+c.tagName.toLowerCase()+'['+i+']');i++;}
@@ -229,7 +231,8 @@ class Chrome:
         return self._extract(dom)["fonts"]
 
     def capture(self, html: Path, w: int, h: int, tag: str, out_png: Path, scroll: dict | None = None, metrics: bool = False,
-                points: list | None = None, dpr: float = 1, classic: bool = False, viewport_bar: bool = False) -> dict:
+                points: list | None = None, dpr: float = 1, classic: bool = False, viewport_bar: bool = False,
+                extra_style: list | None = None) -> dict:
         """Returns the geometry dict (CSS px); writes the screenshot cropped to exactly WxH CSS px = round(W*dpr) x round(H*dpr) device px at out_png.
         DPI-01: `dpr` > 1 runs Chrome with --force-device-scale-factor=dpr; geometry stays logical, the PNG is physical.
         P0-11: `scroll` = {element id: [x, y]} applied (scrollLeft/scrollTop) before the screenshot AND before the DOM dump (two launches);
@@ -239,7 +242,7 @@ class Chrome:
         wrapper.parent.mkdir(parents=True, exist_ok=True)
         wrapper.write_text(WRAPPER.replace("__SRC__", html.resolve().as_uri()).replace("__W__", str(w)).replace("__H__", str(h))
                            .replace("__GRID__", str(GRID)).replace("__SCROLL__", json.dumps(scroll or {}))
-                           .replace("__CLASSIC__", "true" if classic else "false").replace("__METRICS__", "true" if metrics else "false").replace("__POINTS__", json.dumps(points or [])),
+                           .replace("__CLASSIC__", "true" if classic else "false").replace("__METRICS__", "true" if metrics else "false").replace("__POINTS__", json.dumps(points or [])).replace("__EXTRA__", json.dumps(extra_style or [])),
                            encoding="utf-8")
         shot = self.work / "wrappers" / f"{tag}.full.png"
         shot.unlink(missing_ok=True)

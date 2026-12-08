@@ -1963,20 +1963,25 @@ void builtin_properties_register(style_property_registry_s* reg) {
     {
         static const char* kw[] = {
             "default","pointer","text","move","crosshair","wait","help","not-allowed",
-            "grab","grabbing","ew-resize","col-resize","ns-resize","row-resize"
+            "grab","grabbing","ew-resize","col-resize","ns-resize","row-resize",
+            // UA-C 1: `auto` must be a valid declaration so it can override an inherited `pointer` (Chrome keeps a distinct
+            // `auto`; the ABI has only default/pointer/text, so it folds to default like the host does). The other CSS
+            // keywords are accepted (not dropped) and fold to default until the cursor enum grows (separate ABI item).
+            "auto","none","alias","cell","copy","no-drop","progress","zoom-in","zoom-out","all-scroll","context-menu",
+            "vertical-text","n-resize","e-resize","s-resize","w-resize","ne-resize","nw-resize","se-resize","sw-resize",
+            "nesw-resize","nwse-resize"
         };
-        static const int32_t vals[] = {
-            AETHER_CURSOR_DEFAULT,AETHER_CURSOR_POINTER,AETHER_CURSOR_TEXT,
-            AETHER_CURSOR_DEFAULT,AETHER_CURSOR_DEFAULT,AETHER_CURSOR_DEFAULT,AETHER_CURSOR_DEFAULT,
-            AETHER_CURSOR_DEFAULT,AETHER_CURSOR_DEFAULT,AETHER_CURSOR_DEFAULT,AETHER_CURSOR_DEFAULT,
-            AETHER_CURSOR_DEFAULT,AETHER_CURSOR_DEFAULT,AETHER_CURSOR_DEFAULT
-        };
+        static constexpr int kn = static_cast<int>(sizeof(kw) / sizeof(kw[0]));
         reg->register_property("cursor", true, STYLE_IMPACT_CURSOR, "default",
             [](const char* s, std::string& o) -> bool {
                 std::string v;
-                if (!bi_try_keyword(s, kw, 14, v)) return false;
-                for (int i = 0; i < 14; ++i)
-                    if (str_iequals(v, kw[i])) { o = std::to_string(vals[i]); return true; }
+                if (!bi_try_keyword(s, kw, kn, v)) return false;
+                // kw[1] = pointer, kw[2] = text; every other keyword folds to default.
+                for (int i = 0; i < kn; ++i)
+                    if (str_iequals(v, kw[i])) {
+                        o = std::to_string(i == 1 ? AETHER_CURSOR_POINTER : i == 2 ? AETHER_CURSOR_TEXT : AETHER_CURSOR_DEFAULT);
+                        return true;
+                    }
                 return false;
             },
             [](aether_computed_style_t* st, const std::string& v) { st->cursor = std::atoi(v.c_str()); });

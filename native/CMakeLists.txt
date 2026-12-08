@@ -1719,6 +1719,10 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_ua_html_defaults_test PRIVATE AetherUI::Core)
     add_test(NAME aether.ua-html-defaults COMMAND aether_ua_html_defaults_test)
 
+    add_executable(aether_ua_c_defaults_test tests/test_ua_c_defaults.cpp)
+    target_link_libraries(aether_ua_c_defaults_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.ua-c-defaults COMMAND aether_ua_c_defaults_test)
+
     add_executable(aether_computed_custom_property_scope_test tests/test_computed_custom_property_scope.cpp
         src/style_runtime/custom_property_scope.cpp src/style_runtime/variable_resolver.cpp
         src/style_runtime/css_variable_tokens.cpp)

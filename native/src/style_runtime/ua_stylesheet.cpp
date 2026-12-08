@@ -66,5 +66,18 @@ th { font-weight: 700; text-align: center; }
 b, strong { font-weight: 700; }
 i, em { font-style: italic; }
 small, sub, sup { font-size: smaller; }
-[hidden]:where(:not([hidden="until-found" i])) { display: none; })css";
+[hidden]:where(:not([hidden="until-found" i])) { display: none; }
+/* UA-C 1: cursors (Blink html/resources/html.css). The engine's :link/:any-link never match and :disabled is a host-set
+   state, not the attribute, so the attribute forms are used (equivalent for static markup).
+   a:-webkit-any-link / area:-webkit-any-link {cursor:pointer}: html.css:1919-1923 / :1157. label {cursor:default}: :400-402
+   (inherited by the label's children even under a pointer parent). input[type=image] pointer :808-810; checkbox/radio :813,
+   button-like inputs :968-973, range :1012-1018, file :794 default. Disabled input/textarea/select/button: default
+   (:1110-1114 `not-allowed` exists only under the AppearanceBase `-internal-auto-base` branch, not Chrome's default).
+   The disabled rule comes last so it beats input[type=image] at equal specificity, like html.css order. */
+a[href], area[href] { cursor: pointer; }
+label { cursor: default; }
+textarea { cursor: text; }
+input:is([type="checkbox" i], [type="radio" i], [type="submit" i], [type="button" i], [type="reset" i], [type="range" i], [type="file" i], [type="color" i]) { cursor: default; }
+input[type="image" i] { cursor: pointer; }
+input[disabled], textarea[disabled], select[disabled], button[disabled], input:disabled, textarea:disabled, select:disabled { cursor: default; })css";
 }

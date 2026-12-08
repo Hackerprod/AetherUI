@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UA-C cursor defaults</title>
+<style>
+/* Registered with the VIS-01 harness (cursor_links.json, style_extra: cursor). Only the UA cursor defaults are under test.
+   The inline elements are made inline-block so they get a layout box (the harness compares computed style per box); controls
+   get an explicit, identical box/font so only `cursor` differs. Chrome `auto` is folded to `default` by the harness (the ABI has
+   no distinct auto). Checkbox/radio/image inputs are covered by the native test (the engine paints them as text boxes until the
+   checkbox painter item). */
+html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial}
+body{font-size:14px;line-height:18px;width:380px}
+div{display:block;height:24px}
+a,span,i,label{display:inline-block}
+a{color:#000;text-decoration:none}
+input,button{font-family:Arial;font-size:14px;color:#000;margin:0;padding:0;box-sizing:border-box;width:60px;height:20px;border:1px solid #888;background:#fff;vertical-align:top}
+#over a{cursor:text}
+</style>
+</head>
+<body>
+<div id="r1"><a id="a1" href="x"><span id="s1">link</span><i id="i1">ico</i></a> <a id="a2">nolink</a></div>
+<div id="r2"><a id="a3" href="x" style="cursor:default"><span id="s3">own default</span></a></div>
+<div id="r3"><a id="a4" href="x"><span id="s4" style="cursor:auto">auto child</span></a></div>
+<div id="r4"><a id="a5" href="x"><label id="l5">label in link</label></a></div>
+<div id="over"><a id="a6" href="x">author wins</a></div>
+<div id="r5"><label id="l1">label</label></div>
+<div id="r6"><input id="t" type="text"><input id="dt" type="text" disabled></div>
+<div id="r7"><button id="b1">btn</button><button id="b2" disabled>dis</button><button id="b3" style="cursor:pointer">auth</button></div>
+</body>
+</html>

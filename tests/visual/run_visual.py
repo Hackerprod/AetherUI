@@ -93,7 +93,8 @@ def run_case(ctx: Context, item: str, name: str, html: Path, spec: dict, w: int,
     else:
         chrome_geo = ctx.chrome.capture(chrome_html or html, w, h, tag.replace("@", "_"), chrome_png,
                                         scroll=scroll, metrics=metrics, points=points, dpr=dpr, classic=classic,
-                                        viewport_bar=bool(spec.get("viewport_scrollbar")))
+                                        viewport_bar=bool(spec.get("viewport_scrollbar")),
+                                        extra_style=spec.get("style_extra") or [])
         if ctx.update:
             exp_png.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(chrome_png, exp_png)
@@ -111,7 +112,8 @@ def run_case(ctx: Context, item: str, name: str, html: Path, spec: dict, w: int,
 
     tol = vc.load_tolerances(ctx.tol_default, spec)
     findings = []
-    geo = vc.compare_geometry(chrome_geo, aether, tol, "hitsNative" if spec.get("hit") == "native" else "hits")
+    geo = vc.compare_geometry(chrome_geo, aether, tol, "hitsNative" if spec.get("hit") == "native" else "hits",
+                             spec.get("style_extra") or [])
     txt = vc.compare_text(chrome_geo, aether, tol)
     c_rgb = np.asarray(Image.open(chrome_png).convert("RGB"))
     a_rgba = np.asarray(Image.open(aether_png).convert("RGBA"))

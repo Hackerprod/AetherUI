@@ -220,6 +220,11 @@ internal static class Program
 
     internal static string DisplayNameOf(DisplayKind d) => DisplayName(d);
 
+    // Horizontal corner radius as Chrome prints it ("Npx" in CSS px, or "N%"); anything else (em/calc) is printed as its pixel term.
+    private static string RadiusText(CssLength l, float dpr) => l.Unit == CssUnit.Percent
+        ? FormattableString.Invariant($"{Math.Round(l.Value, 2)}%")
+        : FormattableString.Invariant($"{Math.Round(l.Value / dpr, 2)}px");
+
     // GOLDEN-01 `--dump-tree`: write the full element tree (Chrome document order) after the first capture, then optionally render the
     // successive scroll positions of one container ("--scroll-steps tag:main=420,840") into <out-png stem>.step<k>.png.
     private static int DumpTreeMode(Options o, UiDocumentHost host, Direct2DRenderBackend backend, LayoutResult layout, DocumentNode doc,
@@ -305,6 +310,10 @@ internal static class Program
                     display = DisplayName(s.Display), position = s.Position.ToString().ToLowerInvariant(),
                     overflowX = s.OverflowX.ToString().ToLowerInvariant(), overflowY = s.OverflowY.ToString().ToLowerInvariant(),
                     opacity = s.Opacity, color = Rgba(s.Color), backgroundColor = Rgba(s.BackgroundColor),
+                    // UA-C opt-in keys (compared only when the fixture lists them in "style_extra")
+                    cursor = s.Cursor.ToString().ToLowerInvariant(), textAlign = s.TextAlign.ToString().ToLowerInvariant(),
+                    borderTopStyle = s.BorderStyles.Top.ToString().ToLowerInvariant(),
+                    borderTopLeftRadius = RadiusText(s.BorderRadii.TopLeft.Horizontal, dpr),
                 },
             });
         }

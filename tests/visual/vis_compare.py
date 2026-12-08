@@ -18,6 +18,29 @@ from pathlib import Path
 import numpy as np
 
 STYLE_PROPS = ("display", "position", "overflowX", "overflowY", "opacity", "color", "backgroundColor")
+# UA-C: opt-in extra computed properties (fixture json key "style_extra"); never compared unless a fixture lists them, so every
+# older fixture and expected file is unchanged.
+EXTRA_STYLE_PROPS = ("cursor", "textAlign", "borderTopStyle", "borderTopLeftRadius")
+
+
+def _norm_extra(prop: str, v):
+    """Fold Chrome/engine spellings: cursor auto -> default (the engine has no distinct auto), text-align start/end -> left/right
+    (LTR), border style lower-cased; radius = horizontal radius ("Npx" rounded to 2 decimals, or "N%")."""
+    v = str(v).strip().lower()
+    if prop == "cursor":
+        return "default" if v == "auto" else v
+    if prop == "textAlign":
+        return {"start": "left", "end": "right"}.get(v, v)
+    if prop == "borderTopLeftRadius":
+        tok = v.split()[0] if v else v
+        for unit in ("px", "%"):
+            if tok.endswith(unit):
+                try:
+                    return "%g%s" % (round(float(tok[:-len(unit)]), 2), unit)
+                except ValueError:
+                    return tok
+        return tok
+    return v
 
 
 @dataclass
@@ -54,7 +77,7 @@ SCROLL_KEYS = ("sw", "sh", "cw", "ch", "ox", "oy")
 NOT_SCROLLER = ("visible", "clip")
 
 
-def compare_geometry(chrome: dict, aether: dict, tol: dict, hit_source: str = "hits") -> Result:
+def compare_geometry(chrome: dict, aether: dict, tol: dict, hit_source: str = "hits", extra_style=()) -> Result:
     """hit_source: "hits" (managed LayoutResult.HitTest, the default every pre-P0-11 fixture is tuned to) or "hitsNative"
     (the host's native, clip- and scroll-aware hit test; fixtures opt in with "hit": "native")."""
     res = Result()
@@ -82,6 +105,13 @@ def compare_geometry(chrome: dict, aether: dict, tol: dict, hit_source: str = "h
         for prop in STYLE_PROPS:
             bad = _style_differs(prop, cs[prop], as_[prop], tol["color"], g)
             if bad:
+                res.findings.append(Finding(f"style:{k}:{prop}", f"chrome={cs[prop]} engine={as_[prop]}"))
+        for prop in extra_style:
+            if prop not in EXTRA_STYLE_PROPS:
+                raise ValueError(f"style_extra: unknown property {prop!r} (allowed: {EXTRA_STYLE_PROPS})")
+            if prop not in cs or prop not in as_:
+                continue
+            if _norm_extra(prop, cs[prop]) != _norm_extra(prop, as_[prop]):
                 res.findings.append(Finding(f"style:{k}:{prop}", f"chrome={cs[prop]} engine={as_[prop]}"))
         # P0-11 scroll metrics: only when both sides carry them (checked-in expected files of older items have none) and only
         # for scroll containers (body/html are the viewport, covered by `doc`).

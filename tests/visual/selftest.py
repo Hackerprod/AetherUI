@@ -46,6 +46,22 @@ def unit_tests() -> None:
     check("unit: 2/255 colour fails style:#a:backgroundColor", ids == ["style:#a:backgroundColor"], str(ids))
     check("unit: 1/255 colour passes", not vc.compare_geometry(geo(20), geo(20, (254, 0, 0, 1)), tol).findings)
 
+    # UA-C opt-in style keys: only compared when the fixture lists them; auto/start fold to default/left; absent keys are skipped.
+    def xgeo(**extra):
+        g = geo(20)
+        g["elements"][0]["style"].update(extra)
+        return g
+    xs = ("cursor", "textAlign", "borderTopStyle", "borderTopLeftRadius")
+    check("unit: extra keys are ignored unless the fixture opts in", not vc.compare_geometry(xgeo(cursor="auto"), xgeo(cursor="pointer"), tol).findings)
+    ids = [f.id for f in vc.compare_geometry(xgeo(cursor="pointer"), xgeo(cursor="default"), tol, "hits", xs).findings]
+    check("unit: opt-in cursor mismatch fails style:#a:cursor", ids == ["style:#a:cursor"], str(ids))
+    check("unit: cursor auto folds to default", not vc.compare_geometry(xgeo(cursor="auto"), xgeo(cursor="default"), tol, "hits", xs).findings)
+    check("unit: text-align start/end fold to left/right", not vc.compare_geometry(
+        xgeo(textAlign="start", borderTopLeftRadius="3.7500px"), xgeo(textAlign="left", borderTopLeftRadius="3.75px"), tol, "hits", xs).findings)
+    ids = [f.id for f in vc.compare_geometry(xgeo(borderTopLeftRadius="50%"), xgeo(borderTopLeftRadius="0px"), tol, "hits", xs).findings]
+    check("unit: radius mismatch fails style:#a:borderTopLeftRadius", ids == ["style:#a:borderTopLeftRadius"], str(ids))
+    check("unit: an opted-in key missing on one side is skipped (old expected files)", not vc.compare_geometry(geo(20), xgeo(cursor="pointer"), tol, "hits", xs).findings)
+
     def img(x, color):
         im = np.full((100, 300, 3), 255, np.uint8)
         im[20:80, x:x + 100] = color
