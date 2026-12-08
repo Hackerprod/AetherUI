@@ -811,6 +811,7 @@ static aether_layout_box_s* layout_element_pass(
     flex_placement_plan_s flex_placement;
     flow_margin_result_s flow_margins;
     float content_height;
+    bool flow_centering = false; // BTN-CENTER: <button> flow content, centred once the final border height is known
     // P0-04: min-height / max-height as content-box sizes, for a grid container with an auto height.
     float grid_min_content_height = NAN, grid_max_content_height = NAN;
     if (style.grid && !has_explicit_height && !intrinsic_height) {
@@ -850,18 +851,11 @@ static aether_layout_box_s* layout_element_pass(
                                               {content_x, content_y, content_width, child_containing_height},
                                               child_percentage_height,
                                               style, result, &flow_margins);
-        // Chromium centers in-flow content inside form controls that carry it
-        // (buttons): the line block floats in the middle of the control's definite
-        // height instead of hugging the top — even when the line block is TALLER
-        // than the content box (the overflow distributes symmetrically, e.g. a
-        // large glyph in a small fixed-size close button). Ordinary block
-        // containers keep the top-anchored flow position.
-        if (aether_form_control_content_model(element) == AETHER_FORM_CONTROL_FLOW_CONTENT &&
-            std::isfinite(definite_content_height)) {
-            const float dy = aether_control_flow_centering_offset(definite_content_height, content_height);
-            for (auto* child : box->children) offset_box(child, 0.f, dy);
-            for (auto& anchor : box->block_static_anchors) anchor.block_offset += dy;
-        }
+        // Chromium centers in-flow content inside form controls that carry it (buttons): AlignBlockContent
+        // (block_layout_algorithm_utils.cc:183) moves the children by half the free space between the FINAL border-box
+        // block size (explicit height, min/max-height, flex/grid stretch) and the content extent. The final height is
+        // only known below, so the shift is applied after clamp_border_height (BTN-CENTER).
+        flow_centering = aether_form_control_content_model(element) == AETHER_FORM_CONTROL_FLOW_CONTENT;
     }
 
     // Parent/child collapsing is represented as an outward margin on this box and a
@@ -960,6 +954,19 @@ static aether_layout_box_s* layout_element_pass(
     border_height = intrinsic_height ? std::max(height_decorations, border_height)
         : clamp_border_height(engine, style, border_height,
             containing_height.value_or(NAN), height_decorations, true, element);
+
+    // BTN-CENTER: a <button>'s flow content floats in the middle of the FINAL border box. The extent is the signed
+    // content extent after margin collapse plus padding/bars/border (the same sum as the auto height above, Blink's
+    // unconstrained_intrinsic_block_size, block_layout_algorithm.cc:1374). Buttons use safe alignment: overflow
+    // (negative free space) never moves the content up (Chrome 159: height:8px button with a 20px child, dy 0).
+    if (flow_centering && !intrinsic_height && !box->is_initial_canvas && !box_margins_collapse_through) {
+        const float decorated_extent = content_height + aether_thicknessf_vertical(sz_pad) + aether_thicknessf_vertical(border);
+        const float dy = aether_control_flow_centering_offset(border_height, decorated_extent);
+        if (dy != 0.f) {
+            for (auto* child : box->children) offset_box(child, 0.f, dy);
+            for (auto& anchor : box->block_static_anchors) anchor.block_offset += dy;
+        }
+    }
 
     box->margins_collapse_through = box_margins_collapse_through && border_height <= .001f;
     box->scroll_flow_height = content_height;

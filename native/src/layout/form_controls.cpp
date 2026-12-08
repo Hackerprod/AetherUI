@@ -131,8 +131,10 @@ float aether_control_opaque_content_height(
     return std::max(natural_height, font_size * 1.1f);
 }
 
-float aether_control_flow_centering_offset(float definite_content_height, float used_content_height) {
-    return (definite_content_height - used_content_height) * 0.5f;
+float aether_control_flow_centering_offset(float final_border_height, float decorated_content_extent) {
+    // Blink AlignBlockContent (block_layout_algorithm_utils.cc:183-201): free = FragmentBlockSize - content extent; a
+    // button/input button has safe alignment, so negative free space is clamped to 0 before halving.
+    return std::max(0.f, final_border_height - decorated_content_extent) * 0.5f;
 }
 float aether_control_opaque_content_height_used(
     float measured_height,

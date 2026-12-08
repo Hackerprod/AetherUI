@@ -54,7 +54,7 @@ float aether_control_opaque_content_height(
     int32_t box_sizing,
     float padding_v,
     float border_v);
-float aether_control_flow_centering_offset(float definite_content_height, float used_content_height);
+float aether_control_flow_centering_offset(float final_border_height, float decorated_content_extent);
 float aether_control_opaque_content_height_used(
     float measured_height,
     float font_size,

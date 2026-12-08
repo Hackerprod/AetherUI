@@ -38,11 +38,14 @@ int main() {
             true, 40.f, AETHER_BOX_SIZING_BORDER_BOX, 60.f, 4.f), 17.6f),
         "border-box padding/border cannot drive the content height below the floor");
 
-    // Flow-content centering: symmetric delta, negative on overflow.
+    // Flow-content centering (BTN-CENTER): (final border height - decorated content extent) / 2 with SAFE alignment.
+    // Chrome 159 measured a button with `height:8px` and a 20px child at dy 0 (not -6): Blink AlignBlockContent clamps the
+    // negative free space of a button to 0 (block_layout_algorithm_utils.cc:192-199). This replaces the earlier pin of a
+    // symmetric upward shift (-1.5), which Chrome does not do.
     require(same(aether_control_flow_centering_offset(32.f, 30.f), 1.f),
         "shorter content must shift down into a definite height");
-    require(same(aether_control_flow_centering_offset(27.f, 30.f), -1.5f),
-        "taller content must shift up symmetrically on overflow");
+    require(same(aether_control_flow_centering_offset(27.f, 30.f), 0.f),
+        "taller content must not shift up on overflow (buttons use safe alignment)");
     require(same(aether_control_flow_centering_offset(30.f, 30.f), 0.f),
         "content exactly filling a definite height must not shift");
     return 0;
