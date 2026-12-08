@@ -70,6 +70,8 @@ public:
     bool appearance_none() const noexcept { return measures_ && (measures_->scalars().box_flags & BOX_FLAG_APPEARANCE_NONE) != 0; }
     // TABLES S0: border-collapse / border-spacing (inherited); initial values when no sidecar exists.
     table_style_s table_style() const noexcept { return measures_ ? measures_->scalars().table_style : table_style_s{}; }
+    // V1a: vertical-align (not inherited); baseline when no sidecar exists.
+    valign_style_s valign_style() const noexcept { return measures_ ? measures_->scalars().valign_style : valign_style_s{}; }
     // SCROLL-GUTTER: default (all initial) when no sidecar exists.
     scrollbar_style_s scrollbar() const noexcept { return measures_ ? measures_->scalars().scrollbar : scrollbar_style_s{}; }
     const FrozenMeasuresRef& measures_owner() const noexcept { return measures_; }

@@ -170,6 +170,12 @@ def run(args) -> int:
               and gn.parse_shadows("rgba(0, 0, 0, 0.1) 0px 1px 3px 0px, rgb(1, 2, 3) 0px 0px 0px 2px inset")[1][5] is True
               and gn.parse_matrix("matrix(1, 0, 0, 1, 5, 6)") == (1.0, 0.0, 0.0, 1.0, 5.0, 6.0))
         m = gn.mat_mul((1, 0, 0, 1, 10, 0), (2, 0, 0, 2, 0, 0))
+        check("classifier: vertical-align tag only for table parts and top/bottom",
+              gc.valign_unsupported("table-cell", "middle") and gc.valign_unsupported("table-row", "top")
+              and gc.valign_unsupported("inline", "top") and gc.valign_unsupported("inline-block", "bottom")
+              and not gc.valign_unsupported("block", "middle") and not gc.valign_unsupported("inline", "middle")
+              and not gc.valign_unsupported("inline", "super") and not gc.valign_unsupported("table-cell", "baseline")
+              and not gc.valign_unsupported("inline", None))
         check("norm: matrix composition (apply right first)", gn.apply_pt(m, 1, 1) == (12.0, 2.0))
         check("norm: flow-start/flex-start and replaced overflow:clip",
               gn.chrome_keyword("align-items", "flow-start", "div") == "flex-start" and gn.chrome_keyword("overflow-x", "clip", "img") == "hidden")

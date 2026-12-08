@@ -196,7 +196,8 @@ void payloads() {
 // UA-CB: box_flags (BLOCKIFIED_FROM_INLINE | APPEARANCE_NONE, NOT inherited, layout+paint+hit-test) is the 26th (25 -> 26).
 // TABLES S0: table_style (border-collapse + border-spacing, both INHERITED, layout+paint+hit-test) is the 27th (26 -> 27).
 // TABLES T2 adds the non-inherited table-layout field to the SAME sidecar: the count stays 27.
-static_assert(static_cast<size_t>(StyleSidecar::count) == 27);
+// V1a: valign_style (vertical-align, NOT inherited, layout+paint+hit-test like text_overflow) is the 28th (27 -> 28).
+static_assert(static_cast<size_t>(StyleSidecar::count) == 28);
 static_assert(static_cast<size_t>(StylePayload::count) == 6);
 #define CHECK_SIDECAR(name, expected_kind, mask, inherit) \
     static_assert(StyleSidecarPolicy<StyleSidecar::name>::kind == SidecarPolicyKind::expected_kind); \
@@ -220,6 +221,7 @@ CHECK_SIDECAR(text_overflow, value, 7, false)
 CHECK_SIDECAR(scrollbar, value, 7, false)
 CHECK_SIDECAR(box_flags, value, 7, false)
 CHECK_SIDECAR(table_style, value, 7, true)
+CHECK_SIDECAR(valign_style, value, 7, false)
 CHECK_SIDECAR(row_gap, value, 17, false)
 CHECK_SIDECAR(column_gap, value, 17, false)
 CHECK_SIDECAR(background_positions, metadata, 0, false)
@@ -295,6 +297,8 @@ void sidecars() {
     f.measures.table_style.border_spacing_y = 2.f; f.expect(7,7,true,true); f.measures.table_style.border_spacing_y = 0.f;
     // TABLES T2: table-layout lives in the same sidecar (NOT inherited, but the row keeps the sidecar's inherited policy: conservative).
     f.measures.table_style.table_layout = 1; f.expect(7,7,true,true); f.measures.table_style.table_layout = 0;
+    f.measures.valign_style.kind = VALIGN_MIDDLE; f.expect(7,0,true,true); f.measures.valign_style.kind = VALIGN_BASELINE;
+    f.measures.valign_style.value = 3.f; f.expect(7,0,true,true); f.measures.valign_style.value = 0.f;
     mutations(f,f.measures.row_gap,17,false,true,true);mutations(f,f.measures.column_gap,17,false,true,true);
     f.measures.line_height.kind=measure_line_height_kind_e::number;f.expect(81,81,true,true);
     f.measures.line_height.kind=measure_line_height_kind_e::normal;

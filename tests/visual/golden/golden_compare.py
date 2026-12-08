@@ -13,7 +13,17 @@ GEO_THRESHOLDS = (0.5, 1.0, 2.0, 4.0)
 # Chrome property -> (value that means "not used", note) for the engine-gap classification of failing elements.
 # TABLES T1b: border-collapse / border-spacing are implemented, so a failing element no longer gets `no-style-support:border-collapse`
 # (the property stays in golden_props.json `not_comparable`: the sidecar value has no flat computed-style field).
-UNSUPPORTED_USES = (("vertical-align", "baseline"),)
+UNSUPPORTED_USES = ()
+# V1a: vertical-align is implemented for inline-level content (baseline sub super middle text-top text-bottom <length> <percentage>),
+# so an element is only tagged where the engine still has no support: table parts (T3a) and the top / bottom keywords (V1b).
+# Blocks (the preflight `img{display:block;vertical-align:middle}` line) do not align anything and are never tagged.
+VALIGN_TABLE_DISPLAYS = ("table-cell", "table-row", "table-row-group", "table-header-group", "table-footer-group")
+
+
+def valign_unsupported(display, value) -> bool:
+    if value in (None, "baseline"):
+        return False
+    return (display or "") in VALIGN_TABLE_DISPLAYS or value in ("top", "bottom")
 
 
 # ---------------------------------------------------------------------------------------------- structure
@@ -432,6 +442,8 @@ def make_classes_of(dump, els, text_per, elem_fail_props, env):
             v = dump.style(ci, prop)
             if v not in (None, init):
                 tags.append(f"no-style-support:{prop}")
+        if valign_unsupported(dump.style(ci, "display"), dump.style(ci, "vertical-align")):
+            tags.append("no-style-support:vertical-align")
         v = dump.style(ci, "background-image")
         if v and v.startswith("radial-gradient"):
             tags.append("no-style-support:background-image(radial)")

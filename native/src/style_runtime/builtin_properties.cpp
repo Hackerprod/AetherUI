@@ -1462,6 +1462,70 @@ void builtin_properties_register(style_property_registry_s* reg) {
         context.measures->set_table_style(table);
     };
 
+    // V1a: vertical-align. NOT inherited, sidecar only (valign_style, no flat ABI field).
+    // Blink: core/css/properties/longhands/vertical_align_custom.cc parses `baseline | sub | super | text-top | text-bottom
+    // | middle | top | bottom | <length-percentage>` (unitless non-zero numbers are invalid); the computed value is the
+    // keyword or the length; a percentage is taken of the element's OWN line-height at layout (inline_box_state.cc:1403-1418,
+    // ComputedStyle::ComputedLineHeightAsFixed). `calc()` is accepted without a percentage (resolved here like
+    // border-spacing); a percentage-bearing calc, baseline-middle/center/first/last and any other grammar fail parse() so
+    // the declaration is dropped (LAY-01 rule).
+    reg->register_property("vertical-align", false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "baseline",
+        [](const char* source, std::string& out) {
+            static const char* const kw[] = {"baseline", "sub", "super", "text-top", "text-bottom", "middle", "top", "bottom"};
+            if (!source) return false;
+            const std::string text = str_trim(source);
+            if (text.empty()) return false;
+            if (bi_try_keyword(text.c_str(), kw, 8, out)) return true;
+            aether_css_length length;
+            const bool calc = text.size() >= 5 && str_iequals(text.substr(0, 5), "calc(");
+            if (!calc && text.back() == '%') {
+                if (!bi_css_length(text, length, false, true) || length.unit != AETHER_CSS_UNIT_PERCENT) return false;
+            } else {
+                if (!bi_css_length(text, length, false, false)) return false;
+                if (length.unit == AETHER_CSS_UNIT_PERCENT || length.unit == AETHER_CSS_UNIT_AUTO) return false;
+                if (length.unit == AETHER_CSS_UNIT_LINEAR && length.linear_percent != 0) return false;
+            }
+            out = text;
+            return true;
+        }, [](aether_computed_style_t*, const std::string&) {});
+    reg->definitions.back().css_wide = bi_origin_css_wide;
+    reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
+        if (!context.measures) return;
+        auto& m = *context.measures;
+        static const std::pair<const char*, int32_t> kws[] = {
+            {"baseline", VALIGN_BASELINE}, {"sub", VALIGN_SUB}, {"super", VALIGN_SUPER}, {"text-top", VALIGN_TEXT_TOP},
+            {"text-bottom", VALIGN_TEXT_BOTTOM}, {"middle", VALIGN_MIDDLE}, {"top", VALIGN_TOP}, {"bottom", VALIGN_BOTTOM}};
+        valign_style_s style;
+        bool keyword = false;
+        for (const auto& [name, kind] : kws) if (value == name) { style.kind = kind; keyword = true; break; }
+        // Only the font/viewport inputs matter (a percentage is relative to the element's own line-height, not to a
+        // containing block): never MEASURE_PERCENTAGE.
+        m.set_property_dependencies(keyword ? 0 : (measure_source_dependencies(value) & ~uint32_t(MEASURE_PERCENTAGE)));
+        if (!keyword) {
+            aether_css_length parsed;
+            const bool calc = value.size() >= 5 && str_iequals(value.substr(0, 5), "calc(");
+            const bool percent = !calc && !value.empty() && value.back() == '%';
+            if (!bi_css_length(value, parsed, false, percent)) throw std::invalid_argument("Invalid vertical-align");
+            if (percent) {
+                if (parsed.unit != AETHER_CSS_UNIT_PERCENT) throw std::invalid_argument("Invalid vertical-align");
+                style.kind = VALIGN_PERCENT;
+                style.value = parsed.value;   // percent units (Blink: maximum * Percent() / 100, truncated to 1/64 at layout)
+            } else {
+                const auto computed = measure_compute_length(parsed, m.read().inputs());   // throws on overflow: dropped
+                if (!std::isfinite(computed.value)) throw std::overflow_error("Non-finite computed vertical-align");
+                style.kind = VALIGN_LENGTH;
+                style.value = computed.value;
+            }
+        }
+        m.set_valign_style(style);
+    };
+    reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView,
+                                                const MeasuresReadView* parent) {
+        if (!context.measures) return;
+        context.measures->set_valign_style(parent ? parent->valign_style() : valign_style_s{});
+        context.measures->set_property_dependencies(MEASURE_PARENT);
+    };
+
     // UA-CB: appearance / -webkit-appearance. Parse-only: the keyword list of css-ui-4 plus the -webkit-* compat forms;
     // the only distinction layout/paint needs is none vs not-none (Blink layout_theme.cc:210-290: every other value maps to
     // the element's own auto appearance). Sidecar bit APPEARANCE_NONE, not inherited, no ABI field.

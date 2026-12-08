@@ -5,6 +5,7 @@
 #include "style_read_view.h"
 #include "scrollbar_style.h"
 #include "table_style.h"
+#include "valign_style.h"
 #include <memory>
 #include <unordered_map>
 #include "contextual_math.h"
@@ -103,6 +104,7 @@ struct MeasureScalarValues {
     scrollbar_style_s scrollbar; // SCROLL-GUTTER, not inherited
     int32_t box_flags = 0;       // UA-CB: BLOCKIFIED_FROM_INLINE | APPEARANCE_NONE, not inherited
     table_style_s table_style;   // TABLES S0: border-collapse + border-spacing, INHERITED
+    valign_style_s valign_style; // V1a: vertical-align, not inherited
 };
 struct MeasureBackgroundPosition { aether_css_length x{}, y{}; };
 struct MeasureBackgroundSize { int32_t kind = 0; aether_css_length x{}, y{}; };

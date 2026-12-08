@@ -35,6 +35,7 @@ struct FrozenPayloadMeasures {
     const scrollbar_style_s scrollbar;
     const int32_t box_flags;
     const table_style_s table_style;
+    const valign_style_s valign_style;
     const aether::css::GradientEvidence background_gradient;
     const float parent_font_size, self_font_size;
     const measure_line_height_s line_height;
@@ -57,7 +58,7 @@ private:
     }
 public:
     explicit FrozenPayloadMeasures(const measure_state_s& s)
-        : flex_order(s.flex_order), direction_rtl(s.direction_rtl), writing_mode(s.writing_mode), word_break(s.word_break), overflow_wrap(s.overflow_wrap), text_overflow(s.text_overflow), scrollbar(s.scrollbar), box_flags(s.box_flags), table_style(s.table_style), background_gradient(s.background_gradient),
+        : flex_order(s.flex_order), direction_rtl(s.direction_rtl), writing_mode(s.writing_mode), word_break(s.word_break), overflow_wrap(s.overflow_wrap), text_overflow(s.text_overflow), scrollbar(s.scrollbar), box_flags(s.box_flags), table_style(s.table_style), valign_style(s.valign_style), background_gradient(s.background_gradient),
           parent_font_size(s.parent_font_size), self_font_size(s.self_font_size), line_height(s.line_height),
           row_gap(s.row_gap), column_gap(s.column_gap), background_positions(s.background_positions),
           background_sizes(s.background_sizes), dependencies(s.dependencies),

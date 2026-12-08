@@ -42,7 +42,7 @@ A case whose snapshot, dump or shot is missing is reported (`missing-html`, `no-
 | pixels | viewport screenshots: `close_pct` (share of pixels with max channel delta <= 8/255), `mae`, SSIM on luma (7x7 uniform window, numpy only), worst 64x64 tile. The 6 px `main` scrollbar strip of the Chrome image and the engine's scrollbar rects (since SCROLL-GUTTER: the whole reserved gutter) are masked; a second number masks the dilated text rects. `mainK` shots are rendered by scrolling the first `<main>` to the Chrome positions (`ch, 2ch, ..., maxTop`). Montages (Chrome - engine - diff) can be produced from `golden_pixels.montage`. |
 
 Failing geometry rows carry classification tags: `scrollbar_gutter` (inside a `main` that has a 6 px scrollbar in Chrome and a 6 px delta), `inline-union`,
-`transformed`, `text-wrap`, `presence:missing|extra`, `no-style-support:<prop>` (element uses `vertical-align` or a radial gradient; `border-collapse` / `border-spacing` are implemented since TABLES T1b and no longer tagged).
+`transformed`, `text-wrap`, `presence:missing|extra`, `no-style-support:<prop>` (element uses a radial gradient, or `vertical-align` on a table part (T3a) / with `top`/`bottom` (V1b); the other `vertical-align` values are implemented since V1a; `border-collapse` / `border-spacing` are implemented since TABLES T1b and no longer tagged).
 
 ## Output (`--out`)
 

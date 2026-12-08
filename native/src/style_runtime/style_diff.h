@@ -123,6 +123,7 @@ AETHER_STYLE_PAYLOAD_POLICIES(AETHER_PAYLOAD_POLICY)
     X(scrollbar) \
     X(box_flags) \
     X(table_style) \
+    X(valign_style) \
     X(row_gap) \
     X(column_gap) \
     X(background_positions) \
@@ -162,6 +163,7 @@ AETHER_SIDECAR_POLICY(text_overflow, value, 7, false)
 AETHER_SIDECAR_POLICY(scrollbar, value, 7, false)
 AETHER_SIDECAR_POLICY(box_flags, value, 7, false)
 AETHER_SIDECAR_POLICY(table_style, value, 7, true)
+AETHER_SIDECAR_POLICY(valign_style, value, 7, false)
 AETHER_SIDECAR_POLICY(row_gap, value, 17, false)
 AETHER_SIDECAR_POLICY(column_gap, value, 17, false)
 AETHER_SIDECAR_POLICY(background_positions, metadata, 0, false)
@@ -300,6 +302,7 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"transition-duration", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"transition-property", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"transition-timing-function", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"vertical-align", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"visibility", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"white-space", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"word-break", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},

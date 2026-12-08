@@ -279,6 +279,9 @@ AETHER_SIDECAR_COMPARATOR(box_flags) {
 AETHER_SIDECAR_COMPARATOR(table_style) {
     sidecar_changed<StyleSidecar::table_style>(result, input.previous.scalars().table_style != input.candidate.table_style);
 } AETHER_SIDECAR_END
+AETHER_SIDECAR_COMPARATOR(valign_style) {
+    sidecar_changed<StyleSidecar::valign_style>(result, input.previous.scalars().valign_style != input.candidate.valign_style);
+} AETHER_SIDECAR_END
 AETHER_SIDECAR_COMPARATOR(direction_rtl) {
     sidecar_changed<StyleSidecar::direction_rtl>(result, input.previous.scalars().direction_rtl != input.candidate.direction_rtl);
 } AETHER_SIDECAR_END

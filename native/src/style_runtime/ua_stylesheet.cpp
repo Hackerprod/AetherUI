@@ -17,7 +17,7 @@ body { margin: 8px; }
 head, title, meta, link, style, script { display: none; }
 div, form, p, section, article, header, footer, main, nav, h1, h2, h3, h4, h5, h6 { display: block; }
 /* TABLES T1a: Blink html.css:259-265 `table {display:table; box-sizing:border-box; border-spacing:2px; border-collapse:separate}`.
-   Only rules whose behaviour is implemented: vertical-align rows (thead/tbody/tr/td) arrive with T3a. */
+   Only rules whose behaviour is implemented: the table-part vertical-align rows (thead/tbody/tr/td) arrive with T3a. */
 table { display: table; box-sizing: border-box; border-spacing: 2px; border-collapse: separate; }
 tr { display: table-row; }
 td, th { display: table-cell; }
@@ -68,6 +68,11 @@ th { font-weight: 700; text-align: -internal-center; }
 b, strong { font-weight: 700; }
 i, em { font-style: italic; }
 small, sub, sup { font-size: smaller; }
+/* V1a: Blink html.css:1773-1780 `sub {vertical-align: sub; font-size: smaller}` / `sup {vertical-align: super; ...}`. The other
+   html.css vertical-align rows are table parts (thead/tbody/tfoot/tr/td/th: T3a), page-margin boxes, switch/interest pseudos
+   and meter/progress/select-list (-0.2em / text-bottom: elements the engine does not lay out natively). */
+sub { vertical-align: sub; }
+sup { vertical-align: super; }
 [hidden]:where(:not([hidden="until-found" i])) { display: none; }
 /* UA-C 1: cursors (Blink html/resources/html.css). The engine's :link/:any-link never match and :disabled is a host-set
    state, not the attribute, so the attribute forms are used (equivalent for static markup).
