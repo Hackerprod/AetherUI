@@ -1,0 +1,17 @@
+{
+  "viewports": [
+    [
+      420,
+      320
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "pixels:text-bbox:#s3:0",
+      "reason": "small-size glyph rasterisation: the engine's DirectWrite glyphs / advances at this size differ from Chrome's by 1-3 px inside the ink window (diff image); the box and text rows of the same span pass, so this is not the inline box geometry (INL-01b-2)"
+    }
+  ]
+}

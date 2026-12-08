@@ -7,19 +7,5 @@
   ],
   "fonts": [
     "Arial"
-  ],
-  "xfail": [
-    {
-      "id": "elements:missing:#s*",
-      "reason": "plain inline elements have no layout box (INL-01b); the edges are checked on the ids that do (probe atoms, paragraphs)"
-    },
-    {
-      "id": "text:#s*:missing",
-      "reason": "plain inline elements have no layout box (INL-01b); the edges are checked on the ids that do (probe atoms, paragraphs)"
-    },
-    {
-      "id": "hit:*",
-      "reason": "a hit inside the padding/border area or the text of a plain inline element lands on that element in Chrome; the engine has no layout box for it (INL-01b) and the hit falls through to the container"
-    }
   ]
 }

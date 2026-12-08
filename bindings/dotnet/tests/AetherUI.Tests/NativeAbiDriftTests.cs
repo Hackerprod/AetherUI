@@ -147,16 +147,34 @@ internal static class NativeAbiDriftTests
         var aether = ReadAetherHeader();
         var m = Regex.Match(aether, @"#\s*define\s+AETHER_CAPABILITY_FONT_METRICS\s+\(\s*UINT64_C\(\s*1\s*\)\s*<<\s*(\d+)\s*\)");
         Require(m.Success && int.Parse(m.Groups[1].Value) == 12, "AETHER_CAPABILITY_FONT_METRICS must be capability bit 12 in aether.h (ABI 0.48).");
-        Require(NativeAbiContract.KnownCapabilities == 0x1FFF, "KnownCapabilities must be 0x1FFF for ABI 0.48.");
-        Require(NativeAbiContract.ExpectedMinor == 48 && NativeAbiContract.ExpectedVersionText == "0.48.0", "NativeAbiContract must expect ABI 0.48.0.");
+        Require((NativeAbiContract.KnownCapabilities & 0x1FFF) == 0x1FFF, "KnownCapabilities must include bits 0..12 (0x1FFF since ABI 0.48; 0.49 widened the mask to 0x3FFF).");
+        Require(NativeAbiContract.ExpectedMinor >= 48, "NativeAbiContract must expect ABI 0.48 or newer (0.48 added bit 12).");
         var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
-        Require(minor.Success && int.Parse(minor.Groups[1].Value) == 48, "aether.h must define AETHER_ABI_VERSION_MINOR 48u.");
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) >= 48, "aether.h must define AETHER_ABI_VERSION_MINOR 48u or newer.");
         Require((NativeMethods.AbiCapabilities() & (1UL << 12)) != 0, "Loaded runtime does not advertise the font-metrics capability.");
         Require((NativeAbiContract.RequiredCapabilities & (1UL << 12)) == 0, "RequiredCapabilities must not require the opt-in font-metrics bit.");
         var layoutHeader = File.ReadAllText(Path.Combine(HeaderDirectory(), "aether_contextual_layout.h"));
         Require(Regex.IsMatch(layoutHeader, @"AETHER_API\s+aether_status_t\s+aether_layout_set_font_metrics\s*\("), "aether_layout_set_font_metrics is not declared in aether_contextual_layout.h.");
         Require(Regex.IsMatch(layoutHeader, @"uint32_t\s+size;\s*float\s+ascent;\s*float\s+descent;\s*float\s+x_height;\s*\}\s*aether_font_metrics_t"), "aether_font_metrics_t layout drifted from NativeFontMetrics.");
         Require(Marshal.SizeOf<NativeFontMetrics>() == 16, "NativeFontMetrics must be 16 bytes.");
+    }
+
+    /// <summary>INL-01b (ABI 0.49): capability bit 13, mask 0x3FFF, the per-element inline fragment accessors and the 60-byte versioned struct; not required by the pipeline.</summary>
+    internal static void InlineFragmentsMirrorsHeader()
+    {
+        var aether = ReadAetherHeader();
+        var m = Regex.Match(aether, @"#\s*define\s+AETHER_CAPABILITY_INLINE_FRAGMENTS\s+\(\s*UINT64_C\(\s*1\s*\)\s*<<\s*(\d+)\s*\)");
+        Require(m.Success && int.Parse(m.Groups[1].Value) == 13, "AETHER_CAPABILITY_INLINE_FRAGMENTS must be capability bit 13 in aether.h (ABI 0.49).");
+        Require(NativeAbiContract.KnownCapabilities == 0x3FFF, "KnownCapabilities must be 0x3FFF for ABI 0.49.");
+        Require(NativeAbiContract.ExpectedMinor == 49 && NativeAbiContract.ExpectedVersionText == "0.49.0", "NativeAbiContract must expect ABI 0.49.0.");
+        var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) == 49, "aether.h must define AETHER_ABI_VERSION_MINOR 49u.");
+        Require((NativeMethods.AbiCapabilities() & (1UL << 13)) != 0, "Loaded runtime does not advertise the inline-fragments capability.");
+        Require((NativeAbiContract.RequiredCapabilities & (1UL << 13)) == 0, "RequiredCapabilities must not require the opt-in inline-fragments bit.");
+        Require(Regex.IsMatch(aether, @"AETHER_API\s+int32_t\s+aether_layout_result_get_inline_fragment_count\s*\(\s*aether_layout_result_t\s+\w+\s*,\s*aether_node_t\s+\w+\s*\)"), "aether_layout_result_get_inline_fragment_count is not declared in aether.h.");
+        Require(Regex.IsMatch(aether, @"AETHER_API\s+aether_status_t\s+aether_layout_result_get_inline_fragment\s*\("), "aether_layout_result_get_inline_fragment is not declared in aether.h.");
+        Require(Regex.IsMatch(aether, @"uint32_t\s+size;\s*aether_rectf\s+border_box;\s*aether_thicknessf\s+border;\s*aether_thicknessf\s+padding;\s*uint32_t\s+flags;\s*uint32_t\s+line;\s*\}\s*aether_inline_fragment_t"), "aether_inline_fragment_t layout drifted from NativeInlineFragment.");
+        Require(Marshal.SizeOf<NativeInlineFragment>() == 60, "NativeInlineFragment must be 60 bytes.");
     }
 
     internal static void EntryPointsAreExportedAndDeclared()

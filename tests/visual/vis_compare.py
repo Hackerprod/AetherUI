@@ -192,22 +192,51 @@ def group_lines(words: list[dict]) -> dict[str, list[dict]]:
 ELLIPSIS = "…"
 
 
-def split_engine_ellipsis(words: list[dict]) -> tuple[list[dict], dict[str, list[tuple[float, float]]]]:
+def split_engine_ellipsis(words: list[dict], elements: dict | None = None) -> tuple[list[dict], dict[str, list[tuple[float, float]]], dict[str, str]]:
     """P0-07. The engine reports a text box "..." (U+2026, owner = the container) after the kept prefix of an ellipsized
     line, then the hidden words of that line with their real geometry. Returns the records without the "..." boxes and
-    without the hidden tail, and per owner the (line centre y, right edge of the ellipsis) of every ellipsized line."""
+    without the hidden tail, and per owner the (line centre y, right edge of the ellipsis) of every ellipsized line. INL-01b: the third
+    result maps an inline owner whose line was cut to the container that owns the ellipsis box (its content edge is the clip). `elements`
+    (Chrome element rects by key) tells which other owners sit inside that container: an inline child of the container has its own owner
+    since INL-01b, a sibling block on the same row (a grid / flex neighbour) starts at or after the container's right edge and is not cut."""
     kept: list[dict] = []
     cuts: dict[str, list[tuple[float, float]]] = {}
+    container_of: dict[str, str] = {}
     for wd in words:
-        owner_cuts = cuts.get(wd["owner"], [])
+        # INL-01b: the "..." box belongs to the container, but it ends the line of EVERY owner whose words sit on that line (text of a plain
+        # inline element has its own owner now), so a hidden word is recognised by the line, whatever its owner
         cy = wd["y"] + wd["h"] / 2
+        line_tol = max(2.0, 0.5 * wd["h"])
+
+        def hidden_by_cut() -> bool:
+            for owner_key, lst in cuts.items():
+                if not any(abs(cy - c) <= line_tol for c, _ in lst):
+                    continue
+                if wd["owner"] == owner_key:
+                    return True
+                container = elements.get(container_of.get(owner_key, owner_key)) if elements else None
+                own = elements.get(wd["owner"]) if elements else None
+                if container is None or own is None:
+                    continue
+                right = container.get("cr", container["x"] + container["w"])
+                if container["x"] - 0.5 <= own["x"] < right - 0.5:
+                    return True   # an inline child that starts inside the container's clip
+            return False
+
         if str(wd["text"]).strip() == ELLIPSIS:
             cuts.setdefault(wd["owner"], []).append((cy, wd["x"] + wd["w"]))
+            # the owner of the last kept word of that line is the owner whose Chrome line is cut
+            for prev in reversed(kept):
+                if abs(prev["y"] + prev["h"] / 2 - cy) <= max(2.0, 0.5 * wd["h"]):
+                    if prev["owner"] != wd["owner"]:
+                        cuts.setdefault(prev["owner"], []).append((cy, wd["x"] + wd["w"]))
+                        container_of[prev["owner"]] = wd["owner"]
+                    break
             continue
-        if any(abs(cy - c) <= max(2.0, 0.5 * wd["h"]) for c, _ in owner_cuts):
+        if hidden_by_cut():
             continue  # hidden by the ellipsis (same line, after it)
         kept.append(wd)
-    return kept, cuts
+    return kept, cuts, container_of
 
 
 def _squash(text: str) -> str:
@@ -222,8 +251,8 @@ def _clusters(text: str) -> int:
 def compare_text(chrome: dict, aether: dict, tol: dict) -> Result:
     res = Result()
     g = tol["geometry"]
-    engine_words, cuts = split_engine_ellipsis(aether["text"])
     elements = {e["key"]: e for e in chrome.get("elements", [])}
+    engine_words, cuts, container_of = split_engine_ellipsis(aether["text"], elements)
     cl, al = group_lines(chrome["text"]), group_lines(engine_words)
     for owner in cl:
         # an owner whose only engine record is the ellipsis (first atom kept, or the first word cut away entirely) keeps its hidden words
@@ -244,6 +273,9 @@ def compare_text(chrome: dict, aether: dict, tol: dict) -> Result:
         right = None
         if owner_el is not None:
             right = owner_el.get("cr", owner_el["x"] + owner_el["w"])
+        container_el = elements.get(container_of.get(owner, ""))
+        if container_el is not None:
+            right = container_el.get("cr", container_el["x"] + container_el["w"])   # the clip edge belongs to the container
         for i, (c, a) in enumerate(zip(clines, alines)):
             ell = [x1 for cy, x1 in cuts.get(owner, []) if abs(cy - a["cy"]) <= max(2.0, 0.5 * (a["bottom"] - a["top"]))]
             if ell:

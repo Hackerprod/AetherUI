@@ -10,16 +10,8 @@
   ],
   "xfail": [
     {
-      "id": "elements:missing:#s*",
-      "reason": "plain inline elements have no layout box (INL-01b); the edges are checked on the ids that do (probe atoms, paragraphs)"
-    },
-    {
-      "id": "text:#s*:missing",
-      "reason": "plain inline elements have no layout box (INL-01b); the edges are checked on the ids that do (probe atoms, paragraphs)"
-    },
-    {
       "id": "hit:*",
-      "reason": "a hit inside the padding/border area or the text of a plain inline element lands on that element in Chrome; the engine has no layout box for it (INL-01b) and the hit falls through to the container"
+      "reason": "hit testing of inline boxes is INL-01b phase 4 (not implemented): a hit on a plain inline element is decided by the text box (line-height box) and the managed LayoutResult.HitTest, Blink hit-tests the inline box fragment (core/paint/box_fragment_painter.cc:2862-2905), including its padding area"
     }
   ]
 }

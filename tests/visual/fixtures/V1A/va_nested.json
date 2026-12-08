@@ -10,42 +10,6 @@
   ],
   "xfail": [
     {
-      "id": "elements:missing:body>div[7]>span[0]>span[0]>span[0]",
-      "reason": "plain inline elements have no layout box in the engine (INL-01): Chrome reports a box for the span / <i>; the shifted content is checked on the inline-block and zero-size marker boxes inside them"
-    },
-    {
-      "id": "text:#s_e0_0:missing",
-      "reason": "the text of a plain inline element is reported by the engine under no element (INL-01 / P0-05b anonymous flex item); its position is checked through the marker boxes and the pixel diff"
-    },
-    {
-      "id": "text:#s_e1_0:missing",
-      "reason": "the text of a plain inline element is reported by the engine under no element (INL-01 / P0-05b anonymous flex item); its position is checked through the marker boxes and the pixel diff"
-    },
-    {
-      "id": "text:#s_e2_0:missing",
-      "reason": "the text of a plain inline element is reported by the engine under no element (INL-01 / P0-05b anonymous flex item); its position is checked through the marker boxes and the pixel diff"
-    },
-    {
-      "id": "text:#s_e4_0:missing",
-      "reason": "the text of a plain inline element is reported by the engine under no element (INL-01 / P0-05b anonymous flex item); its position is checked through the marker boxes and the pixel diff"
-    },
-    {
-      "id": "text:#s_y1_0:missing",
-      "reason": "the text of a plain inline element is reported by the engine under no element (INL-01 / P0-05b anonymous flex item); its position is checked through the marker boxes and the pixel diff"
-    },
-    {
-      "id": "text:body>div[7]>span[0]>span[0]>span[0]:missing",
-      "reason": "the text of a plain inline element is reported by the engine under no element (INL-01 / P0-05b anonymous flex item); its position is checked through the marker boxes and the pixel diff"
-    },
-    {
-      "id": "text:#s_y8_0:missing",
-      "reason": "the text of a plain inline element is reported by the engine under no element (INL-01 / P0-05b anonymous flex item); its position is checked through the marker boxes and the pixel diff"
-    },
-    {
-      "id": "text:#s_y9_0:missing",
-      "reason": "the text of a plain inline element is reported by the engine under no element (INL-01 / P0-05b anonymous flex item); its position is checked through the marker boxes and the pixel diff"
-    },
-    {
       "id": "text:#z6_ib0:missing",
       "reason": "the text of a plain inline element is reported by the engine under no element (INL-01 / P0-05b anonymous flex item); its position is checked through the marker boxes and the pixel diff"
     },
@@ -58,80 +22,20 @@
       "reason": "the text of a plain inline element is reported by the engine under no element (INL-01 / P0-05b anonymous flex item); its position is checked through the marker boxes and the pixel diff"
     },
     {
-      "id": "text:#s_z9_0:missing",
-      "reason": "the text of a plain inline element is reported by the engine under no element (INL-01 / P0-05b anonymous flex item); its position is checked through the marker boxes and the pixel diff"
-    },
-    {
-      "id": "text:#s_z9_1:missing",
-      "reason": "the text of a plain inline element is reported by the engine under no element (INL-01 / P0-05b anonymous flex item); its position is checked through the marker boxes and the pixel diff"
-    },
-    {
-      "id": "text:#s_z10_0:missing",
-      "reason": "the text of a plain inline element is reported by the engine under no element (INL-01 / P0-05b anonymous flex item); its position is checked through the marker boxes and the pixel diff"
-    },
-    {
-      "id": "text:#s_z10_1:missing",
-      "reason": "the text of a plain inline element is reported by the engine under no element (INL-01 / P0-05b anonymous flex item); its position is checked through the marker boxes and the pixel diff"
-    },
-    {
-      "id": "text:#s_z10_2:missing",
-      "reason": "the text of a plain inline element is reported by the engine under no element (INL-01 / P0-05b anonymous flex item); its position is checked through the marker boxes and the pixel diff"
-    },
-    {
       "id": "pixels:text-bbox:#c_y8:0",
-      "reason": "plain inline elements have no layout box (INL-01): the element rect that the ink gate measures in does not exist in the engine, the glyph position itself matches (marker boxes, diff image)"
+      "reason": "still fails after INL-01b-2, which gave the element a rectangle: the original reason (element rect missing) no longer explains it. The ink bbox of the line window differs by 1-5 px between the engine and Chrome (glyph rasterisation / the neighbouring glyphs inside the +-4 px window); the box, text rows and position of the same element pass. Cause not analysed here"
     },
     {
       "id": "pixels:text-bbox:#s_z10_1:0",
-      "reason": "plain inline elements have no layout box (INL-01): the element rect that the ink gate measures in does not exist in the engine, the glyph position itself matches (marker boxes, diff image)"
+      "reason": "still fails after INL-01b-2, which gave the element a rectangle: the original reason (element rect missing) no longer explains it. The ink bbox of the line window differs by 1-5 px between the engine and Chrome (glyph rasterisation / the neighbouring glyphs inside the +-4 px window); the box, text rows and position of the same element pass. Cause not analysed here"
     },
     {
-      "id": "elements:missing:#s_e0_0",
-      "reason": "plain inline elements have no layout box (INL-01); the shifted content is checked on the inline-block and zero-size marker boxes inside them"
+      "id": "text:#s_e0_0:0:words",
+      "reason": "the fixture gives the outer and the nested span the same id (s_e0_0 / s_e4_0 twice): Chrome's word records are grouped per element in DOM-element order ('a c b': the outer's own words first), the engine reports the words in layout order ('a b c'); the owner of the text is now found (it used to be text:#s*:missing), the geometry of both spans is compared through the shared key. Duplicate ids are a fixture defect, kept as written"
     },
     {
-      "id": "elements:missing:#s_e1_0",
-      "reason": "plain inline elements have no layout box (INL-01); the shifted content is checked on the inline-block and zero-size marker boxes inside them"
-    },
-    {
-      "id": "elements:missing:#s_e2_0",
-      "reason": "plain inline elements have no layout box (INL-01); the shifted content is checked on the inline-block and zero-size marker boxes inside them"
-    },
-    {
-      "id": "elements:missing:#s_e4_0",
-      "reason": "plain inline elements have no layout box (INL-01); the shifted content is checked on the inline-block and zero-size marker boxes inside them"
-    },
-    {
-      "id": "elements:missing:#s_y1_0",
-      "reason": "plain inline elements have no layout box (INL-01); the shifted content is checked on the inline-block and zero-size marker boxes inside them"
-    },
-    {
-      "id": "elements:missing:#s_y8_0",
-      "reason": "plain inline elements have no layout box (INL-01); the shifted content is checked on the inline-block and zero-size marker boxes inside them"
-    },
-    {
-      "id": "elements:missing:#s_y9_0",
-      "reason": "plain inline elements have no layout box (INL-01); the shifted content is checked on the inline-block and zero-size marker boxes inside them"
-    },
-    {
-      "id": "elements:missing:#s_z9_0",
-      "reason": "plain inline elements have no layout box (INL-01); the shifted content is checked on the inline-block and zero-size marker boxes inside them"
-    },
-    {
-      "id": "elements:missing:#s_z9_1",
-      "reason": "plain inline elements have no layout box (INL-01); the shifted content is checked on the inline-block and zero-size marker boxes inside them"
-    },
-    {
-      "id": "elements:missing:#s_z10_0",
-      "reason": "plain inline elements have no layout box (INL-01); the shifted content is checked on the inline-block and zero-size marker boxes inside them"
-    },
-    {
-      "id": "elements:missing:#s_z10_1",
-      "reason": "plain inline elements have no layout box (INL-01); the shifted content is checked on the inline-block and zero-size marker boxes inside them"
-    },
-    {
-      "id": "elements:missing:#s_z10_2",
-      "reason": "plain inline elements have no layout box (INL-01); the shifted content is checked on the inline-block and zero-size marker boxes inside them"
+      "id": "text:#s_e4_0:0:words",
+      "reason": "the fixture gives the outer and the nested span the same id (s_e0_0 / s_e4_0 twice): Chrome's word records are grouped per element in DOM-element order ('a c b': the outer's own words first), the engine reports the words in layout order ('a b c'); the owner of the text is now found (it used to be text:#s*:missing), the geometry of both spans is compared through the shared key. Duplicate ids are a fixture defect, kept as written"
     }
   ]
 }

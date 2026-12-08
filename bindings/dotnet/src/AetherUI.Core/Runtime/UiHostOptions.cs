@@ -58,4 +58,10 @@ public sealed class UiHostOptions
     }
     /// <summary>Native ("auto") scrollbar thickness in CSS px for <see cref="ClassicScrollbars"/>; the engine scales it by the document DPI and rounds.</summary>
     public float ScrollbarThicknessPx { get; init; } = 15f;
+    /// <summary>
+    /// Opt-in (native ABI 0.49): the layout keeps the per-line rectangles of non-atomic inline elements (UiDocumentHost.GetInlineFragments, what
+    /// <c>getClientRects()</c> reports in Chrome). Needs a measurer that implements ITextMeasurerLineHeight; with ITextMeasurerFontMetrics the
+    /// rectangles use the exact rounded font ascent / descent, otherwise the strut fallback. Off by default: the font metrics callback is then asked only for `vertical-align`.
+    /// </summary>
+    public bool InlineFragments { get; init; }
 }

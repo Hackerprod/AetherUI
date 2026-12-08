@@ -14,7 +14,6 @@
 #include <aether/aether.h>
 #include <aether/aether_contextual_style.h>
 #include <aether/aether_contextual_layout.h>
-#include "layout/inline_fragment_abi.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -188,6 +187,13 @@ static std::vector<row> rows() {
     {"a span that only holds a br", "", "<span id=s><br id=b></span>x", {{"s", {{0, 1, 0, 17}}}, {"b", {{0, 1, 0, 17}}}}},
     {"a span with two br: one fragment per line", "", "<span id=s><br id=b1><br id=b2></span>x", {{"s", {{0, 1, 0, 17}, {0, 21, 0, 17}}}}},
     {"br closes a padded box: the end edge precedes the break", "", "<span id=s style=\"padding:0 5px\">aa</span><br id=b>x", {{"s", {{0, 1, 26, 17}}}, {"b", {{26, 1, 0, 17}}}}},
+    // ---- start edge placement (INL-01a edges + Blink HandleOpenTag / RewindTrailingOpenTags; golden pages, fixtures INL-01a edges_single s22 / s27, edges_wrap s3)
+    {"a collapsible space right after the open tag follows the start edge: the box starts at the space (Chrome 66.9 wide, x 8)", "",
+        "x<span id=s style=\"padding:0 10px\"> <i id=ib style=\"display:inline-block;width:6px;height:6px\"></i>Hello</span> y", {{"s", {{8, 1, 74, 17}}}}},
+    {"a preserved newline right after the open tag takes the start edge: one rectangle per line (Chrome union 37 high)", "",
+        "<span id=s style=\"padding:0 10px;white-space:pre\">\nbb</span> y", {{"s", {{0, 1, 10, 17}, {0, 21, 26, 17}}}}},
+    {"the open tag and the line-end space before the first word move to the next line together (Chrome [0,..,75.6]: start edge on line 2)", "width:120px",
+        "aaaaaaaaaaaa<span id=s style=\"padding:0 20px\"> bbbb</span> y", {{"s", {{0, 21, 72, 17}}}}},
     // ---- block in inline: nothing is published (Chrome includes the anonymous block quad)
     {"an element with a block child publishes nothing", "", "x <span id=a>aa <div style=\"width:100px;height:30px\"></div> bb</span> y", {{"a", {}}}},
     };
@@ -301,6 +307,11 @@ int main() {
         REQUIRE(aether_layout_result_get_inline_fragment(f.layout, node, 0, &g) == AETHER_OK);
         // 80px container, 20px line + 7px margin: the item is centred => text top = (80 - 27) / 2 + 7 = 33.5, font box +1
         check(close_to(g.border_box.y, 34.5f), "flex centring moves the fragment " + std::to_string(g.border_box.y));
+    }
+    {
+        fixture f("", "Hello <span id=s style=\"font-size:0;line-height:1\"><i id=ib style=\"display:inline-block;width:1em;height:1em;line-height:1\"></i></span> x");
+        const auto v = f.frags("s");
+        check(v.size() == 1 && v[0].r.h == 0.f, "a font-size:0 box has no font height (Chrome: height 0)");
     }
     // a result clone keeps the fragments (anchors are remapped)
     {

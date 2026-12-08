@@ -27,7 +27,7 @@ extern "C" {
  * ABI 1.0, a major-version change denotes an incompatible ABI.
  */
 #define AETHER_ABI_VERSION_MAJOR 0u
-#define AETHER_ABI_VERSION_MINOR 48u
+#define AETHER_ABI_VERSION_MINOR 49u
 #define AETHER_ABI_VERSION_PATCH 0u
 
 #define AETHER_ABI_VERSION_MAKE(major, minor, patch) \
@@ -56,6 +56,9 @@ typedef uint64_t aether_capabilities_t;
 #define AETHER_CAPABILITY_SCROLLBAR_MODEL (UINT64_C(1) << 11)
 /* aether_layout_set_font_metrics (aether_contextual_layout.h): host font ascent / descent / x-height for `vertical-align`, ABI 0.48. */
 #define AETHER_CAPABILITY_FONT_METRICS (UINT64_C(1) << 12)
+/* aether_layout_result_get_inline_fragment_count / aether_layout_result_get_inline_fragment: the per-line rectangles of non-atomic inline
+   elements (INL-01b), ABI 0.49. */
+#define AETHER_CAPABILITY_INLINE_FRAGMENTS (UINT64_C(1) << 13)
 #define AETHER_CAPABILITY_DOM           (UINT64_C(1) << 0)
 #define AETHER_CAPABILITY_STYLE_RUNTIME (UINT64_C(1) << 1)
 #define AETHER_CAPABILITY_LAYOUT        (UINT64_C(1) << 2)
@@ -858,6 +861,34 @@ AETHER_API void aether_layout_result_destroy(aether_layout_result_t result);
 AETHER_API aether_layout_box_t aether_layout_result_get_root(aether_layout_result_t result);
 // Returns null for an element without a generated box (including admitted display:contents).
 AETHER_API aether_layout_box_t aether_layout_result_find_primary_box(aether_layout_result_t result, aether_node_t element);
+/* Inline box fragments (ABI 0.49, AETHER_CAPABILITY_INLINE_FRAGMENTS). A non-atomic inline element (span, a, code, ..., and <br>) has no layout box:
+   the engine flattens its text into text boxes of the block. For hosts that opted in (aether_layout_set_text_measure_options with
+   NORMAL_LINE_HEIGHT_NEGATIVE | INLINE_FRAGMENTS) the result also keeps what Blink keeps for such an element: one rectangle per line, the quads of
+   Element::getClientRects() (core/layout/layout_inline.cc:404-475). A boxed inline (decoration, padding, margin, an atomic child, a child with another
+   font / vertical-align / margin) is the font content box of ITS font (rounded ascent + descent, never the line-height) widened by its vertical border +
+   padding (core/layout/inline/inline_box_state.cc:527-583), horizontally the span of its first and last leaf widened by its own and the nested boxes'
+   margin / border / padding (:905-985); a culled inline is the union of its children; the collapsible space at the end of a line takes no room
+   (inline/line_breaker.cc:2650-2700); a <br> is a zero-width rectangle of the enclosing font. getBoundingClientRect() is the fold of the rectangles with
+   gfx::RectF::Union (an empty rectangle is replaced by the next one and ignored otherwise: ui/gfx/geometry/rect_f.cc:135-144,
+   core/dom/element.cc:3642-3668). Rectangles are in the coordinate space of the layout boxes and are resolved when read, so they follow every later shift of the
+   block's children (centring, table cells, flex / grid items). Nothing is published for an element that contains a block, for an empty box without any
+   content on a line, for an atomic inline / replaced element (use its layout box), or by a host that did not opt in: the count is then 0.
+   `size` of the out struct must be at least sizeof(aether_inline_fragment_t). border / padding are sliced like `box-decoration-break: slice`: the
+   start side only in the first fragment, the end side only in the last. `flags`: AETHER_INLINE_FRAGMENT_*. `line` is the line index inside the inline run. */
+#define AETHER_INLINE_FRAGMENT_FIRST 1u    /* first fragment of the element: it carries the start edge */
+#define AETHER_INLINE_FRAGMENT_LAST 2u     /* last fragment of the element: it carries the end edge */
+#define AETHER_INLINE_FRAGMENT_BOXED 4u    /* Blink creates a box fragment for the element; otherwise the rectangle is the union of its children */
+#define AETHER_INLINE_FRAGMENT_BR 8u       /* the control item of a <br> */
+typedef struct aether_inline_fragment_s {
+    uint32_t size;
+    aether_rectf border_box;
+    aether_thicknessf border;
+    aether_thicknessf padding;
+    uint32_t flags;
+    uint32_t line;
+} aether_inline_fragment_t;
+AETHER_API int32_t aether_layout_result_get_inline_fragment_count(aether_layout_result_t result, aether_node_t element);
+AETHER_API aether_status_t aether_layout_result_get_inline_fragment(aether_layout_result_t result, aether_node_t element, int32_t index, aether_inline_fragment_t* out);
 /* DOM hit queries use each eligible owner's BorderBox (border, padding and
    content), excluding margins. Rect edges remain inclusive. Descendants may
    extend beyond an overflow-visible ancestor. Points are logical input

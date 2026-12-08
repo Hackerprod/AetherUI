@@ -11,15 +11,11 @@
   "xfail": [
     {
       "id": "elements:missing:#s*",
-      "reason": "plain inline elements have no layout box (INL-01); strut effect is checked on the ids that do"
-    },
-    {
-      "id": "text:#s*:missing",
-      "reason": "plain inline elements have no layout box (INL-01); strut effect is checked on the ids that do"
+      "reason": "an EMPTY inline box (no text and no atomic child on any line) is not published: Blink builds its fragment from the open/close tag items (core/layout/inline/inline_items_builder.cc:1655-1700, a zero-width rectangle at the position of the tag) and the engine has no leaf box to anchor it (INL-01b phase 5, not implemented); the strut / edge effect is checked on the ids that do have content"
     },
     {
       "id": "hit:*",
-      "reason": "a hit lands on a plain inline element, which has no layout box in the engine (INL-01); the hit falls through to the paragraph"
+      "reason": "hit testing of inline boxes is INL-01b phase 4 (not implemented): a hit on a plain inline element is decided by the text box (line-height box) and the managed LayoutResult.HitTest, Blink hit-tests the inline box fragment (core/paint/box_fragment_painter.cc:2862-2905), including its padding area"
     }
   ]
 }

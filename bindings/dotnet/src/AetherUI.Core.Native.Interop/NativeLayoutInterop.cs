@@ -77,6 +77,18 @@ public sealed class NativeLayoutInterop : IDisposable
     }
 
     /// <summary>
+    /// Opts into the inline box fragments (native ABI 0.49, AETHER_TEXT_MEASURE_INLINE_FRAGMENTS): the layout result then keeps one rectangle per
+    /// line for every non-atomic inline element (<see cref="NativeLayoutResult.GetInlineFragments"/>). It needs the contextual measurer
+    /// (the Chrome line model) and asks the font metrics callback for the font of every inline element, also without `vertical-align`.
+    /// </summary>
+    public void SetInlineFragments(bool enabled)
+    {
+        ObjectDisposedException.ThrowIf(_engine == IntPtr.Zero, this);
+        if (_contextual is null) throw new InvalidOperationException("Inline fragments need the contextual text measurer (Chrome line model).");
+        NativeMethods.LayoutSetTextMeasureOptions(_engine, TextMeasureNormalLineHeightNegative | (enabled ? TextMeasureInlineFragments : 0u));
+    }
+
+    /// <summary>
     /// Opts into Chrome's classic, layout-taking scrollbars (native ABI 0.47, AETHER_CAPABILITY_SCROLLBAR_MODEL): bars
     /// take space from the scroll container, <c>::-webkit-scrollbar</c> thickness applies. The default stays overlay
     /// (bars take no space), so hosts that do not call this keep every existing number. <paramref name="autoPx"/> is the
@@ -133,6 +145,8 @@ public sealed class NativeLayoutInterop : IDisposable
 
     /// <summary>Mirror of AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE (aether_contextual_layout.h).</summary>
     internal const uint TextMeasureNormalLineHeightNegative = 1u;
+    /// <summary>AETHER_TEXT_MEASURE_INLINE_FRAGMENTS (ABI 0.49): the result keeps the per-line rectangles of non-atomic inline elements.</summary>
+    internal const uint TextMeasureInlineFragments = 2u;
 
     private static NativeTextMetrics ContextualMeasure(IntPtr text, IntPtr style, float used, float maxWidth, IntPtr userData)
     {
@@ -260,6 +274,24 @@ public sealed class NativeLayoutResult : IDisposable
     public int ViewportOverflowY => NativeMethods.LayoutResultGetViewportOverflowY(Handle);
     public NativeLayoutBox GetPaintOrderBox(int index) => Read(NativeMethods.LayoutResultGetPaintOrderBox(Handle, index));
     public NativeLayoutBox GetChild(NativeLayoutBox box, int index) => Read(NativeMethods.LayoutBoxGetChild(box.Handle, index));
+
+    /// <summary>Inline box fragments of a non-atomic inline element (ABI 0.49): one per line, resolved against the current
+    /// position of the layout. Empty when the host did not opt into the Chrome line model, the element has no content on a
+    /// line, or it contains a block.</summary>
+    public NativeInlineFragment[] GetInlineFragments(IntPtr nativeElement)
+    {
+        if (nativeElement == IntPtr.Zero) return [];
+        var count = NativeMethods.LayoutResultGetInlineFragmentCount(Handle, nativeElement);
+        if (count <= 0) return [];
+        var result = new NativeInlineFragment[count];
+        for (var index = 0; index < count; index++)
+        {
+            var fragment = new NativeInlineFragment { Size = (uint)Marshal.SizeOf<NativeInlineFragment>() };
+            if (NativeMethods.LayoutResultGetInlineFragment(Handle, nativeElement, index, ref fragment) != 0) return [];
+            result[index] = fragment;
+        }
+        return result;
+    }
 
     public void Dispose()
     {

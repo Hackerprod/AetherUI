@@ -435,6 +435,27 @@ public sealed partial class UiDocumentHost
         return HitTest(point);
     }
 
+    /// <summary>
+    /// Inline box fragments (ABI 0.49) of a non-atomic inline element, in layout coordinates (not scroll shifted): one rectangle per
+    /// line, like <c>getClientRects()</c> of a boxed inline. Empty for elements the engine publishes nothing for (block-level boxes,
+    /// elements that contain a block, hosts without the Chrome line model).
+    /// </summary>
+    public IReadOnlyList<InlineBoxFragment> GetInlineFragments(ElementNode element)
+    {
+        ThrowIfDisposed();
+        EnsureVisualTree();
+        if (element is null || _nativeLayout is null || _nativeDom is null) return [];
+        return _layoutInterop.InlineFragments(_nativeLayout, _nativeDom, element);
+    }
+
+    /// <summary>The managed computed style of an element of the current document (null before the first style pass or for a node outside it).</summary>
+    public ComputedStyle? GetComputedStyle(ElementNode element)
+    {
+        ThrowIfDisposed();
+        EnsureVisualTree();
+        return element is not null && _styles is not null && _styles.TryGetValue(element, out var style) ? style : null;
+    }
+
     private ElementNode? HitTest(PointF point)
     {
         if (_nativeLayout is not null && _nativeDom is not null)

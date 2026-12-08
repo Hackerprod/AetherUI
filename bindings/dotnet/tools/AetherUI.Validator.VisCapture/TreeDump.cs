@@ -29,6 +29,9 @@ internal static class TreeDump
         public LayoutBox? Box;
         public List<float[]> TextRects = [];
         public List<string> TextStrings = [];
+        // INL-01b (ABI 0.49): the engine's per-line box fragments of a box-less inline element (viewport coordinates, scroll shifted).
+        public List<float[]> InlineRects = [];
+        public float[]? InlineBox;
     }
 
     // DPI-01: the engine lays out in PHYSICAL px (engine-owned scale). The dump is logical (CSS px, like getBoundingClientRect)
@@ -51,6 +54,29 @@ internal static class TreeDump
             var (tx, ty) = Shift(host, layout, box.Element, true);
             rec.TextRects.Add([P(b.X - tx), P(b.Y - ty), P(b.Width), P(b.Height)]);
             rec.TextStrings.Add(box.Text);
+        }
+
+        // INL-01b: fragments of the elements without a layout box; the bounding rectangle is the gfx::RectF::Union fold of the per-line
+        // rectangles (ui/gfx/geometry/rect_f.cc:135-144: an empty rectangle is replaced by the next one and ignored otherwise), exactly what
+        // Element::getBoundingClientRect does over its quads (core/dom/element.cc:3642-3668).
+        foreach (var rec in recs)
+        {
+            if (rec.Box is not null) continue;
+            var fragments = host.GetInlineFragments(rec.Node);
+            if (fragments.Count == 0) continue;
+            var (fx, fy) = Shift(host, layout, rec.Node, true);
+            float ux = 0, uy = 0, uw = 0, uh = 0;
+            foreach (var f in fragments)
+            {
+                var r = f.BorderBox;
+                rec.InlineRects.Add([P(r.X - fx), P(r.Y - fy), P(r.Width), P(r.Height)]);
+                if (uw == 0 || uh == 0) { ux = r.X; uy = r.Y; uw = r.Width; uh = r.Height; continue; }
+                if (r.Width == 0 || r.Height == 0) continue;
+                var nx = MathF.Min(ux, r.X); var ny = MathF.Min(uy, r.Y);
+                var nr = MathF.Max(ux + uw, r.X + r.Width); var nb = MathF.Max(uy + uh, r.Y + r.Height);
+                ux = nx; uy = ny; uw = nr - nx; uh = nb - ny;
+            }
+            rec.InlineBox = [P(ux - fx), P(uy - fy), P(uw), P(uh)];
         }
 
         // inline union (elements without a layout box): union of the text pieces and inline-level atomic boxes of the subtree
@@ -87,7 +113,7 @@ internal static class TreeDump
                 elements.Add(new
                 {
                     i = r.Index, tag = e.TagName, parent = r.Parent, id = e.Id ?? "", cls, hasBox = false,
-                    inlineUnion = union[r.Index], text = r.TextRects, textStr = r.TextStrings,
+                    inlineUnion = union[r.Index], inlineRects = r.InlineRects, inlineBox = r.InlineBox, text = r.TextRects, textStr = r.TextStrings,
                 });
                 continue;
             }
@@ -131,6 +157,8 @@ internal static class TreeDump
         return (new
         {
             n = elements.Count, elements, scrollbars,
+            // INL-01b: the engine publishes inline box fragments (ABI 0.49); an element without `inlineBox` then has no rectangle (golden_compare)
+            inlineFragments = true,
             doc = new
             {
                 sw = Math.Max(w, ((rootBox?.PaddingBox.Width ?? layout.Viewport.Width) + (rootBox?.ScrollableOverflowX ?? 0f)) / Dpr),

@@ -27,6 +27,18 @@ public readonly record struct NativeScrollOffset(float X, float Y);
 [StructLayout(LayoutKind.Sequential)]
 public readonly record struct NativeFontMetrics(uint Size, float Ascent, float Descent, float XHeight);
 
+/// <summary>aether_inline_fragment_t (ABI 0.49, AETHER_CAPABILITY_INLINE_FRAGMENTS): { uint32 size; aether_rectf border_box; aether_thicknessf border; aether_thicknessf padding; uint32 flags; uint32 line }, 60 bytes. The caller sets Size.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct NativeInlineFragment
+{
+    public uint Size;
+    public NativeRect BorderBox;
+    public float BorderLeft, BorderTop, BorderRight, BorderBottom;
+    public float PaddingLeft, PaddingTop, PaddingRight, PaddingBottom;
+    public uint Flags;
+    public uint Line;
+}
+
 /// <summary>aether_scrollbar_model_t (ABI 0.47, aether_contextual_layout.h): { uint32 size; int32 classic; float auto_px; uint32 reserved }.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct NativeScrollbarModel(uint Size, int Classic, float AutoPx, uint Reserved);
@@ -244,6 +256,12 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(Lib, EntryPoint = "aether_layout_result_get_viewport_overflow_y")]
     internal static partial int LayoutResultGetViewportOverflowY(IntPtr result);
+
+    [LibraryImport(Lib, EntryPoint = "aether_layout_result_get_inline_fragment_count")]
+    internal static partial int LayoutResultGetInlineFragmentCount(IntPtr result, IntPtr element);
+
+    [LibraryImport(Lib, EntryPoint = "aether_layout_result_get_inline_fragment")]
+    internal static partial int LayoutResultGetInlineFragment(IntPtr result, IntPtr element, int index, ref NativeInlineFragment fragment);
 
     [LibraryImport(Lib, EntryPoint = "aether_layout_result_hit_test_with_scroll_offsets")]
     internal static partial IntPtr LayoutResultHitTestWithScrollOffsets(

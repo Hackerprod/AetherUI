@@ -240,8 +240,8 @@ regression suite is not evidence that .NET integration or rendering tests ran.
 
 `AetherUI.Core.Native.Interop` validates `aether_abi_version()` and the capability bits the managed
 pipeline requires (including input-hit-test bit 5 and layout-transition-context bit 6, required mask `0x7F`, known mask `0x7FF`) before any native handle is created — a mismatch fails at startup, not partway
-through a render. The binding expects exactly ABI 0.48.0 (`NativeAbiContract.ExpectedMajor/Minor/Patch`)
-and required mask `0x7F` (the full known mask is `0x1FFF`, see `NativeAbiContract.KnownCapabilities`); the 0.35-0.48 additions (surface, html-ltr, interaction, b0 source
+through a render. The binding expects exactly ABI 0.49.0 (`NativeAbiContract.ExpectedMajor/Minor/Patch`)
+and required mask `0x7F` (the full known mask is `0x3FFF`, see `NativeAbiContract.KnownCapabilities`); the 0.35-0.49 additions (surface, html-ltr, interaction, b0 source
 APIs, @font-face face table / `font_used_family`, capability bits 7/8/10; 0.45 appends enum values only: `JustifyContent.SpaceAround/SpaceEvenly`, `AlignItems/AlignSelf.Baseline`, no capability bit; 0.46 appends `float letter_spacing` to the computed style (1416 -> 1424 bytes) and to the three text payloads (command offsets 128/140/148, command size unchanged), no capability bit: the engine adds `letter_spacing x grapheme clusters` to every measured width, so a host measurer must NOT add it again and only applies it when painting; bit 9 text-measure options is opt-in at runtime: the Windows host registers it only when its measurer implements `ITextMeasurerLineHeight`) are additive and not bound by .NET. An older runtime reporting
 `0x1F` fails the version/capability check before the new symbol is called.
 
@@ -263,6 +263,19 @@ by one font size, `TextPaintExtent`). Other measurers (`ApproximateTextMeasurer`
 Known gaps: Linux/Pango not converted; form controls keep their `max(1.1 fs, 1.2 fs)` minimum height (19.2 against Chrome's 18 for a 16px `normal`
 input); the UA `body` rule shadows an author `html { line-height; font-family }` (LH-03); atomic inline boxes are top-aligned instead of
 baseline-aligned and the strut is a minimum height, not an ascent/descent pair (LH-02).
+
+### Inline box fragments (INL-01b, ABI 0.49)
+
+A plain inline element (`span`, `a`, `code`, `br`, ...) has no layout box: its text is flattened into text boxes of the block. 0.49 adds capability bit 13 and
+the per-element query `aether_layout_result_get_inline_fragment_count` / `aether_layout_result_get_inline_fragment` (managed: `UiDocumentHost.GetInlineFragments(ElementNode)`
+-> `InlineBoxFragment`: border box, border / padding already sliced, flags first / last / boxed / line-break, line index): one rectangle per line, what Chrome's
+`getClientRects()` reports for a boxed inline (the font content box of the element's OWN font widened by its vertical border + padding; horizontally the span of its
+first and last leaf widened by its own and nested boxes' margin / border / padding; line-trailing collapsible space excluded; a `<br>` is a zero-width rectangle of
+the enclosing font). A culled inline box (no decoration / padding / margin, children of the same font) reports the union of its children. The fold of the rectangles
+is `gfx::RectF::Union` (an empty rectangle is replaced by the next one). Fragments are only published when the host opted into the Chrome line model (the
+`aether_layout_set_text_measure_options` NORMAL_LINE_HEIGHT_NEGATIVE bit, i.e. `layout_baseline_model`), never for an element that contains a block child and not for
+empty boxes without any leaf. They are stored relative to a leaf box of the run and resolved when read, so they follow every later shift of the block's children (button
+centring, table cells, flex / grid items). Hosts that do not call the accessor are unaffected; the JavaScript binding stays on its pinned 0.34 contract.
 
 ### Font metrics and `vertical-align` (V1a, ABI 0.48)
 

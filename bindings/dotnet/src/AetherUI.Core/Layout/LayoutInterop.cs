@@ -11,12 +11,13 @@ internal sealed class LayoutInterop : IDisposable
     private readonly ITextMeasurer _textMeasurer;
     private readonly NativeLayoutInterop _native;
 
-    public LayoutInterop(ITextMeasurer textMeasurer, bool classicScrollbars = false, float scrollbarThicknessPx = NativeLayoutInterop.DefaultScrollbarPx)
+    public LayoutInterop(ITextMeasurer textMeasurer, bool classicScrollbars = false, float scrollbarThicknessPx = NativeLayoutInterop.DefaultScrollbarPx, bool inlineFragments = false)
     {
         _textMeasurer = textMeasurer ?? throw new ArgumentNullException(nameof(textMeasurer));
         _native = textMeasurer is ITextMeasurerLineHeight ? new NativeLayoutInterop(Measure, MeasureContextual) : new NativeLayoutInterop(Measure);
         if (classicScrollbars) _native.SetScrollbarModel(true, scrollbarThicknessPx);
         if (textMeasurer is ITextMeasurerLineHeight && textMeasurer is ITextMeasurerFontMetrics) _native.SetFontMetrics(FontMetricsFor);
+        if (inlineFragments && textMeasurer is ITextMeasurerLineHeight) _native.SetInlineFragments(true);
     }
 
     public bool PrepareTransitionContext(TransitionRuntimeInterop? runtime, NativeStyleMap currentStyles,
@@ -67,6 +68,23 @@ internal sealed class LayoutInterop : IDisposable
             nativeElement => dom.GetManagedElement(nativeElement) is { } element
                 ? new NativeScrollOffset(scrollOffsetFor(element).X, scrollOffsetFor(element).Y) : default);
         return (hit.Part, hit.Owner == IntPtr.Zero ? null : dom.GetManagedElement(hit.Owner));
+    }
+
+    /// <summary>The inline box fragments (ABI 0.49) of a non-atomic inline element, empty when the engine publishes none.</summary>
+    public IReadOnlyList<InlineBoxFragment> InlineFragments(NativeLayoutResult nativeResult, DomInterop dom, ElementNode element)
+    {
+        var native = nativeResult.GetInlineFragments(dom.GetNativeHandle(element));
+        if (native.Length == 0) return [];
+        var result = new InlineBoxFragment[native.Length];
+        for (var index = 0; index < native.Length; index++)
+        {
+            var f = native[index];
+            result[index] = new InlineBoxFragment(ToRect(f.BorderBox),
+                new ThicknessF(f.BorderLeft, f.BorderTop, f.BorderRight, f.BorderBottom),
+                new ThicknessF(f.PaddingLeft, f.PaddingTop, f.PaddingRight, f.PaddingBottom),
+                (InlineBoxFragmentFlags)f.Flags, (int)f.Line);
+        }
+        return result;
     }
 
     public ScrollbarGeometry GetScrollbarGeometryAtOffset(LayoutBox box, ScrollOffset offset) =>

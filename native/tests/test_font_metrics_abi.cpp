@@ -18,7 +18,7 @@ static_assert(sizeof(aether_font_metrics_t) == 16, "font metrics struct size");
 static_assert(offsetof(aether_font_metrics_t, ascent) == 4 && offsetof(aether_font_metrics_t, descent) == 8 &&
               offsetof(aether_font_metrics_t, x_height) == 12, "font metrics struct layout");
 static_assert(AETHER_CAPABILITY_FONT_METRICS == (UINT64_C(1) << 12), "font metrics capability bit");
-static_assert(AETHER_ABI_VERSION_MINOR == 48u, "ABI 0.48");
+static_assert(AETHER_ABI_VERSION_MINOR >= 48u, "ABI 0.48 or newer (>= on purpose: 0.49 only appends)");
 
 static int g_calls = 0;
 static int g_mode = 0;   // 0 ok, 1 error status, 2 NaN, 3 zero, 4 negative x only, 5 small struct
@@ -83,7 +83,7 @@ struct page_s {
 
 int main() {
     EXPECT((aether_abi_capabilities() & AETHER_CAPABILITY_FONT_METRICS) == AETHER_CAPABILITY_FONT_METRICS, "capability bit 12 advertised");
-    EXPECT(AETHER_ABI_VERSION_GET_MINOR(aether_abi_version()) == 48u, "runtime reports ABI 0.48");
+    EXPECT(AETHER_ABI_VERSION_GET_MINOR(aether_abi_version()) >= 48u, "runtime reports ABI 0.48 or newer (0.49 only appends)");
     EXPECT(aether_layout_set_font_metrics(nullptr, metrics_fn, nullptr) == AETHER_ERROR_NULL_ARG, "NULL engine");
 
     aether_layout_engine_t engine = nullptr;

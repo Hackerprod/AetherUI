@@ -10,10 +10,6 @@
   ],
   "xfail": [
     {
-      "id": "elements:missing:#s2",
-      "reason": "Plain inline span has no layout box (INL-01); its strut effect is checked on the ids that do (LH-02b)."
-    },
-    {
       "id": "elements:missing:#b5",
       "reason": "<img> with default display and width/height attributes lays out no box in the engine (images item)."
     },

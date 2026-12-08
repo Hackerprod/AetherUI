@@ -30,6 +30,25 @@ public readonly record struct ScrollbarGeometry(
     RectF VerticalThumb,
     RectF Corner);
 
+/// <summary>INL-01b (ABI 0.49): flags of an <see cref="InlineBoxFragment"/> (Blink box fragment of a non-atomic inline element).</summary>
+[Flags]
+public enum InlineBoxFragmentFlags : uint
+{
+    None = 0,
+    /// <summary>The first fragment of the element (it carries the start edge).</summary>
+    First = 1,
+    /// <summary>The last fragment of the element (it carries the end edge).</summary>
+    Last = 2,
+    /// <summary>Blink creates a box fragment (own font box + border / padding); otherwise the rectangle is the union of the children.</summary>
+    Boxed = 4,
+    /// <summary>The zero-width control item of a &lt;br&gt;.</summary>
+    LineBreak = 8,
+}
+
+/// <summary>One line's rectangle of a non-atomic inline element (what <c>getClientRects()</c> reports for a boxed inline), in the coordinate space of the layout.
+/// Border and padding are already sliced: the start side only on the first fragment, the end side only on the last.</summary>
+public readonly record struct InlineBoxFragment(RectF BorderBox, ThicknessF Border, ThicknessF Padding, InlineBoxFragmentFlags Flags, int Line);
+
 /// <summary>Host-facing projection of a native layout box.</summary>
 public sealed class LayoutBox
 {

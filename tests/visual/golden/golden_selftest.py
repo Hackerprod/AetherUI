@@ -143,26 +143,31 @@ def run(args) -> int:
         check("structure: extra element reported and aligned", not res["structure"]["ok"] and res["structure"]["matched"] == 4
               and res["structure"]["first_mismatch"]["index"] == 3, json.dumps(res["structure"])[:300])
 
-        # ---------------------------------------------------------------- inline-union+edges (INL-01a, until INL-01b has real boxes)
+        # ---------------------------------------------------------------- inline boxes (INL-01b, ABI 0.49)
         class _Stub:
             n, tags, parents, ends = 3, ["html", "body", "span"], [-1, 0, 1], [3, 3, 3]
             cls = ["", "", ""]
             geo = [{"box": [0.0, 0.0, 200.0, 20.0], "text": []}, {"box": [0.0, 0.0, 200.0, 20.0], "text": []},
                    {"box": [18.0, 0.0, 56.5, 20.0], "text": [[28.0, 0.0, 36.5, 20.0]]}]
 
-            @staticmethod
-            def style(i, prop):
-                return {"display": "inline", "padding-left": "10px", "padding-right": "10px", "border-left-width": "0px",
-                        "border-right-width": "0px"}.get(prop) if i == 2 else "block"
-
-        def stub_els(shift):
+        def stub_els(shift, box=True):
+            span = {"i": 2, "tag": "span", "parent": 1, "hasBox": False, "inlineUnion": [28 + shift, 0, 36.5, 20], "text": [], "textStr": []}
+            if box:
+                span["inlineBox"] = [18 + shift, 0, 56.5, 20]
             return [{"i": 0, "tag": "html", "parent": -1, "hasBox": False, "text": [], "textStr": []},
                     {"i": 1, "tag": "body", "parent": 0, "hasBox": True, "border": [0, 0, 200, 20], "transforms": [], "text": [], "textStr": []},
-                    {"i": 2, "tag": "span", "parent": 1, "hasBox": False, "inlineUnion": [28 + shift, 0, 36.5, 20], "text": [], "textStr": []}]
-        g_ok = gc.geometry(_Stub, stub_els(0), [(0, 0), (1, 1), (2, 2)], {}, 5, lambda r: [])
-        g_bad = gc.geometry(_Stub, stub_els(5), [(0, 0), (1, 1), (2, 2)], {}, 5, lambda r: [])
-        check("compare: inline union widened by the first/last fragment padding+border (inline-union+edges), a 5 px text shift still fails",
-              g_ok["abs_pct"] == 100.0 and g_ok["via_inline_union"] == 1 and g_bad["abs_pct"] < 100.0, json.dumps([g_ok["abs_pct"], g_bad["abs_pct"]]))
+                    span]
+        pairs3 = [(0, 0), (1, 1), (2, 2)]
+        g_ok = gc.geometry(_Stub, stub_els(0), pairs3, {}, 5, lambda r: [], True)
+        g_bad = gc.geometry(_Stub, stub_els(5), pairs3, {}, 5, lambda r: [], True)
+        check("compare: the engine's own inline box is compared as published (inline-box), a 5 px shift fails",
+              g_ok["abs_pct"] == 100.0 and g_ok["via_inline_box"] == 1 and g_ok["via_inline_union"] == 0 and g_bad["abs_pct"] < 100.0,
+              json.dumps([g_ok["abs_pct"], g_bad["abs_pct"]]))
+        g_none = gc.geometry(_Stub, stub_els(0, box=False), pairs3, {}, 5, lambda r: [], True)
+        g_old = gc.geometry(_Stub, stub_els(0, box=False), pairs3, {}, 5, lambda r: [], False)
+        check("compare: an element without a published fragment is presence:missing when the tool has the capability, the text union is only the fallback of an older tool",
+              g_none["presence_missing"] == 1 and g_none["via_inline_union"] == 0 and g_old["via_inline_union"] == 1 and g_old["presence_missing"] == 0,
+              json.dumps([g_none["presence_missing"], g_old["via_inline_union"]]))
 
         # ---------------------------------------------------------------- normalisers
         check("norm: colour/shadow/matrix parsing",

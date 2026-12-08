@@ -120,6 +120,8 @@ internal static class Program
                 FontBasePath = Path.GetDirectoryName(Path.GetFullPath(o.Html)),
                 // SCROLL-GUTTER: fixtures that run Chrome WITHOUT --hide-scrollbars compare against classic layout-taking bars.
                 ClassicScrollbars = o.Scrollbars,
+                // INL-01b (ABI 0.49): the per-line rectangles of plain inline elements (hasBox rows for spans, br rects)
+                InlineFragments = true,
             });
         host.SetViewport(w, h, dpr);
 
@@ -282,6 +284,38 @@ internal static class Program
         var key = string.IsNullOrEmpty(id) ? path : "#" + id;
         var box = layout.FindPrimaryBox(e);
         var childX = shiftX; var childY = shiftY;
+        if (box is null)
+        {
+            // INL-01b (ABI 0.49): a plain inline element has no layout box but the engine publishes one rectangle per line; the
+            // union (gfx::RectF::Union fold, rect_f.cc:135-144) is its getBoundingClientRect. Registering the key also lets the text
+            // lines of the element find their owner.
+            var fragments = host.GetInlineFragments(e);
+            var computed = fragments.Count > 0 ? host.GetComputedStyle(e) : null;
+            if (computed is not null)
+            {
+                keys[e] = key;
+                float ux = 0, uy = 0, uw = 0, uh = 0;
+                foreach (var f in fragments)
+                {
+                    var r = f.BorderBox;
+                    if (uw == 0 || uh == 0) { ux = r.X; uy = r.Y; uw = r.Width; uh = r.Height; continue; }
+                    if (r.Width == 0 || r.Height == 0) continue;
+                    var nx = MathF.Min(ux, r.X); var ny = MathF.Min(uy, r.Y);
+                    var nr = MathF.Max(ux + uw, r.X + r.Width); var nb = MathF.Max(uy + uh, r.Y + r.Height);
+                    ux = nx; uy = ny; uw = nr - nx; uh = nb - ny;
+                }
+                output.Add(new
+                {
+                    key, tag = e.TagName, x = (ux - shiftX) / dpr, y = (uy - shiftY) / dpr, w = uw / dpr, h = uh / dpr,
+                    style = new
+                    {
+                        display = computed.Display == DisplayKind.LineBreak ? "inline" : DisplayName(computed.Display), position = computed.Position.ToString().ToLowerInvariant(),
+                        overflowX = computed.OverflowX.ToString().ToLowerInvariant(), overflowY = computed.OverflowY.ToString().ToLowerInvariant(),
+                        opacity = computed.Opacity, color = Rgba(computed.Color), backgroundColor = Rgba(computed.BackgroundColor),
+                    },
+                });
+            }
+        }
         if (box is not null)
         {
             keys[e] = key;
