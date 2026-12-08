@@ -30,10 +30,6 @@
       "reason": "vertical-align is not parsed (P2-02): the box is baseline-aligned. Chrome middle/top placement differs (validation D3)."
     },
     {
-      "id": "style:#k3:display",
-      "reason": "Computed display of a blockified box: Chrome reports `block` for flex items and absolutely positioned boxes, the engine keeps the specified value (inline-block / inline). Geometry is equal; no LH-02 relation (computed-style gap)."
-    },
-    {
       "id": "text:#m0:0:y",
       "reason": "vertical-align is not parsed (P2-02): the box is baseline-aligned. Chrome middle/top placement differs (validation D3)."
     },
@@ -56,10 +52,6 @@
     {
       "id": "pixels:text-bbox:#m5:0",
       "reason": "<img> with default display and width/height attributes lays out no box in the engine (images item)."
-    },
-    {
-      "id": "style:body>div[3]>div[0]>span[0]>span[1]:display",
-      "reason": "Computed display of a blockified box: the plain span child of an inline-flex container is a flex item, Chrome reports `block`, the engine keeps `inline` (geometry equal; computed-style gap, same class as style:#k3:display)."
     }
   ]
 }

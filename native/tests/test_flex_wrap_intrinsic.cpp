@@ -166,12 +166,18 @@ static void style_matrix() {
     scenario("review table no selection", "#a{display:table;width:150px;flex:0 0 50px;min-width:0}#b{flex:0 0 50px;min-width:0}",200,200);
     // The natural table contribution must be observable above the min floor:
     // 150 + selected non-table H250 = 400, not 50 + 250 = 300.
-    for(const char* display : {"table","table-row","table-cell"}) {
+    // UA-C 4 (BLK-01 5a): a table-row / table-cell flex item is blockified to `block` (Blink style_adjuster.cc:342-360
+    // EquivalentBlockDisplay, applied to the computed display of every flex/grid item), so it is no longer a table: it
+    // behaves exactly like the `block` control (flex-basis 50 wins over width 150: 50 + 250 = 300; signed outside
+    // 50 - 170 + 250 + 100 = 230). Before this change the engine kept the specified table-row/table-cell value and took the
+    // table path (400 / 330), which Chrome does not do. `table` itself is not blockified and keeps the table result.
+    for(const char* display : {"table","table-row","table-cell","block"}) {
+        const bool is_table=std::string(display)=="table";
         const std::string css=std::string("#a{display:")+display+
             ";width:150px;flex:0 0 50px;min-width:0}#b{flex:1 0 250px;min-width:0}";
-        scenario(display,css.c_str(),200,400);
+        scenario(display,css.c_str(),200,is_table?400:300);
         scenario((std::string(display)+" signed outside").c_str(),
-                 (css+"#a{margin-left:-170px}#inner{gap:100px}").c_str(),200,330);
+                 (css+"#a{margin-left:-170px}#inner{gap:100px}").c_str(),200,is_table?330:230);
     }
     const char* nested="<body><div id='inner'><div id='a'><div id='nested'><span class='leaf'>aaaa bb cc</span><span class='leaf'>aaaa bb cc</span></div></div><div id='b'>aaaa bb cc</div></div><div id='after'></div></body>";
     const char* nested_base="#a,#b{flex:0 0 auto;min-width:0}#nested{display:flex;flex-wrap:wrap}.leaf{min-width:0;flex:0 0 60px}";

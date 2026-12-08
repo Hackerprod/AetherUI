@@ -546,6 +546,45 @@ static bool try_parse_generated_content(const std::string& source, std::string& 
     return true;
 }
 
+// UA-C 4 (BLK-01 phase 5a): blockification of flex/grid items in the computed `display`.
+// Blink css/resolver/style_adjuster.cc:868-925 (AdjustStyleForDisplay): a child whose layout parent BlockifiesChildren()
+// (flex, inline-flex, grid; a display:contents parent is itself blockifying when ITS layout parent is, computed_style.h:1820-1825,
+// so the walk below steps over contents ancestors) gets EquivalentBlockDisplay (style_adjuster.cc:342-360): inline,
+// inline-block and the table-internal values become block, inline-flex becomes flex, block/flex/grid/table/list-item/none/
+// contents are unchanged. The engine has no inline-grid/inline-table value. Out-of-flow blockification (abspos/fixed, float,
+// style_adjuster.cc:1322-1330) is phase 5b: layout reads the computed display of an absolutely positioned inline box to pick
+// the inline static position, so it needs an "originally inline" layout flag first (LH-02/ib_consumer m15 regresses otherwise).
+static bool layout_parent_blockifies(aether_style_runtime_s* runtime, const aether_node_s* node, int32_t parent_display) {
+    const aether_node_s* ancestor = node->parent;
+    int32_t display = parent_display;
+    for (size_t depth = 0; display == AETHER_DISPLAY_CONTENTS; ++depth) {
+        if (!ancestor || depth > 4096) return false;
+        ancestor = ancestor->parent;
+        if (!ancestor) return false;
+        const auto found = runtime->prepared.find(const_cast<aether_node_s*>(ancestor));
+        if (found == runtime->prepared.end() || !found->second->style) return false;
+        display = found->second->style->view().scalars().display;
+    }
+    return display == AETHER_DISPLAY_FLEX || display == AETHER_DISPLAY_INLINE_FLEX || display == AETHER_DISPLAY_GRID;
+}
+static int32_t equivalent_block_display(int32_t display) {
+    switch (display) {
+    case AETHER_DISPLAY_INLINE:
+    case AETHER_DISPLAY_INLINE_BLOCK:
+    case AETHER_DISPLAY_TABLE_ROW:
+    case AETHER_DISPLAY_TABLE_CELL:
+    case AETHER_DISPLAY_TABLE_ROW_GROUP:
+    case AETHER_DISPLAY_TABLE_HEADER_GROUP:
+    case AETHER_DISPLAY_TABLE_FOOTER_GROUP:
+    case AETHER_DISPLAY_TABLE_CAPTION:
+        return AETHER_DISPLAY_BLOCK;
+    case AETHER_DISPLAY_INLINE_FLEX:
+        return AETHER_DISPLAY_FLEX;
+    default:
+        return display;   // block, flex, grid, table, list-item, none, contents, line-break
+    }
+}
+
 static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_node_s* node,
                                           PreparedNodeResult* parent, uint32_t /* inherited_parent_impact */,
                                           uint32_t& impact, uint32_t& inherited_change_impact,
@@ -1184,6 +1223,10 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
             next.display = AETHER_DISPLAY_LINE_BREAK;
         }
     }
+    // UA-C 4: blockify the computed display of flex/grid items (see layout_parent_blockifies).
+    if (parent_view && next.display != AETHER_DISPLAY_CONTENTS &&
+        layout_parent_blockifies(runtime, node, parent_view->scalars().display))
+        next.display = equivalent_block_display(next.display);
 
     // Read successful contextual outputs here, never reconstruct specified units
     // from lossy scalars. Inherited unitless line height keeps its kind and is

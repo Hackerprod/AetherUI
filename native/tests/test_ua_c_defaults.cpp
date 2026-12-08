@@ -228,10 +228,84 @@ static void t3_overflow_clip() {
     }
 }
 
+// ---- 4. blockified computed display of flex/grid items (BLK-01 phase 5a) -----------------------------------------
+static int disp(Page& p, const char* id) { return p.S(id).display; }
+
+static void t4_blockify() {
+    // Chrome 159 matrix: items of a flex/grid container (also inline-flex, and through display:contents parents) get the block
+    // equivalent (inline, inline-block, table-* -> block; inline-flex -> flex); block, flex, grid, table, list-item, none, contents
+    // are unchanged. The engine has no inline-grid / inline-table value.
+    Page p(R"(<body>
+<div id="fl" style="display:flex"><span id="fs">s</span><i id="fi">i</i><button id="fb">b</button><input id="fin"><a id="fa">a</a>
+<div id="fib" style="display:inline-block">ib</div><div id="fif" style="display:inline-flex">if<span id="fif_c">c</span></div>
+<div id="fbl">bl</div><div id="ffl" style="display:flex">f</div><div id="fgr" style="display:grid">g</div><div id="ftb" style="display:table">t</div>
+<ul id="ful" style="display:contents"><li id="fli" style="display:list-item">l</li></ul><div id="fnone" style="display:none">n</div>
+<span id="ftc" style="display:table-cell">tc</span><span id="ftr" style="display:table-row">tr</span><span id="ftg" style="display:table-row-group">tg</span>
+<span id="fcap" style="display:table-caption">cap</span><span id="ffs"><span id="gc">grandchild</span></span></div>
+<div id="gr" style="display:grid"><span id="gs">s</span><span id="gib" style="display:inline-block">x</span></div>
+<div id="ifl" style="display:inline-flex"><span id="ifs">s</span></div>
+<div id="bl"><span id="bs">s</span><span id="bib" style="display:inline-block">x</span><i id="bi">i</i></div>
+<div id="cf" style="display:flex"><div id="cc" style="display:contents"><span id="cs">s</span><span id="cib" style="display:inline-block">x</span>
+<div id="cc2" style="display:contents"><span id="cs2">s</span></div></div></div>
+<div id="cg" style="display:grid"><div id="cgc" style="display:contents"><span id="cgs">s</span></div></div>
+<div id="cb"><div id="cbc" style="display:contents"><span id="cbs">s</span></div></div>
+<div id="af" style="display:flex"><span id="absf" style="position:absolute">a</span></div>
+<div id="ab"><span id="abs" style="position:absolute">a</span></div>
+</body>)");
+    check(p.ok, "t4 setup");
+    for (const char* id : {"fs", "fi", "fb", "fin", "fa", "fib", "ftc", "ftr", "ftg", "fcap"})
+        check(disp(p, id) == AETHER_DISPLAY_BLOCK, std::string("flex item #") + id + " -> block");
+    check(disp(p, "fif") == AETHER_DISPLAY_FLEX, "flex item inline-flex -> flex");
+    check(disp(p, "fbl") == AETHER_DISPLAY_BLOCK && disp(p, "ffl") == AETHER_DISPLAY_FLEX && disp(p, "fgr") == AETHER_DISPLAY_GRID &&
+          disp(p, "ftb") == AETHER_DISPLAY_TABLE, "block/flex/grid/table items unchanged");
+    check(disp(p, "fli") == AETHER_DISPLAY_LIST_ITEM, "list-item below a contents flex item keeps list-item");
+    check(disp(p, "ful") == AETHER_DISPLAY_CONTENTS, "display:contents itself stays contents");
+    check(disp(p, "fnone") == AETHER_DISPLAY_NONE, "display:none item stays none");
+    check(disp(p, "fif_c") == AETHER_DISPLAY_BLOCK, "child of an inline-flex item (itself a flex item, computed flex) -> block");
+    check(disp(p, "gc") == AETHER_DISPLAY_INLINE, "grandchild of a flex container stays inline (the item is a block, not a flex container)");
+    check(disp(p, "gs") == AETHER_DISPLAY_BLOCK && disp(p, "gib") == AETHER_DISPLAY_BLOCK, "grid items -> block");
+    check(disp(p, "ifl") == AETHER_DISPLAY_INLINE_FLEX, "an inline-flex that is not an item keeps inline-flex");
+    check(disp(p, "ifs") == AETHER_DISPLAY_BLOCK, "child of an inline-flex container -> block");
+    check(disp(p, "bs") == AETHER_DISPLAY_INLINE && disp(p, "bib") == AETHER_DISPLAY_INLINE_BLOCK && disp(p, "bi") == AETHER_DISPLAY_INLINE,
+          "children of a block container are not blockified");
+    // display:contents parents are transparent: a child of a contents element whose layout parent is flex/grid is an item
+    // (Chrome: block); the same under a block parent is not.
+    check(disp(p, "cc") == AETHER_DISPLAY_CONTENTS && disp(p, "cs") == AETHER_DISPLAY_BLOCK && disp(p, "cib") == AETHER_DISPLAY_BLOCK,
+          "flex > contents > span / inline-block -> block");
+    check(disp(p, "cc2") == AETHER_DISPLAY_CONTENTS && disp(p, "cs2") == AETHER_DISPLAY_BLOCK, "flex > contents > contents > span -> block");
+    check(disp(p, "cgc") == AETHER_DISPLAY_CONTENTS && disp(p, "cgs") == AETHER_DISPLAY_BLOCK, "grid > contents > span -> block");
+    check(disp(p, "cbc") == AETHER_DISPLAY_CONTENTS && disp(p, "cbs") == AETHER_DISPLAY_INLINE, "block > contents > span stays inline");
+    // Out-of-flow blockification (position:absolute/fixed, Chrome: block) is phase 5b: layout still needs the original inline
+    // level for the static position, so the computed display stays as specified for now (known gap, LH-02/ib_consumer #a15/#a16).
+    check(disp(p, "abs") == AETHER_DISPLAY_INLINE, "absolutely positioned inline under a block parent stays inline until phase 5b (known gap)");
+    check(disp(p, "absf") == AETHER_DISPLAY_BLOCK, "absolutely positioned child of a flex container is blockified by its parent (Chrome: block)");
+    {
+        // Incremental: the parent turning into / out of a flex container re-resolves the children.
+        Page q(R"(<body><div id="p"><span id="c">s</span><span id="d" style="display:inline-block">x</span></div></body>)");
+        check(disp(q, "c") == AETHER_DISPLAY_INLINE && disp(q, "d") == AETHER_DISPLAY_INLINE_BLOCK, "before: inline / inline-block");
+        aether_element_set_attribute(node_of(q, "p"), "style", "display:flex");
+        q.resolve();
+        check(disp(q, "c") == AETHER_DISPLAY_BLOCK && disp(q, "d") == AETHER_DISPLAY_BLOCK, "parent becomes flex: children blockified");
+        aether_element_set_attribute(node_of(q, "p"), "style", "display:grid");
+        q.resolve();
+        check(disp(q, "c") == AETHER_DISPLAY_BLOCK && disp(q, "d") == AETHER_DISPLAY_BLOCK, "parent becomes grid: children blockified");
+        aether_element_set_attribute(node_of(q, "p"), "style", "display:block");
+        q.resolve();
+        check(disp(q, "c") == AETHER_DISPLAY_INLINE && disp(q, "d") == AETHER_DISPLAY_INLINE_BLOCK, "parent back to block: specified displays return");
+    }
+    {
+        // Author rules and the media-style cascade are untouched: blockification applies to the cascaded value.
+        Page q(R"(<body><div id="p" class="f"><span id="c" class="x">s</span></div></body>)",
+               ".f{display:flex} .x{display:inline-flex} #p{display:inline-flex}");
+        check(disp(q, "p") == AETHER_DISPLAY_INLINE_FLEX && disp(q, "c") == AETHER_DISPLAY_FLEX, "inline-flex container, inline-flex child -> flex");
+    }
+}
+
 int main() {
     t1_cursor();
     t2_th_text_align();
     t3_overflow_clip();
+    t4_blockify();
     if (g_failures) { std::fprintf(stderr, "%d failure(s)\n", g_failures); return 1; }
     std::puts("OK: UA-C defaults");
     return 0;

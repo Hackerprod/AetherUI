@@ -183,13 +183,16 @@ static void additional_selection_cases() {
     // Signed margins are added after C/B/H selection, never before comparison.
     text_case("margin cannot cancel selection condition","flex:0 0 60px;margin-left:-70px",0,0,
               "<div id='a'>aaaa bb cc</div>");
-    for(const char* display:{"table","table-row","table-cell"}){
+    // UA-C 4 (BLK-01 5a): table-row / table-cell flex items are blockified to `block` (Blink style_adjuster.cc:342-360), so they
+    // follow the `block` control (flex-basis 50 wins: 50 - 150 + 200 = 100) instead of the table natural width (150). `table`
+    // itself is not blockified and keeps 150.
+    for(const char* display:{"table","table-row","table-cell","block"}){
         const std::string css=std::string(reset)+"#a{display:"+display+
             ";width:100px;flex:0 0 50px;min-width:0;margin-left:-150px;}"
             "#b{flex:0 0 auto;min-width:0;}";
         Fixture f(pair_html,css.c_str());
         auto r=f.layout(900,700);
-        expect(f.rect(r,"inner").width,150,display,"definite-base individual contribution preserved");
+        expect(f.rect(r,"inner").width,std::string(display)=="table"?150:100,display,"definite-base individual contribution preserved");
         aether_layout_result_destroy(r);
     }
 }

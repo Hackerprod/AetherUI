@@ -13,41 +13,5 @@
   "Arial"
  ],
  "xfail": [
-  {
-   "id": "style:#l1:display",
-   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
-  },
-  {
-   "id": "style:#u:display",
-   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
-  },
-  {
-   "id": "style:#l2:display",
-   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
-  },
-  {
-   "id": "style:#e:display",
-   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
-  },
-  {
-   "id": "style:#l3:display",
-   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
-  },
-  {
-   "id": "style:#p:display",
-   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
-  },
-  {
-   "id": "style:#q:display",
-   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
-  },
-  {
-   "id": "style:#b1:display",
-   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
-  },
-  {
-   "id": "style:#b2:display",
-   "reason": "Engine gap (backlog BLK-01): flex/grid items are not blockified in the computed style (display reads inline/inline-block, Chrome block); the boxes themselves match"
-  }
  ]
 }

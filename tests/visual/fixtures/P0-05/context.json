@@ -10,36 +10,8 @@
   ],
   "xfail": [
     {
-      "id": "style:#j0:display",
-      "reason": "Computed display of a blockified box: Chrome reports `block`/`flex` for flex items (children of the inline-flex chip) and the engine keeps the specified value (inline-block/inline/inline-flex). Layout is already blockified (geometry equal); computed-style gap, same class as LH-02/ib_gaps style:#k3:display."
-    },
-    {
-      "id": "style:#i0:display",
-      "reason": "Computed display of a blockified box: Chrome reports `block`/`flex` for flex items (children of the inline-flex chip) and the engine keeps the specified value (inline-block/inline/inline-flex). Layout is already blockified (geometry equal); computed-style gap, same class as LH-02/ib_gaps style:#k3:display."
-    },
-    {
-      "id": "style:#c1:display",
-      "reason": "Computed display of a blockified box: Chrome reports `block`/`flex` for flex items (children of the inline-flex chip) and the engine keeps the specified value (inline-block/inline/inline-flex). Layout is already blockified (geometry equal); computed-style gap, same class as LH-02/ib_gaps style:#k3:display."
-    },
-    {
-      "id": "style:#i1:display",
-      "reason": "Computed display of a blockified box: Chrome reports `block`/`flex` for flex items (children of the inline-flex chip) and the engine keeps the specified value (inline-block/inline/inline-flex). Layout is already blockified (geometry equal); computed-style gap, same class as LH-02/ib_gaps style:#k3:display."
-    },
-    {
-      "id": "style:#j1:display",
-      "reason": "Computed display of a blockified box: Chrome reports `block`/`flex` for flex items (children of the inline-flex chip) and the engine keeps the specified value (inline-block/inline/inline-flex). Layout is already blockified (geometry equal); computed-style gap, same class as LH-02/ib_gaps style:#k3:display."
-    },
-    {
-      "id": "style:#c2:display",
-      "reason": "Computed display of a blockified box: Chrome reports `block`/`flex` for flex items (children of the inline-flex chip) and the engine keeps the specified value (inline-block/inline/inline-flex). Layout is already blockified (geometry equal); computed-style gap, same class as LH-02/ib_gaps style:#k3:display."
-    },
-    {
-      "id": "style:#i2:display",
-      "reason": "Computed display of a blockified box: Chrome reports `block`/`flex` for flex items (children of the inline-flex chip) and the engine keeps the specified value (inline-block/inline/inline-flex). Layout is already blockified (geometry equal); computed-style gap, same class as LH-02/ib_gaps style:#k3:display."
-    },
-    {
       "id": "style:#c3:display",
-      "reason": "Computed display of a blockified box: Chrome reports `block`/`flex` for flex items (children of the inline-flex chip) and the engine keeps the specified value (inline-block/inline/inline-flex). Layout is already blockified (geometry equal); computed-style gap, same class as LH-02/ib_gaps style:#k3:display."
+      "reason": "Computed display of an ABSOLUTELY POSITIONED inline-flex (position:absolute): Chrome reports `flex`, the engine keeps `inline-flex`. UA-C 4 (BLK-01 phase 5a) blockifies flex/grid items only; out-of-flow blockification (phase 5b) needs an 'originally inline' layout flag first (layout reads the computed display to pick the inline static position, LH-02/ib_consumer m15 regresses otherwise). Same class as LH-02/ib_consumer #a15/#a16."
     },
     {
       "id": "text:#c0:missing",

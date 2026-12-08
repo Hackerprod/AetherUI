@@ -10,18 +10,6 @@
   ],
   "xfail": [
     {
-      "id": "style:#k2:display",
-      "reason": "Computed display of a blockified box: Chrome reports `block` for flex items and absolutely positioned boxes, the engine keeps the specified value (inline-block / inline). Geometry is equal; no LH-02 relation (computed-style gap)."
-    },
-    {
-      "id": "style:#k7:display",
-      "reason": "Computed display of a blockified box: Chrome reports `block` for flex items and absolutely positioned boxes, the engine keeps the specified value (inline-block / inline). Geometry is equal; no LH-02 relation (computed-style gap)."
-    },
-    {
-      "id": "style:#k12:display",
-      "reason": "Computed display of a blockified box: Chrome reports `block` for flex items and absolutely positioned boxes, the engine keeps the specified value (inline-block / inline). Geometry is equal; no LH-02 relation (computed-style gap)."
-    },
-    {
       "id": "box:#a15",
       "reason": "Static x of an out-of-flow inline box: layout_positioned.cpp static_position anchors it after the parent's LAST text box (not the preceding one) and ignores the collapsed space, so x is off by 4.4 / 32 px; the line-top y is exact (LH-02 D2). Pre-existing, separate item."
     },

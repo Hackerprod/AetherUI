@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UA-C blockified display</title>
+<style>
+/* Registered with the VIS-01 harness (blockify.json). The computed `display` of flex/grid items is the behaviour under test:
+   inline, inline-block and table-* items compute to block, inline-flex to flex (also through display:contents parents); the
+   harness compares the keyword exactly. Items get fixed sizes and a background so the boxes are identical in both engines. */
+html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial}
+body{font-size:14px;line-height:18px;width:380px}
+.row{display:flex;height:26px;margin-bottom:4px}
+.row > *{width:40px;height:22px;margin:0 6px 0 0;padding:0;border:0;background:#ccd;box-sizing:border-box}
+.grid{display:grid;grid-template-columns:40px 40px 40px;height:26px;margin-bottom:4px}
+.grid > *{height:22px;margin:0;padding:0;border:0;background:#ccd;box-sizing:border-box}
+button,input{font-family:Arial;font-size:14px;color:#000}
+</style>
+</head>
+<body>
+<div class="row" id="f1"><span id="fs">s</span><i id="fi">i</i><a id="fa">a</a><button id="fb">b</button><input id="fin" type="text"><div id="fib" style="display:inline-block">x</div></div>
+<div class="row" id="f2"><div id="fif" style="display:inline-flex;align-items:center"><span id="fifc">c</span></div><div id="fbl">b</div><div id="fgr" style="display:grid"></div><span id="ftc" style="display:table-cell">t</span><span id="fnone" style="display:none">n</span></div>
+<div class="grid" id="g1"><span id="gs">s</span><span id="gib" style="display:inline-block">x</span><i id="gi">i</i></div>
+<div class="row" id="c1"><div id="cc" style="display:contents"><span id="cs">s</span><span id="cib" style="display:inline-block;width:40px;height:22px;background:#ccd">x</span></div></div>
+<div class="row" id="n1"><div id="nf" style="display:inline-flex"><span id="nfs">s</span></div></div>
+<div id="bl" style="height:26px"><span id="bib" style="display:inline-block;width:40px;height:18px;background:#ccd"></span></div>
+</body>
+</html>
