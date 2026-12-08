@@ -60,6 +60,8 @@ public:
         return measures_ ? static_cast<uint8_t>(measures_->scalars().text_overflow & 1) : uint8_t(0);
     }
     bool direction_rtl() const noexcept { return measures_ && measures_->scalars().direction_rtl; }
+    // SCROLL-GUTTER: default (all initial) when no sidecar exists.
+    scrollbar_style_s scrollbar() const noexcept { return measures_ ? measures_->scalars().scrollbar : scrollbar_style_s{}; }
     const FrozenMeasuresRef& measures_owner() const noexcept { return measures_; }
     ComputedStyleReadView view() const noexcept { return style_->view().with_scalars(*this); }
     const StyleScalars& scalars() const noexcept { return *this; }

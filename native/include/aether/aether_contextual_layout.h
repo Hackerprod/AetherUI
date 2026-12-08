@@ -40,6 +40,22 @@ AETHER_API void aether_display_list_builder_set_contextual_text_measurer(aether_
 #define AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE UINT32_C(1)
 #define AETHER_TEXT_MEASURE_OPTIONS_KNOWN AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE
 AETHER_API void aether_layout_set_text_measure_options(aether_layout_engine_t engine, uint32_t options);
+/* Scrollbar model (ABI 0.47, AETHER_CAPABILITY_SCROLLBAR_MODEL). Default is overlay: bars take no layout space
+ * (the historic engine behaviour, bit-identical for every existing document). A host that wants Chrome's classic
+ * layout (scrollbars that take space from the scroll container, `::-webkit-scrollbar` thickness, `scrollbar-width`,
+ * `scrollbar-gutter`) sets classic = 1. Rejected (AETHER_ERROR_INVALID_STATE) while a layout is in progress.
+ * `size` must be sizeof(aether_scrollbar_model_t) (room to grow without a new ABI minor). auto_px is the native
+ * ("auto") bar thickness in CSS px (Chrome headless / Fluent theme: 15; a Windows host may pass the OS metric);
+ * `scrollbar-width:thin` is derived from it (2/3), never supplied. The engine multiplies by the document dpi_scale and
+ * rounds to whole device pixels (Blink scrollbar_theme_fluent.cc:61-65: ClampRound); custom ::-webkit-scrollbar widths
+ * are truncated (Blink layout_custom_scrollbar_part.cc: ToInt). auto_px must be finite in [0, 64]. */
+typedef struct aether_scrollbar_model_s {
+    uint32_t size;
+    int32_t classic;
+    float auto_px;
+    uint32_t reserved;
+} aether_scrollbar_model_t;
+AETHER_API aether_status_t aether_layout_set_scrollbar_model(aether_layout_engine_t engine, const aether_scrollbar_model_t* model);
 #ifdef __cplusplus
 }
 #endif

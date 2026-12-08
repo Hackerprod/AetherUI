@@ -71,6 +71,23 @@ public sealed class NativeLayoutInterop : IDisposable
         NativeMethods.LayoutSetTextMeasureOptions(_engine, TextMeasureNormalLineHeightNegative);
     }
 
+    /// <summary>
+    /// Opts into Chrome's classic, layout-taking scrollbars (native ABI 0.47, AETHER_CAPABILITY_SCROLLBAR_MODEL): bars
+    /// take space from the scroll container, <c>::-webkit-scrollbar</c> thickness applies. The default stays overlay
+    /// (bars take no space), so hosts that do not call this keep every existing number. <paramref name="autoPx"/> is the
+    /// native bar thickness in CSS px (Chrome headless / Fluent theme: 15); the engine scales it by the document DPI
+    /// and rounds to whole device pixels.
+    /// </summary>
+    public void SetScrollbarModel(bool classic, float autoPx = DefaultScrollbarPx)
+    {
+        ObjectDisposedException.ThrowIf(_engine == IntPtr.Zero, this);
+        var model = new NativeScrollbarModel((uint)Marshal.SizeOf<NativeScrollbarModel>(), classic ? 1 : 0, autoPx, 0);
+        Throw(NativeMethods.LayoutSetScrollbarModel(_engine, in model));
+    }
+
+    /// <summary>Native scrollbar thickness in CSS px used by Chrome headless (Fluent track constant 15, ui/native_theme/native_theme_fluent.h:35).</summary>
+    public const float DefaultScrollbarPx = 15f;
+
     /// <summary>Mirror of AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE (aether_contextual_layout.h).</summary>
     internal const uint TextMeasureNormalLineHeightNegative = 1u;
 

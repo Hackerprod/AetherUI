@@ -274,6 +274,7 @@ struct parser_s {
     specificity_s specificity;
     selector_dependency_t dependencies = SELECTOR_DEP_NONE;
     aether_pseudo_element_t pseudo_element = aether_pseudo_element_t::none;
+    unsigned char pseudo_qualifier = 0;
     unsigned char sealed = SEAL_NONE;
     selector_parse_context_s context{};
 
@@ -784,6 +785,36 @@ static bool try_parse_compound(parser_s& p, compound_selector_s& compound) {
                 } else if (name == "first-letter") {
                     if (p.context.nested_selector_argument) return false;
                     p.pseudo_element = aether_pseudo_element_t::first_letter;
+                } else if (name == "-webkit-scrollbar" && p.context.ignorable && !p.context.nested_selector_argument &&
+                           !(!p.eof() && p.peek() == '(')) {
+                    // SCROLL-GUTTER. A trailing :vertical / :horizontal is a qualifier that Blink applies when a plain
+                    // ::-webkit-scrollbar rule matches the element too; any other user-action pseudo-class keeps the
+                    // old behaviour (Chrome-valid, never matches here, the branch is dropped) so a selector list
+                    // is never invalidated (core/layout/custom_scrollbar.cc:60-72, computed_style.cc:2514).
+                    const size_t after_name = p.index;
+                    bool plain = true;
+                    unsigned char qualifier = 0;
+                    if (!p.eof() && p.peek() == ':') {
+                        plain = false;
+                        ++p.index;
+                        if (!p.eof() && p.peek() != ':') {
+                            const auto state = aether::ascii_lowercase(p.read_identifier());
+                            if ((state == "vertical" || state == "horizontal") && (p.eof() || p.peek() != '(')) {
+                                p.skip_trivia();
+                                if (p.eof()) { plain = true; qualifier = state == "vertical" ? 1 : 2; }
+                            }
+                        }
+                        if (!plain) p.index = after_name;
+                    }
+                    if (plain) {
+                        p.pseudo_element = aether_pseudo_element_t::webkit_scrollbar;
+                        p.pseudo_qualifier = qualifier;
+                        if (qualifier) p.specificity = p.specificity + specificity_s{0, 1, 0}; // the pseudo-class
+                        p.sealed = SEAL_STRICT;
+                    } else {
+                        *p.context.ignorable = true;
+                        p.sealed = SEAL_USER_ACTION;
+                    }
                 } else if (p.context.ignorable) {
                     std::string_view body;
                     bool has_body = false;
@@ -883,6 +914,7 @@ static bool selector_parse_core(parser_s& p, compiled_selector_s& out) {
     out.specificity   = p.specificity;
     out.dependencies  = p.dependencies;
     out.pseudo_element = p.pseudo_element;
+    out.pseudo_qualifier = p.pseudo_qualifier;
     return true;
 }
 

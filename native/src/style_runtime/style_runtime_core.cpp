@@ -288,6 +288,7 @@ struct aether_style_runtime_s {
         // guarded, and sheet_epoch rejects stale commits before rule use.
         index.before_possible_ = source.index.before_possible_;
         index.after_possible_ = source.index.after_possible_;
+        index.scrollbar_possible_ = source.index.scrollbar_possible_;
         index.pseudo_capabilities_complete_ = source.index.pseudo_capabilities_complete_;
         index.disjoint_runtime_rules_ = source.index.disjoint_runtime_rules_;
     }
@@ -421,6 +422,7 @@ rule_index_s aether_style_runtime_s::prepare_rule_index(const aether_style_runti
         case aether_pseudo_element_t::first_letter: break;
         case aether_pseudo_element_t::before: prepared.before_possible_ = true; break;
         case aether_pseudo_element_t::after: prepared.after_possible_ = true; break;
+        case aether_pseudo_element_t::webkit_scrollbar: prepared.scrollbar_possible_ = true; break;
         default: complete = false; break;
         }
     }
@@ -1047,6 +1049,71 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
             apply_definition(i);
             note_border_width(i);
         }
+    }
+    // SCROLL-GUTTER epilogue: the ::-webkit-scrollbar rules that match a SCROLL CONTAINER feed its scrollbar sidecar
+    // (width/height/min/max/display). Non-scroll-containers keep the default sidecar so the universal site rule
+    // `*::-webkit-scrollbar` does not make every element's sidecar non-default (B0 lists, frozen size).
+    if (!node->is_generated && node->type == AETHER_NODE_ELEMENT &&
+        node->pseudo_element == aether_pseudo_element_t::none &&
+        (next.overflow_x != AETHER_OVERFLOW_VISIBLE || next.overflow_y != AETHER_OVERFLOW_VISIBLE)) {
+        auto sb = measures->scrollbar;
+        sb.dpi = runtime->document_measures->dpi_scale;
+        if (runtime->index.scrollbar_possible()) {
+            static const char* const slot_property[8] = {"width", "min-width", "max-width", "height", "min-height", "max-height", "display", "display"};
+            int32_t slot_property_id[8];
+            for (int i = 0; i < 8; ++i) {
+                const auto* definition = registry->try_get(slot_property[i]);
+                slot_property_id[i] = definition ? definition->id : -1;
+            }
+            cascade_entry_s slots[8];
+            bool plain = false;
+            for (const auto* rule : candidates) {
+                if (rule->selector.pseudo_element != aether_pseudo_element_t::webkit_scrollbar) continue;
+                if (!media_condition_matches(rule->condition, &runtime->environment)) continue;
+                if (!selector_match(rule->selector, node, selector_context)) continue;
+                const unsigned q = rule->selector.pseudo_qualifier;
+                if (q == 0) plain = true;
+                for (const auto& declaration : rule->declarations) {
+                    const cascade_priority_t priority{declaration.important, false, rule->layer, rule->selector.specificity,
+                        rule->source_order, declaration.declaration_order};
+                    for (int i = 0; i < 8; ++i) {
+                        if (declaration.property_id != slot_property_id[i]) continue;
+                        // vertical bar slots (0-2, 6) take plain/:vertical rules, horizontal ones (3-5, 7) plain/:horizontal.
+                        const bool vertical_slot = i < 3 || i == 6;
+                        if (q != 0 && q != (vertical_slot ? 1u : 2u)) continue;
+                        slots[i].offer(priority, declaration.value);
+                    }
+                }
+            }
+            sb.webkit = plain ? 1 : 0;
+            if (plain) {
+                const auto device_px = [&](const cascade_entry_s& entry, bool is_display) -> int32_t {
+                    if (!entry.is_set || entry.value.mode != compiled_value_mode::value) return -1;
+                    std::string text = str_trim(entry.value.typed_value);
+                    if (is_display) return text == std::to_string(AETHER_DISPLAY_NONE) ? 1 : 0; // typed_value of display is the enum
+                    if (text.empty() || str_iequals(text, "auto")) return -1;
+                    if (text.back() == '%') return 0; // percentage of a 0 container (layout_custom_scrollbar_part.cc ComputeThickness)
+                    char* end = nullptr;
+                    const double number = std::strtod(text.c_str(), &end);
+                    if (end == text.c_str()) return 0;
+                    const std::string unit = str_trim(std::string(end));
+                    const auto inputs = measure_make_inputs(*measures, next.font_size);
+                    double px = number;
+                    if (str_iequals(unit, "px") || unit.empty()) px = number * inputs.dpi_scale;
+                    else if (str_iequals(unit, "em")) px = number * next.font_size;
+                    else if (str_iequals(unit, "rem")) px = number * inputs.root_font_size;
+                    else if (str_iequals(unit, "vw")) px = number * inputs.viewport_width / 100.0;
+                    else if (str_iequals(unit, "vh")) px = number * inputs.viewport_height / 100.0;
+                    else return 0;
+                    if (!(px > 0)) return 0;
+                    return static_cast<int32_t>(std::min(px, 1.0e6)); // ToInt(): truncation (Blink crbug 1020913)
+                };
+                sb.v_width = device_px(slots[0], false); sb.v_min = device_px(slots[1], false); sb.v_max = device_px(slots[2], false);
+                sb.h_height = device_px(slots[3], false); sb.h_min = device_px(slots[4], false); sb.h_max = device_px(slots[5], false);
+                sb.v_none = device_px(slots[6], true) > 0; sb.h_none = device_px(slots[7], true) > 0;
+            }
+        }
+        measures->scrollbar = sb;
     }
     // Deterministic local-time-zero sample, after normal cascade and before
     // freezing/diff/layout. Each resolution starts from an unanimated builder.

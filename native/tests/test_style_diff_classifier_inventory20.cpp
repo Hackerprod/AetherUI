@@ -192,7 +192,8 @@ void payloads() {
 // P0-06: word_break and overflow_wrap (inherited, text-layout impact like white-space) are the 22nd and 23rd; the
 // count change 21 -> 23 is a legitimate new-entry decision, no existing row is weakened.
 // P0-07: text_overflow (NOT inherited, layout+paint+hit-test like flex_order) is the 24th (23 -> 24).
-static_assert(static_cast<size_t>(StyleSidecar::count) == 24);
+// SCROLL-GUTTER: scrollbar (scrollbar-width / -gutter / -color + ::-webkit-scrollbar thickness, NOT inherited, layout+paint+hit-test) is the 25th (24 -> 25).
+static_assert(static_cast<size_t>(StyleSidecar::count) == 25);
 static_assert(static_cast<size_t>(StylePayload::count) == 6);
 #define CHECK_SIDECAR(name, expected_kind, mask, inherit) \
     static_assert(StyleSidecarPolicy<StyleSidecar::name>::kind == SidecarPolicyKind::expected_kind); \
@@ -213,6 +214,7 @@ CHECK_SIDECAR(background_gradient, value, 2, false)
 CHECK_SIDECAR(word_break, value, 81, true)
 CHECK_SIDECAR(overflow_wrap, value, 81, true)
 CHECK_SIDECAR(text_overflow, value, 7, false)
+CHECK_SIDECAR(scrollbar, value, 7, false)
 CHECK_SIDECAR(row_gap, value, 17, false)
 CHECK_SIDECAR(column_gap, value, 17, false)
 CHECK_SIDECAR(background_positions, metadata, 0, false)
@@ -281,6 +283,7 @@ void sidecars() {
     f.measures.word_break = 1; f.expect(81,81,true,true); f.measures.word_break = 3; f.expect(81,81,true,true); f.measures.word_break = 0;
     f.measures.overflow_wrap = 1; f.expect(81,81,true,true); f.measures.overflow_wrap = 2; f.expect(81,81,true,true); f.measures.overflow_wrap = 0;
     f.measures.text_overflow = 1; f.expect(7,0,true,true); f.measures.text_overflow = 0;
+    f.measures.scrollbar.width_kind = 2; f.expect(7,0,true,true); f.measures.scrollbar.width_kind = 0;
     mutations(f,f.measures.row_gap,17,false,true,true);mutations(f,f.measures.column_gap,17,false,true,true);
     f.measures.line_height.kind=measure_line_height_kind_e::number;f.expect(81,81,true,true);
     f.measures.line_height.kind=measure_line_height_kind_e::normal;

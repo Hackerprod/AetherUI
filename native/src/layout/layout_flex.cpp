@@ -1,5 +1,6 @@
 /* ── Flex layout — anonymous items, §9 resolution, lines and alignment ─ */
 #include "layout_internal.h"
+#include "layout_scrollbar.h"
 
 #include <algorithm>
 #include "../primitives/presentation_text.h"
@@ -758,8 +759,28 @@ float layout_flex_children(
             ? std::optional<float>(content.width)
             : horizontal && !style.flex_wrap && has_definite_height && containing_height.has_value()
                 ? std::optional<float>(used_cross_size_for_height(content.height)) : std::nullopt;
+    // SCROLL-GUTTER: Blink records every item's scrollbars when it is measured (flex_layout_algorithm.cc:1189
+    // initial_scrollbars) and, when an item ends up with other bars, restarts the container ONCE with the bars that exist
+    // now (:2815-2835 kNeedsRelayoutWithNoChildScrollbarChanges; :2837 the second run must be stable).
+    std::vector<float> initial_bar_width;
+    if (engine->scrollbar_classic) {
+        initial_bar_width.reserve(children.size());
+        for (auto* child : children)
+            initial_bar_width.push_back(layout_scrollbar_horizontal_reserve(engine, result, child, get_style(styles, child)));
+    }
     auto resolved = resolve_flex_children(engine, styles, children, parent, content, containing_height, style,
         horizontal, main_size_is_definite, cross_size_is_definite, definite_line_cross_size.has_value(), result);
+    if (engine->scrollbar_classic) {
+        bool restart = false;
+        for (size_t index = 0; index < children.size() && !restart; ++index)
+            restart = std::fabs(layout_scrollbar_horizontal_reserve(engine, result, children[index], get_style(styles, children[index])) -
+                initial_bar_width[index]) > .001f;
+        if (restart) {
+            for (auto* box : resolved.boxes) if (box) result->discard_box_tree(box);
+            resolved = resolve_flex_children(engine, styles, children, parent, content, containing_height, style,
+                horizontal, main_size_is_definite, cross_size_is_definite, definite_line_cross_size.has_value(), result);
+        }
+    }
     const float gap = layout_used_gap(styles, parent, style, column,
         horizontal ? content.width : content.height, horizontal || containing_height.has_value());
     const float cross_gap = layout_used_gap(styles, parent, style, !column,

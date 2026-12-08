@@ -32,6 +32,7 @@ void swap(rule_index_s& left, rule_index_s& right) noexcept {
     swap(left.dependencies, right.dependencies);
     swap(left.before_possible_, right.before_possible_);
     swap(left.after_possible_, right.after_possible_);
+    swap(left.scrollbar_possible_, right.scrollbar_possible_);
     swap(left.pseudo_capabilities_complete_, right.pseudo_capabilities_complete_);
     swap(left.disjoint_runtime_rules_, right.disjoint_runtime_rules_);
 }

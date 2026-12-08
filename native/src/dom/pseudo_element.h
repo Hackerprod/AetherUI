@@ -8,4 +8,7 @@ enum class aether_pseudo_element_t : unsigned char {
     after,
     // Recognized syntax only: no first-letter layout node is generated yet.
     first_letter,
+    // SCROLL-GUTTER: ::-webkit-scrollbar. Never generates a node; the rule's width/height/min/max/display feed the
+    // scrollbar sidecar of the scroll container it matches (Blink HasPseudoElementStyle(kPseudoIdScrollbar)).
+    webkit_scrollbar,
 };

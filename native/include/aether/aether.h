@@ -27,7 +27,7 @@ extern "C" {
  * ABI 1.0, a major-version change denotes an incompatible ABI.
  */
 #define AETHER_ABI_VERSION_MAJOR 0u
-#define AETHER_ABI_VERSION_MINOR 46u
+#define AETHER_ABI_VERSION_MINOR 47u
 #define AETHER_ABI_VERSION_PATCH 0u
 
 #define AETHER_ABI_VERSION_MAKE(major, minor, patch) \
@@ -52,6 +52,8 @@ typedef uint64_t aether_capabilities_t;
 /* @font-face face table, host load state and the used font family
    (aether_style_runtime_font_face_*, aether_computed_style_t.font_used_family), ABI 0.42. */
 #define AETHER_CAPABILITY_FONT_FACES (UINT64_C(1) << 10)
+/* aether_layout_set_scrollbar_model (aether_contextual_layout.h): classic, layout-taking scrollbars, ABI 0.47. */
+#define AETHER_CAPABILITY_SCROLLBAR_MODEL (UINT64_C(1) << 11)
 #define AETHER_CAPABILITY_DOM           (UINT64_C(1) << 0)
 #define AETHER_CAPABILITY_STYLE_RUNTIME (UINT64_C(1) << 1)
 #define AETHER_CAPABILITY_LAYOUT        (UINT64_C(1) << 2)

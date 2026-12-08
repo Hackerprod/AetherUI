@@ -573,11 +573,14 @@ static void paint_box(aether_display_list_builder_s* builder,
     bool clips = layout_box_clips(style);
     if (clips) {
         const auto outer = aether_border_radii_resolve(style.border_radii, box->border_box, style.font_size, builder->root_font_size, builder->viewport.width, builder->viewport.height, 4); // M11, Rev 4: radios planos físicos (:991)
+        // SCROLL-GUTTER: scrolled content is clipped to the scrollport (padding box minus the reserved bars) so it
+        // never shows under a transparent track (== padding_box in the overlay model).
+        const auto scrollport = box->client_box();
         const auto clip = aether_corner_radii_inset(outer,
-            box->padding_box.x - box->border_box.x, box->padding_box.y - box->border_box.y,
-            box->border_box.x + box->border_box.width - (box->padding_box.x + box->padding_box.width),
-            box->border_box.y + box->border_box.height - (box->padding_box.y + box->padding_box.height));
-        emit_push_clip(cmds, box->padding_box, clip);
+            scrollport.x - box->border_box.x, scrollport.y - box->border_box.y,
+            box->border_box.x + box->border_box.width - (scrollport.x + scrollport.width),
+            box->border_box.y + box->border_box.height - (scrollport.y + scrollport.height));
+        emit_push_clip(cmds, scrollport, clip);
     }
 
     const bool dynamic_scroll = layout_box_has_dynamic_scroll(builder->layout, box);

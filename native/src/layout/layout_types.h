@@ -174,7 +174,17 @@ struct aether_layout_box_s {
     float scroll_flow_height = 0.f;
     float scroll_base_height = NAN;
     uint8_t scroll_completion_flags = 0;
-
+    // SCROLL-GUTTER (ABI 0.47): classic scrollbars. `scrollbar_inset` is the space reserved between the border and the
+    // padding (it is part of padding_box, not of the client box); `scrollbar_bars` says which tracks are painted/hit
+    // (bit0 vertical, bit1 horizontal, bit2 vertical track on the left). All zero in the default overlay model.
+    aether_thicknessf scrollbar_inset{};
+    uint8_t scrollbar_bars = 0;
+    // padding box minus the reserved bars: the scrollport / containing block of positioned descendants.
+    aether_rectf client_box() const noexcept {
+        return {padding_box.x + scrollbar_inset.left, padding_box.y + scrollbar_inset.top,
+            std::max(0.f, padding_box.width - scrollbar_inset.left - scrollbar_inset.right),
+            std::max(0.f, padding_box.height - scrollbar_inset.top - scrollbar_inset.bottom)};
+    }
 
     aether_layout_box_s() = default;
     aether_layout_box_s(const aether_layout_box_s&) = delete;
@@ -404,9 +414,14 @@ struct aether_layout_result_s {
     // P0-04: row-contribution measurements of grid items (outer height at a given area/forced width), so nested
     // auto-row grids do not re-measure the same subtree at every level. Key: node, area width bits, forced width bits.
     std::map<std::tuple<const aether_node_s*, uint32_t, uint32_t>, float> grid_measure_memo;
+    // SCROLL-GUTTER: the final bar reserve of every classic scroll container laid out so far in this layout call
+    // (Blink keeps the bars on the PaintLayerScrollableArea; intrinsic widths use "the bars that exist now").
+    std::unordered_map<const aether_node_s*, aether_thicknessf> scrollbar_reserve_map;
     float root_font_size = 16.f;
     aether_sizef viewport{};
     uint32_t scale_quarters = 4;
+    // SCROLL-GUTTER: the engine ran with the classic scrollbar model (no overlay chrome for boxes without a reserved bar).
+    bool scrollbar_classic = false;
     // CSS Overflow 3.3: the viewport's used overflow, propagated from the root
     // (or its first body child). The root box's scroll metrics use these while
     // the root's own style keeps its used value for paint and chrome.
@@ -433,12 +448,17 @@ struct aether_layout_result_s {
     // remove the exact instance, including text fragments that have no primary
     // box entry, before its storage can be reused.
     void unregister_box(aether_layout_box_s* box) noexcept {
+        if (discarding_) return; // SCROLL-GUTTER: discard_box_tree already removed the whole subtree in one sweep
         paint_order.erase(std::remove(paint_order.begin(), paint_order.end(), box), paint_order.end());
         if (box->element) {
             const auto it = primary_boxes.find(box->element);
             if (it != primary_boxes.end() && it->second == box) primary_boxes.erase(it);
         }
     }
+
+    // SCROLL-GUTTER: frees a discarded provisional pass (a scroll container laid out again with a new bar) in
+    // O(subtree + paint_order) instead of one paint_order scan per box.
+    void discard_box_tree(aether_layout_box_s* root) noexcept;
 
     aether_layout_box_s* find_primary_box(aether_node_s* element) const {
         auto it = primary_boxes.find(element);
@@ -457,6 +477,7 @@ struct aether_layout_result_s {
 
 private:
     friend struct aether_layout_box_s;
+    const std::unordered_set<const aether_layout_box_s*>* discarding_ = nullptr;
     void release_box(aether_layout_box_s* box) noexcept;
     static aether_node_s* hit_test_recursive(aether_layout_box_s* box, float x, float y,
                                               const StyleLookup& styles, BoxStylePolicy policy,
@@ -587,6 +608,9 @@ public:
     float                   viewport_width = 0.f;
     float                   viewport_height = 0.f;
     uint32_t                scale_quarters = 4;
+    // SCROLL-GUTTER (ABI 0.47): default overlay (bars take no layout space).
+    bool                    scrollbar_classic = false;
+    float                   scrollbar_auto_px = 15.f;
 };
 
 bool aether_overflow_is_scroll_container(int32_t overflow);

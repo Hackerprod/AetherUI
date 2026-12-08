@@ -81,6 +81,8 @@ def run_case(ctx: Context, item: str, name: str, html: Path, spec: dict, w: int,
     dpr = float(spec.get("dpr", 1))
     pw, ph = (w, h) if dpr == 1 else (round(w * dpr), round(h * dpr))
     metrics = bool(spec.get("scroll_metrics", bool(scroll)))
+    # SCROLL-GUTTER: "scrollbars": "classic" drops --hide-scrollbars for Chrome and enables the classic scrollbar model in the engine.
+    classic = spec.get("scrollbars") == "classic"
     points = spec.get("hit_points") or []
     t0 = time.time()
     if ctx.use_expected:
@@ -90,7 +92,8 @@ def run_case(ctx: Context, item: str, name: str, html: Path, spec: dict, w: int,
         chrome_geo = json.loads(exp_geo.read_text("utf-8"))
     else:
         chrome_geo = ctx.chrome.capture(chrome_html or html, w, h, tag.replace("@", "_"), chrome_png,
-                                        scroll=scroll, metrics=metrics, points=points, dpr=dpr)
+                                        scroll=scroll, metrics=metrics, points=points, dpr=dpr, classic=classic,
+                                        viewport_bar=bool(spec.get("viewport_scrollbar")))
         if ctx.update:
             exp_png.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(chrome_png, exp_png)
@@ -103,7 +106,7 @@ def run_case(ctx: Context, item: str, name: str, html: Path, spec: dict, w: int,
 
     aether_png, aether_json = out / f"{name}@{vp}.aether.png", out / f"{name}@{vp}.aether.json"
     aether = vis_env.aether_capture(ctx.exe, html, pw, ph, aether_png, aether_json, ctx.work, tag.replace("@", "_"),
-                                    scroll=scroll, points=points, dpr=dpr)
+                                    scroll=scroll, points=points, dpr=dpr, classic=classic)
     t2 = time.time()
 
     tol = vc.load_tolerances(ctx.tol_default, spec)

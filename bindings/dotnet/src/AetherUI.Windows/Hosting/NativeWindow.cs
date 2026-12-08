@@ -125,7 +125,9 @@ internal sealed class NativeWindow : IDisposable
             renderer = new WindowsDirect2DRenderModule().Create(
                 new WindowsRenderTarget(_windowHandle),
                 new RenderViewport(Math.Max(1, client.Width), Math.Max(1, client.Height), _dpiScale));
-            host = new UiDocumentHost(component, renderer, renderer, _options);
+            // SCROLL-GUTTER: the Windows host opts into Chrome's layout-taking scrollbars (native thickness 15 CSS px, like headless
+            // Chrome and Blink's Fluent theme; real Chrome-on-Windows classic bars are 17 px at 100% but the engine keeps 15).
+            host = new UiDocumentHost(component, renderer, renderer, _options.WithClassicScrollbarsDefault(true));
             host.RenderRequested += OnRenderRequested;
             _host = host;
             host = null;

@@ -12,7 +12,10 @@
    gained a trailing float at command offsets 128/140/148 and the command size is unchanged. */
 _Static_assert(sizeof(aether_computed_style_t)==1424,"flat style size baseline");
 _Static_assert(offsetof(aether_computed_style_t,letter_spacing)==1416,"letter_spacing offset");
-_Static_assert(AETHER_ABI_VERSION_MINOR==46u,"ABI 0.46");
+/* ABI 0.47 (SCROLL-GUTTER) is purely additive: aether_scrollbar_model_t + aether_layout_set_scrollbar_model, capability bit 11. */
+_Static_assert(AETHER_ABI_VERSION_MINOR==47u,"ABI 0.47");
+_Static_assert(sizeof(aether_scrollbar_model_t)==16,"scrollbar model size");
+_Static_assert(AETHER_CAPABILITY_SCROLLBAR_MODEL==(UINT64_C(1)<<11),"scrollbar model capability bit");
 _Static_assert(offsetof(aether_paint_command_t,data.draw_text.letter_spacing)==128,"text letter-spacing offset");
 _Static_assert(offsetof(aether_paint_command_t,data.draw_text_gradient.letter_spacing)==140,"text gradient letter-spacing offset");
 _Static_assert(offsetof(aether_paint_command_t,data.draw_text_shadow.letter_spacing)==148,"text shadow letter-spacing offset");

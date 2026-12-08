@@ -61,7 +61,7 @@ OverflowBounds project(const OverflowBounds& bounds, const aether_transform_matr
 
 OverflowBounds clip_descendant(OverflowBounds bounds, const aether_layout_box_s* owner) {
     if (bounds.empty) return bounds;
-    const auto& clip = owner->padding_box;
+    const auto clip = owner->client_box(); // SCROLL-GUTTER: the scrollport, padding box minus reserved bars
     if (owner->style.overflow_x != AETHER_OVERFLOW_VISIBLE) {
         bounds.left = std::max(bounds.left, double(clip.x));
         bounds.right = std::min(bounds.right, double(clip.x) + clip.width);

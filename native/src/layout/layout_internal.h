@@ -95,6 +95,9 @@ struct element_completion_s {
     aether_rectf containing_block{};
     percentage_height_s containing_height;
     flex_placement_plan_s flex_placement;
+    // SCROLL-GUTTER: bars reserved between border and padding (zero in the overlay model).
+    aether_thicknessf scrollbar_inset{};
+    uint8_t scrollbar_bars = 0;
 };
 void layout_complete_element(const aether_layout_engine_s* engine,
     const StyleLookup* styles, const element_completion_s& completion,

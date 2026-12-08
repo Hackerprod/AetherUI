@@ -85,8 +85,8 @@ int main() {
     // --- Chrome-valid, engine-unsupported: branch dropped, `.a` kept ---
     for (const char* ok : {
              "::placeholder", "::selection", "::file-selector-button", "::marker", "::-webkit-details-marker",
-             "::-webkit-scrollbar", "::-webkit-foo", "::-WEBKIT-foo", "::-webkit-input-placeholder",
-             "::-webkit-scrollbar-thumb:hover", "::-webkit-scrollbar:horizontal", "::-webkit-foo:hover:active",
+             "::-webkit-foo", "::-WEBKIT-foo", "::-webkit-input-placeholder",
+             "::-webkit-scrollbar-thumb:hover", "::-webkit-scrollbar:hover", "::-webkit-scrollbar:vertical:hover", "::-webkit-foo:hover:active",
              "::file-selector-button:hover", "::first-line", ":first-line", "::backdrop", "::cue", "::cue(x)",
              "::part(x)", "::slotted(x)", "::highlight(x)", "::view-transition", "::view-transition-group(*)",
              "::view-transition-image-pair(x)", "::view-transition-old(x)", "::view-transition-new(x)",
@@ -104,6 +104,33 @@ int main() {
              ":not(:placeholder-shown)", ":has(:focus-visible)", ":has(:link)",
              ":not(.x,:focus-visible)", ":not(:-webkit-autofill)", ":focus:not(:focus-visible)"})
         valid_keeps_a(std::string(".a,.b") + ok);
+    // SCROLL-GUTTER: ::-webkit-scrollbar (exactly that name) is a real pseudo-element kind now (it was Chrome-valid but dropped
+    // before); the qualified :vertical / :horizontal forms are kept too (Blink applies them when a plain rule matches),
+    // every other pseudo-class after it, and every other ::-webkit-scrollbar-* part, keep the old ignorable behaviour.
+    // Changed assertion: "::-webkit-scrollbar" and "::-webkit-scrollbar:horizontal" left the ignorable list above.
+    valid_keeps_a(".a,.b::-webkit-scrollbar", 2);
+    valid_keeps_a(".a,*::-webkit-scrollbar", 2);
+    valid_keeps_a(".a,div.pane::-webkit-scrollbar", 2);
+    valid_keeps_a(".a,.b::-webkit-scrollbar:vertical", 2);
+    valid_keeps_a(".a,.b::-webkit-scrollbar:horizontal", 2);
+    valid_keeps_a(".a::-webkit-scrollbar:horizontal,.b::-webkit-scrollbar", 2);
+    valid_keeps_a(".a,.b::-webkit-scrollbar-thumb");
+    valid_keeps_a(".a,.b::-webkit-scrollbar-track");
+    valid_keeps_a(".a,.b::-webkit-scrollbar-corner:hover");
+    valid_keeps_a(".a,.b:is(::-webkit-scrollbar)", 2); // :is() recovers locally to an empty list
+    invalid(".a,.b::-webkit-scrollbar::before");
+    invalid(".a,.b::-webkit-scrollbar .x");
+    {
+        std::vector<compiled_selector_s> out;
+        require(selector_parse_rule_prelude(".a::-webkit-scrollbar,.b::-webkit-scrollbar:vertical,.c::-webkit-scrollbar:horizontal", out), "scrollbar list parses");
+        require(out.size() == 3, "three scrollbar branches kept");
+        require(out[0].pseudo_element == aether_pseudo_element_t::webkit_scrollbar && out[0].pseudo_qualifier == 0, "plain");
+        require(out[1].pseudo_element == aether_pseudo_element_t::webkit_scrollbar && out[1].pseudo_qualifier == 1, ":vertical");
+        require(out[2].pseudo_element == aether_pseudo_element_t::webkit_scrollbar && out[2].pseudo_qualifier == 2, ":horizontal");
+        // specificity: the pseudo-element counts as a type, the qualifier as a pseudo-class (Blink: (0,1,1) for :vertical)
+        require(out[0].specificity.class_count == 1 && out[0].specificity.type_count == 1, "plain specificity (0,1,1) with .a");
+        require(out[1].specificity.class_count == 2 && out[1].specificity.type_count == 1, ":vertical specificity (0,2,1) with .b");
+    }
     // Legacy single-colon :before/:after are real (supported) pseudo-elements, not ignorable.
     valid_keeps_a(".a,.b:before", 2);
     valid_keeps_a(".a,.b:after", 2);

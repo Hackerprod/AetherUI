@@ -105,7 +105,8 @@ def run_case(c: gr.Case, ctx: dict) -> dict:
         steps = main_steps(dump.get("doc", {}), ref.shot_names(c))
     try:
         data = aether_dump_tree(exe, render, c.width, c.height, png, tree_json, work, tag,
-                                        scroll_steps=("tag:main", [p for _, p in steps]) if steps else None)
+                                        scroll_steps=("tag:main", [p for _, p in steps]) if steps else None,
+                                        classic=ctx.get("scrollbars", "classic") == "classic")
     except SetupError as e:
         res.update(status="render-failed", detail=str(e))
         if e.code == 3:
@@ -165,11 +166,13 @@ def pixel_shots(ref, c, d, dump, tree, png, steps, out) -> list[dict]:
 
 
 def aether_dump_tree(exe: Path, html: Path, w: int, h: int, out_png: Path, out_json: Path, work: Path, tag: str,
-                     scroll_steps=None) -> dict:
+                     scroll_steps=None, classic: bool = True) -> dict:
     """One VisCapture --dump-tree run (screenshot + element tree in Chrome order). Raises SetupError (code 3 = did not settle)."""
     for p in [out_png, out_json] + list(out_png.parent.glob(out_png.stem + ".step*.png")):
         p.unlink(missing_ok=True)
     cmd = [str(exe), "--html", str(html), "--width", str(w), "--height", str(h), "--out-png", str(out_png), "--dump-tree", str(out_json)]
+    if classic:  # SCROLL-GUTTER: the golden Chrome ran WITHOUT --hide-scrollbars, so the engine opts into classic scrollbars
+        cmd += ["--scrollbars", "classic"]
     if scroll_steps:
         cmd += ["--scroll-steps", f"{scroll_steps[0]}=" + ",".join(f"{y:g}" for y in scroll_steps[1])]
     rc, data = vis_env.run_tool_json(cmd, work, tag, timeout=240)
@@ -221,7 +224,8 @@ def run(args) -> int:
     out.mkdir(parents=True, exist_ok=True)
     import threading
     ctx = {"ref": ref, "exe": env["exe"], "work": env["work"], "out": out, "html_root": html_root, "props": props, "tol": spec["tolerances"],
-           "not_comp": spec["not_comparable"], "top": args.top, "pixels": not args.no_pixels, "lock_html": threading.Lock()}
+           "not_comp": spec["not_comparable"], "top": args.top, "pixels": not args.no_pixels, "lock_html": threading.Lock(),
+           "scrollbars": args.scrollbars}
     # warm the blob table once on the main thread (shared, read-only afterwards)
     for s in {c.set for c in cases}:
         ref.blobs(s)
@@ -241,7 +245,7 @@ def run(args) -> int:
             results.append(r)
             print(grep.case_line(r), flush=True)
     meta = {"dll": env["dll"], "tool_abi": env["tool_abi"], "dotnet": env["dotnet"], "golden": str(root), "html": str(html_root),
-            "notes": notes, "seconds": round(time.time() - t_start, 1), "argv": sys.argv[1:], "props": [p["name"] for p in props]}
+            "notes": notes, "scrollbars": args.scrollbars, "seconds": round(time.time() - t_start, 1), "argv": sys.argv[1:], "props": [p["name"] for p in props]}
     grep.write_reports(out, results, meta, args.top)
     print(f"report: {out / 'summary.md'}")
     rc = 0
@@ -268,6 +272,8 @@ def main(argv=None) -> int:
     ap.add_argument("--props", help="property list (default golden_props.json)")
     ap.add_argument("--top", type=int, default=25)
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--scrollbars", choices=["classic", "overlay"], default="classic",
+                    help="engine scrollbar model (default classic: the golden Chrome ran without --hide-scrollbars, bars take layout space)")
     ap.add_argument("--baseline", help="baseline json with per-case rates")
     ap.add_argument("--update-baseline", action="store_true")
     ap.add_argument("--fail-on-regression", action="store_true")

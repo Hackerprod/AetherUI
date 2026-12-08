@@ -38,6 +38,27 @@ aether_scrollbar_geometry_t aether_resolve_scrollbar_geometry(
     const aether_layout_box_s& box,
     aether_scroll_offset_t offset) {
     aether_scrollbar_geometry_t geometry{};
+    // The root box keeps the overlay chrome of the viewport until the viewport bar is modelled (SCROLL-GUTTER commit 2).
+    if (box.scrollbar_bars != 0 || (box.owner && box.owner->scrollbar_classic && box.owner->root != &box)) {
+        // SCROLL-GUTTER classic model: the tracks ARE the gutter the layout reserved (thickness = reserved width,
+        // no 4+2 overlay inset), on the left in RTL. Thumb length math is unchanged.
+        const auto& area = box.padding_box;
+        const bool v = (box.scrollbar_bars & 1) != 0, h = (box.scrollbar_bars & 2) != 0, left = (box.scrollbar_bars & 4) != 0;
+        const float thick_v = left ? box.scrollbar_inset.left : box.scrollbar_inset.right;
+        const float thick_h = box.scrollbar_inset.bottom;
+        geometry.vertical_visible = v ? AETHER_TRUE : AETHER_FALSE;
+        geometry.horizontal_visible = h ? AETHER_TRUE : AETHER_FALSE;
+        geometry.vertical_track = {left ? area.x : area.x + area.width - thick_v, area.y, thick_v,
+            std::max(0.f, area.height - (h ? thick_h : 0.f))};
+        geometry.horizontal_track = {area.x + (v && left ? thick_v : 0.f), area.y + area.height - thick_h,
+            std::max(0.f, area.width - (v ? thick_v : 0.f)), thick_h};
+        if (v) geometry.vertical_thumb = resolve_thumb(geometry.vertical_track, false,
+            box.scroll.scrollable_overflow_y, offset.y);
+        if (h) geometry.horizontal_thumb = resolve_thumb(geometry.horizontal_track, true,
+            box.scroll.scrollable_overflow_x, offset.x);
+        if (v && h) geometry.corner = {geometry.vertical_track.x, geometry.horizontal_track.y, thick_v, thick_h};
+        return geometry;
+    }
     const bool vertical = scrollbar_is_visible(box.style.overflow_y, box.scroll.scrollable_overflow_y);
     const bool horizontal = scrollbar_is_visible(box.style.overflow_x, box.scroll.scrollable_overflow_x);
     if (!vertical && !horizontal) return geometry;

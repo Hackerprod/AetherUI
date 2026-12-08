@@ -36,4 +36,26 @@ public sealed class UiHostOptions
     /// to the built-in loader (data:, file:, paths). Called on the UI thread between loading a document and its first style resolution.
     /// </summary>
     public Func<string, byte[]?>? FontResolver { get; init; }
+    /// <summary>
+    /// SCROLL-GUTTER (native ABI 0.47): Chrome's classic, layout-taking scrollbars. Default <c>false</c> keeps the overlay
+    /// model (bars take no space), so every existing consumer keeps its numbers. Hosts that want Chrome's layout (the
+    /// Windows window host, the validator capture tool) opt in. Headless Chrome and the engine's native thickness are
+    /// 15 CSS px (Fluent theme constant); <see cref="ScrollbarThicknessPx"/> lets a host pass the OS metric instead.
+    /// </summary>
+    public bool ClassicScrollbars { get => _classicScrollbars ?? false; init => _classicScrollbars = value; }
+    private bool? _classicScrollbars;
+    /// <summary>
+    /// The options a host presents to <see cref="UiDocumentHost"/> when the caller did not choose a scrollbar model:
+    /// the Windows window host passes <c>true</c> (Chrome-on-Windows layout), library users keep overlay.
+    /// An explicit <see cref="ClassicScrollbars"/> always wins.
+    /// </summary>
+    public UiHostOptions WithClassicScrollbarsDefault(bool classic)
+    {
+        if (_classicScrollbars.HasValue) return this;
+        var copy = (UiHostOptions)MemberwiseClone();
+        copy._classicScrollbars = classic;
+        return copy;
+    }
+    /// <summary>Native ("auto") scrollbar thickness in CSS px for <see cref="ClassicScrollbars"/>; the engine scales it by the document DPI and rounds.</summary>
+    public float ScrollbarThicknessPx { get; init; } = 15f;
 }

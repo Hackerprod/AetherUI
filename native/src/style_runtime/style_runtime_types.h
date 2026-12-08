@@ -280,6 +280,8 @@ struct compiled_selector_s {
     specificity_s specificity;
     selector_dependency_flags dependencies = SELECTOR_DEP_NONE;
     aether_pseudo_element_t pseudo_element = aether_pseudo_element_t::none;
+    // ::-webkit-scrollbar qualifier: 0 none, 1 :vertical, 2 :horizontal (Blink applies them when a plain rule also matches).
+    unsigned char pseudo_qualifier = 0;
     std::string source;
 };
 
@@ -552,6 +554,7 @@ struct rule_index_s {
         }
     }
     bool has_disjoint_runtime_rules() const noexcept { return disjoint_runtime_rules_; }
+    bool scrollbar_possible() const noexcept { return scrollbar_possible_; }
 private:
     friend struct aether_style_runtime_s;
     friend void rule_index_clear(rule_index_s*);
@@ -564,6 +567,7 @@ private:
     bucket_type universal_;
     bool before_possible_ = false;
     bool after_possible_ = false;
+    bool scrollbar_possible_ = false;
     bool pseudo_capabilities_complete_ = false;
     bool disjoint_runtime_rules_ = false;
 };

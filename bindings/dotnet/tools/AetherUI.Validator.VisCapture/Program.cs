@@ -77,8 +77,13 @@ internal static class Program
         return code;
     }
 
+    // SCROLL-GUTTER: set by Capture for "scrollbars":"classic" fixtures (changes how client metrics are derived).
+    private static bool ClassicScrollbars;
+
     private static int Capture(Options o)
     {
+        ClassicScrollbars = o.Scrollbars;
+        TreeDump.Classic = o.Scrollbars;
         var html = File.ReadAllText(o.Html);
         var w = o.Width; var h = o.Height;
         var dpiOk = HiddenWindow.TryConfigureDpi();
@@ -95,6 +100,8 @@ internal static class Program
                 Width = w, Height = h, ClearColor = new ColorRgba(1, 1, 1, 1),
                 // @font-face url() values in the page resolve against the HTML file's directory, like in Chrome.
                 FontBasePath = Path.GetDirectoryName(Path.GetFullPath(o.Html)),
+                // SCROLL-GUTTER: fixtures that run Chrome WITHOUT --hide-scrollbars compare against classic layout-taking bars.
+                ClassicScrollbars = o.Scrollbars,
             });
         host.SetViewport(w, h, dpr);
 
@@ -265,12 +272,15 @@ internal static class Program
             foreach (var (visible, rect) in new[] { (bar.HorizontalVisible, bar.HorizontalTrack), (bar.VerticalVisible, bar.VerticalTrack) })
                 if (visible) scrollbars.Add(new { x = rect.X / dpr, y = rect.Y / dpr, w = rect.Width / dpr, h = rect.Height / dpr });
             if (bar.Corner.Width > 0 && bar.Corner.Height > 0) scrollbars.Add(new { x = bar.Corner.X / dpr, y = bar.Corner.Y / dpr, w = bar.Corner.Width / dpr, h = bar.Corner.Height / dpr });
+            // SCROLL-GUTTER: clientWidth/Height exclude the reserved bars in the classic model (the padding box includes them).
+            var gutterW = ClassicScrollbars && bar.VerticalVisible ? bar.VerticalTrack.Width : 0f;
+            var gutterH = ClassicScrollbars && bar.HorizontalVisible ? bar.HorizontalTrack.Height : 0f;
             output.Add(new
             {
                 key, tag = e.TagName, x = (b.X - sx) / dpr, y = (b.Y - sy) / dpr, w = b.Width / dpr, h = b.Height / dpr,
                 // P0-11 scroll metrics (compared by the harness only when the Chrome side has them): scrollWidth/Height = padding box + overflow
-                sw = (pb.Width + box.ScrollableOverflowX) / dpr, sh = (pb.Height + box.ScrollableOverflowY) / dpr,
-                cw = pb.Width / dpr, ch = pb.Height / dpr, ox = offset.X / dpr, oy = offset.Y / dpr,
+                sw = (pb.Width - gutterW + box.ScrollableOverflowX) / dpr, sh = (pb.Height - gutterH + box.ScrollableOverflowY) / dpr,
+                cw = (pb.Width - gutterW) / dpr, ch = (pb.Height - gutterH) / dpr, ox = offset.X / dpr, oy = offset.Y / dpr,
                 style = new
                 {
                     display = DisplayName(s.Display), position = s.Position.ToString().ToLowerInvariant(),
@@ -301,11 +311,11 @@ internal static class Program
     private static double[] Rgba(ColorRgba c) =>
         [Math.Round(c.R * 255.0, 3), Math.Round(c.G * 255.0, 3), Math.Round(c.B * 255.0, 3), Math.Round(c.A, 4)];
 
-    private sealed record Options(bool PrintAbi, string Html, int Width, int Height, string OutPng, string OutJson, float Dpr, string? Scroll = null, string? Points = null, string? DumpTree = null, string? ScrollSteps = null)
+    private sealed record Options(bool PrintAbi, string Html, int Width, int Height, string OutPng, string OutJson, float Dpr, string? Scroll = null, string? Points = null, string? DumpTree = null, string? ScrollSteps = null, bool Scrollbars = false)
     {
         public static Options? Parse(string[] args)
         {
-            string? html = null, png = null, json = null, scroll = null, points = null, dump = null, steps = null; int w = 0, h = 0; float dpr = 1; var printAbi = false;
+            string? html = null, png = null, json = null, scroll = null, points = null, dump = null, steps = null; int w = 0, h = 0; float dpr = 1; var printAbi = false; var scrollbars = false;
             for (var i = 0; i < args.Length; i++)
             {
                 string Next() => i + 1 < args.Length ? args[++i] : throw new ArgumentException("missing value for " + args[i]);
@@ -322,6 +332,7 @@ internal static class Program
                     case "--points": points = Next(); break;
                     case "--dump-tree": dump = Next(); break;
                     case "--scroll-steps": steps = Next(); break;
+                    case "--scrollbars": scrollbars = Next().Equals("classic", StringComparison.OrdinalIgnoreCase); break;
                     case "--driver": if (!Next().Equals("warp", StringComparison.OrdinalIgnoreCase)) return null; break;
                     default: return null;
                 }
@@ -329,7 +340,7 @@ internal static class Program
             if (printAbi) return new Options(true, "", 0, 0, "", "", 1);
             if (dump is not null && json is null) json = dump;  // --dump-tree replaces --out-json
             if (html is null || png is null || json is null || w < 16 || h < 16 || w > 8192 || h > 8192 || dpr <= 0) return null;
-            return new Options(false, html, w, h, png, json, dpr, scroll, points, dump, steps);
+            return new Options(false, html, w, h, png, json, dpr, scroll, points, dump, steps, scrollbars);
         }
     }
 }

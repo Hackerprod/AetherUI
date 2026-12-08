@@ -104,7 +104,7 @@ public sealed partial class UiDocumentHost : IDisposable
         _options = options ?? new UiHostOptions();
         _hostSynchronizationContext = SynchronizationContext.Current;
         _imageResolver = _options.ImageResolver;
-        _layoutInterop = new LayoutInterop(textMeasurer);
+        _layoutInterop = new LayoutInterop(textMeasurer, _options.ClassicScrollbars, _options.ScrollbarThicknessPx);
         _renderingInterop = new RenderingInterop(textMeasurer, source =>
             _imageResolver?.TryGetDimensions(source, out var dimensions) == true
                 ? (dimensions.Width, dimensions.Height) : null);

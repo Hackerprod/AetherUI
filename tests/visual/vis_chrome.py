@@ -102,7 +102,7 @@ function dump(){
   // P0-11: scroll metrics. Present ONLY when the fixture declares `scroll` / `scroll_metrics` (never in a pre-existing expected file).
   if(METRICS){
     refs.forEach((e,i)=>{const o=out.elements[i];o.sw=e.scrollWidth;o.sh=e.scrollHeight;o.cw=e.clientWidth;o.ch=e.clientHeight;o.ox=e.scrollLeft;o.oy=e.scrollTop;});
-    const de=d.documentElement;out.doc={sw:de.scrollWidth,sh:de.scrollHeight,ox:de.scrollLeft,oy:de.scrollTop};
+    const de=d.documentElement;out.doc={sw:de.scrollWidth,sh:de.scrollHeight,ox:de.scrollLeft,oy:de.scrollTop};if(__CLASSIC__){out.doc.cw=de.clientWidth;out.doc.ch=de.clientHeight;out.doc.iw=win.innerWidth;out.doc.ih=win.innerHeight;}
   }
   const W=win.innerWidth,H=win.innerHeight;
   for(let iy=0;iy<__GRID__;iy++)for(let ix=0;ix<__GRID__;ix++){
@@ -151,14 +151,17 @@ class Chrome:
         self.profiles: list[Path] = []
 
     # ------------------------------------------------------------------------------------------ process handling
-    def _flags(self, profile: Path, w: int, h: int, dpr: float = 1) -> list[str]:
+    def _flags(self, profile: Path, w: int, h: int, dpr: float = 1, classic: bool = False) -> list[str]:
         # DPI-01: dpr (fixture "dpr" key, default 1) is the Chrome deviceScaleFactor; w,h stay logical (CSS px)
+        # SCROLL-GUTTER: fixtures with "scrollbars":"classic" run WITHOUT --hide-scrollbars (Chrome reserves its real bars; the engine
+        # opts into the classic scrollbar model). Every other fixture keeps the exact historic command line.
         factor = "1" if dpr == 1 else repr(float(dpr))
         return [str(self.exe), "--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions",
-                f"--allow-file-access-from-files", f"--force-device-scale-factor={factor}", "--disable-lcd-text", "--hide-scrollbars",
+                f"--allow-file-access-from-files", f"--force-device-scale-factor={factor}", "--disable-lcd-text",
+                *([] if classic else ["--hide-scrollbars"]),
                 f"--user-data-dir={profile}", f"--window-size={w + 120},{h + 200}"]
 
-    def _launch(self, args: list[str], out_file: Path | None, w: int, h: int, tag: str, dpr: float = 1) -> None:
+    def _launch(self, args: list[str], out_file: Path | None, w: int, h: int, tag: str, dpr: float = 1, classic: bool = False) -> None:
         """One Chrome launch with a hard timeout and one retry. out_file receives stdout (dump-dom) when given."""
         last = ""
         for attempt in (1, 2):
@@ -169,7 +172,7 @@ class Chrome:
             log.parent.mkdir(parents=True, exist_ok=True)
             stdout_path = out_file if out_file else self.work / "logs" / f"chrome-{tag}-{attempt}.out.txt"
             with open(stdout_path, "wb") as so, open(log, "wb") as se:
-                p = subprocess.Popen(self._flags(profile, w, h, dpr) + args, stdout=so, stderr=se, stdin=subprocess.DEVNULL)
+                p = subprocess.Popen(self._flags(profile, w, h, dpr, classic) + args, stdout=so, stderr=se, stdin=subprocess.DEVNULL)
                 try:
                     rc = p.wait(timeout=LAUNCH_TIMEOUT)
                     last = f"exit {rc}"
@@ -226,7 +229,7 @@ class Chrome:
         return self._extract(dom)["fonts"]
 
     def capture(self, html: Path, w: int, h: int, tag: str, out_png: Path, scroll: dict | None = None, metrics: bool = False,
-                points: list | None = None, dpr: float = 1) -> dict:
+                points: list | None = None, dpr: float = 1, classic: bool = False, viewport_bar: bool = False) -> dict:
         """Returns the geometry dict (CSS px); writes the screenshot cropped to exactly WxH CSS px = round(W*dpr) x round(H*dpr) device px at out_png.
         DPI-01: `dpr` > 1 runs Chrome with --force-device-scale-factor=dpr; geometry stays logical, the PNG is physical.
         P0-11: `scroll` = {element id: [x, y]} applied (scrollLeft/scrollTop) before the screenshot AND before the DOM dump (two launches);
@@ -236,11 +239,11 @@ class Chrome:
         wrapper.parent.mkdir(parents=True, exist_ok=True)
         wrapper.write_text(WRAPPER.replace("__SRC__", html.resolve().as_uri()).replace("__W__", str(w)).replace("__H__", str(h))
                            .replace("__GRID__", str(GRID)).replace("__SCROLL__", json.dumps(scroll or {}))
-                           .replace("__METRICS__", "true" if metrics else "false").replace("__POINTS__", json.dumps(points or [])),
+                           .replace("__CLASSIC__", "true" if classic else "false").replace("__METRICS__", "true" if metrics else "false").replace("__POINTS__", json.dumps(points or [])),
                            encoding="utf-8")
         shot = self.work / "wrappers" / f"{tag}.full.png"
         shot.unlink(missing_ok=True)
-        self._launch([f"--screenshot={shot}", wrapper.as_uri()], None, w, h, tag + "-shot", dpr)
+        self._launch([f"--screenshot={shot}", wrapper.as_uri()], None, w, h, tag + "-shot", dpr, classic)
         if not shot.is_file():
             raise SetupError(f"Chrome produced no screenshot for {tag}")
         im = Image.open(shot)
@@ -250,8 +253,11 @@ class Chrome:
         out_png.parent.mkdir(parents=True, exist_ok=True)
         im.convert("RGB").crop((0, 0, pw, ph)).save(out_png)
         dom = self.work / "wrappers" / f"{tag}.dom.txt"
-        self._launch(["--virtual-time-budget=3000", "--dump-dom", wrapper.as_uri()], dom, w, h, tag + "-geo", dpr)
+        self._launch(["--virtual-time-budget=3000", "--dump-dom", wrapper.as_uri()], dom, w, h, tag + "-geo", dpr, classic)
         geo = self._extract(dom)
+        if classic and not viewport_bar and geo.get("ok") and geo.get("doc") and geo["doc"].get("cw") != geo["doc"].get("iw"):
+            # a classic fixture must not overflow the VIEWPORT unless it declares "viewport_scrollbar": true (the root bar is modelled since SCROLL-GUTTER 2/2)
+            raise SetupError(f"classic-scrollbar fixture {tag} shows a viewport scrollbar (documentElement.clientWidth {geo['doc']['cw']} != innerWidth {geo['doc']['iw']}); keep the document within the viewport")
         if not geo.get("ok"):
             raise SetupError(f"Chrome geometry script failed for {tag}: {geo.get('error')}")
         if (geo["iw"], geo["ih"]) != (w, h) or abs(geo["dpr"] - dpr) > 1e-6:

@@ -1,6 +1,7 @@
 #include "initial_canvas.h"
 /* ── Layout Engine — core box layout, flow, inline, and intrinsic sizing ─ */
 #include "layout_internal.h"
+#include "layout_scrollbar.h"
 #include "../css/math_slots.h"
 #include "../rendering/html_ltr/session.h"
 #include "native_text_transaction.h"
@@ -562,7 +563,7 @@ float clamp_border_height(const aether_layout_engine_s* engine,
 
 static bool flow_box_takes_part_in_parent_collapse(const aether_layout_box_s* box);
 
-aether_layout_box_s* layout_element(
+static aether_layout_box_s* layout_element_pass(
     const aether_layout_engine_s* engine,
     const StyleLookup* styles,
     aether_node_s* element,
@@ -577,9 +578,12 @@ aether_layout_box_s* layout_element(
     const int32_t* viewport_overflow_override,
     element_completion_s* deferred_completion,
     const intrinsic_measurement_s* intrinsic_measurement,
-    float intrinsic_available_width)
+    float intrinsic_available_width,
+    const scrollbar_reserve_s& sb)
 {
     auto style = get_style(styles, element);
+    // SCROLL-GUTTER: classic mode computes bars from the USED overflow (Chrome: overflow-y:auto alone makes x auto).
+    if (engine->scrollbar_classic && !viewport_overflow_override) layout_normalize_used_overflow(style);
     // LAY-01: display:contents outside the bounded flex profile generates a block box instead of failing the layout.
     if (style.display == AETHER_DISPLAY_CONTENTS) style.display = AETHER_DISPLAY_BLOCK;
     const bool intrinsic_width = intrinsic_measurement &&
@@ -600,6 +604,12 @@ aether_layout_box_s* layout_element(
     auto margin     = resolve_margin_edges(engine, style.margin, containing_block.width, style);
     auto padding    = resolve_padding_edges(engine, style.padding, containing_block.width, style);
     auto border     = resolve_border_edges(engine, style, containing_block.width);
+    // SCROLL-GUTTER: the reserved bars sit between the border and the padding. They are carved OUT of a definite size
+    // (width/height include them: Blink length_utils.cc:40-110 sizes with border+padding only), they raise the floor of
+    // the border box and grow an auto height. `sz_pad` == padding when nothing is reserved (bit-identical).
+    const aether_thicknessf sz_pad{padding.left + sb.inset.left, padding.top + sb.inset.top,
+        padding.right + sb.inset.right, padding.bottom + sb.inset.bottom};
+    const float sb_vertical = sb.inset.top + sb.inset.bottom;
     box->used_border = border;
     box->is_initial_canvas = initial_canvas_for(engine,element)!=nullptr;
     initial_canvas_dimensions canvas{};
@@ -659,7 +669,7 @@ aether_layout_box_s* layout_element(
     // only auto/forced widths above are resolved from the available space.
     // Keep the decoration floor so a content-box cannot become smaller than its
     // own padding and border.
-    border_width = std::max(aether_thicknessf_horizontal(border) + aether_thicknessf_horizontal(padding),
+    border_width = std::max(aether_thicknessf_horizontal(border) + aether_thicknessf_horizontal(sz_pad),
                             border_width);
 
     // Independent items (flex items, positioned boxes and atomic inline boxes)
@@ -674,9 +684,9 @@ aether_layout_box_s* layout_element(
 
     float border_x = containing_block.x + margin.left;
     float border_y = normal_flow_y + margin.top;
-    float content_x = border_x + border.left + padding.left;
-    float content_y = border_y + border.top + padding.top;
-    float content_width = std::max(0.f, border_width - aether_thicknessf_horizontal(border) - aether_thicknessf_horizontal(padding));
+    float content_x = border_x + border.left + sb.inset.left + padding.left;
+    float content_y = border_y + border.top + sb.inset.top + padding.top;
+    float content_width = std::max(0.f, border_width - aether_thicknessf_horizontal(border) - aether_thicknessf_horizontal(sz_pad));
 
     float explicit_height;
     bool has_explicit_height;
@@ -721,9 +731,11 @@ aether_layout_box_s* layout_element(
 
     float definite_content_height;
     if (has_explicit_height) {
+        // The scrollbar is carved out of the content area (CSS2.1 11.1.1; Blink sizes with border+padding only and
+        // lays children out in BorderScrollbarPadding): a definite height/width includes the bars.
         definite_content_height = (style.box_sizing == AETHER_BOX_SIZING_CONTENT_BOX)
-            ? std::max(0.f, explicit_height)
-            : std::max(0.f, explicit_height - aether_thicknessf_vertical(padding) - aether_thicknessf_vertical(border));
+            ? std::max(0.f, explicit_height - sb_vertical)
+            : std::max(0.f, explicit_height - aether_thicknessf_vertical(padding) - aether_thicknessf_vertical(border) - sb_vertical);
     } else {
         definite_content_height = NAN;
     }
@@ -747,7 +759,7 @@ aether_layout_box_s* layout_element(
         semantic_border_height = intrinsic_height ? std::max(height_decorations, semantic_border_height)
             : clamp_border_height(engine, style, semantic_border_height,
                 containing_height.value_or(NAN), height_decorations, true, element);
-        child_percentage_height = std::max(0.f, semantic_border_height - height_decorations);
+        child_percentage_height = std::max(0.f, semantic_border_height - height_decorations - sb_vertical);
     }
     if (child_percentage_height) child_containing_height = *child_percentage_height;
 
@@ -898,7 +910,7 @@ aether_layout_box_s* layout_element(
     float border_height = has_explicit_height
         ? border_height_from_explicit(style, explicit_height,
             aether_thicknessf_vertical(padding), aether_thicknessf_vertical(border))
-        : content_height + aether_thicknessf_vertical(padding) + aether_thicknessf_vertical(border);
+        : content_height + aether_thicknessf_vertical(sz_pad) + aether_thicknessf_vertical(border); // auto height grows by the bars
 
     border_height = intrinsic_height ? std::max(height_decorations, border_height)
         : clamp_border_height(engine, style, border_height,
@@ -918,6 +930,8 @@ aether_layout_box_s* layout_element(
         (viewport_overflow_override ? LAYOUT_SCROLL_VIEWPORT : 0);
     element_completion_s completion{box, margin, padding, border,
                                     containing_block, containing_height, std::move(flex_placement)};
+    completion.scrollbar_inset = sb.inset;
+    completion.scrollbar_bars = sb.bars;
     const aether_rectf natural_border{border_x, border_y, border_width, border_height};
     if (deferred_completion) {
         // Internal ancestor lookup can see meaningful natural geometry, but no
@@ -933,6 +947,56 @@ aether_layout_box_s* layout_element(
         layout_complete_element(engine, styles, completion, natural_border, result);
     }
     return box;
+}
+
+
+// SCROLL-GUTTER: the public entry. Overlay model (default): exactly one pass, bit-identical to the pre-0.47 engine.
+// Classic model: Blink's relayout loop (core/layout/block_node.cc:553-641). Bars start at the static reservation
+// (overflow:scroll, scrollbar-gutter), a bar that an `auto` axis needs is added once and the box is laid out again; a
+// bar is never removed and an axis whose bar appeared is frozen (AddScrollbarFreeze, length_utils.cc:1978-1991), which
+// bounds the loop at v / h / v = 3 passes. Measure passes freeze both axes after the first addition (block_node.cc:606-608).
+aether_layout_box_s* layout_element(
+    const aether_layout_engine_s* engine,
+    const StyleLookup* styles,
+    aether_node_s* element,
+    aether_rectf containing_block,
+    percentage_height_s containing_height,
+    float normal_flow_y,
+    bool force_available_width,
+    float forced_border_width, bool has_forced_border_width,
+    float forced_border_height, forced_height_kind_e forced_height_kind,
+    bool is_independent_layout_item,
+    aether_layout_result_s* result,
+    const int32_t* viewport_overflow_override,
+    element_completion_s* deferred_completion,
+    const intrinsic_measurement_s* intrinsic_measurement,
+    float intrinsic_available_width)
+{
+    const auto pass = [&](const scrollbar_reserve_s& reserve) {
+        return layout_element_pass(engine, styles, element, containing_block, containing_height, normal_flow_y,
+            force_available_width, forced_border_width, has_forced_border_width, forced_border_height,
+            forced_height_kind, is_independent_layout_item, result, viewport_overflow_override, deferred_completion,
+            intrinsic_measurement, intrinsic_available_width, reserve);
+    };
+    if (!engine->scrollbar_classic || viewport_overflow_override || deferred_completion || !element)
+        return pass(scrollbar_reserve_s{});
+    auto style = get_style(styles, element);
+    layout_normalize_used_overflow(style);
+    const auto plan = layout_scrollbar_plan(engine, style);
+    if (!plan.possible) return pass(scrollbar_reserve_s{});
+    auto reserve = plan.static_reserve;
+    const bool measure_pass = intrinsic_measurement != nullptr;
+    for (int attempt = 0;; ++attempt) {
+        result->scrollbar_reserve_map[element] = reserve.inset;
+        auto* box = pass(reserve);
+        if (!box || !(box->scroll_completion_flags & LAYOUT_SCROLL_VALID)) return box;
+        const bool need_v = plan.auto_y && plan.thick_v > 0.f && !(reserve.bars & 1) && layout_scrollbar_axis_overflows(*box, false);
+        const bool need_h = plan.auto_x && plan.thick_h > 0.f && !(reserve.bars & 2) && layout_scrollbar_axis_overflows(*box, true);
+        if ((!need_v && !need_h) || attempt >= 2 || (measure_pass && attempt >= 1)) return box;
+        result->discard_box_tree(box);
+        if (need_v) layout_scrollbar_add_bar(plan, reserve, true);
+        if (need_h) layout_scrollbar_add_bar(plan, reserve, false);
+    }
 }
 
 void layout_recompute_saved_scroll(aether_layout_box_s* box) {
@@ -971,10 +1035,15 @@ void layout_complete_element(const aether_layout_engine_s* engine,
     const auto& containing_block = completion.containing_block;
     const auto containing_height = completion.containing_height;
     const auto final_padding = aether_rectf_deflate(final_border, completion.border);
-    const auto final_content = aether_rectf_deflate(final_padding, completion.padding);
+    // SCROLL-GUTTER: the reserved bars sit between the border and the padding; the client box (padding box minus bars)
+    // is the containing block of positioned descendants (out_of_flow_layout_part.cc:627-633).
+    const auto final_client = aether_rectf_deflate(final_padding, completion.scrollbar_inset);
+    const auto final_content = aether_rectf_deflate(final_client, completion.padding);
+    box->scrollbar_inset = completion.scrollbar_inset;
+    box->scrollbar_bars = completion.scrollbar_bars;
     place_flex_children(styles, box, completion.flex_placement, final_content);
     if (!box->is_initial_canvas) layout_positioned_children(engine, styles, box, box->element,
-                               final_padding, final_content, result);
+                               final_client, final_content, result);
     box->border_box = final_border;
     box->padding_box = final_padding;
     box->content_box = final_content;
@@ -2210,6 +2279,29 @@ float atomic_inline_fit_width(const aether_layout_engine_s* engine, const StyleL
     return std::max(raw.min_content, std::min(raw.max_content, std::max(0.f, available_width - aether_thicknessf_horizontal(margin))));
 }
 
+// SCROLL-GUTTER: an atomic inline box (inline-block, ...) is sized shrink-to-fit by the caller before its layout. When its
+// layout adds a scrollbar the intrinsic widths change (they include the bars that exist now), so the box is laid out
+// again with the converged width (Blink block_node.cc:590-604 compares the inline size and bars before and after).
+static aether_layout_box_s* layout_atomic_inline_box(const aether_layout_engine_s* engine, const StyleLookup* styles,
+    aether_node_s* element, aether_rectf containing_block, percentage_height_s containing_height, float y,
+    float available_width, aether_layout_result_s* result)
+{
+    const float fit = atomic_inline_fit_width(engine, styles, element, available_width, result);
+    const bool classic = engine->scrollbar_classic && std::isfinite(fit);
+    const float before = classic ? layout_scrollbar_horizontal_reserve(engine, result, element, get_style(styles, element)) : 0.f;
+    auto* box = layout_element(engine, styles, element, containing_block, containing_height, y, false,
+        std::isfinite(fit) ? fit : 0.f, std::isfinite(fit), 0, forced_height_kind_e::none, true, result);
+    if (classic && std::fabs(layout_scrollbar_horizontal_reserve(engine, result, element, get_style(styles, element)) - before) > .001f) {
+        const float converged = atomic_inline_fit_width(engine, styles, element, available_width, result);
+        if (std::isfinite(converged) && std::fabs(converged - fit) > .001f) {
+            result->discard_box_tree(box);
+            box = layout_element(engine, styles, element, containing_block, containing_height, y, false,
+                converged, true, 0, forced_height_kind_e::none, true, result);
+        }
+    }
+    return box;
+}
+
 // Shared streaming adapter for height measurement and final geometry. It only
 // buffers the current line and the next indivisible unit. Token strings stay
 // individual, and immutable item indexes survive every vector reallocation.
@@ -2497,10 +2589,9 @@ static float layout_resolved_inline_items(
     auto atomic = [&](size_t index, float y) {
         const auto& item = items[index];
         const size_t paint_start = result->paint_order.size();
-        const float fit = atomic_inline_fit_width(engine, styles, item.element, available_width, result);
-        auto* box = layout_element(engine, styles, item.element,
+        auto* box = layout_atomic_inline_box(engine, styles, item.element,
             {start_x, start_y + y, available_width, available_height}, containing_height,
-            start_y + y, false, std::isfinite(fit) ? fit : 0.f, std::isfinite(fit), 0, forced_height_kind_e::none, true, result);
+            start_y + y, available_width, result);
         measured_inline_fragment fragment{index, {},
             {box->margin_box.width, box->margin_box.height, 0.f, false, false, item.style.white_space}, box, {}};
         float atom_ascent = 0.f;
@@ -2748,11 +2839,9 @@ float layout_inline_items(
         }
 
         if (item.is_atomic) {
-            const float fit = atomic_inline_fit_width(engine, styles, item.element, available_width, result);
-            auto* provisional = layout_element(engine, styles, item.element,
+            auto* provisional = layout_atomic_inline_box(engine, styles, item.element,
                                               {start_x, cursor_y, available_width, available_height}, containing_height,
-                                              cursor_y, false,
-                                              std::isfinite(fit) ? fit : 0.f, std::isfinite(fit), 0, forced_height_kind_e::none, true, result);
+                                              cursor_y, available_width, result);
             float w = provisional->margin_box.width;
             if (cursor_x > start_x && cursor_x - start_x + w > line_fit_limit(available_width)) {
                 const float old_y = normal_flow_margin_box(provisional).y;
@@ -3116,6 +3205,12 @@ intrinsic_widths_s measure_intrinsic_widths(
     aether_layout_result_s* result,
     intrinsic_width_request_s request)
 {
+    if (engine->scrollbar_classic) {
+        // SCROLL-GUTTER: intrinsic widths of a scroll container include the bars that exist now (Blink
+        // block_layout_algorithm.cc:551 sizes += BorderScrollbarPadding().InlineSum()); convergence is by relayout.
+        const auto bar = layout_scrollbar_intrinsic_reserve(engine, result, element, style);
+        padding.left += bar.left; padding.right += bar.right;
+    }
     const float decoration = aether_thicknessf_horizontal(padding) + aether_thicknessf_horizontal(border);
     if(NativeTextAccess::owns(engine,element)) {
         const float width=NativeTextAccess::measure(engine,element,style).metrics.width+decoration;
@@ -3228,6 +3323,10 @@ float measure_intrinsic_height(
     aether_thicknessf padding, aether_thicknessf border,
     float available_width)
 {
+    if (engine->scrollbar_classic) {
+        const auto bar = layout_scrollbar_intrinsic_reserve(engine, result, element, style);
+        padding.left += bar.left; padding.right += bar.right;
+    }
     if(NativeTextAccess::owns(engine,element)) {
         const auto m=NativeTextAccess::measure(engine,element,style);
         return (m.run ? std::max(m.metrics.height,layout_used_line_height(engine,element,style)) : 0.f)
@@ -3817,6 +3916,7 @@ AETHER_API aether_status_t aether_layout_layout(
     if (!result) return AETHER_ERROR_OUT_OF_MEMORY;
     result->viewport = {viewport_width, viewport_height};
     result->scale_quarters = engine->scale_quarters;
+    result->scrollbar_classic = engine->scrollbar_classic;
     result->abandoned = true;
     struct measure_scope_s { aether_layout_engine_s* e; ~measure_scope_s() { g_atom_memo.metrics.clear(); NativeTextAccess::clear(e); e->measure_styles = nullptr; e->measure_document.reset(); } } measure_scope{engine};
     try {
@@ -3955,6 +4055,16 @@ AETHER_API aether_status_t aether_layout_layout(
     }
 }
 
+AETHER_API aether_status_t aether_layout_set_scrollbar_model(aether_layout_engine_t engine, const aether_scrollbar_model_t* model) {
+    if (!engine || !model) return AETHER_ERROR_NULL_ARG;
+    if (engine->layout_in_progress) return AETHER_ERROR_INVALID_STATE;
+    if (model->size < sizeof(aether_scrollbar_model_t) || (model->classic != 0 && model->classic != 1) ||
+        !std::isfinite(model->auto_px) || model->auto_px < 0.f || model->auto_px > 64.f)
+        return AETHER_ERROR_INVALID_ARGUMENT;
+    engine->scrollbar_classic = model->classic == 1;
+    engine->scrollbar_auto_px = model->auto_px;
+    return AETHER_OK;
+}
 AETHER_API void aether_layout_set_text_measure_options(aether_layout_engine_t engine, uint32_t options) {
     if (!engine || engine->layout_in_progress) return;
     engine->text_measure_options = options & AETHER_TEXT_MEASURE_OPTIONS_KNOWN;

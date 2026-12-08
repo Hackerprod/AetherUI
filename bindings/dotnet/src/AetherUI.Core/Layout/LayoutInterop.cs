@@ -11,10 +11,11 @@ internal sealed class LayoutInterop : IDisposable
     private readonly ITextMeasurer _textMeasurer;
     private readonly NativeLayoutInterop _native;
 
-    public LayoutInterop(ITextMeasurer textMeasurer)
+    public LayoutInterop(ITextMeasurer textMeasurer, bool classicScrollbars = false, float scrollbarThicknessPx = NativeLayoutInterop.DefaultScrollbarPx)
     {
         _textMeasurer = textMeasurer ?? throw new ArgumentNullException(nameof(textMeasurer));
         _native = textMeasurer is ITextMeasurerLineHeight ? new NativeLayoutInterop(Measure, MeasureContextual) : new NativeLayoutInterop(Measure);
+        if (classicScrollbars) _native.SetScrollbarModel(true, scrollbarThicknessPx);
     }
 
     public bool PrepareTransitionContext(TransitionRuntimeInterop? runtime, NativeStyleMap currentStyles,

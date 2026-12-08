@@ -92,7 +92,7 @@ internal static class NativeAbiDriftTests
         Require(m.Success && int.Parse(m.Groups[1].Value) == 10,
             "AETHER_CAPABILITY_FONT_FACES must be capability bit 10 in aether.h (ABI 0.42).");
         Require((NativeAbiContract.KnownCapabilities & (1UL << 10)) != 0, "KnownCapabilities does not include the font-faces bit.");
-        Require(NativeAbiContract.KnownCapabilities == 0x7FF, "KnownCapabilities must be 0x7FF for ABI 0.42.");
+        Require((NativeAbiContract.KnownCapabilities & 0x7FF) == 0x7FF, "KnownCapabilities must include bits 0..10 (0x7FF since ABI 0.42; 0.47 widened the mask to 0xFFF).");
         Require((NativeMethods.AbiCapabilities() & (1UL << 10)) != 0, "Loaded runtime does not advertise the font-faces capability.");
         Require((NativeAbiContract.RequiredCapabilities & (1UL << 10)) == 0, "RequiredCapabilities must not require the font-faces bit.");
         // font_used_family[64] is appended after transition_timing (0.42: 1352 -> 1416 bytes); 0.46 appended float
@@ -114,7 +114,7 @@ internal static class NativeAbiDriftTests
         Require(Regex.IsMatch(aether, @"char\s+font_used_family\[64\]\s*;\s*(?:/\*.*?\*/\s*)?float\s+letter_spacing\s*;", RegexOptions.Singleline),
             "float letter_spacing must follow font_used_family at the end of aether_computed_style_t.");
         Require(NativeMethods.ComputedStyleSize() == 1424 && StyleRuntimeInterop.ComputedStyleSize == 1424, "computed style is 1424 bytes native and managed.");
-        Require(NativeAbiContract.KnownCapabilities == 0x7FF, "ABI 0.46 adds no capability bit (mask stays 0x7FF).");
+        Require((NativeAbiContract.KnownCapabilities & 0x7FF) == 0x7FF, "ABI 0.46 added no capability bit (bits 0..10 stay known; 0.47 added bit 11).");
         Require(Regex.IsMatch(aether, @"aether_bool_t wrap; float letter_spacing;[^}]*\} draw_text;"), "draw_text must end with float letter_spacing after wrap.");
         Require(Regex.IsMatch(aether, @"float opacity; float letter_spacing;[^}]*\} draw_text_gradient;"), "draw_text_gradient must end with float letter_spacing after opacity.");
         Require(Regex.IsMatch(aether, @"aether_bool_t wrap; float letter_spacing;[^}]*\} draw_text_shadow;"), "draw_text_shadow must end with float letter_spacing after wrap.");
@@ -123,6 +123,22 @@ internal static class NativeAbiDriftTests
         Require(NativePaintCommandLayout.TextShadowWrap == 144 && NativePaintCommandLayout.TextShadowLetterSpacing == 148, "draw_text_shadow letter_spacing offset 148.");
         Require((nuint)NativePaintCommandLayout.MinimumBufferSize <= NativeMethods.PaintCommandSize() && NativeMethods.PaintCommandSize() == 200,
             "the paint command size stays 200 bytes.");
+    }
+
+    /// <summary>SCROLL-GUTTER (ABI 0.47): capability bit 11, mask 0xFFF, the opt-in setter and the model struct; not required by the pipeline.</summary>
+    internal static void ScrollbarModelMirrorsHeader()
+    {
+        var aether = ReadAetherHeader();
+        var m = Regex.Match(aether, @"#\s*define\s+AETHER_CAPABILITY_SCROLLBAR_MODEL\s+\(\s*UINT64_C\(\s*1\s*\)\s*<<\s*(\d+)\s*\)");
+        Require(m.Success && int.Parse(m.Groups[1].Value) == 11, "AETHER_CAPABILITY_SCROLLBAR_MODEL must be capability bit 11 in aether.h (ABI 0.47).");
+        Require(NativeAbiContract.KnownCapabilities == 0xFFF, "KnownCapabilities must be 0xFFF for ABI 0.47.");
+        Require(NativeAbiContract.ExpectedMinor == 47 && NativeAbiContract.ExpectedVersionText == "0.47.0", "NativeAbiContract must expect ABI 0.47.0.");
+        Require((NativeMethods.AbiCapabilities() & (1UL << 11)) != 0, "Loaded runtime does not advertise the scrollbar-model capability.");
+        Require((NativeAbiContract.RequiredCapabilities & (1UL << 11)) == 0, "RequiredCapabilities must not require the opt-in scrollbar-model bit.");
+        var layoutHeader = File.ReadAllText(Path.Combine(HeaderDirectory(), "aether_contextual_layout.h"));
+        Require(Regex.IsMatch(layoutHeader, @"AETHER_API\s+aether_status_t\s+aether_layout_set_scrollbar_model\s*\("), "aether_layout_set_scrollbar_model is not declared in aether_contextual_layout.h.");
+        Require(Regex.IsMatch(layoutHeader, @"uint32_t\s+size;\s*int32_t\s+classic;\s*float\s+auto_px;\s*uint32_t\s+reserved;\s*\}\s*aether_scrollbar_model_t"), "aether_scrollbar_model_t layout drifted from NativeScrollbarModel.");
+        Require(System.Runtime.InteropServices.Marshal.SizeOf<NativeScrollbarModel>() == 16, "NativeScrollbarModel must be 16 bytes.");
     }
 
     internal static void EntryPointsAreExportedAndDeclared()

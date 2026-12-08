@@ -81,6 +81,7 @@ add_library(aether_core SHARED
     src/layout/layout_grid.cpp
     src/layout/layout_positioned.cpp
     src/layout/layout_scroll.cpp
+    src/layout/layout_scrollbar.cpp
     src/layout/layout_table.cpp
     src/rendering/display_list.cpp
     src/rendering/display_list_builder.cpp
@@ -1103,6 +1104,11 @@ if(AETHERUI_BUILD_TESTS)
     add_executable(aether_scroll_max_height_test tests/test_scroll_max_height.cpp)
     target_link_libraries(aether_scroll_max_height_test PRIVATE AetherUI::Core)
     add_test(NAME aether.scroll-max-height COMMAND aether_scroll_max_height_test)
+
+    # SCROLL-GUTTER (ABI 0.47): classic, layout-taking scrollbars (Chrome-measured rows).
+    add_executable(aether_scrollbar_gutter_test tests/test_scrollbar_gutter.cpp)
+    target_link_libraries(aether_scrollbar_gutter_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.scrollbar-gutter COMMAND aether_scrollbar_gutter_test)
 
     add_executable(aether_scroll_model_test tests/test_scroll_model.cpp)
     target_link_libraries(aether_scroll_model_test PRIVATE AetherUI::Core)

@@ -1,6 +1,7 @@
 #include "layout_types.h"
 #include "../css/style_map_types.h"
 #include "../dom/dom_types.h"
+#include <unordered_set>
 
 void LayoutBoxRegistry::link(aether_layout_box_s* box) noexcept {
     assert(box && !box->owner && !box->registry_prev_ && !box->registry_next_);
@@ -24,6 +25,27 @@ void aether_layout_result_s::release_box(aether_layout_box_s* box) noexcept {
     allocated_boxes.unlink(box);
     box->owner = nullptr;
     --live_box_count;
+}
+
+void aether_layout_result_s::discard_box_tree(aether_layout_box_s* root) noexcept {
+    if (!root) return;
+    std::unordered_set<const aether_layout_box_s*> doomed;
+    std::vector<const aether_layout_box_s*> stack{root};
+    while (!stack.empty()) {
+        const auto* box = stack.back(); stack.pop_back();
+        doomed.insert(box);
+        for (const auto* child : box->children) stack.push_back(child);
+    }
+    paint_order.erase(std::remove_if(paint_order.begin(), paint_order.end(),
+        [&](const aether_layout_box_s* box) { return doomed.count(box) != 0; }), paint_order.end());
+    for (const auto* box : doomed) {
+        if (!box->element) continue;
+        const auto it = primary_boxes.find(box->element);
+        if (it != primary_boxes.end() && it->second == box) primary_boxes.erase(it);
+    }
+    discarding_ = &doomed;
+    delete root;
+    discarding_ = nullptr;
 }
 
 aether_layout_result_s::~aether_layout_result_s() noexcept {
@@ -78,6 +100,7 @@ aether_layout_box_s* clone_box_tree(aether_layout_result_s* destination, const a
     box->scroll_flow_height = source->scroll_flow_height;
     box->scroll_base_height = source->scroll_base_height;
     box->scroll_completion_flags = source->scroll_completion_flags;
+    box->scrollbar_inset = source->scrollbar_inset; box->scrollbar_bars = source->scrollbar_bars;
     box->scroll = source->scroll; box->visual_sample_valid = source->visual_sample_valid;
     box->visual_has_transform = source->visual_has_transform; box->visual_transform = source->visual_transform;
     box->visual_opacity = source->visual_opacity; box->visual_timestamp = source->visual_timestamp;
@@ -110,6 +133,7 @@ AETHER_API aether_status_t aether_layout_clone_snapshot(aether_layout_result_t s
         result->effective_fixed_container_nodes = source->effective_fixed_container_nodes;
         result->viewport = source->viewport; result->root_font_size = source->root_font_size;
         result->scale_quarters = source->scale_quarters;
+        result->scrollbar_classic = source->scrollbar_classic;
         result->viewport_overflow_x = source->viewport_overflow_x;
         result->viewport_overflow_y = source->viewport_overflow_y;
         std::unordered_map<const aether_layout_box_s*, aether_layout_box_s*> boxes;

@@ -1354,6 +1354,95 @@ void builtin_properties_register(style_property_registry_s* reg) {
         if (context.measures) context.measures->set_text_overflow(parent ? parent->text_overflow() : 0);
     };
 
+    // SCROLL-GUTTER: scrollbar-width / scrollbar-gutter / scrollbar-color. Not inherited, sidecar only (no ABI field).
+    // Blink: scrollbar-width -> UsedScrollbarWidth (paint_layer_scrollable_area.cc:1766 none = no bars); a non-auto
+    // value or any scrollbar-color disables ::-webkit-scrollbar (computed_style.cc:2514-2531 UsesStandardScrollbarStyle).
+    reg->register_property("scrollbar-width", false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "auto",
+        [](const char* source, std::string& out) {
+            static const char* const kw[] = {"auto", "thin", "none"};
+            return bi_try_keyword(source, kw, 3, out);
+        }, [](aether_computed_style_t*, const std::string&) {});
+    reg->definitions.back().css_wide = bi_origin_css_wide;
+    reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
+        if (!context.measures) return;
+        auto sb = context.measures->read().scrollbar();
+        sb.width_kind = value == "thin" ? 1 : value == "none" ? 2 : 0;
+        context.measures->set_scrollbar(sb);
+    };
+    reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView, const MeasuresReadView*) {
+        if (!context.measures) return;
+        auto sb = context.measures->read().scrollbar();
+        sb.width_kind = 0;
+        context.measures->set_scrollbar(sb);
+    };
+    reg->register_property("scrollbar-gutter", false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "auto",
+        [](const char* source, std::string& out) {
+            if (!source) return false;
+            const std::string text = str_trim(source);
+            if (str_iequals(text, "auto")) { out = "auto"; return true; }
+            bool stable = false, both = false;
+            size_t i = 0;
+            int tokens = 0;
+            while (i < text.size()) {
+                while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i]))) ++i;
+                size_t j = i;
+                while (j < text.size() && !std::isspace(static_cast<unsigned char>(text[j]))) ++j;
+                if (j == i) break;
+                const std::string token = text.substr(i, j - i);
+                if (str_iequals(token, "stable") && !stable) stable = true;
+                else if (str_iequals(token, "both-edges") && !both) both = true;
+                else return false;
+                ++tokens; i = j;
+            }
+            if (!stable || tokens > 2) return false;
+            out = both ? "stable both-edges" : "stable";
+            return true;
+        }, [](aether_computed_style_t*, const std::string&) {});
+    reg->definitions.back().css_wide = bi_origin_css_wide;
+    reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
+        if (!context.measures) return;
+        auto sb = context.measures->read().scrollbar();
+        sb.gutter = value == "stable" ? 1 : value == "stable both-edges" ? 3 : 0;
+        context.measures->set_scrollbar(sb);
+    };
+    reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView, const MeasuresReadView*) {
+        if (!context.measures) return;
+        auto sb = context.measures->read().scrollbar();
+        sb.gutter = 0;
+        context.measures->set_scrollbar(sb);
+    };
+    // scrollbar-color: auto | <color>{2}. Painting is out of scope; only "is a standard style in use" matters.
+    reg->register_property("scrollbar-color", false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "auto",
+        [](const char* source, std::string& out) {
+            if (!source) return false;
+            const std::string text = str_trim(source);
+            if (str_iequals(text, "auto")) { out = "auto"; return true; }
+            int depth = 0, tokens = 0; bool in_token = false;
+            for (const char c : text) {
+                if (c == '(') ++depth;
+                if (c == ')') --depth;
+                if (depth < 0) return false;
+                const bool space = depth == 0 && std::isspace(static_cast<unsigned char>(c));
+                if (space) in_token = false; else if (!in_token) { in_token = true; ++tokens; }
+            }
+            if (depth != 0 || tokens != 2) return false;
+            out = "set";
+            return true;
+        }, [](aether_computed_style_t*, const std::string&) {});
+    reg->definitions.back().css_wide = bi_origin_css_wide;
+    reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
+        if (!context.measures) return;
+        auto sb = context.measures->read().scrollbar();
+        sb.color_set = value == "set" ? 1 : 0;
+        context.measures->set_scrollbar(sb);
+    };
+    reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView, const MeasuresReadView*) {
+        if (!context.measures) return;
+        auto sb = context.measures->read().scrollbar();
+        sb.color_set = 0;
+        context.measures->set_scrollbar(sb);
+    };
+
     // order
     reg->register_property("order", false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "0",
         [](const char* source, std::string& out) {

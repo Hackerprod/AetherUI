@@ -3,6 +3,7 @@
 #include "gradient_evidence.h"
 #include "grid_style.h"
 #include "style_read_view.h"
+#include "scrollbar_style.h"
 #include <memory>
 #include <unordered_map>
 #include "contextual_math.h"
@@ -97,6 +98,7 @@ struct MeasureScalarValues {
     int32_t word_break = 0;     // P0-06, appended last so positional initialisers extend naturally
     int32_t overflow_wrap = 0;
     int32_t text_overflow = 0;  // P0-07, not inherited
+    scrollbar_style_s scrollbar; // SCROLL-GUTTER, not inherited
 };
 struct MeasureBackgroundPosition { aether_css_length x{}, y{}; };
 struct MeasureBackgroundSize { int32_t kind = 0; aether_css_length x{}, y{}; };

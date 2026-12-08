@@ -175,7 +175,7 @@ void layout_positioned_children(
                 const bool positioned = ancestor_style.position != AETHER_POSITION_STATIC;
                 if (!transformed && !(style.position == AETHER_POSITION_ABSOLUTE && positioned)) continue;
                 if (ancestor == parent) containing = positioning_block;
-                else if (const auto* owner = result->find_primary_box(ancestor)) containing = owner->padding_box;
+                else if (const auto* owner = result->find_primary_box(ancestor)) containing = owner->client_box(); // SCROLL-GUTTER: padding box minus bars
                 break;
             }
         }
@@ -356,7 +356,7 @@ bool finalize_fixed_children(const aether_layout_engine_s* engine, const StyleLo
             delete child;
             const auto previous_count = parent->children.size();
             layout_positioned_children(engine, styles, parent, node->parent,
-                parent->padding_box, parent->content_box, result, node,
+                parent->client_box(), parent->content_box, result, node,
                 retain_block_anchor ? &retained_anchor : nullptr);
             if (parent->children.size() != previous_count + 1)
                 throw std::runtime_error("Fixed child preparation did not produce a box");
