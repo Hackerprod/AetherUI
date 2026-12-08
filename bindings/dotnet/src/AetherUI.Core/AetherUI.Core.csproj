@@ -7,6 +7,10 @@
     <PackageId>AetherUI.Core</PackageId>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="AetherUI.Windows" />
+    <InternalsVisibleTo Include="AetherUI.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../AetherUI.Core.Native.Interop/AetherUI.Core.Native.Interop.csproj" />
   </ItemGroup>
 </Project>
