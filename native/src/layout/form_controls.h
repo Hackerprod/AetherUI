@@ -3,6 +3,7 @@
 
 #include "../css/css_types.h"
 #include "../dom/dom_types.h"
+#include "../dom/checkable_input.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -27,6 +28,14 @@ enum aether_form_control_content_model_e {
 
 aether_form_control_content_model_e aether_form_control_content_model(const aether_node_s* element);
 bool aether_form_control_is_opaque_single_line(const aether_node_s* element);
+// UA-CB: checkbox / radio inputs. Attribute based, ASCII case-insensitive, no trimming (Blink InputType::Create).
+aether_checkable_kind_e aether_form_control_checkable_kind(const aether_node_s* element);
+bool aether_form_control_checkable_checked(const aether_node_s* element);   // `checked` attribute present
+bool aether_form_control_checkable_disabled(const aether_node_s* element);  // `disabled` attribute present (fieldset inheritance: out of scope)
+// Default intrinsic content size of the native theme part: 13 css px (ui/native_theme/native_theme_base.cc:46 kCheckboxSize,
+// layout_box.cc:322-329 ThemePartIntrinsicSize x zoom) times the device scale of the document (style environment dpi_scale; the engine's scale_quarters for the b0 profile); 0 for appearance:none.
+float aether_control_checkable_intrinsic_size(bool native_appearance, float device_scale);
+
 std::string aether_opaque_control_display_text(
     const aether_node_s* element,
     const aether_computed_style_t& style);

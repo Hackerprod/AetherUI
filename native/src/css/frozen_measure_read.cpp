@@ -30,6 +30,7 @@ int32_t MeasuresReadView::word_break() const { return frozen_ ? frozen_->scalars
 int32_t MeasuresReadView::overflow_wrap() const { return frozen_ ? frozen_->scalars().overflow_wrap : builder_.value().overflow_wrap(); }
 bool MeasuresReadView::direction_rtl() const { return frozen_ ? frozen_->scalars().direction_rtl : builder_.value().direction_rtl(); }
 int32_t MeasuresReadView::text_overflow() const { return frozen_ ? frozen_->scalars().text_overflow : builder_.value().text_overflow(); }
+float MeasuresReadView::dpi_scale() const { return frozen_ ? frozen_->document().values().dpi_scale : builder_.value().inputs().dpi_scale; }
 int32_t MeasuresReadView::box_flags() const { return frozen_ ? frozen_->scalars().box_flags : builder_.value().box_flags(); }
 scrollbar_style_s MeasuresReadView::scrollbar() const { return frozen_ ? frozen_->scalars().scrollbar : builder_.value().scrollbar(); }
 int32_t MeasuresReadView::flex_order() const { return frozen_ ? frozen_->scalars().flex_order : builder_.value().flex_order(); }

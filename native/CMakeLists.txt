@@ -1727,6 +1727,10 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_ua_cb_blockify_test PRIVATE AetherUI::Core)
     add_test(NAME aether.ua-cb-blockify COMMAND aether_ua_cb_blockify_test)
 
+    add_executable(aether_ua_cb_checkable_test tests/test_ua_cb_checkable.cpp)
+    target_link_libraries(aether_ua_cb_checkable_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.ua-cb-checkable COMMAND aether_ua_cb_checkable_test)
+
     add_executable(aether_computed_custom_property_scope_test tests/test_computed_custom_property_scope.cpp
         src/style_runtime/custom_property_scope.cpp src/style_runtime/variable_resolver.cpp
         src/style_runtime/css_variable_tokens.cpp)

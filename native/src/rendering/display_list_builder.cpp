@@ -354,6 +354,84 @@ static AETHER_PAINT_CONTROL_NOINLINE void paint_control(aether_display_list_buil
                            const paint_context_s& ctx,
                            std::vector<aether_paint_command_t>& cmds);
 
+/* ── native checkbox / radio painter (UA-CB) ───────────────────────── */
+/* Blink paints the theme part in UNZOOMED space (theme_painter_default.cc:926-941 ApplyZoomToRect), so every constant scales
+   with the document device scale (box->checkable_scale, the style environment dpi_scale). Geometry: ui/native_theme/native_theme_base.cc:1082-1137 PaintCheckboxRadioCommon
+   (largest centred square, <= 2 px: one border-coloured square, background inset kBorderWidth*0.2, 1 px border stroke inset 0.5,
+   no border for a checked checkbox), :599-648 PaintCheckbox (accent rrect, white polyline (0.2w,cy) -> +(0.2w,0.2h) ->
+   (w-0.2w, y+0.2h) of width 0.16h), :909-935 PaintRadio (dot inset 0.2), :115-129 radii (checkbox 2, radio size/2). The rect is
+   snapped like paint/theme_painter.cc:62-72 SnapRectForPaint (origin and size rounded independently). Colours are Chrome 159
+   pixel measurements (the ColorProvider ids are outside the sparse checkout); the author background/border/colour are not used. */
+static aether_corner_radii uniform_corner_radii(float r) { return {r, r, r, r, r, r, r, r}; }
+
+static void paint_native_checkable(aether_display_list_builder_s* builder, aether_layout_box_s* box,
+                                   const paint_context_s& ctx, std::vector<aether_paint_command_t>& cmds)
+{
+    (void)builder;
+    const float sc = box->checkable_scale;
+    const auto snap = [](float v) { return std::floor(v + 0.5f); };
+    const aether_rectf r{snap(box->border_box.x), snap(box->border_box.y), snap(box->border_box.width), snap(box->border_box.height)};
+    const float s = std::min(r.width, r.height);
+    if (!(s > 0.f)) return;
+    const aether_rectf sq{r.x + (r.width - s) / 2.f, r.y + (r.height - s) / 2.f, s, s};
+    const bool radio = box->checkable_kind == AETHER_CHECKABLE_RADIO;
+    const bool checked = box->checkable_checked, disabled = box->checkable_disabled;
+    const auto color = [&](float r8, float g8, float b8, float a) {
+        return apply_opacity({r8 / 255.f, g8 / 255.f, b8 / 255.f, a}, ctx.effective_opacity);
+    };
+    // Enabled: exact. Disabled: translucent (Blink PaintLightenLayer, native_theme_base.cc:483-498) flattened to one colour per part,
+    // refitted on the samples over #fff and #0a0a0a (work/UA-CB/scratch/m1.png, m2.png), within +-2 levels.
+    const auto background = disabled ? color(245, 245, 245, .68f) : color(255, 255, 255, 1.f);
+    const auto border = disabled ? color(190, 190, 190, .69f) : color(118, 118, 118, 1.f);          // #767676
+    const auto accent = disabled ? color(196, 196, 196, .78f) : color(0, 117, 255, 1.f);            // #0075ff
+    const auto mark = disabled ? color(255, 255, 255, .58f) : color(255, 255, 255, 1.f);
+    if (s <= 2.f * sc) {
+        emit_fill_rounded_rect(cmds, sq, {}, border);
+        return;
+    }
+    const float radius = radio ? s / 2.f : 2.f * sc;
+    const auto inset = [](aether_rectf rc, float d) { return aether_rectf{rc.x + d, rc.y + d, rc.width - 2.f * d, rc.height - 2.f * d}; };
+    const auto radius_in = [&](float d) { return std::max(0.f, radius - d); };
+    const bool fill_whole = checked && !radio;   // a checked checkbox has no border: the accent rrect covers the square
+    if (!(fill_whole && disabled))                // the translucent disabled fill replaces, not overlays, the white underlay
+        emit_fill_rounded_rect(cmds, inset(sq, 0.2f * sc), uniform_corner_radii(radius_in(0.2f * sc)), background);
+    if (fill_whole) {
+        emit_fill_rounded_rect(cmds, sq, uniform_corner_radii(radius), accent);
+        // Check mark: two butt-capped segments of width 0.16s as rotated rects, plus a disc at the join shifted 0.2 css px along the
+        // outer bisector (the validator measured the worst pixel against Chrome's miter join: 31% -> 15%).
+        struct pt { float x, y; };
+        const pt p0{sq.x + 0.2f * s, sq.y + s / 2.f}, p1{p0.x + 0.2f * s, p0.y + 0.2f * s}, p2{sq.x + s - 0.2f * s, sq.y + 0.2f * s};
+        const float width = 0.16f * s;
+        const auto segment = [&](pt a, pt b) {
+            const float dx = b.x - a.x, dy = b.y - a.y, len = std::sqrt(dx * dx + dy * dy);
+            if (!(len > 0.f)) return;
+            const float cs = dx / len, sn = dy / len, cx = (a.x + b.x) / 2.f, cy = (a.y + b.y) / 2.f;
+            emit_push_transform(cmds, {cs, sn, -sn, cs, cx - cx * cs + cy * sn, cy - cx * sn - cy * cs});
+            emit_fill_rounded_rect(cmds, {cx - len / 2.f, cy - width / 2.f, len, width}, {}, mark);
+            emit_pop_transform(cmds);
+        };
+        segment(p0, p1);
+        segment(p1, p2);
+        const auto unit = [](pt from, pt to) {
+            const float dx = to.x - from.x, dy = to.y - from.y, len = std::sqrt(dx * dx + dy * dy);
+            return pt{dx / len, dy / len};
+        };
+        const pt a = unit(p1, p0), b = unit(p1, p2);
+        pt outward{-(a.x + b.x), -(a.y + b.y)};
+        const float ol = std::sqrt(outward.x * outward.x + outward.y * outward.y);
+        const float shift = 0.2f / 13.f * s;
+        if (ol > 0.f) { outward.x = outward.x / ol * shift; outward.y = outward.y / ol * shift; }
+        const float dr = width / 2.f;
+        emit_fill_rounded_rect(cmds, {p1.x + outward.x - dr, p1.y + outward.y - dr, 2.f * dr, 2.f * dr}, uniform_corner_radii(dr), mark);
+        return;
+    }
+    // Unchecked checkbox / any radio: 1 px border stroke inset 0.5 (checked radio: accent ring plus an accent dot inset 0.2s).
+    const auto ring = checked ? (disabled ? border : accent) : border;
+    emit_stroke_rounded_rect(cmds, inset(sq, 0.5f * sc), uniform_corner_radii(radius_in(0.5f * sc)), sc, ring);
+    if (radio && checked)
+        emit_fill_rounded_rect(cmds, inset(sq, 0.2f * s), uniform_corner_radii(radius_in(0.2f * s)), accent);
+}
+
 /* ── paint_children (stacking-aware emission) ─────────────────────── */
 
 /* Emits a container's children. When no element child carries an explicit
@@ -530,9 +608,13 @@ static void paint_box(aether_display_list_builder_s* builder,
         // Box shadows (paint behind background)
         paint_box_shadows(builder, box, cmds);
 
-        // Background fill + border stroke
-        paint_background_and_border(builder, box, box->element == builder->canvas_background_source,
-                                    ctx, cmds);
+        // Background fill + border stroke. A native checkbox/radio is painted by the theme: the author background and
+        // border are not painted (box_fragment_painter.cc:1873-1890).
+        if (box->checkable_native)
+            paint_native_checkable(builder, box, ctx, cmds);
+        else
+            paint_background_and_border(builder, box, box->element == builder->canvas_background_source,
+                                        ctx, cmds);
 
         // Ciclo 12: <img> reutiliza DRAW_BACKGROUND_IMAGE (ver plan Q1).
         // El tag es historico: el comando significa "pintar rect de imagen"
@@ -928,6 +1010,8 @@ static AETHER_PAINT_CONTROL_NOINLINE void paint_control(aether_display_list_buil
                            const paint_context_s& ctx,
                            std::vector<aether_paint_command_t>& cmds)
 {
+    // UA-CB: a checkbox/radio has no text and no caret (a focused one draws only the generic focus ring).
+    if (box->checkable_kind != 0) return;
     if (builder->native_text_runs) {
         using namespace aether::rendering;
         const auto& atomic = box->atomic_control;

@@ -132,6 +132,11 @@ struct aether_layout_box_s {
     bool is_initial_canvas = false;
     std::string control_display_text;
     bool control_shows_placeholder = false;
+    // UA-CB: native checkbox/radio (kind 0 none, 1 checkbox, 2 radio). `native` is false for appearance:none, which is a normal box.
+    // Captured at layout like control_display_text: painting never reads the live DOM.
+    uint8_t checkable_kind = 0;
+    bool checkable_checked = false, checkable_disabled = false, checkable_native = false;
+    float checkable_scale = 1.f;   // device scale the theme part is painted at (13 css px intrinsic, 1 px border, 2 px radius, ...)
     aether_scroll_metrics_t scroll{};
     bool visual_sample_valid = false;
     bool visual_has_transform = false;

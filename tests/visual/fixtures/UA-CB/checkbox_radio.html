@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UA-CB checkbox and radio</title>
+<style>
+html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial}
+body{font-size:14px;line-height:18px;width:400px}
+.row{margin:0 0 6px 0;padding:0;height:30px}
+.dark{background:#0a0a0a;color:#ccc;padding:6px 0}
+.dark *{box-sizing:border-box;border:0 solid #e5e7eb;margin:0;padding:0}
+.flexrow{display:flex;align-items:center;gap:8px;height:24px}
+.styled{border:1px solid #f00;border-radius:4px;background:#000;padding:5px}
+.bare{appearance:none;-webkit-appearance:none;width:16px;height:16px;border:1px solid #00f;border-radius:4px;background:#0f0;margin:0}
+.bare2{appearance:none;-webkit-appearance:none}
+</style>
+</head>
+<body>
+<div class="row" id="r1">a<input id="cb" type="checkbox">b<input id="cbc" type="checkbox" checked>c<input id="cbd" type="checkbox" disabled>d<input id="cbcd" type="checkbox" checked disabled>e<input id="rd" type="radio">f<input id="rdc" type="radio" checked>g<input id="rdd" type="radio" disabled>h<input id="rdcd" type="radio" checked disabled>i</div>
+<div class="row" id="r2"><input id="up" type="CheckBox"><input id="w16" type="checkbox" style="width:16px;height:16px"><input id="w20" type="checkbox" style="width:20px;height:20px" checked><input id="sty" class="styled" type="checkbox"><input id="stysr" class="styled" type="radio" checked><input id="dsp" type="checkbox" style="display:inline"><input id="mg" type="checkbox" style="margin:0"></div>
+<div class="row" id="r3"><input id="bare" class="bare" type="checkbox"><input id="bareck" class="bare" type="checkbox" checked><input id="bare2" class="bare2" type="checkbox"><input id="bare2r" class="bare2" type="radio" style="width:12px;height:12px;border:2px solid #333;border-radius:50%"></div>
+<div class="row" id="r4" style="line-height:24px;font-size:16px">text <input id="bl" type="checkbox" style="margin:0"> <input id="blr" type="radio"> <span id="sp" style="display:inline-block;width:10px;height:10px;background:#888"></span> end</div>
+<div class="dark" id="r5"><div class="flexrow" id="fr"><input id="fcb" type="checkbox" style="border-radius:.25rem;background:#0a0a0a"><span id="fsp">Remember me</span></div><label class="flexrow" id="fl2" style="display:flex"><input id="fcb2" type="checkbox" checked style="width:20px;height:20px"><span>label</span></label></div>
+<div class="row" id="r6" style="position:relative"><input id="abs" type="checkbox" style="position:absolute;left:100px;top:5px"></div>
+</body>
+</html>

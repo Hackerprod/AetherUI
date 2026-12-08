@@ -26,18 +26,19 @@ struct ua_cb_page {
     aether_doc_t doc{}; aether_style_runtime_t runtime{}; aether_style_map_t map{};
     aether_style_revision_t revision{};
     aether_layout_engine_t engine{}; aether_layout_result_t layout{};
-    ua_cb_page(const std::string& body_html, const std::string& css, int32_t dpi_scale_quarters = 0) {
+    float environment_dpi = 1.f;
+    ua_cb_page(const std::string& body_html, const std::string& css, float dpi = 1.f) {
         REQUIRE(aether_doc_create(&doc) == AETHER_OK);
+        environment_dpi = dpi;
         const auto html = std::string("<!doctype html><html><body>") + body_html + "</body></html>";
         REQUIRE(aether_doc_parse_html(doc, html.c_str()) == AETHER_OK);
         aether_style_runtime_options_t options{};
-        aether_style_environment_t environment{800, 600, 1, 16, 0, 0, 0};
+        aether_style_environment_t environment{800 * dpi, 600 * dpi, dpi, 16 * dpi, 0, 0, 0};
         REQUIRE(aether_style_runtime_create(&options, &environment, nullptr, nullptr, &runtime) == AETHER_OK);
         int64_t sheet;
         REQUIRE(aether_style_runtime_add_stylesheet(runtime, aether_style_runtime_defaults_css(), 0, "ua", &sheet, nullptr) == AETHER_OK);
         const auto source = std::string("body{margin:0;font-family:Arial}") + css;
         REQUIRE(aether_style_runtime_add_stylesheet(runtime, source.c_str(), 2, "author", &sheet, nullptr) == AETHER_OK);
-        (void)dpi_scale_quarters;
         resolve_and_layout();
     }
     void resolve_and_layout() {
@@ -53,7 +54,7 @@ struct ua_cb_page {
         REQUIRE(aether_layout_create(nullptr, nullptr, &engine) == AETHER_OK);
         aether_layout_set_contextual_text_measurer(engine, ua_cb_host, nullptr);
         aether_layout_set_text_measure_options(engine, AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE);
-        REQUIRE(aether_layout_layout(engine, doc, map, 800, 600, nullptr, nullptr, &layout) == AETHER_OK);
+        REQUIRE(aether_layout_layout(engine, doc, map, 800 * environment_dpi, 600 * environment_dpi, nullptr, nullptr, &layout) == AETHER_OK);
     }
     aether_node_t node(const char* id) { auto n = aether_doc_get_element_by_id(doc, id); REQUIRE(n != nullptr); return n; }
     aether_layout_box_t box(const char* id) { auto b = aether_layout_result_find_primary_box(layout, node(id)); REQUIRE(b != nullptr); return b; }

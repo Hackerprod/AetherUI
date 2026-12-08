@@ -11,6 +11,7 @@
 #include "../css/computed_style_internal.h"
 #include "../css/style_map_types.h"
 #include "../dom/dom_types.h"
+#include "../dom/checkable_input.h"
 #include "../primitives/html_space_tokens.h"
 #include "style_property_registry_internal.h"
 #include "style_runtime_types.h"
@@ -1243,6 +1244,45 @@ static PreparedNodeResult* compute_node(aether_style_runtime_s* runtime, aether_
         if (was_inline_level) measures->box_flags |= BOX_FLAG_BLOCKIFIED_FROM_INLINE;
     }
 
+    // UA-CB: native appearance of checkbox/radio inputs, after the display adjustments like Blink (style_adjuster.cc:1644-1650
+    // runs LayoutTheme::AdjustStyle after the blockification). Effective appearance is auto unless appearance:none
+    // (layout_theme.cc:210-290; IsControlStyled :491-512 is false for checkbox/radio, so author border/background never demote it).
+    if (const auto checkable = aether_checkable_kind_of(node); checkable != AETHER_CHECKABLE_NONE &&
+                                                              !(measures->box_flags & BOX_FLAG_APPEARANCE_NONE)) {
+        // layout_theme.cc:313-331 (IsLaidOutAsWidget display fix-up): inline and the table-internal values become inline-block,
+        // list-item and table become block.
+        switch (next.display) {
+        case AETHER_DISPLAY_INLINE:
+        case AETHER_DISPLAY_TABLE_ROW:
+        case AETHER_DISPLAY_TABLE_CELL:
+        case AETHER_DISPLAY_TABLE_ROW_GROUP:
+        case AETHER_DISPLAY_TABLE_HEADER_GROUP:
+        case AETHER_DISPLAY_TABLE_FOOTER_GROUP:
+        case AETHER_DISPLAY_TABLE_CAPTION:
+            next.display = AETHER_DISPLAY_INLINE_BLOCK; break;
+        case AETHER_DISPLAY_LIST_ITEM:
+        case AETHER_DISPLAY_TABLE:
+            next.display = AETHER_DISPLAY_BLOCK; break;
+        default: break;
+        }
+        // layout_theme.cc:528-565 AdjustCheckboxStyle / AdjustRadioStyle + ResetBorder/ResetPadding :134-159: padding 0, border
+        // width/style reset, radius 0 (checkbox) or 50% (radio, feature RadioButtonCircularBorderRadius). Colours are not painted.
+        next.padding = aether_css_edges_zero();
+        next.border_width = aether_css_edges_zero();
+        next.border_styles = {AETHER_BORDER_STYLE_NONE, AETHER_BORDER_STYLE_NONE, AETHER_BORDER_STYLE_NONE, AETHER_BORDER_STYLE_NONE};
+        aether_css_length radius = aether_css_length_zero();
+        if (checkable == AETHER_CHECKABLE_RADIO) { radius.value = 50.f; radius.unit = AETHER_CSS_UNIT_PERCENT; }
+        const aether_corner_radius corner{radius, radius};
+        next.border_radii = {corner, corner, corner, corner};
+        // Deferred calc() trees of the reset properties would be re-resolved by layout.
+        for (const char* side : {"top", "right", "bottom", "left"}) {
+            for (const std::string key : {std::string("padding-") + side, std::string("border-") + side + "-width"})
+                measures->contextual_lengths.erase(key);
+        }
+        for (const char* corner_name : {"top-left", "top-right", "bottom-right", "bottom-left"})
+            measures->contextual_lengths.erase(std::string("border-") + corner_name + "-radius");
+    }
+
     // Read successful contextual outputs here, never reconstruct specified units
     // from lossy scalars. Inherited unitless line height keeps its kind and is
     // evaluated with this node's final font-size, unlike inherited absolute px.
@@ -1741,7 +1781,7 @@ static aether_status_t prepare_revision_impl(
         StyleRevisionInput revision_input;
         revision_input.contextual=staged.legacy_inheritance_root==nullptr;
         const auto& d=*staged.document_measures;
-        require_style_status(freeze_document({d.viewport_width,d.viewport_height,d.initial_font_size,d.root_font_size,d.generation,d.identity},revision_input.document));
+        require_style_status(freeze_document({d.viewport_width,d.viewport_height,d.initial_font_size,d.root_font_size,d.generation,d.identity,d.dpi_scale},revision_input.document));
         revision_input.sheet_epoch=transaction->base_sheet_epoch;
         revision_input.generation=d.generation; revision_input.document_identity=d.identity;
         revision_input.input_epoch=transaction->input_epoch;

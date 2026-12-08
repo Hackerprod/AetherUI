@@ -96,6 +96,8 @@ aether_layout_box_s* clone_box_tree(aether_layout_result_s* destination, const a
     box->atomic_control = source->atomic_control;
     box->text = source->text; box->is_atomic_control = source->is_atomic_control;
     box->control_display_text = source->control_display_text; box->control_shows_placeholder = source->control_shows_placeholder;
+    box->checkable_kind = source->checkable_kind; box->checkable_checked = source->checkable_checked;
+    box->checkable_disabled = source->checkable_disabled; box->checkable_native = source->checkable_native; box->checkable_scale = source->checkable_scale;
     box->scroll_proxy = source->scroll_proxy;
     box->scroll_flow_height = source->scroll_flow_height;
     box->scroll_base_height = source->scroll_base_height;

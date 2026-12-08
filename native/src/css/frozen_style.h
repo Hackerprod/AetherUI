@@ -77,6 +77,7 @@ struct DocumentMeasureValues {
     float viewport_width = 0, viewport_height = 0;
     float initial_font_size = 16, root_font_size = 16;
     uint64_t generation = 0, identity = 0;
+    float dpi_scale = 1;   // UA-CB: appended last so positional initialisers extend naturally
 };
 class FrozenDocumentMeasureContext {
     const DocumentMeasureValues values_;

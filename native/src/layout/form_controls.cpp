@@ -72,10 +72,24 @@ bool aether_form_control_is_opaque_single_line(const aether_node_s* element) {
     return aether_form_control_content_model(element) == AETHER_FORM_CONTROL_OPAQUE_SINGLE_LINE;
 }
 
+aether_checkable_kind_e aether_form_control_checkable_kind(const aether_node_s* element) {
+    return aether_checkable_kind_of(element);
+}
+bool aether_form_control_checkable_checked(const aether_node_s* element) {
+    return element && element->attributes.find("checked") != element->attributes.end();
+}
+bool aether_form_control_checkable_disabled(const aether_node_s* element) {
+    return element && element->attributes.find("disabled") != element->attributes.end();
+}
+float aether_control_checkable_intrinsic_size(bool native_appearance, float device_scale) {
+    return native_appearance ? 13.f * device_scale : 0.f;
+}
+
 std::string aether_opaque_control_display_text(
     const aether_node_s* element,
     const aether::style::StyleScalars& style) {
     if (!aether_form_control_is_opaque_single_line(element)) return {};
+    if (aether_form_control_checkable_kind(element) != AETHER_CHECKABLE_NONE) return {};
     const auto value = element->attributes.find("value");
     if (value != element->attributes.end() && !value->second.empty()) {
         const auto type = element->attributes.find("type");

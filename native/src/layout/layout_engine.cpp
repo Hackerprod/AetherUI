@@ -35,6 +35,16 @@ static bool is_opaque_single_line_control(aether_node_s* element) {
     return aether_form_control_is_opaque_single_line(element);
 }
 
+// UA-CB: computed px lengths are device px already (style environment dpi_scale); the theme part's 13 css px must follow the same
+// factor. Falls back to the engine's scale_quarters (b0 profile) when no measure sidecar exists.
+static float checkable_device_scale(const aether_layout_engine_s* engine, aether_node_s* element) {
+    if (const auto measures = layout_measures(engine ? engine->measure_styles : nullptr, element)) {
+        const float dpi = measures->dpi_scale();
+        if (dpi > 0.f) return dpi;
+    }
+    return engine ? static_cast<float>(engine->scale_quarters) / 4.f : 1.f;
+}
+
 static opaque_control_size_s measure_opaque_single_line_control(
     const aether_layout_engine_s* engine,
     aether_node_s* element,
@@ -638,7 +648,8 @@ static aether_layout_box_s* layout_element_pass(
     } else if (has_forced_border_width) {
         border_width = forced_border_width;
     } else if (!std::isfinite(border_width)) {
-        border_width = force_available_width
+        // UA-CB: a block-level checkbox/radio keeps its intrinsic width (m3: display:block stays 13, like any replaced element).
+        border_width = (force_available_width && aether_form_control_checkable_kind(element) == AETHER_CHECKABLE_NONE)
             ? available_border_width
             : measure_intrinsic_width(engine, styles, element, style, padding, border,
                                       containing_block.width, result);
@@ -723,6 +734,13 @@ static aether_layout_box_s* layout_element_pass(
                     throw std::invalid_argument("native atomic occurrence missing");
             }
         } else {
+            if (const auto kind = aether_form_control_checkable_kind(element); kind != AETHER_CHECKABLE_NONE) {
+                box->checkable_kind = static_cast<uint8_t>(kind);
+                box->checkable_checked = aether_form_control_checkable_checked(element);
+                box->checkable_disabled = aether_form_control_checkable_disabled(element);
+                box->checkable_native = !style.appearance_none();
+                box->checkable_scale = checkable_device_scale(engine, element);
+            }
             box->control_display_text = aether_opaque_control_display_text(element, style);
             const auto value = element->attributes.find("value");
             box->control_shows_placeholder = value == element->attributes.end() || value->second.empty();
@@ -1095,6 +1113,15 @@ static float layout_atomic_control(
     aether_thicknessf border)
 {
     (void)content_width;
+    if (aether_form_control_checkable_kind(element) != AETHER_CHECKABLE_NONE) {
+        // UA-CB: the theme part's intrinsic size is the DEFAULT content size, an author height (any box-sizing) overrides it
+        // (Blink layout_box.cc:322-329, :1317-1327); no text measure, no font*1.1 floor.
+        if (has_explicit_height)
+            return style.box_sizing == AETHER_BOX_SIZING_CONTENT_BOX
+                ? explicit_height
+                : std::max(0.f, explicit_height - aether_thicknessf_vertical(padding) - aether_thicknessf_vertical(border));
+        return aether_control_checkable_intrinsic_size(!style.appearance_none(), checkable_device_scale(engine, element));
+    }
     float measured_height = 0.f;
     if (!has_explicit_height) {
         measured_height = measure_opaque_single_line_control(engine, element, style).content_height;
@@ -2221,6 +2248,13 @@ static bool is_scroll_container(const aether_layout_box_s* box) {
 static bool atomic_inline_baseline(const aether_layout_engine_s* engine, const aether_layout_box_s* box, float& ascent) {
     const float bottom = box->margin_box.height;
     ascent = bottom;
+    // UA-CB: a native checkbox/radio's inline-block baseline edge is its BORDER box (layout_theme.cc AdjustCheckboxStyle /
+    // AdjustRadioStyle SetInlineBlockBaselineEdge(kBorderBox)): the bottom margin edge minus the bottom margin. appearance:none
+    // is an empty inline-block, whose baseline is the bottom margin edge as for any replaced-like box.
+    if (box->checkable_native) {
+        ascent = box->border_box.y + box->border_box.height - box->margin_box.y;
+        return true;
+    }
     // P0-05: a flex container keeps its first-item baseline even when it is a scroll container (measured in
     // Chrome 159: `inline-flex;overflow:hidden` and a block `flex` child with `overflow:hidden`); only block
     // containers fall back to the bottom margin edge.
@@ -2666,7 +2700,7 @@ static float layout_resolved_inline_items(
         measured_inline_fragment fragment{index, {},
             {box->margin_box.width, box->margin_box.height, 0.f, false, false, item.style.white_space}, box, {}};
         float atom_ascent = 0.f;
-        if (layout_baseline_model(engine) && !box->is_atomic_control && !box->is_initial_canvas &&
+        if (layout_baseline_model(engine) && (!box->is_atomic_control || box->checkable_kind != 0) && !box->is_initial_canvas &&
             atomic_inline_baseline(engine, box, atom_ascent)) {
             fragment.metrics.aligned = true;
             fragment.metrics.baseline = atom_ascent;
@@ -2822,7 +2856,7 @@ float layout_inline_items(
 
     // LH-02: a child that is an atomic inline box with a usable baseline (the aligned model only).
     const auto aligned_atom = [&](const aether_layout_box_s* child, float& atom_ascent) {
-        return baseline_model && child->kind == LAYOUT_BOX_ELEMENT && !child->is_atomic_control &&
+        return baseline_model && child->kind == LAYOUT_BOX_ELEMENT && (!child->is_atomic_control || child->checkable_kind != 0) &&
             !child->is_initial_canvas && atomic_inline_baseline(engine, child, atom_ascent);
     };
     // Ascent/descent of the children [line_start_index, end): the strut pair (aligned model) plus
@@ -3354,6 +3388,10 @@ intrinsic_widths_s measure_intrinsic_widths(
         return {width,width};
     }
     if(initial_canvas_for(engine,element)) { const auto size=canvas_size(engine,element,style,padding,border,maximum); return {size.width+decoration,size.width+decoration}; }
+    if (aether_form_control_checkable_kind(element) != AETHER_CHECKABLE_NONE) {
+        const float preferred = aether_control_checkable_intrinsic_size(!style.appearance_none(), checkable_device_scale(engine, element)) + decoration;
+        return {preferred, preferred};
+    }
     if (is_opaque_single_line_control(element)) {
         const float preferred = std::min(maximum, 180.f + decoration);
         return {preferred, preferred};

@@ -78,6 +78,15 @@ a[href], area[href] { cursor: pointer; }
 label { cursor: default; }
 textarea { cursor: text; }
 input:is([type="checkbox" i], [type="radio" i], [type="submit" i], [type="button" i], [type="reset" i], [type="range" i], [type="file" i], [type="color" i]) { cursor: default; }
+/* UA-CB: Blink html.css:811-842 / :902-907 (the AppearanceBase branches are not Chrome's default). With appearance:none these are
+   what remains of the control; with the native appearance the post-cascade theme step (style_runtime_core.cpp) resets padding,
+   border and radius anyway. */
+input:is([type="checkbox" i], [type="radio" i]) { padding: 0; background-color: transparent; border: none; margin: 3px 3px 3px 4px; }
+input[type="radio" i] { margin: 3px 3px 0 5px; }
+/* Chrome computes `fieldtext` (black in the light scheme) for checkbox/radio and `graytext`-like rgb(84,84,84) when disabled
+   (measured, work/UA-CB/scratch/m1.json); the engine has no system colors, same stand-in policy as the input rule above. */
+input:is([type="checkbox" i], [type="radio" i]) { color: #000000; }
+input:is([type="checkbox" i], [type="radio" i])[disabled] { color: #545454; }
 input[type="image" i] { cursor: pointer; }
 input[disabled], textarea[disabled], select[disabled], button[disabled], input:disabled, textarea:disabled, select:disabled { cursor: default; }
 /* UA-C 3: replaced elements and controls clip their overflow (computed `clip`, no scroll container, no layout effect).

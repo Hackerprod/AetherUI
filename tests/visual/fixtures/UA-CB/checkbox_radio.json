@@ -1,0 +1,29 @@
+{
+  "viewports": [
+    [
+      400,
+      300
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "xfail": [
+    {
+      "id": "pixels:edge-away:#w20",
+      "reason": "Anti-aliasing of the painter's primitives vs Skia on a rounded/rotated shape: the checked 20x20 check mark and 2px-radius corners is built from existing paint primitives only (rounded fill/stroke, PUSH_TRANSFORM + rect), so its edge pixels differ from Skia's stroker by up to 40 of 255 levels (Chrome 159 measured at DSF 1, work/UA-CB/validation.md section A3: join worst pixel 15% for the check mark). Box geometry, interior colours and the 1px border of the square are exact."
+    },
+    {
+      "id": "pixels:edge-away:#fcb2",
+      "reason": "Anti-aliasing of the painter's primitives vs Skia on a rounded/rotated shape: the checked 20x20 check mark and corners on the dark row is built from existing paint primitives only (rounded fill/stroke, PUSH_TRANSFORM + rect), so its edge pixels differ from Skia's stroker by up to 40 of 255 levels (Chrome 159 measured at DSF 1, work/UA-CB/validation.md section A3: join worst pixel 15% for the check mark). Box geometry, interior colours and the 1px border of the square are exact."
+    },
+    {
+      "id": "pixels:edge-away:#stysr",
+      "reason": "Anti-aliasing of the painter's primitives vs Skia on a rounded/rotated shape: the radio ring/disc (circle edge) is built from existing paint primitives only (rounded fill/stroke, PUSH_TRANSFORM + rect), so its edge pixels differ from Skia's stroker by up to 66 of 255 levels (Chrome 159 measured at DSF 1, work/UA-CB/validation.md section A3: join worst pixel 15% for the check mark). Box geometry, interior colours and the 1px border of the square are exact."
+    },
+    {
+      "id": "pixels:edge-away:#bare2r",
+      "reason": "Not the theme painter: appearance:none radio with `border:2px solid; border-radius:50%` goes through the ordinary border/radius path, whose circular 2px ring anti-aliasing differs from Skia by up to 46 levels (pre-existing border-radius painting gap, outside UA-CB)."
+    }
+  ]
+}
