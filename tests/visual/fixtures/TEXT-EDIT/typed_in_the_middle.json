@@ -1,0 +1,25 @@
+{
+  "viewports": [
+    [
+      240,
+      60
+    ]
+  ],
+  "fonts": [
+    "Arial"
+  ],
+  "edit": {
+    "id": "i",
+    "ops": [
+      {
+        "selection": [
+          2,
+          2
+        ]
+      },
+      {
+        "type": "X"
+      }
+    ]
+  }
+}

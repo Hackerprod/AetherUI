@@ -392,6 +392,9 @@ public sealed partial class UiDocumentHost
         }
 
         RestartCaretBlink();
+        // The focus ring and the caret are painted from the focused element, not from a style: a `:focus` rule-less control resolves no style
+        // impact, so without this the new focus would only be painted by the next unrelated invalidation (found by the TEXT-EDIT visual fixtures).
+        _invalidation |= VisualInvalidation.DisplayList;
         InvalidateVisual();
     }
 

@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using AetherUI.Core.Native;
 using AetherUI.Css;
 using AetherUI.Dom;
+using AetherUI.Events;
 using AetherUI.Layout;
 using AetherUI.Primitives;
 using AetherUI.Runtime;
@@ -126,8 +127,37 @@ internal static class Program
         host.SetViewport(w, h, dpr);
 
         var frames = 0;
+        string? editTargetId = null;
         do { host.Render(); frames++; } while ((host.NeedsRender || host.HasActiveTransitions) && frames < 8);
         if (host.NeedsRender || host.HasActiveTransitions) return Fail(3, $"render did not settle after {frames} frames");
+
+        // TEXT-EDIT P1: "--edit <id> [--edit-ops S:a,b;T:text;B:n;D:n]" focuses a text control and replays what a user does through the host
+        // (S = setSelectionRange, T = typed text, B = Backspace presses, D = Delete presses), like the fixture's "edit" key does in Chrome through focus()
+        // + setSelectionRange / execCommand. The caret stays visible (no blink interval is set on this host).
+        if (o.Edit is not null)
+        {
+            var editDocument = host.Document ?? throw new InvalidOperationException("no document after render");
+            var editTarget = ResolveTarget(editDocument, o.Edit) ?? throw new InvalidOperationException("edit target not found: " + o.Edit);
+            if (!host.FocusElement(editTarget)) throw new InvalidOperationException("edit target cannot take the focus: " + o.Edit);
+            foreach (var op in (o.EditOps ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var value = op[2..];
+                switch (op[0])
+                {
+                    case 'S':
+                        var range = value.Split(',');
+                        host.SetTextSelection(int.Parse(range[0], CultureInfo.InvariantCulture), int.Parse(range[1], CultureInfo.InvariantCulture));
+                        break;
+                    case 'T': host.TextInput(value); break;
+                    case 'B': for (var i = int.Parse(value, CultureInfo.InvariantCulture); i > 0; i--) host.KeyPressed(UiKey.Backspace); break;
+                    case 'D': for (var i = int.Parse(value, CultureInfo.InvariantCulture); i > 0; i--) host.KeyPressed(UiKey.Delete); break;
+                    default: throw new InvalidOperationException("unknown edit operation: " + op);
+                }
+            }
+            do { host.Render(); frames++; } while ((host.NeedsRender || host.HasActiveTransitions) && frames < 24);
+            if (host.NeedsRender || host.HasActiveTransitions) return Fail(3, $"render did not settle after the edit setup ({frames} frames)");
+            editTargetId = o.Edit;
+        }
 
         // P0-11: programmatic scroll offsets ("id=x,y;id=x,y", applied in order, outer containers first), then settle again so the
         // frame is produced by the host's incremental scroll render path.
@@ -211,6 +241,9 @@ internal static class Program
             ok = true, width = w, height = h, dpr, dpiAwarenessSet = dpiOk, frames, abi,
             overflowX = layout.ViewportOverflowX.ToString(), overflowY = layout.ViewportOverflowY.ToString(),
             elements, text, hits, hitsNative, doc = docSize, scrollbars,
+            // TEXT-EDIT P1: the focused control's horizontal scroll (CSS px) and selection (min, max), only for fixtures with an "edit" key.
+            edit = editTargetId is null || host.GetTextSelection() is not { } sel ? null
+                : new { id = editTargetId, sl = host.TextScrollOffset / dpr, ss = Math.Min(sel.Anchor, sel.Focus), se = Math.Max(sel.Anchor, sel.Focus) },
         }, Json));
         Console.WriteLine(JsonSerializer.Serialize(new { ok = true, width = w, height = h, elements = elements.Count, text = text.Count, abi }, Json));
         return 0;
@@ -373,11 +406,11 @@ internal static class Program
     private static double[] Rgba(ColorRgba c) =>
         [Math.Round(c.R * 255.0, 3), Math.Round(c.G * 255.0, 3), Math.Round(c.B * 255.0, 3), Math.Round(c.A, 4)];
 
-    private sealed record Options(bool PrintAbi, string Html, int Width, int Height, string OutPng, string OutJson, float Dpr, string? Scroll = null, string? Points = null, string? DumpTree = null, string? ScrollSteps = null, bool Scrollbars = false)
+    private sealed record Options(bool PrintAbi, string Html, int Width, int Height, string OutPng, string OutJson, float Dpr, string? Scroll = null, string? Points = null, string? DumpTree = null, string? ScrollSteps = null, bool Scrollbars = false, string? Edit = null, string? EditOps = null)
     {
         public static Options? Parse(string[] args)
         {
-            string? html = null, png = null, json = null, scroll = null, points = null, dump = null, steps = null; int w = 0, h = 0; float dpr = 1; var printAbi = false; var scrollbars = false;
+            string? html = null, png = null, json = null, scroll = null, points = null, dump = null, steps = null, edit = null, editOps = null; int w = 0, h = 0; float dpr = 1; var printAbi = false; var scrollbars = false;
             for (var i = 0; i < args.Length; i++)
             {
                 string Next() => i + 1 < args.Length ? args[++i] : throw new ArgumentException("missing value for " + args[i]);
@@ -394,6 +427,8 @@ internal static class Program
                     case "--points": points = Next(); break;
                     case "--dump-tree": dump = Next(); break;
                     case "--scroll-steps": steps = Next(); break;
+                    case "--edit": edit = Next(); break;
+                    case "--edit-ops": editOps = Next(); break;
                     case "--scrollbars": scrollbars = Next().Equals("classic", StringComparison.OrdinalIgnoreCase); break;
                     case "--driver": if (!Next().Equals("warp", StringComparison.OrdinalIgnoreCase)) return null; break;
                     default: return null;
@@ -402,7 +437,7 @@ internal static class Program
             if (printAbi) return new Options(true, "", 0, 0, "", "", 1);
             if (dump is not null && json is null) json = dump;  // --dump-tree replaces --out-json
             if (html is null || png is null || json is null || w < 16 || h < 16 || w > 8192 || h > 8192 || dpr <= 0) return null;
-            return new Options(false, html, w, h, png, json, dpr, scroll, points, dump, steps, scrollbars);
+            return new Options(false, html, w, h, png, json, dpr, scroll, points, dump, steps, scrollbars, edit, editOps);
         }
     }
 }

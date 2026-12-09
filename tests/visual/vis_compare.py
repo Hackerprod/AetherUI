@@ -4,6 +4,7 @@ Every deviation becomes a Finding with a stable id, so a fixture json can list i
   elements:missing:<key>  elements:extra:<key>  box:<key>  style:<key>:<prop>  hit:<x>,<y>
   text:<owner>:missing|extra|lines  text:<owner>:<n>:words|x|y|w
   scroll:<key>:sw|sh|cw|ch|ox|oy  scroll:doc:sw|sh  (P0-11, only when BOTH sides carry the metric keys)
+  edit:caret:x|top|bottom|count|missing  edit:scroll  edit:selection  (TEXT-EDIT P1, only fixtures with an "edit" key)
   size  pixels:alpha  pixels:flat:<key>  pixels:edge-away:<key>  pixels:edge-safety  pixels:text-bbox:<owner>:<n>  pixels:text-ink
 """
 from __future__ import annotations
@@ -492,3 +493,89 @@ def apply_xfail(findings: list[Finding], entries: list[dict], viewport: str):
             expected.append((f, applicable[hit]["reason"]))
     xpass = [e for i, e in enumerate(applicable) if i not in matched]
     return unexpected, expected, xpass
+
+
+# ------------------------------------------------------------------------------------------------ TEXT-EDIT P1: caret / scroll gate
+def _caret_columns(rgb, box, min_run: int):
+    """Columns inside the given box (the control's border box inset by the focus ring) that hold a dark vertical run of at least `min_run` px (a caret is taller than any glyph stem of the
+    fixture font). Returns [(x, top, bottom_exclusive)] with adjacent columns of one caret merged to the left-most; values in device px.
+    VIS-03 note: the harness still does not compare the control's text; this gate is the only check of what the engine paints for the caret."""
+    x0, y0 = max(0, int(math.floor(box[0]))), max(0, int(math.floor(box[1])))
+    x1, y1 = min(rgb.shape[1], int(math.ceil(box[0] + box[2]))), min(rgb.shape[0], int(math.ceil(box[1] + box[3])))
+    sub = rgb[y0:y1, x0:x1].astype(int)
+    luma = (sub[:, :, 0] * 299 + sub[:, :, 1] * 587 + sub[:, :, 2] * 114) // 1000
+    dark = luma < 110
+    found = []
+    for cx in range(dark.shape[1]):
+        col = dark[:, cx]
+        best, run, start, best_start = 0, 0, 0, 0
+        for cy in range(len(col)):
+            if col[cy]:
+                if run == 0:
+                    start = cy
+                run += 1
+                if run > best:
+                    best, best_start = run, start
+            else:
+                run = 0
+        if best >= min_run:
+            found.append((x0 + cx, y0 + best_start, y0 + best_start + best))
+    return found
+
+
+def mask_control(chrome_rgb, aether_rgba, chrome_geo: dict, key: str, dpr: float, margin: float = 4.0):
+    """Copies of both images with the control's border box (+margin css px) blanked to white, for the pixel gates (see run_case)."""
+    box = next((e for e in chrome_geo["elements"] if e["key"] == key), None)
+    c, a = chrome_rgb.copy(), aether_rgba.copy()
+    if box is None:
+        return c, a
+    x0 = max(0, int(math.floor((box["x"] - margin) * dpr)))
+    y0 = max(0, int(math.floor((box["y"] - margin) * dpr)))
+    x1 = min(c.shape[1], int(math.ceil((box["x"] + box["w"] + margin) * dpr)))
+    y1 = min(c.shape[0], int(math.ceil((box["y"] + box["h"] + margin) * dpr)))
+    c[y0:y1, x0:x1] = 255
+    a[y0:y1, x0:x1] = 255
+    return c, a
+
+
+def compare_edit(chrome_rgb, aether_rgb, chrome_geo: dict, aether_geo: dict, spec: dict, dpr: float, tol: dict) -> Result:
+    """Caret rectangle (+-1 device px, both ends), horizontal scroll (+-1 px) and selection (exact) of the control named by the fixture's "edit" key."""
+    res = Result()
+    edit = spec["edit"]
+    key = "#" + edit["id"]
+    box = next((e for e in chrome_geo["elements"] if e["key"] == key), None)
+    if box is None:
+        res.findings.append(Finding("edit:caret:missing", f"{key} is not in the Chrome element list"))
+        return res
+    # Chrome's focus ring (2 px dark, drawn over the border) forms dark vertical runs at the box edges: search inside the box inset by `inset` css px.
+    inset = float(edit.get("inset", 3.0))
+    rect = ((box["x"] + inset) * dpr, (box["y"] + inset) * dpr, max(0.0, box["w"] - 2 * inset) * dpr, max(0.0, box["h"] - 2 * inset) * dpr)
+    min_run = int(edit.get("caret_min_run", 18))
+    c = _caret_columns(chrome_rgb, rect, min_run)
+    a = _caret_columns(aether_rgb[:, :, :3], rect, min_run)
+    res.stats["edit_caret"] = {"chrome": c, "aether": a}
+    expect = edit.get("caret", True)
+    if not expect:
+        if c or a:
+            res.findings.append(Finding("edit:caret:count", f"no caret expected, chrome {c}, aether {a}"))
+    elif len(c) != 1 or len(a) != 1:
+        res.findings.append(Finding("edit:caret:count", f"expected one caret column per side, chrome {c}, aether {a}"))
+    else:
+        lim = float(edit.get("caret_tolerance", 1.0)) * max(1.0, dpr)
+        (cx, ct, cb), (ax, at, ab) = c[0], a[0]
+        if abs(cx - ax) > lim:
+            res.findings.append(Finding("edit:caret:x", f"caret column chrome {cx}, aether {ax}"))
+        if abs(ct - at) > lim:
+            res.findings.append(Finding("edit:caret:top", f"caret top chrome {ct}, aether {at}"))
+        if abs(cb - ab) > lim:
+            res.findings.append(Finding("edit:caret:bottom", f"caret bottom chrome {cb}, aether {ab}"))
+    ce, ae = chrome_geo.get("edit"), aether_geo.get("edit")
+    if ce and ae:
+        res.stats["edit_scroll"] = {"chrome": ce["sl"], "aether": ae["sl"]}
+        if abs(ce["sl"] - ae["sl"]) > float(edit.get("scroll_tolerance", 1.0)):
+            res.findings.append(Finding("edit:scroll", f"scrollLeft chrome {ce['sl']}, aether {ae['sl']}"))
+        if (ce["ss"], ce["se"]) != (ae["ss"], ae["se"]):
+            res.findings.append(Finding("edit:selection", f"selection chrome {(ce['ss'], ce['se'])}, aether {(ae['ss'], ae['se'])}"))
+    elif ce or ae:
+        res.findings.append(Finding("edit:selection", f"only one side reports the edit state (chrome {bool(ce)}, aether {bool(ae)})"))
+    return res

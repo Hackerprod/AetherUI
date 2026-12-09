@@ -84,6 +84,8 @@ def run_case(ctx: Context, item: str, name: str, html: Path, spec: dict, w: int,
     # SCROLL-GUTTER: "scrollbars": "classic" drops --hide-scrollbars for Chrome and enables the classic scrollbar model in the engine.
     classic = spec.get("scrollbars") == "classic"
     points = spec.get("hit_points") or []
+    # TEXT-EDIT P1: optional "edit" {id, selection:[a,b], caret_min_run, caret, ...}: focus + selection on both sides, the caret / scroll gate below.
+    edit = spec.get("edit") or None
     t0 = time.time()
     if ctx.use_expected:
         if not (exp_png.is_file() and exp_geo.is_file()):
@@ -94,7 +96,7 @@ def run_case(ctx: Context, item: str, name: str, html: Path, spec: dict, w: int,
         chrome_geo = ctx.chrome.capture(chrome_html or html, w, h, tag.replace("@", "_"), chrome_png,
                                         scroll=scroll, metrics=metrics, points=points, dpr=dpr, classic=classic,
                                         viewport_bar=bool(spec.get("viewport_scrollbar")),
-                                        extra_style=spec.get("style_extra") or [])
+                                        extra_style=spec.get("style_extra") or [], edit=edit)
         if ctx.update:
             exp_png.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(chrome_png, exp_png)
@@ -107,7 +109,7 @@ def run_case(ctx: Context, item: str, name: str, html: Path, spec: dict, w: int,
 
     aether_png, aether_json = out / f"{name}@{vp}.aether.png", out / f"{name}@{vp}.aether.json"
     aether = vis_env.aether_capture(ctx.exe, html, pw, ph, aether_png, aether_json, ctx.work, tag.replace("@", "_"),
-                                    scroll=scroll, points=points, dpr=dpr, classic=classic)
+                                    scroll=scroll, points=points, dpr=dpr, classic=classic, edit=edit)
     t2 = time.time()
 
     tol = vc.load_tolerances(ctx.tol_default, spec)
@@ -117,12 +119,22 @@ def run_case(ctx: Context, item: str, name: str, html: Path, spec: dict, w: int,
     txt = vc.compare_text(chrome_geo, aether, tol)
     c_rgb = np.asarray(Image.open(chrome_png).convert("RGB"))
     a_rgba = np.asarray(Image.open(aether_png).convert("RGBA"))
+    c_pix, a_pix = c_rgb, a_rgba
+    if edit:
+        # VIS-03: the value text, the caret and the UA focus ring of a form control are not comparable pixel by pixel (DirectWrite vs Skia glyphs, different
+        # focus ring painter); the control's border box (+4 css px for the ring) is blanked on both sides for the pixel gates and checked by the edit gates.
+        c_pix, a_pix = vc.mask_control(c_rgb, a_rgba, chrome_geo, "#" + edit["id"], dpr)
     if dpr == 1:
-        pix, diff = vc.compare_pixels(c_rgb, a_rgba, chrome_geo, tol, aether.get("scrollbars"))
+        pix, diff = vc.compare_pixels(c_pix, a_pix, chrome_geo, tol, aether.get("scrollbars"))
     else:
-        pix, diff = vc.compare_pixels(c_rgb, a_rgba, vc.scale_geometry(chrome_geo, dpr), tol,
+        pix, diff = vc.compare_pixels(c_pix, a_pix, vc.scale_geometry(chrome_geo, dpr), tol,
                                       vc.scale_rects(aether.get("scrollbars"), dpr))
     findings = geo.findings + txt.findings + pix.findings
+    caret_stats = {}
+    if edit:
+        caret = vc.compare_edit(c_rgb, a_rgba, chrome_geo, aether, spec, dpr, tol)
+        findings += caret.findings
+        caret_stats = caret.stats
     Image.fromarray(diff).save(out / f"{name}@{vp}.diff.png")
     montage = Image.new("RGB", (pw * 3 + 8, ph), (40, 40, 40))
     montage.paste(Image.fromarray(c_rgb), (0, 0))
@@ -138,7 +150,7 @@ def run_case(ctx: Context, item: str, name: str, html: Path, spec: dict, w: int,
         "unexpected": [{"id": f.id, "detail": f.detail} for f in unexpected],
         "xfail": [{"id": f.id, "detail": f.detail, "reason": r} for f, r in expected],
         "xpass": [{"id": e["id"], "reason": e["reason"]} for e in xpass],
-        "stats": {**geo.stats, **txt.stats, **pix.stats},
+        "stats": {**geo.stats, **txt.stats, **pix.stats, **caret_stats},
         "files": {"chrome": str(chrome_png), "aether": str(aether_png), "diff": str(out / f"{name}@{vp}.diff.png"),
                   "montage": str(out / f"{name}@{vp}.cmp.png"), "aether_geometry": str(aether_json)},
         "seconds": {"chrome": round(t1 - t0, 1), "aether": round(t2 - t1, 1)},

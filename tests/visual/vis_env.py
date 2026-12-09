@@ -282,7 +282,7 @@ def tool_abi_check(exe: Path, work: Path, dll_info: dict, tag: str = "print-abi"
 
 
 def aether_capture(exe: Path, html: Path, w: int, h: int, out_png: Path, out_json: Path, work: Path, tag: str,
-                   scroll: dict | None = None, points: list | None = None, dpr: float = 1, classic: bool = False) -> dict:
+                   scroll: dict | None = None, points: list | None = None, dpr: float = 1, classic: bool = False, edit: dict | None = None) -> dict:
     """DPI-01: w,h are PHYSICAL pixels (the capture tool renders at dpi 1 and the engine scales by `dpr`); dpr is appended only when != 1,
     so the command line of every pre-existing fixture is unchanged."""
     out_png.parent.mkdir(parents=True, exist_ok=True)
@@ -297,6 +297,20 @@ def aether_capture(exe: Path, html: Path, w: int, h: int, out_png: Path, out_jso
         cmd += ["--scroll", ";".join(f"{k}={v[0]},{v[1]}" for k, v in scroll.items())]
     if points:
         cmd += ["--points", ";".join(f"{p[0]},{p[1]}" for p in points)]
+    if edit:  # TEXT-EDIT P1: focus the control and replay its operations (S:a,b | T:text | B:n | D:n, ';' separated)
+        ops = []
+        for op in edit.get("ops", []):
+            if "selection" in op:
+                ops.append(f"S:{op['selection'][0]},{op['selection'][1]}")
+            if "type" in op:
+                ops.append("T:" + op["type"])
+            if op.get("backspace"):
+                ops.append(f"B:{op['backspace']}")
+            if op.get("delete"):
+                ops.append(f"D:{op['delete']}")
+        cmd += ["--edit", edit["id"]]
+        if ops:
+            cmd += ["--edit-ops", ";".join(ops)]
     rc, data = run_tool_json(cmd, work, tag)
     if rc == 5:
         raise SetupError(f"capture tool: ABI mismatch or native load failure: {data.get('error')}")

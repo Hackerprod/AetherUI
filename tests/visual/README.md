@@ -184,6 +184,17 @@ Fixture rules (from the validation):
     DirectWrite host and Chrome (`Última actividad`, Greek): control rows (`#k1`, `#k2`) with the same ASCII letters and no transform deviate by the same amount and carry the same strict xfail. Out of scope: `lang` dependent casing
     (tr, az, lt, el, nl), full-width / full-size-kana, ICU word-break capitalize (hyphen, dot, NBSP restart a word in Chrome; the engine restarts only at the six ASCII whitespace bytes).
 
+17. Text editing (TEXT-EDIT P1, `fixtures/TEXT-EDIT`). Fixture key `"edit": {"id": "<input id>", "ops": [{"selection": [a, b]} | {"type": "text"} | {"backspace": n} | {"delete": n}, ...], "caret": true, "caret_min_run": 18, "caret_tolerance": 1, "scroll_tolerance": 1}`:
+    both sides focus the control and replay the operations in order (Chrome: `focus()`, `setSelectionRange`, `document.execCommand('insertText' | 'delete' | 'forwardDelete')`, run once in the wrapper with
+    `--disable-blink-features=CaretBlinking` so the caret phase is pinned visible; engine: `VisCapture --edit <id> --edit-ops "S:a,b;T:text;B:n;D:n"` through `UiDocumentHost.FocusElement / SetTextSelection / TextInput / KeyPressed`, native ABI 0.50, caret blink off by default).
+    New gates (only for fixtures that declare `edit`): `edit:caret:x|top|bottom|count` (the single dark 1 px column of at least `caret_min_run` px inside the control's border box inset by `inset` = 3 css px (Chrome's 2 px focus ring), found in BOTH screenshots, +-1 device px),
+    `edit:scroll` (the control's `scrollLeft`, +-1 px) and `edit:selection` (exact). The control's value TEXT is still not compared (VIS-03; this gate set works around it, it does not fix it): for such fixtures the control's border box plus 4 css px
+    (glyph pixels DirectWrite vs Skia, the UA focus ring painter) is blanked in both images before the pixel gates, every other pixel is still compared. The key exists only in fixtures that declare it, so every other expected file and command line is unchanged.
+    Fixtures: Arial only, longhand font properties (the `font` shorthand is not supported yet, P1-11), keep the caret the only dark vertical run of that height (fonts up to ~24 px). Scroll fixtures start from an EMPTY control and type, because
+    Chrome reveals the caret on a user edit with `ScrollAlignment::ToEdgeIfNeeded` (editor.cc:525-533, the path ported here) but on `focus()` with `CenterIfNeeded` (html_input_element.cc:370-374, P2) and not at all on `setSelectionRange`
+    (measured in Chrome 159: focus with a restored caret at 16 of 36 characters gives scrollLeft 111 = prefix - 44, a typed caret gives prefix - 90). A selection RANGE paints a highlight in Chrome and nothing in the engine until P2a, so no fixture uses one.
+    Out of reach of this harness (covered by `aether.text-edit-*` and the .NET tests): clicks, key presses other than Backspace / Delete, blink.
+
 ## Synthetic fonts (P0-08/P0-09)
 
 `fonts/*.ttf` are tiny TrueType fonts of filled rectangles with known advances (units-per-em 1000): `aethersyn-400/900` (A 600/700, B 500/600, C 400/500, space 300),

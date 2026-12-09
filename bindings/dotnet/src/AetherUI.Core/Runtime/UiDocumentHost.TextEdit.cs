@@ -81,7 +81,7 @@ public sealed partial class UiDocumentHost
         return (state.Anchor, state.Focus);
     }
 
-    /// <summary>Sets the selection of the focused text input (<c>setSelectionRange</c>); offsets are clamped to the value. False when no text input is focused.</summary>
+    /// <summary>Sets the selection of the focused text input (<c>setSelectionRange</c>, which does not scroll); offsets are clamped to the value. False when no text input is focused.</summary>
     public bool SetTextSelection(int anchor, int focus)
     {
         ThrowIfDisposed();
@@ -90,7 +90,8 @@ public sealed partial class UiDocumentHost
         var outcome = NativeTextEdit.SetSelection(state.Value, state.Anchor, state.Focus, Math.Max(0, anchor), Math.Max(0, focus));
         state.Anchor = outcome.Anchor;
         state.Focus = outcome.Focus;
-        AfterSelectionChange(state);
+        // Blink's setSelectionRange does not scroll the caret into view (measured in Chrome 159); only user edits and focus do.
+        AfterSelectionChange(state, reveal: false);
         return true;
     }
 
@@ -287,9 +288,9 @@ public sealed partial class UiDocumentHost
         InvalidateLayout();
     }
 
-    private void AfterSelectionChange(TextEditState state)
+    private void AfterSelectionChange(TextEditState state, bool reveal = true)
     {
-        if (state.Element is { } element) RevealCaret(element, state);
+        if (reveal && state.Element is { } element) RevealCaret(element, state);
         RestartCaretBlink();
         InvalidateDisplayList();
     }
