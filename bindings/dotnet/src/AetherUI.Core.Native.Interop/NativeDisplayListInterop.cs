@@ -17,6 +17,11 @@ public sealed class NativeDisplayListInterop : IDisposable
     private readonly GCHandle _self;
     private readonly int _commandSize;
     private IntPtr _builder;
+    // TEXT-EDIT P1: aether_font_metrics_fn of the edit view (the caret is as tall as ascent + descent).
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int FontMetricsDelegate(IntPtr style, IntPtr output, IntPtr userData);
+    private Func<NativeComputedStyle, NativeFontMetrics?>? _fontMetrics;
+    private readonly FontMetricsDelegate _fontMetricsDelegate;
 
     public NativeDisplayListInterop(Func<string, NativeComputedStyle, float, NativeTextMetrics> measure,
         Func<string, (float Width, float Height)?>? imageDimensions = null)
@@ -26,6 +31,7 @@ public sealed class NativeDisplayListInterop : IDisposable
         _measureDelegate = Measure;
         _imageDimensions = imageDimensions;
         _imageDimensionsDelegate = imageDimensions is null ? null : ImageDimensions;
+        _fontMetricsDelegate = FontMetricsCallback;
         _self = GCHandle.Alloc(this);
         Throw(NativeMethods.DisplayListBuilderCreate(Marshal.GetFunctionPointerForDelegate(_measureDelegate),
             GCHandle.ToIntPtr(_self), out _builder));
@@ -64,6 +70,98 @@ public sealed class NativeDisplayListInterop : IDisposable
     {
         ObjectDisposedException.ThrowIf(_builder == IntPtr.Zero, this);
         NativeMethods.DisplayListBuilderSetTransitionRuntime(_builder, runtime);
+    }
+
+    /// <summary>Optional provider of the primary font's ascent / descent for the caret height (Blink: the text fragment is ascent + descent tall). Null = the measurer strut is used.</summary>
+    public void SetFontMetricsProvider(Func<NativeComputedStyle, NativeFontMetrics?>? provider) => _fontMetrics = provider;
+
+    private static int FontMetricsCallback(IntPtr style, IntPtr output, IntPtr userData)
+    {
+        const int invalidArgument = -6;
+        try
+        {
+            var self = (NativeDisplayListInterop)GCHandle.FromIntPtr(userData).Target!;
+            var provider = self._fontMetrics;
+            if (provider is null || output == IntPtr.Zero) return invalidArgument;
+            var current = Marshal.PtrToStructure<NativeFontMetrics>(output);
+            if (current.Size < (uint)Marshal.SizeOf<NativeFontMetrics>()) return invalidArgument;
+            var answer = provider(StyleRuntimeInterop.ReadStylePointer(style));
+            if (answer is null) return invalidArgument;
+            Marshal.StructureToPtr(current with { Ascent = answer.Value.Ascent, Descent = answer.Value.Descent, XHeight = answer.Value.XHeight }, output, false);
+            return 0;
+        }
+        catch { return invalidArgument; }
+    }
+
+    private const uint ViewCaretVisible = 1;
+
+    private unsafe NativeTextEditView MakeView(char* value, int length, int anchor, int focus, float scrollX, bool caretVisible) => new()
+    {
+        Size = (uint)sizeof(NativeTextEditView),
+        Flags = caretVisible ? ViewCaretVisible : 0,
+        Value = (IntPtr)value,
+        ValueLength = (nuint)length,
+        Anchor = anchor,
+        Focus = focus,
+        ScrollX = scrollX,
+        FontMetrics = _fontMetrics is null ? IntPtr.Zero : Marshal.GetFunctionPointerForDelegate(_fontMetricsDelegate),
+        FontMetricsUserData = _fontMetrics is null ? IntPtr.Zero : GCHandle.ToIntPtr(_self),
+    };
+
+    /// <summary>
+    /// TEXT-EDIT P1 (ABI 0.50): the host's snapshot of the focused text control for the next builds (caret, horizontal scroll). The engine copies
+    /// <paramref name="value"/>. Offsets are UTF-16 units. <see cref="ClearTextEditView"/> restores the historic end-of-text caret.
+    /// </summary>
+    public unsafe void SetTextEditView(IntPtr element, string value, int anchor, int focus, float scrollX, bool caretVisible)
+    {
+        ObjectDisposedException.ThrowIf(_builder == IntPtr.Zero, this);
+        fixed (char* pointer = value)
+        {
+            var view = MakeView(pointer, value.Length, anchor, focus, scrollX, caretVisible);
+            Throw(NativeMethods.DisplayListBuilderSetTextEditView(_builder, element, in view));
+        }
+    }
+
+    public void ClearTextEditView()
+    {
+        ObjectDisposedException.ThrowIf(_builder == IntPtr.Zero, this);
+        Throw(NativeMethods.DisplayListBuilderClearTextEditView(_builder, IntPtr.Zero, IntPtr.Zero));
+    }
+
+    /// <summary>Caret offset (UTF-16 units) for a click at <paramref name="x"/> (layout space: the point minus the ancestors' scroll offsets).</summary>
+    public unsafe int TextEditOffsetAtPoint(NativeLayoutResult layout, NativeStyleMap styles, IntPtr element, string value, int anchor, int focus, float scrollX, float x)
+    {
+        ObjectDisposedException.ThrowIf(_builder == IntPtr.Zero, this);
+        fixed (char* pointer = value)
+        {
+            var view = MakeView(pointer, value.Length, anchor, focus, scrollX, false);
+            Throw(NativeMethods.DisplayListBuilderTextEditOffsetAtPoint(_builder, layout.Handle, styles.Handle, element, in view, x, out var offset));
+            return offset;
+        }
+    }
+
+    /// <summary>The caret rectangle of <paramref name="offset"/> as painted, in layout space.</summary>
+    public unsafe NativeRect TextEditCaretRect(NativeLayoutResult layout, NativeStyleMap styles, IntPtr element, string value, int anchor, int focus, float scrollX, int offset)
+    {
+        ObjectDisposedException.ThrowIf(_builder == IntPtr.Zero, this);
+        fixed (char* pointer = value)
+        {
+            var view = MakeView(pointer, value.Length, anchor, focus, scrollX, false);
+            Throw(NativeMethods.DisplayListBuilderTextEditCaretRect(_builder, layout.Handle, styles.Handle, element, in view, offset, out var rect));
+            return rect;
+        }
+    }
+
+    /// <summary>The scroll offset that keeps the caret of <paramref name="offset"/> visible, starting from <paramref name="scrollX"/>.</summary>
+    public unsafe float TextEditReveal(NativeLayoutResult layout, NativeStyleMap styles, IntPtr element, string value, int anchor, int focus, float scrollX, int offset)
+    {
+        ObjectDisposedException.ThrowIf(_builder == IntPtr.Zero, this);
+        fixed (char* pointer = value)
+        {
+            var view = MakeView(pointer, value.Length, anchor, focus, scrollX, false);
+            Throw(NativeMethods.DisplayListBuilderTextEditReveal(_builder, layout.Handle, styles.Handle, element, in view, offset, out var scroll));
+            return scroll;
+        }
     }
 
     private IReadOnlyList<NativePaintCommand> ReadList(IntPtr list)

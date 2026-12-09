@@ -27,7 +27,7 @@ extern "C" {
  * ABI 1.0, a major-version change denotes an incompatible ABI.
  */
 #define AETHER_ABI_VERSION_MAJOR 0u
-#define AETHER_ABI_VERSION_MINOR 49u
+#define AETHER_ABI_VERSION_MINOR 50u
 #define AETHER_ABI_VERSION_PATCH 0u
 
 #define AETHER_ABI_VERSION_MAKE(major, minor, patch) \
@@ -59,6 +59,9 @@ typedef uint64_t aether_capabilities_t;
 /* aether_layout_result_get_inline_fragment_count / aether_layout_result_get_inline_fragment: the per-line rectangles of non-atomic inline
    elements (INL-01b), ABI 0.49. */
 #define AETHER_CAPABILITY_INLINE_FRAGMENTS (UINT64_C(1) << 13)
+/* aether_text_edit.h: single-line text editing, a document-independent state transformer (aether_text_edit_apply) plus caret paint and
+   geometry on the display-list builder (aether_display_list_builder_set_text_edit_view / _text_edit_*), TEXT-EDIT P1, ABI 0.50. */
+#define AETHER_CAPABILITY_TEXT_EDIT (UINT64_C(1) << 14)
 #define AETHER_CAPABILITY_DOM           (UINT64_C(1) << 0)
 #define AETHER_CAPABILITY_STYLE_RUNTIME (UINT64_C(1) << 1)
 #define AETHER_CAPABILITY_LAYOUT        (UINT64_C(1) << 2)

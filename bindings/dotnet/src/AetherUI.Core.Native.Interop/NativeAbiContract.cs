@@ -6,18 +6,18 @@ namespace AetherUI.Core.Native;
 /// </summary>
 public static class NativeAbiContract
 {
-    public const uint ExpectedMajor = 0, ExpectedMinor = 49, ExpectedPatch = 0;
+    public const uint ExpectedMajor = 0, ExpectedMinor = 50, ExpectedPatch = 0;
     public const uint ExpectedVersion = (ExpectedMajor << 24) | (ExpectedMinor << 16) | ExpectedPatch;
-    public const string ExpectedVersionText = "0.49.0";
+    public const string ExpectedVersionText = "0.50.0";
     public const ulong RequiredCapabilities =
         (1UL << 0) | (1UL << 1) | (1UL << 2) | (1UL << 3) | (1UL << 4) | (1UL << 5) | (1UL << 6);
 
     /// <summary>
     /// Every capability bit defined by the native header the binding was written against
-    /// (bits 0..13). Bits 7/8/9/10/11/12/13 (surface, html-ltr, text-measure-options, font-faces, scrollbar-model, font-metrics, inline-fragments) are not required by the managed pipeline and are
+    /// (bits 0..14). Bits 7/8/9/10/11/12/13/14 (surface, html-ltr, text-measure-options, font-faces, scrollbar-model, font-metrics, inline-fragments, text-edit) are not required by the managed pipeline and are
     /// intentionally not required; this mask exists so the drift test notices new native bits.
     /// </summary>
-    public const ulong KnownCapabilities = 0x3FFF;
+    public const ulong KnownCapabilities = 0x7FFF;
 
     /// <summary>Validates the loaded runtime before native resources are created.</summary>
     public static int EnsureCompatible()

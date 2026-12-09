@@ -165,16 +165,40 @@ internal static class NativeAbiDriftTests
         var aether = ReadAetherHeader();
         var m = Regex.Match(aether, @"#\s*define\s+AETHER_CAPABILITY_INLINE_FRAGMENTS\s+\(\s*UINT64_C\(\s*1\s*\)\s*<<\s*(\d+)\s*\)");
         Require(m.Success && int.Parse(m.Groups[1].Value) == 13, "AETHER_CAPABILITY_INLINE_FRAGMENTS must be capability bit 13 in aether.h (ABI 0.49).");
-        Require(NativeAbiContract.KnownCapabilities == 0x3FFF, "KnownCapabilities must be 0x3FFF for ABI 0.49.");
-        Require(NativeAbiContract.ExpectedMinor == 49 && NativeAbiContract.ExpectedVersionText == "0.49.0", "NativeAbiContract must expect ABI 0.49.0.");
+        // Relaxed from == to a mask / >= when ABI 0.50 (TEXT-EDIT P1, bit 14) widened the mask to 0x7FFF and the minor to 50: the 0.49 bit and accessors are
+        // unchanged, only the "current version" pins moved (same precedent as the 0.46 .. 0.48 tests above). TextEditMirrorsHeader pins 0.50 exactly.
+        Require((NativeAbiContract.KnownCapabilities & 0x3FFF) == 0x3FFF, "KnownCapabilities must include bits 0..13 (0x3FFF since ABI 0.49; 0.50 widened the mask to 0x7FFF).");
+        Require(NativeAbiContract.ExpectedMinor >= 49, "NativeAbiContract must expect ABI 0.49 or newer.");
         var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
-        Require(minor.Success && int.Parse(minor.Groups[1].Value) == 49, "aether.h must define AETHER_ABI_VERSION_MINOR 49u.");
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) >= 49, "aether.h must define AETHER_ABI_VERSION_MINOR 49u or newer.");
         Require((NativeMethods.AbiCapabilities() & (1UL << 13)) != 0, "Loaded runtime does not advertise the inline-fragments capability.");
         Require((NativeAbiContract.RequiredCapabilities & (1UL << 13)) == 0, "RequiredCapabilities must not require the opt-in inline-fragments bit.");
         Require(Regex.IsMatch(aether, @"AETHER_API\s+int32_t\s+aether_layout_result_get_inline_fragment_count\s*\(\s*aether_layout_result_t\s+\w+\s*,\s*aether_node_t\s+\w+\s*\)"), "aether_layout_result_get_inline_fragment_count is not declared in aether.h.");
         Require(Regex.IsMatch(aether, @"AETHER_API\s+aether_status_t\s+aether_layout_result_get_inline_fragment\s*\("), "aether_layout_result_get_inline_fragment is not declared in aether.h.");
         Require(Regex.IsMatch(aether, @"uint32_t\s+size;\s*aether_rectf\s+border_box;\s*aether_thicknessf\s+border;\s*aether_thicknessf\s+padding;\s*uint32_t\s+flags;\s*uint32_t\s+line;\s*\}\s*aether_inline_fragment_t"), "aether_inline_fragment_t layout drifted from NativeInlineFragment.");
         Require(Marshal.SizeOf<NativeInlineFragment>() == 60, "NativeInlineFragment must be 60 bytes.");
+    }
+
+    /// <summary>TEXT-EDIT P1 (ABI 0.50): capability bit 14, mask 0x7FFF, the document-independent edit transformer and the builder-side view / geometry calls; not required by the pipeline.</summary>
+    internal static void TextEditMirrorsHeader()
+    {
+        var aether = ReadAetherHeader();
+        var m = Regex.Match(aether, @"#\s*define\s+AETHER_CAPABILITY_TEXT_EDIT\s+\(\s*UINT64_C\(\s*1\s*\)\s*<<\s*(\d+)\s*\)");
+        Require(m.Success && int.Parse(m.Groups[1].Value) == 14, "AETHER_CAPABILITY_TEXT_EDIT must be capability bit 14 in aether.h (ABI 0.50).");
+        Require(NativeAbiContract.KnownCapabilities == 0x7FFF, "KnownCapabilities must be 0x7FFF for ABI 0.50.");
+        Require(NativeAbiContract.ExpectedMinor == 50 && NativeAbiContract.ExpectedVersionText == "0.50.0", "NativeAbiContract must expect ABI 0.50.0.");
+        var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) == 50, "aether.h must define AETHER_ABI_VERSION_MINOR 50u.");
+        Require((NativeMethods.AbiCapabilities() & (1UL << 14)) != 0, "Loaded runtime does not advertise the text-edit capability.");
+        Require((NativeAbiContract.RequiredCapabilities & (1UL << 14)) == 0, "RequiredCapabilities must not require the opt-in text-edit bit.");
+        var edit = Regex.Replace(File.ReadAllText(Path.Combine(HeaderDirectory(), "aether_text_edit.h")), @"/\*.*?\*/", "", RegexOptions.Singleline);   // the layout checks below are comment free
+        foreach (var name in new[] { "aether_text_edit_apply", "aether_display_list_builder_set_text_edit_view", "aether_display_list_builder_text_edit_offset_at_point",
+                                     "aether_display_list_builder_text_edit_caret_rect", "aether_display_list_builder_text_edit_reveal" })
+            Require(Regex.IsMatch(edit, @"AETHER_API\s+aether_status_t\s+" + name + @"\s*\("), name + " is not declared in aether_text_edit.h.");
+        Require(Regex.IsMatch(edit, @"uint32_t\s+size;\s*aether_text_edit_command_kind_t\s+kind;\s*aether_text_edit_key_t\s+key;\s*uint32_t\s+modifiers;\s*const\s+uint16_t\*\s+text;\s*size_t\s+text_length;\s*int32_t\s+anchor;\s*int32_t\s+focus;\s*uint32_t\s+reserved\[4\];[^}]*\}\s*aether_text_edit_command_t", RegexOptions.Singleline),
+            "aether_text_edit_command_t layout drifted from NativeTextEditCommand.");
+        Require(Marshal.SizeOf<NativeTextEditCommand>() == 56 && Marshal.SizeOf<NativeTextEditResult>() == 48 && Marshal.SizeOf<NativeTextEditOptions>() == 24 && Marshal.SizeOf<NativeTextEditView>() == 72,
+            "NativeTextEdit* structs must match the C layout (command 56, result 48, options 24, view 72).");
     }
 
     internal static void EntryPointsAreExportedAndDeclared()

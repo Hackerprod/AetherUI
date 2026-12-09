@@ -95,7 +95,8 @@ AETHER_API aether_capabilities_t aether_abi_capabilities(void) {
            AETHER_CAPABILITY_FONT_FACES |
            AETHER_CAPABILITY_SCROLLBAR_MODEL |
            AETHER_CAPABILITY_FONT_METRICS |
-           AETHER_CAPABILITY_INLINE_FRAGMENTS;
+           AETHER_CAPABILITY_INLINE_FRAGMENTS |
+           AETHER_CAPABILITY_TEXT_EDIT;
 }
 
 AETHER_API size_t aether_computed_style_size(void) {

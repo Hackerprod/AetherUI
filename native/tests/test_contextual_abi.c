@@ -16,7 +16,7 @@ _Static_assert(offsetof(aether_computed_style_t,letter_spacing)==1416,"letter_sp
    ABI 0.48 (V1a) is purely additive too: aether_font_metrics_t (16 bytes) + aether_layout_set_font_metrics, capability bit 12. */
 _Static_assert(AETHER_ABI_VERSION_MINOR>=48u,"ABI 0.48 or newer (>= on purpose: 0.49 only appends)");
 /* ABI 0.49 (INL-01b) is purely additive: aether_inline_fragment_t (60 bytes) + the per-element accessors, capability bit 13. */
-_Static_assert(AETHER_ABI_VERSION_MINOR==49u,"ABI 0.49");
+_Static_assert(AETHER_ABI_VERSION_MINOR>=49u,"ABI 0.49 or newer (>= on purpose: 0.50 only appends, TEXT-EDIT P1)");
 _Static_assert(sizeof(aether_inline_fragment_t)==60,"inline fragment size");
 _Static_assert(offsetof(aether_inline_fragment_t,flags)==52,"inline fragment flags offset");
 _Static_assert(AETHER_CAPABILITY_INLINE_FRAGMENTS==(UINT64_C(1)<<13),"inline fragments capability bit");

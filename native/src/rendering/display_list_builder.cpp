@@ -18,6 +18,11 @@
 #include "background_image_geometry.h"
 #include "transform_matrix.h"
 #include "stacking.h"
+#include <aether/aether_text_edit.h>
+#include "../editing/text_edit.h"
+#include "../editing/text_edit_geometry.h"
+#include "../layout/text_spacing.h"
+#include "../css/text_transform.h"
 
 #include <functional>
 #include <algorithm>
@@ -1045,6 +1050,173 @@ static bool box_has_scrollbar_chrome(const aether_display_list_builder_s* builde
     return geometry.vertical_visible || geometry.horizontal_visible;
 }
 
+
+/* ── TEXT-EDIT P1: caret / scroll geometry of a focused single-line text control ───────────────────────────────────────────────────────────
+   Rules: src/editing/text_edit_geometry.h (Blink caret_rect.cc, shape_result.cc, scroll_into_view_util.cc, line_utils.cc). The text is the
+   host's UTF-16 value (text_edit_paint_view_s), never the DOM attribute. Prefix widths are measured with an unbounded width (the legacy caret
+   measured at content-box width, so a long value wrapped and the caret stuck at the right edge). */
+namespace {
+
+constexpr float kUnboundedMeasureWidth = 1.0e6f;   // the host measurers treat <= 0 and >= this as "do not wrap"
+
+struct text_edit_geometry_s {
+    aether_rectf content{};
+    std::string displayed;                 // what is drawn for a non-empty value (UTF-8)
+    bool empty_value = true;               // the control shows its placeholder (or nothing)
+    float device_scale = 1.f;
+    float caret_width = 1.f;
+    float text_width = 0.f;                // whole displayed value, letter-spacing included; 0 for an empty value
+    float ascent = 0.f, descent = 0.f;
+    aether::editing::caret_text_align align = aether::editing::caret_text_align::start;
+    const text_edit_paint_view_s* view = nullptr;
+    std::function<float(const std::string&)> measure;   // width of a UTF-8 string, letter-spacing included
+    std::string value8;
+    bool password = false;
+    int32_t text_transform = 0;
+    std::vector<aether::text_offset_map::entry> edits;
+
+    // UTF-16 offset of the value -> byte offset in `displayed` (Blink maps through the inline offset mapping; text-transform edits use the
+    // engine's TextOffsetMap port, password text is one bullet per scalar).
+    std::size_t displayed_offset(std::size_t offset16) const {
+        const std::size_t off8 = aether::editing::utf8_offset_of_utf16(view->value, offset16);
+        if (password) {
+            std::size_t scalars = 0;
+            for (std::size_t i = 0; i < off8 && i < value8.size(); ++i)
+                if ((static_cast<unsigned char>(value8[i]) & 0xC0) != 0x80) ++scalars;
+            return std::min(scalars * 3, displayed.size());
+        }
+        if (text_transform != 0) return std::min(aether::text_offset_map::map_source_to_transformed(edits, off8), displayed.size());
+        return std::min(off8, displayed.size());
+    }
+    float boundary_x(std::size_t offset16) const {
+        if (empty_value || offset16 == 0) return 0.f;
+        if (offset16 >= view->value.size()) return text_width;
+        return measure(displayed.substr(0, displayed_offset(offset16)));
+    }
+};
+
+static aether::editing::caret_text_align caret_align_of(int32_t text_align) {
+    using aether::editing::caret_text_align;
+    switch (text_align) {
+    case AETHER_TEXT_ALIGN_CENTER: return caret_text_align::center;
+    case AETHER_TEXT_ALIGN_END: return caret_text_align::end;
+    case AETHER_TEXT_ALIGN_LEFT: return caret_text_align::left;
+    case AETHER_TEXT_ALIGN_RIGHT: return caret_text_align::right;
+    default: return caret_text_align::start;
+    }
+}
+
+static text_edit_geometry_s make_text_edit_geometry(aether_display_list_builder_s* builder, const aether_layout_box_s* box,
+                                                    const text_edit_paint_view_s& view)
+{
+    text_edit_geometry_s g;
+    g.view = &view;
+    g.content = box->content_box;
+    g.device_scale = std::max(0.25f, static_cast<float>(builder->scale_quarters) / 4.f);
+    g.caret_width = aether::editing::bar_caret_width(g.device_scale);
+    const auto style_view = style_for_box(builder, box);
+    const auto& style = style_view.scalars();
+    g.align = caret_align_of(style.text_align);
+    auto* element = box->element;
+    g.password = false;
+    if (element) {
+        const auto type = element->attributes.find("type");
+        g.password = type != element->attributes.end() && aether::ascii_iequals(type->second, "password");
+    }
+    g.text_transform = style.text_transform;
+    g.empty_value = view.value.empty();
+    g.value8 = aether::editing::utf16_to_utf8(view.value);
+    if (!g.empty_value) {
+        if (g.password) {
+            std::size_t scalars = 0;
+            for (const char ch : g.value8) if ((static_cast<unsigned char>(ch) & 0xC0) != 0x80) ++scalars;
+            g.displayed.reserve(scalars * 3);
+            for (std::size_t i = 0; i < scalars; ++i) g.displayed.append("\xE2\x80\xA2", 3);
+        } else if (style.text_transform != 0) {
+            auto mapped = aether_apply_text_transform_mapped(g.value8, style.text_transform, true);
+            g.displayed = std::move(mapped.text);
+            g.edits = std::move(mapped.edits);
+        } else {
+            g.displayed = g.value8;
+        }
+    }
+
+    const auto measures = builder->style_pin->lookup().lookup_measures(element);
+    auto callback_style = std::make_shared<aether::style::CallbackStyleCopy>();
+    const auto copy_status = callback_style->prepare(style_view);
+    if (copy_status == AETHER_ERROR_OUT_OF_MEMORY) throw std::bad_alloc();
+    if (copy_status != AETHER_OK) throw std::runtime_error("Cannot copy callback style");
+    const float used_line_height = measure_used_line_height(measures ? &*measures : nullptr, style);
+    const auto contextual_measurer = builder->contextual_text_measurer;
+    const auto measurer = builder->text_measurer;
+    void* const callback_data = contextual_measurer ? builder->contextual_text_measurer_data : builder->text_measurer_data;
+    const float letter_spacing = style.letter_spacing;
+    const auto raw_measure = [=](const char* text, float line_height) {
+        return contextual_measurer ? contextual_measurer(text, callback_style->get(), line_height, kUnboundedMeasureWidth, callback_data)
+                                   : measurer(text, callback_style->get(), kUnboundedMeasureWidth, callback_data);
+    };
+    g.measure = [builder, raw_measure, used_line_height, letter_spacing](const std::string& text) {
+        if (text.empty()) return 0.f;
+        const auto metrics = checked_paint_callback(builder, [&] { return raw_measure(text.c_str(), used_line_height); });
+        return aether::layout_text::add_letter_spacing(metrics.width, letter_spacing, text.c_str());
+    };
+    if (!g.empty_value) g.text_width = g.measure(g.displayed);
+
+    // ascent / descent of the primary font: the host callback (rounded Blink values) or, like layout_font_metrics, the strut of the measurer.
+    bool have_metrics = false;
+    if (view.font_metrics) {
+        aether_font_metrics_t host{};
+        host.size = sizeof(host);
+        const auto status = checked_paint_callback(builder, [&] { return view.font_metrics(callback_style->get(), &host, view.font_metrics_user_data); });
+        const auto usable = [](float v) { return std::isfinite(v) && v > 0.f; };
+        if (status == AETHER_OK && usable(host.ascent) && usable(host.descent)) {
+            g.ascent = host.ascent;
+            g.descent = host.descent;
+            have_metrics = true;
+        }
+    }
+    if (!have_metrics) {
+        const auto strut = checked_paint_callback(builder, [&] { return raw_measure("", -1.f); });
+        g.ascent = std::max(0.f, strut.baseline);
+        g.descent = std::max(0.f, strut.height - strut.baseline);
+        if (g.ascent + g.descent <= 0.f) { g.ascent = style.font_size * 0.8f; g.descent = style.font_size * 0.2f; }
+    }
+    return g;
+}
+
+// caret_rect.cc:186-262: the caret rectangle of `offset16` in layout space.
+static aether_rectf text_edit_caret_rect(const text_edit_geometry_s& g, std::size_t offset16) {
+    aether::editing::caret_line_input in;
+    in.container_width = g.content.width;
+    in.text_width = g.text_width;
+    in.prefix_x = g.boundary_x(offset16);
+    in.text_align = g.align;
+    in.caret_width = g.caret_width;
+    in.device_scale = g.device_scale;
+    const auto line = aether::editing::compute_caret_in_line(in);
+    const float x = g.content.x - g.view->scroll_x + line.caret_left;
+    const auto vertical = aether::editing::compute_caret_vertical(g.content.y, g.content.height, g.ascent, g.descent, g.device_scale);
+    return {x, vertical.top, g.caret_width, vertical.height};
+}
+
+// ScrollAlignment::ToEdgeIfNeeded for the caret of `offset16`, from view.scroll_x. The scrollport is the content box plus the caret width: the
+// measured Chrome 159 behaviour (a caret one pixel past the content box edge does not scroll; scrollLeft = floor(prefix) - clientWidth when the
+// caret leaves on the right), see text_edit_geometry.h.
+static float text_edit_reveal(const text_edit_geometry_s& g, std::size_t offset16) {
+    aether::editing::caret_line_input in;
+    in.container_width = g.content.width;
+    in.text_width = g.text_width;
+    in.prefix_x = g.boundary_x(offset16);
+    in.text_align = g.align;
+    in.caret_width = g.caret_width;
+    in.device_scale = g.device_scale;
+    const auto line = aether::editing::compute_caret_in_line(in);
+    const float max_scroll = std::max(0.f, std::ceil(g.text_width) - g.content.width);
+    return aether::editing::reveal_scroll_offset(line.caret_left, g.caret_width, g.view->scroll_x, g.content.width + g.caret_width, max_scroll);
+}
+
+} // namespace
+
 /* ── paint_control (opaque input text + caret) ────────────────────── */
 
 static AETHER_PAINT_CONTROL_NOINLINE void paint_control(aether_display_list_builder_s* builder,
@@ -1145,6 +1317,40 @@ static AETHER_PAINT_CONTROL_NOINLINE void paint_control(aether_display_list_buil
     aether_color_rgba color = !shows_placeholder
         ? style.color
         : aether_color_rgba{0.42f, 0.45f, 0.5f, 1.0f};
+
+    // TEXT-EDIT P1: with a host edit view for this focused control the text is the host's value, scrolled by view.scroll_x, and the caret is
+    // placed by the Blink caret rules (text_edit_geometry.h); without one the historic end-of-text caret below is kept verbatim.
+    const auto& edit_view = builder->text_edit;
+    const bool edit_active = edit_view.element && edit_view.element == element && element == focused_element &&
+        (builder->contextual_text_measurer || builder->text_measurer);
+    if (edit_active) {
+        const auto geometry = make_text_edit_geometry(builder, box, edit_view);
+        const std::string& drawn = geometry.empty_value ? displayed : geometry.displayed;
+        const bool overflows = geometry.text_width > box->content_box.width;
+        aether_rectf text_rect = box->content_box;
+        const bool shifted = overflows || edit_view.scroll_x != 0.f;
+        if (shifted) {
+            text_rect.x = box->content_box.x - edit_view.scroll_x;
+            text_rect.width = std::max(box->content_box.width + edit_view.scroll_x, std::ceil(geometry.text_width) + 2.f);
+            emit_push_clip(cmds, box->content_box, {});
+        }
+        emit_text_shadows(cmds, view, drawn.c_str(), text_rect, style.text_align, false, ctx.effective_opacity);
+        emit_draw_text(cmds, drawn.c_str(), text_rect,
+                       style.text_family(), style.font_size, style.font_weight,
+                       shifted ? static_cast<int32_t>(AETHER_TEXT_ALIGN_START) : style.text_align,
+                       apply_opacity(color, ctx.effective_opacity), false, style.letter_spacing);
+        if (shifted) emit_pop_clip(cmds);
+        const std::size_t length = edit_view.value.size();
+        const std::size_t anchor = std::min<std::size_t>(static_cast<std::size_t>(std::max(0, edit_view.anchor)), length);
+        const std::size_t focus = std::min<std::size_t>(static_cast<std::size_t>(std::max(0, edit_view.focus)), length);
+        // frame_caret.cc:318-351 ShouldShowCaret: a caret only for a collapsed selection, in the visible blink phase.
+        if (anchor == focus && (edit_view.flags & AETHER_TEXT_EDIT_VIEW_CARET_VISIBLE) &&
+            box->content_box.width > 0.f && box->content_box.height > 0.f) {
+            const auto rect = text_edit_caret_rect(geometry, focus);
+            emit_fill_rounded_rect(cmds, rect, {}, apply_opacity(style.color, ctx.effective_opacity));
+        }
+        return;
+    }
 
     emit_text_shadows(cmds, view, displayed.c_str(), box->content_box, style.text_align, false,
                       ctx.effective_opacity);
@@ -1574,3 +1780,126 @@ aether_status_t build_native_interaction(aether_display_list_builder_t b,aether_
 }
 
 }
+
+/* ── TEXT-EDIT P1 (ABI 0.50): text edit view + geometry queries ─────────────────────────────────────────────────────────────────────────── */
+
+static aether_status_t validate_text_edit_view(const aether_text_edit_view_t* view) {
+    if (!view) return AETHER_ERROR_NULL_ARG;
+    if (view->size < sizeof(aether_text_edit_view_t)) return AETHER_ERROR_INVALID_ARGUMENT;
+    for (const auto r : view->reserved) if (r != 0) return AETHER_ERROR_INVALID_ARGUMENT;
+    if ((view->flags & ~AETHER_TEXT_EDIT_VIEW_CARET_VISIBLE) != 0) return AETHER_ERROR_INVALID_ARGUMENT;
+    if (!view->value && view->value_length != 0) return AETHER_ERROR_NULL_ARG;
+    if (view->anchor < 0 || view->focus < 0) return AETHER_ERROR_INVALID_ARGUMENT;
+    if (!std::isfinite(view->scroll_x) || view->scroll_x < 0.f) return AETHER_ERROR_INVALID_ARGUMENT;
+    return AETHER_OK;
+}
+
+static text_edit_paint_view_s copy_text_edit_view(aether_node_t element, const aether_text_edit_view_t* view) {
+    text_edit_paint_view_s copy;
+    copy.element = element;
+    if (view->value_length) copy.value.assign(reinterpret_cast<const char16_t*>(view->value), view->value_length);
+    copy.anchor = view->anchor;
+    copy.focus = view->focus;
+    copy.scroll_x = view->scroll_x;
+    copy.flags = view->flags;
+    copy.font_metrics = view->font_metrics;
+    copy.font_metrics_user_data = view->font_metrics_user_data;
+    return copy;
+}
+
+template <typename Query>
+static aether_status_t run_text_edit_query(aether_display_list_builder_t builder, aether_layout_result_t layout, aether_style_map_t current_styles,
+                                           aether_node_t element, const aether_text_edit_view_t* view, Query&& query)
+{
+    if (!builder || !layout || !element) return AETHER_ERROR_NULL_ARG;
+    if (const auto status = validate_text_edit_view(view); status != AETHER_OK) return status;
+    if (builder->style_pin) return AETHER_ERROR_INVALID_STATE;
+    if (!builder->contextual_text_measurer && !builder->text_measurer) return AETHER_ERROR_INVALID_STATE;
+    aether::layout::LayoutOperationPin geometry_pin(layout);
+    aether::layout::StyleOperationPin style_pin(layout->assets, aether::style::pin_style_map(current_styles), current_styles != nullptr);
+    if (!layout->root || !style_pin.structure_valid() || !style_pin.accepts_override()) return AETHER_ERROR_INVALID_STATE;
+    const aether::layout::CallbackEpochGuard base_epoch(style_pin.base_version());
+    const aether::layout::CallbackEpochGuard selected_epoch(style_pin.selected_version());
+    const aether::layout::CallbackEpochGuard document_epoch(style_pin.document_lifetime());
+    struct query_scope_s {
+        aether_display_list_builder_s* builder;
+        ~query_scope_s() { builder->style_pin = nullptr; builder->layout = nullptr; }
+    } scope{builder};
+    builder->viewport = layout->viewport;
+    builder->root_font_size = layout->root_font_size;
+    builder->scale_quarters = layout->scale_quarters;
+    builder->style_pin = &style_pin;
+    builder->layout = layout;
+    try {
+        auto* box = layout->find_primary_box(element);
+        if (!box || !aether_form_control_is_opaque_single_line(element) || box->checkable_kind != 0) return AETHER_ERROR_INVALID_ARGUMENT;
+        const auto copy = copy_text_edit_view(element, view);
+        const auto geometry = make_text_edit_geometry(builder, box, copy);
+        if (!base_epoch.valid() || !selected_epoch.valid() || !document_epoch.valid() || !style_pin.structure_valid()) return AETHER_ERROR_INVALID_STATE;
+        query(geometry, copy);
+        return AETHER_OK;
+    } catch (const std::bad_alloc&) { return AETHER_ERROR_OUT_OF_MEMORY; }
+    catch (...) { return AETHER_ERROR_INVALID_STATE; }
+}
+
+extern "C" {
+
+AETHER_API aether_status_t aether_display_list_builder_set_text_edit_view(
+    aether_display_list_builder_t builder, aether_node_t element, const aether_text_edit_view_t* view)
+{
+    if (!builder) return AETHER_ERROR_NULL_ARG;
+    if (!element || !view) {
+        builder->text_edit = text_edit_paint_view_s{};
+        return AETHER_OK;
+    }
+    if (const auto status = validate_text_edit_view(view); status != AETHER_OK) return status;
+    try {
+        builder->text_edit = copy_text_edit_view(element, view);
+    } catch (const std::bad_alloc&) { return AETHER_ERROR_OUT_OF_MEMORY; }
+    return AETHER_OK;
+}
+
+AETHER_API aether_status_t aether_display_list_builder_text_edit_offset_at_point(
+    aether_display_list_builder_t builder, aether_layout_result_t layout, aether_style_map_t styles, aether_node_t element,
+    const aether_text_edit_view_t* view, float x, int32_t* out_offset)
+{
+    if (!out_offset) return AETHER_ERROR_NULL_ARG;
+    if (!std::isfinite(x)) return AETHER_ERROR_INVALID_ARGUMENT;
+    return run_text_edit_query(builder, layout, styles, element, view, [&](const text_edit_geometry_s& g, const text_edit_paint_view_s& v) {
+        aether::editing::caret_line_input in;
+        in.container_width = g.content.width;
+        in.text_width = g.text_width;
+        in.text_align = g.align;
+        in.caret_width = g.caret_width;
+        in.device_scale = g.device_scale;
+        const float line_left = aether::editing::compute_caret_in_line(in).line_left;
+        // The text-relative x: layout x - content box left + scroll - the line's alignment offset.
+        const float text_x = x - g.content.x + v.scroll_x - line_left;
+        *out_offset = static_cast<int32_t>(aether::editing::caret_offset_for_hit_test(
+            v.value, text_x, [&](std::size_t offset) { return g.boundary_x(offset); }));
+    });
+}
+
+AETHER_API aether_status_t aether_display_list_builder_text_edit_caret_rect(
+    aether_display_list_builder_t builder, aether_layout_result_t layout, aether_style_map_t styles, aether_node_t element,
+    const aether_text_edit_view_t* view, int32_t offset, aether_rectf* out_rect)
+{
+    if (!out_rect) return AETHER_ERROR_NULL_ARG;
+    if (offset < 0) return AETHER_ERROR_INVALID_ARGUMENT;
+    return run_text_edit_query(builder, layout, styles, element, view, [&](const text_edit_geometry_s& g, const text_edit_paint_view_s& v) {
+        *out_rect = text_edit_caret_rect(g, std::min<std::size_t>(static_cast<std::size_t>(offset), v.value.size()));
+    });
+}
+
+AETHER_API aether_status_t aether_display_list_builder_text_edit_reveal(
+    aether_display_list_builder_t builder, aether_layout_result_t layout, aether_style_map_t styles, aether_node_t element,
+    const aether_text_edit_view_t* view, int32_t offset, float* out_scroll_x)
+{
+    if (!out_scroll_x) return AETHER_ERROR_NULL_ARG;
+    if (offset < 0) return AETHER_ERROR_INVALID_ARGUMENT;
+    return run_text_edit_query(builder, layout, styles, element, view, [&](const text_edit_geometry_s& g, const text_edit_paint_view_s& v) {
+        *out_scroll_x = text_edit_reveal(g, std::min<std::size_t>(static_cast<std::size_t>(offset), v.value.size()));
+    });
+}
+
+} // extern "C"

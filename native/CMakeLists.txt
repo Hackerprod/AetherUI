@@ -13,6 +13,11 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 add_library(aether_core SHARED
     src/abi/aether_abi.cpp
+    src/abi/aether_text_edit.cpp
+    src/editing/text_properties.cpp
+    src/editing/text_segmentation.cpp
+    src/editing/text_edit.cpp
+    src/editing/text_edit_geometry.cpp
     src/abi/aether_b0_source.cpp
     src/rendering/html_ltr/b0_source_session.cpp
     src/rendering/html_ltr/b2_session_provenance.cpp
@@ -1881,6 +1886,21 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_inline_flex_test PRIVATE AetherUI::Core)
     add_test(NAME aether.inline-flex COMMAND aether_inline_flex_test)
     # P0-05b: flex align-items/self:baseline, justify-content space-around/evenly, flex-wrap align-content (Chrome 159 numbers).
+    # TEXT-EDIT P1 (ABI 0.50): Blink grapheme / backspace state machines, the editing model, geometry, ABI and builder paint.
+    set(text_edit_sources src/editing/text_properties.cpp src/editing/text_segmentation.cpp src/editing/text_edit.cpp src/editing/text_edit_geometry.cpp)
+    foreach(text_edit_pure_test boundaries model geometry)
+        add_executable(aether_text_edit_${text_edit_pure_test}_test tests/test_text_edit_${text_edit_pure_test}.cpp ${text_edit_sources})
+        target_include_directories(aether_text_edit_${text_edit_pure_test}_test PRIVATE src)
+        add_test(NAME aether.text-edit-${text_edit_pure_test} COMMAND aether_text_edit_${text_edit_pure_test}_test)
+    endforeach()
+    add_executable(aether_text_edit_abi_test tests/test_text_edit_abi.c)
+    set_target_properties(aether_text_edit_abi_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_link_libraries(aether_text_edit_abi_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.text-edit-abi COMMAND aether_text_edit_abi_test)
+    add_executable(aether_text_edit_paint_test tests/test_text_edit_paint.cpp)
+    target_include_directories(aether_text_edit_paint_test PRIVATE src)
+    target_link_libraries(aether_text_edit_paint_test PRIVATE AetherUI::Core)
+    add_test(NAME aether.text-edit-paint COMMAND aether_text_edit_paint_test)
     # P0-06: long-text breaking (overflow-wrap / word-wrap / word-break).
     add_executable(aether_text_break_helper_test tests/test_text_break_helper.cpp src/layout/inline_break.cpp)
     target_include_directories(aether_text_break_helper_test PRIVATE src)

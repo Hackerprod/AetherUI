@@ -2,12 +2,26 @@
 #include <aether/aether.h>
 #include "../animations/transition_runtime.h"
 #include "../layout/layout_types.h"
+#include <cstdint>
+#include <string>
 #include <vector>
 #include <unordered_set>
 #include "border_groups.h"
 #include "native_paint_list.h"
 
 namespace aether::layout { class StyleOperationPin; }
+
+/* TEXT-EDIT P1 (ABI 0.50): the host snapshot of the focused text control (aether_text_edit_view_t), copied. */
+struct text_edit_paint_view_s {
+    const aether_node_s* element = nullptr;
+    std::u16string value;
+    int32_t anchor = 0;
+    int32_t focus = 0;
+    float scroll_x = 0.f;
+    uint32_t flags = 0;
+    aether_font_metrics_fn font_metrics = nullptr;
+    void* font_metrics_user_data = nullptr;
+};
 
 /* One per-element paint context flowing through the builder. The struct is the
    single source of truth for "what opacity does this box paint at", including
@@ -30,6 +44,7 @@ struct aether_display_list_builder_s {
     std::vector<std::uint64_t> opacity_parents;
     std::uint64_t opacity_serial = 0;
     std::vector<aether_border_group_range>* border_groups = nullptr;
+    text_edit_paint_view_s text_edit;
     aether_text_measurer_contextual_fn contextual_text_measurer = nullptr;
     void* contextual_text_measurer_data = nullptr;
     aether_text_measurer_fn text_measurer = nullptr;

@@ -2,7 +2,9 @@ Third-party data notice: Unicode data
 =====================================
 The generated tables native/src/css/unicode_case_tables.inc (case mapping, Cased, Case_Ignorable; Unicode 15.1.0, produced by
 native/scripts/gen_unicode_case_tables.py from CPython's unicodedata/str case methods) and native/src/layout/grapheme_tables.inc
-(Unicode 15.1 GraphemeBreakProperty.txt and emoji-data.txt) are derived from Unicode Character Database data files.
+(Unicode 15.1 GraphemeBreakProperty.txt and emoji-data.txt) and native/src/editing/text_edit_tables.inc (Unicode 15.1 GraphemeBreakProperty.txt,
+emoji-data.txt, PropList.txt Variation_Selector, plus the general category Lo and canonical combining class of CPython's unicodedata 15.1.0; TEXT-EDIT P1)
+are derived from Unicode Character Database data files.
 
 UNICODE LICENSE V3
 

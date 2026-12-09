@@ -348,6 +348,30 @@ internal static unsafe partial class NativeMethods
     internal static partial int DisplayListBuildNodeWithStyles(
         IntPtr builder, IntPtr layout, IntPtr currentStyles, IntPtr element, IntPtr focusedElement, out IntPtr displayList);
 
+    // TEXT-EDIT P1 (ABI 0.50, AETHER_CAPABILITY_TEXT_EDIT): aether_text_edit.h
+    [LibraryImport(Lib, EntryPoint = "aether_text_edit_apply")]
+    internal static partial int TextEditApply(
+        in NativeTextEditCommand command, in NativeTextEditOptions options, ushort* value, nuint valueLength, int anchor, int focus,
+        ushort* replacement, nuint replacementCapacity, ref NativeTextEditResult result);
+
+    [LibraryImport(Lib, EntryPoint = "aether_display_list_builder_set_text_edit_view")]
+    internal static partial int DisplayListBuilderSetTextEditView(IntPtr builder, IntPtr element, in NativeTextEditView view);
+
+    [LibraryImport(Lib, EntryPoint = "aether_display_list_builder_set_text_edit_view")]
+    internal static partial int DisplayListBuilderClearTextEditView(IntPtr builder, IntPtr element, IntPtr view);
+
+    [LibraryImport(Lib, EntryPoint = "aether_display_list_builder_text_edit_offset_at_point")]
+    internal static partial int DisplayListBuilderTextEditOffsetAtPoint(
+        IntPtr builder, IntPtr layout, IntPtr styles, IntPtr element, in NativeTextEditView view, float x, out int offset);
+
+    [LibraryImport(Lib, EntryPoint = "aether_display_list_builder_text_edit_caret_rect")]
+    internal static partial int DisplayListBuilderTextEditCaretRect(
+        IntPtr builder, IntPtr layout, IntPtr styles, IntPtr element, in NativeTextEditView view, int offset, out NativeRect rect);
+
+    [LibraryImport(Lib, EntryPoint = "aether_display_list_builder_text_edit_reveal")]
+    internal static partial int DisplayListBuilderTextEditReveal(
+        IntPtr builder, IntPtr layout, IntPtr styles, IntPtr element, in NativeTextEditView view, int offset, out float scrollX);
+
     [LibraryImport(Lib, EntryPoint = "aether_display_list_destroy")]
     internal static partial void DisplayListDestroy(IntPtr displayList);
 
