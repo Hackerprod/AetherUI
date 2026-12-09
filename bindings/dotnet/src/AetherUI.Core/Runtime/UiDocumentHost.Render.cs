@@ -168,6 +168,7 @@ public sealed partial class UiDocumentHost
         if (_nativeVisualStyleMap is null)
             _nativeVisualStyleMap = _nativeStyleRuntime.CreateResolvedStyleMap(_nativeDom!.Native);
         var displayListStart = Stopwatch.GetTimestamp();
+        SyncTextEditView();
         _displayList = AttachResolvedImages(_renderingInterop.Build(_nativeLayout, _nativeVisualStyleMap,
             _focused is null ? IntPtr.Zero : _nativeDom!.GetNativeHandle(_focused)));
         _displayListContainsPatchedChunks = false;

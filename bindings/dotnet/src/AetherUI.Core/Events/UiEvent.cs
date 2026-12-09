@@ -20,6 +20,17 @@ public enum UiKey : ushort
     Delete,
 }
 
+/// <summary>Modifier keys held while a key event is delivered (TEXT-EDIT P1). Values mirror AETHER_TEXT_EDIT_MOD_*.</summary>
+[Flags]
+public enum UiModifiers : byte
+{
+    None = 0,
+    Shift = 1,
+    Control = 2,
+    Alt = 4,
+    Meta = 8,
+}
+
 public sealed class UiEvent
 {
     internal UiEvent(string type, ElementNode target)
@@ -38,6 +49,12 @@ public sealed class UiEvent
     public UiKey Key { get; internal set; }
     public char Character { get; internal set; }
     public string? Value { get; internal set; }
+    /// <summary>Modifier keys of a <c>keydown</c> (TEXT-EDIT P1).</summary>
+    public UiModifiers Modifiers { get; internal set; }
+    /// <summary>Blink <c>InputEvent.inputType</c> of a <c>beforeinput</c> / <c>input</c> event (<c>insertText</c>, <c>deleteContentBackward</c>, <c>deleteContentForward</c>).</summary>
+    public string? InputType { get; internal set; }
+    /// <summary>Blink <c>InputEvent.data</c>: the text a <c>beforeinput</c> / <c>input</c> of <c>insertText</c> inserts (the filtered text); null for deletions.</summary>
+    public string? Data { get; internal set; }
     public bool IsDefaultPrevented { get; private set; }
     public bool IsPropagationStopped { get; private set; }
 

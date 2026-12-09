@@ -75,6 +75,7 @@ public sealed partial class UiDocumentHost
             return false;
         }
 
+        SyncTextEditView();
         var replacements = new Dictionary<long, DisplayList>(_paintChunkDirtyNodes.Count);
         foreach (var (styleNodeId, node) in _paintChunkDirtyNodes)
         {

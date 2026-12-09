@@ -225,7 +225,9 @@ public sealed partial class UiDocumentHost
             }
             return;
         }
-        Dispatch("mousedown", target, point);
+        var mouseDown = Dispatch("mousedown", target, point);
+        EnsureVisualTree();
+        if (!mouseDown.IsDefaultPrevented) PlaceCaretFromPointer(target, point);
         InvalidateVisual();
     }
 
@@ -326,7 +328,8 @@ public sealed partial class UiDocumentHost
         return valid;
     }
 
-    private UiEvent Dispatch(string type, ElementNode target, PointF point, UiKey key = UiKey.None, char character = '\0')
+    private UiEvent Dispatch(string type, ElementNode target, PointF point, UiKey key = UiKey.None, char character = '\0',
+        UiModifiers modifiers = UiModifiers.None, string? inputType = null, string? data = null)
     {
         var uiEvent = new UiEvent(type, target)
         {
@@ -334,6 +337,9 @@ public sealed partial class UiDocumentHost
             Key = key,
             Character = character,
             Value = target.RuntimeValue ?? target.GetAttribute("value"),
+            Modifiers = modifiers,
+            InputType = inputType,
+            Data = data,
         };
 
         for (ElementNode? current = target; current is not null; current = current.Parent as ElementNode)
@@ -365,6 +371,8 @@ public sealed partial class UiDocumentHost
         // Clear the old identity before callbacks can reenter. Do not install the
         // new target until blur has resolved its possible DOM/style changes.
         _focused = null;
+        _edit = null;
+        _pendingHighSurrogate = ' ';
         if (previous is not null)
         {
             SetElementState(previous, ElementState.Focus, enabled: false);
@@ -377,11 +385,13 @@ public sealed partial class UiDocumentHost
         if (target is not null && IsEligibleForFocus(target))
         {
             _focused = target;
+            ResetTextEdit(target);
             SetElementState(target, ElementState.Focus, enabled: true);
             InvalidateVisual(requestRender: false);
             Dispatch("focus", target, default);
         }
 
+        RestartCaretBlink();
         InvalidateVisual();
     }
 

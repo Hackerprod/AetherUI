@@ -22,6 +22,8 @@ internal static class NativeMethods
     internal const uint WmNcDestroy = 0x0082;
     internal const uint WmGetDlgCode = 0x0087;
     internal const uint WmKeyDown = 0x0100;
+    internal const uint WmSetFocus = 0x0007;
+    internal const uint WmKillFocus = 0x0008;
     internal const uint WmChar = 0x0102;
     internal const uint WmDpiChanged = 0x02E0;
     internal const uint WmMouseMove = 0x0200;
@@ -284,6 +286,14 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     internal static extern nint SetFocus(nint window);
+
+    /// <summary>The user's caret blink period in milliseconds; INFINITE (0xFFFFFFFF) = no blink, 0 = the call failed.</summary>
+    [DllImport("user32.dll")]
+    internal static extern uint GetCaretBlinkTime();
+
+    [DllImport("user32.dll")]
+    internal static extern short GetKeyState(int virtualKey);
+    internal const int VkShift = 0x10, VkControl = 0x11, VkMenu = 0x12, VkLWin = 0x5B, VkRWin = 0x5C;
 
     [DllImport("user32.dll")]
     internal static extern nint SetCapture(nint window);

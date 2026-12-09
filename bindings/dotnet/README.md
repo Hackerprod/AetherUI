@@ -243,8 +243,8 @@ regression suite is not evidence that .NET integration or rendering tests ran.
 
 `AetherUI.Core.Native.Interop` validates `aether_abi_version()` and the capability bits the managed
 pipeline requires (including input-hit-test bit 5 and layout-transition-context bit 6, required mask `0x7F`, known mask `0x7FF`) before any native handle is created — a mismatch fails at startup, not partway
-through a render. The binding expects exactly ABI 0.49.0 (`NativeAbiContract.ExpectedMajor/Minor/Patch`)
-and required mask `0x7F` (the full known mask is `0x3FFF`, see `NativeAbiContract.KnownCapabilities`); the 0.35-0.49 additions (surface, html-ltr, interaction, b0 source
+through a render. The binding expects exactly ABI 0.50.0 (`NativeAbiContract.ExpectedMajor/Minor/Patch`)
+and required mask `0x7F` (the full known mask is `0x7FFF`, see `NativeAbiContract.KnownCapabilities`); the 0.35-0.50 additions (surface, html-ltr, interaction, b0 source
 APIs, @font-face face table / `font_used_family`, capability bits 7/8/10; 0.45 appends enum values only: `JustifyContent.SpaceAround/SpaceEvenly`, `AlignItems/AlignSelf.Baseline`, no capability bit; 0.46 appends `float letter_spacing` to the computed style (1416 -> 1424 bytes) and to the three text payloads (command offsets 128/140/148, command size unchanged), no capability bit: the engine adds `letter_spacing x grapheme clusters` to every measured width, so a host measurer must NOT add it again and only applies it when painting; bit 9 text-measure options is opt-in at runtime: the Windows host registers it only when its measurer implements `ITextMeasurerLineHeight`) are additive and not bound by .NET. An older runtime reporting
 `0x1F` fails the version/capability check before the new symbol is called.
 
@@ -266,6 +266,18 @@ by one font size, `TextPaintExtent`). Other measurers (`ApproximateTextMeasurer`
 Known gaps: Linux/Pango not converted; form controls keep their `max(1.1 fs, 1.2 fs)` minimum height (19.2 against Chrome's 18 for a 16px `normal`
 input); the UA `body` rule shadows an author `html { line-height; font-family }` (LH-03); atomic inline boxes are top-aligned instead of
 baseline-aligned and the strut is a minimum height, not an ascent/descent pair (LH-02).
+
+### Single-line text editing (TEXT-EDIT P1, ABI 0.50)
+
+0.50 adds capability bit 14 and `aether_text_edit.h`: a document-independent state transformer. The host keeps owning the value (UTF-16, `ElementNode.RuntimeValue`) and the
+selection; `NativeTextEdit.KeyDown / InsertText / SetSelection` return the splice Blink's editing code would perform (grapheme-wise Left / Right, Backspace through Blink's
+`BackspaceStateMachine`, Delete by grapheme, Home / End, replace-on-type, maxlength by UTF-16 units, the single-line text filter) and the new selection. The display-list builder
+paints the caret (`aether_display_list_builder_set_text_edit_view`: Blink's caret rect, ascent + descent tall, device-pixel snapped, horizontally scrolled text) and answers
+`text_edit_offset_at_point` / `text_edit_caret_rect` / `text_edit_reveal`. `UiDocumentHost.TextInput(char | string)`, `KeyPressed(UiKey, UiModifiers)`, `GetTextSelection`,
+`SetTextSelection`, `TextScrollOffset`, `FocusElement`, `CaretBlinkInterval` / `CaretBlinkChanged` / `CaretBlinkTick` / `SetWindowActive` are the managed surface; the Windows window
+forwards the modifier keys (`GetKeyState`), pairs WM_CHAR surrogates in the host and runs the blink timer at `GetCaretBlinkTime()`. Events: `keydown`, cancelable `beforeinput`
+(`InputType`, `Data`), the value write, `input`. Not in P1: selection extension, clipboard, word movement, mouse drag / double click, IME, undo, Tab focus selecting all (a Tab focus keeps
+the historic caret at the end of the value). The JavaScript binding stays on its pinned 0.34 contract and is out of scope.
 
 ### Inline box fragments (INL-01b, ABI 0.49)
 

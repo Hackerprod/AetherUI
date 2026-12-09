@@ -17,6 +17,15 @@ internal sealed class RenderingInterop : IDisposable
     {
         _textMeasurer = textMeasurer ?? throw new ArgumentNullException(nameof(textMeasurer));
         _native = new NativeDisplayListInterop(Measure, imageDimensions);
+        if (textMeasurer is ITextMeasurerFontMetrics fontMetrics)
+        {
+            // TEXT-EDIT P1: the caret is as tall as the primary font's ascent + descent (Blink caret_rect.cc), the same provider the layout uses for vertical-align.
+            _native.SetFontMetricsProvider(style =>
+            {
+                var metrics = fontMetrics.GetFontMetrics(StyleRuntimeBridge.ToComputedStyle(style, new AetherUI.Dom.ElementNode("span")));
+                return new NativeFontMetrics((uint)Marshal.SizeOf<NativeFontMetrics>(), metrics.Ascent, metrics.Descent, metrics.XHeight);
+            });
+        }
     }
 
     public DisplayList Build(NativeLayoutResult layout, NativeStyleMap currentStyles, IntPtr focusedElement) =>
@@ -27,6 +36,20 @@ internal sealed class RenderingInterop : IDisposable
 
     /// <summary>Attaches the CSS transition runtime to the native display-list builder (set once after construction).</summary>
     public void SetTransitionRuntime(IntPtr runtime) => _native.SetTransitionRuntime(runtime);
+
+    // TEXT-EDIT P1 (ABI 0.50): edit view of the focused control and the geometry queries (aether_text_edit.h).
+    public void SetTextEditView(IntPtr element, string value, int anchor, int focus, float scrollX, bool caretVisible) =>
+        _native.SetTextEditView(element, value, anchor, focus, scrollX, caretVisible);
+    public void ClearTextEditView() => _native.ClearTextEditView();
+    public int TextEditOffsetAtPoint(NativeLayoutResult layout, NativeStyleMap styles, IntPtr element, string value, int anchor, int focus, float scrollX, float x) =>
+        _native.TextEditOffsetAtPoint(layout, styles, element, value, anchor, focus, scrollX, x);
+    public RectF TextEditCaretRect(NativeLayoutResult layout, NativeStyleMap styles, IntPtr element, string value, int anchor, int focus, float scrollX, int offset)
+    {
+        var rect = _native.TextEditCaretRect(layout, styles, element, value, anchor, focus, scrollX, offset);
+        return new RectF(rect.X, rect.Y, rect.Width, rect.Height);
+    }
+    public float TextEditReveal(NativeLayoutResult layout, NativeStyleMap styles, IntPtr element, string value, int anchor, int focus, float scrollX, int offset) =>
+        _native.TextEditReveal(layout, styles, element, value, anchor, focus, scrollX, offset);
 
     public void Dispose() => _native.Dispose();
 

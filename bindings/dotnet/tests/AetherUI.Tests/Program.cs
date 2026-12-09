@@ -112,6 +112,7 @@ internal static class Program
         ("Native ABI drift: font metrics (ABI 0.48) capability bit 12, mask 0x1FFF, opt-in setter and 16-byte struct", NativeAbiDriftTests.FontMetricsMirrorsHeader),
         ("Native ABI drift: inline fragments (ABI 0.49) capability bit 13, mask 0x3FFF, per-element accessors and 60-byte struct", NativeAbiDriftTests.InlineFragmentsMirrorsHeader),
         ("Native ABI drift: text edit (ABI 0.50) capability bit 14, mask 0x7FFF, edit transformer, view and geometry calls", NativeAbiDriftTests.TextEditMirrorsHeader),
+        ("TEXT-EDIT P1: caret-aware single-line editing (insert at caret, grapheme / pair-safe delete, events, rebuilds, click, scroll, blink)", TextEditTests.Run),
         ("Font metrics (ABI 0.48): the managed callback registers, answers through the ABI and clears", FontMetricsInteropTests.Run),
         ("Inline fragments (ABI 0.49): the opted-in host publishes the per-line rectangles of plain inline elements", InlineFragmentsInteropTests.Run),
         ("Native ABI drift: letter_spacing (ABI 0.46) mirrors the header: style field, three payload offsets, no capability bit", NativeAbiDriftTests.LetterSpacingMirrorsHeader),

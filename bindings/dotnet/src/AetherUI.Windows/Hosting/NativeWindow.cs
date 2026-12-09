@@ -15,6 +15,8 @@ internal sealed class NativeWindow : IDisposable
     private const string WindowClassName = "AetherUI.NativeWindow.1";
     private const uint ClientHitTest = 1;
     private const nuint RenderTimerId = 1;
+    private const nuint CaretTimerId = 2;
+    private const uint DefaultCaretBlinkMilliseconds = 500;
     private const uint RenderFrameDelayMilliseconds = 16;
     private static readonly object ClassGate = new();
     private static readonly NativeMethods.WindowProcedure WindowProcedure = StaticWindowProcedure;
@@ -159,6 +161,9 @@ internal sealed class NativeWindow : IDisposable
             // Chrome and Blink's Fluent theme; real Chrome-on-Windows classic bars are 17 px at 100% but the engine keeps 15).
             host = new UiDocumentHost(component, renderer, renderer, _options.WithClassicScrollbarsDefault(true), EnsureDispatcher());
             host.RenderRequested += OnRenderRequested;
+            // TEXT-EDIT P1: the caret blinks at the user's Windows interval (Blink: renderer preferences caret_blink_interval, web_view_impl.cc:3887-3891).
+            host.CaretBlinkInterval = CaretBlinkInterval();
+            host.CaretBlinkChanged += OnCaretBlinkChanged;
             _host = host;
             host = null;
             renderer = null; // UiDocumentHost owns the backend after a successful construction.
@@ -171,6 +176,7 @@ internal sealed class NativeWindow : IDisposable
             if (host is not null)
             {
                 host.RenderRequested -= OnRenderRequested;
+                host.CaretBlinkChanged -= OnCaretBlinkChanged;
                 host.Dispose();
             }
             else
@@ -354,6 +360,12 @@ internal sealed class NativeWindow : IDisposable
                     return nint.Zero;
                 }
 
+                if (wParam == CaretTimerId)
+                {
+                    _host?.CaretBlinkTick();
+                    return nint.Zero;
+                }
+
                 break;
             case NativeMethods.WmMouseLeave:
                 _trackingMouse = false;
@@ -369,10 +381,16 @@ internal sealed class NativeWindow : IDisposable
                 _ = NativeMethods.ReleaseCapture();
                 _host?.PointerReleased(ToLogicalPoint(lParam));
                 return nint.Zero;
+            case NativeMethods.WmSetFocus:
+                _host?.SetWindowActive(true);
+                break;
+            case NativeMethods.WmKillFocus:
+                _host?.SetWindowActive(false);
+                break;
             case NativeMethods.WmKeyDown:
                 if (MapKey((uint)wParam) is { } key)
                 {
-                    _host?.KeyPressed(key);
+                    _host?.KeyPressed(key, CurrentModifiers());
                 }
                 return nint.Zero;
             case NativeMethods.WmChar:
@@ -558,6 +576,35 @@ internal sealed class NativeWindow : IDisposable
         return new PointF(x, y);   // DPI-01: physical client px, same unit as the engine layout
     }
 
+    /// <summary>The modifier keys down right now (the state at the time of the message being processed, Blink's WebInputEvent modifiers).</summary>
+    private static UiModifiers CurrentModifiers()
+    {
+        var modifiers = UiModifiers.None;
+        if ((NativeMethods.GetKeyState(NativeMethods.VkShift) & 0x8000) != 0) modifiers |= UiModifiers.Shift;
+        if ((NativeMethods.GetKeyState(NativeMethods.VkControl) & 0x8000) != 0) modifiers |= UiModifiers.Control;
+        if ((NativeMethods.GetKeyState(NativeMethods.VkMenu) & 0x8000) != 0) modifiers |= UiModifiers.Alt;
+        if ((NativeMethods.GetKeyState(NativeMethods.VkLWin) & 0x8000) != 0 || (NativeMethods.GetKeyState(NativeMethods.VkRWin) & 0x8000) != 0) modifiers |= UiModifiers.Meta;
+        return modifiers;
+    }
+
+    // GetCaretBlinkTime: INFINITE = the user turned blinking off, 0 = failure (use the Chrome default, 500 ms).
+    private static TimeSpan? CaretBlinkInterval()
+    {
+        var milliseconds = NativeMethods.GetCaretBlinkTime();
+        if (milliseconds == uint.MaxValue) return null;
+        return TimeSpan.FromMilliseconds(milliseconds == 0 ? DefaultCaretBlinkMilliseconds : milliseconds);
+    }
+
+    // The caret blink timer restarts on every selection / value / focus change (Blink: StopCaretBlinkTimer in DidSetSelectionDeprecated, then StartBlinkCaret).
+    private void OnCaretBlinkChanged(object? sender, EventArgs e)
+    {
+        if (_windowHandle == nint.Zero || _host is null) return;
+        if (_host.CaretBlinkActive && _host.CaretBlinkInterval is { } interval)
+            _ = NativeMethods.SetTimer(_windowHandle, CaretTimerId, (uint)Math.Max(1, interval.TotalMilliseconds), nint.Zero);
+        else
+            _ = NativeMethods.KillTimer(_windowHandle, CaretTimerId);
+    }
+
     private static UiKey? MapKey(uint key) => key switch
     {
         0x08 => UiKey.Backspace,
@@ -667,6 +714,7 @@ internal sealed class NativeWindow : IDisposable
         if (_host is not null)
         {
             _host.RenderRequested -= OnRenderRequested;
+            _host.CaretBlinkChanged -= OnCaretBlinkChanged;
             _host.Dispose();
             _host = null;
         }
@@ -674,6 +722,7 @@ internal sealed class NativeWindow : IDisposable
         if (_windowHandle != nint.Zero)
         {
             DisarmRenderTimer();
+            _ = NativeMethods.KillTimer(_windowHandle, CaretTimerId);
             _ = NativeMethods.DestroyWindow(_windowHandle);
             _windowHandle = nint.Zero;
         }
