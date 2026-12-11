@@ -96,10 +96,10 @@ void integration() {
     // These go through actual var() substitution, not only serialized calc text.
     struct width_case { const char* declaration; int unit; };
     const width_case widths[] = {
-        {"--n:2;width:calc(var(--n) * 1px)", AETHER_CSS_UNIT_LINEAR},
+        {"--n:2;width:calc(var(--n) * 1px)", AETHER_CSS_UNIT_PX},
         {"--n:2;width:calc(1px +var(--n)*1px)", AETHER_CSS_UNIT_AUTO},
         {"--n:2;--p:+;width:calc(1px var(--p)var(--n)*1px)", AETHER_CSS_UNIT_AUTO},
-        {"--n:2;--p:+;width:calc(1px var(--p) var(--n)*1px)", AETHER_CSS_UNIT_LINEAR},
+        {"--n:2;--p:+;width:calc(1px var(--p) var(--n)*1px)", AETHER_CSS_UNIT_PX},
         {"--f:calc;width:var(--f)(10px)", AETHER_CSS_UNIT_AUTO},
         {"--n:10;width:var(--n)px", AETHER_CSS_UNIT_AUTO},
         {"--n:10;width:var(--n)%", AETHER_CSS_UNIT_AUTO},

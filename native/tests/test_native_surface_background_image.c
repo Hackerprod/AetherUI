@@ -52,7 +52,7 @@ int main(int argc,char** argv){
  size_t regular_size,bold_size;uint8_t* regular;uint8_t* bold;aether_surface_t s=NULL;aether_html_ltr_options o,with_red,with_rgbw2,with_both,v1;const char* prefix;Saved c;
  CHECK(argc==4);prefix=argv[3];regular=read_file(argv[1],&regular_size);bold=read_file(argv[2],&bold_size);
  memset(&o,0,sizeof(o));o.struct_size=sizeof(o);o.profile=AETHER_HTML_LTR_PROFILE_1;o.regular_font=regular;o.regular_font_size=regular_size;o.bold_font=bold;o.bold_font_size=bold_size;
- CHECK(aether_abi_version()==AETHER_ABI_VERSION_CURRENT&&AETHER_ABI_VERSION_GET_MINOR(aether_abi_version())==38);CHECK(aether_html_ltr_options_size()==sizeof(o));CHECK(sizeof(o)==72);CHECK(offsetof(aether_html_ltr_options,images)==56);
+ CHECK(aether_abi_version()==AETHER_ABI_VERSION_CURRENT&&AETHER_ABI_VERSION_GET_MINOR(aether_abi_version())==39);CHECK(aether_html_ltr_options_size()==sizeof(o));CHECK(sizeof(o)==72);CHECK(offsetof(aether_html_ltr_options,images)==56);
  with_red=o;with_red.images=&red1_image;with_red.image_count=1;
  with_rgbw2=o;with_rgbw2.images=&rgbw2_image;with_rgbw2.image_count=1;
  {static aether_html_ltr_image_v1 both[2];both[0]=red1_image;both[1]=rgbw2_image;with_both=o;with_both.images=both;with_both.image_count=2;}

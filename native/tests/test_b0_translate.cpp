@@ -245,9 +245,11 @@ int main(int argc, char** argv) {
                     regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE,
                     AETHER_B0_REASON_UNSUPPORTED);
     // B-T11: translate(40000px,0px) translate(40000px,0px) -> TRANSPORT /
-    // UNSUPPORTED (acumulado 80000 > 65536, validate_controls).
+    // INVARIANT (ciclo 19, D3: acumulado 80000 > 65536, pero el chequeo
+    // de rango de raíz de `build_scroll` dispara primero (-14,
+    // TRANSPORT, INVARIANT)).
     expect_b0_error(page(box + "transform:translate(40000px,0px) translate(40000px,0px)"), regular, bold,
-                    AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_TRANSPORT, AETHER_B0_REASON_UNSUPPORTED);
+                    AETHER_ERROR_INTERNAL, AETHER_B0_STAGE_TRANSPORT, AETHER_B0_REASON_INVARIANT);
     // B-T12: gradiente g1 + translate(50px,30px) (§2.3 del plan).
     {
         B0SourceSession session(page("width:100px;padding-top:20px;padding-bottom:20px;background-image:linear-gradient(in srgb 90deg, red, blue);background-repeat:no-repeat;transform:translate(50px,30px)"),

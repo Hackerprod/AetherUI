@@ -10,7 +10,10 @@
    o STOP). S-10 usa perfil 2 (controles). Total 36 checks (17 exito +
    2 guardias + 17 conteos) tras el Cambio 10 del ciclo 15 (S-2/S-5/
    S-6/S-7/S-15 pasan de guardias a exitos; quedan 2 guardias: S-12,
-   S-13). Rev 3: S-2 pasa de exito a guardia y pierde
+   S-13). Ciclo 20 (Cambio 7): S-12/S-13 se convierten en exito en
+   test_native_surface_declared_overflow.c (no quedan guardias de
+   overflow declarado aqui; las guardias de clip DO-G0..G4 viven en el
+   archivo nuevo). Rev 3: S-2 pasa de exito a guardia y pierde
    su conteo; los anclas de track (36,36,220,255) y (87,87,170,255) son
    falsos — el chrome pinta SOLO el thumb (.55); px(50,36) es rojo y
    px(30,36) de S-11 es (70,70,185,255) [thumb exterior sobre rojo].
@@ -49,7 +52,7 @@ int main(int argc,char** argv){
  size_t regular_size,bold_size;uint8_t* regular;uint8_t* bold;aether_surface_t s=NULL;aether_html_ltr_options o;const char* prefix;Saved c;
  CHECK(argc==4);prefix=argv[3];regular=read_file(argv[1],&regular_size);bold=read_file(argv[2],&bold_size);
  memset(&o,0,sizeof(o));o.struct_size=sizeof(o);o.profile=AETHER_HTML_LTR_PROFILE_1;o.regular_font=regular;o.regular_font_size=regular_size;o.bold_font=bold;o.bold_font_size=bold_size;
- CHECK(aether_abi_version()==AETHER_ABI_VERSION_CURRENT&&AETHER_ABI_VERSION_GET_MINOR(aether_abi_version())==38);CHECK(aether_html_ltr_options_size()==sizeof(o));CHECK(sizeof(o)==72);CHECK(offsetof(aether_html_ltr_options,images)==56);
+ CHECK(aether_abi_version()==AETHER_ABI_VERSION_CURRENT&&AETHER_ABI_VERSION_GET_MINOR(aether_abi_version())==39);CHECK(aether_html_ltr_options_size()==sizeof(o));CHECK(sizeof(o)==72);CHECK(offsetof(aether_html_ltr_options,images)==56);
  OK(aether_surface_create(200,100,&s));
  /* S-1: overflow-x:scroll, hijo rojo 200x40 -> total 2400 MEDIDO (W1
   * + chrome: thumb [W2] en x=0..23; NO hay track [W5, Rev 3]: el chrome
@@ -107,14 +110,10 @@ int main(int argc,char** argv){
   * (70,70,185,255) [Rev 3: no hay track]. */
  {const char* p="<html><body><div style=\"width:100px;overflow-x:scroll;\"><div style=\"width:60px;overflow-x:scroll;\"><div style=\"background-color:#ff0000;width:200px;padding-top:20px;padding-bottom:20px;\"></div></div></div></body></html>";
   succeeds(s,p,&o,"S-11 nested scroll");c=capture(s);expect_count(&c,0,0,200,100,2560,"S-11 T");pixel(&c,6,13,0,0,255,255);pixel(&c,12,36,102,102,153,255);pixel(&c,30,36,70,70,185,255);pixel(&c,70,36,70,70,70,140);pixel(&c,95,10,0,0,0,0);save(prefix,"s11",&c);release(&c);}
- /* S-12 (guardia): overflow-x:scroll en body -> -10 (guardia Q3) +
-  * frame preservado (fails/unchanged). */
- {const char* p="<html><body style=\"overflow-x:scroll;\"><div style=\"background-color:#ff0000;width:60px;padding-top:20px;padding-bottom:20px;\"></div></body></html>";
-  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"S-12 body scroll");}
- /* S-13 (guardia): overflow en html -> -10 (guardia :373) + frame
-  * preservado. */
- {const char* p="<html style=\"overflow:scroll;\"><body><div style=\"background-color:#ff0000;width:60px;padding-top:20px;padding-bottom:20px;\"></div></body></html>";
-  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"S-13 html overflow");}
+ /* Ciclo 20 (Cambio 7): las guardias S-12/S-13 se CONVIERTEN en exito en
+  * test_native_surface_declared_overflow.c (S-12 -> DO-H1 y DO-M1; S-13
+  * -> DO-VIS y DO-HV1); las guardias de clip nuevas (DO-G0..G4) viven
+  * en el archivo nuevo. */
  /* S-14: contenedor 100x40 overflow-x:scroll; texto W4 en (0,0) + div
   * rojo 200x16 debajo (altura total 24+16=40, sin desborde vertical).
   * Texto region (0,0)-(100,24) = 553 [P2]; total (0,0)-(100,100) = 2153

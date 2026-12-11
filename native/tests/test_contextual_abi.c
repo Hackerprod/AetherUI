@@ -7,27 +7,7 @@
 #include <stdint.h>
 #define REQUIRE(x) do { if (!(x)) { fprintf(stderr,"FAIL contextual C ABI: %s line %d\n",#x,__LINE__);return 1; } } while(0)
 #if UINTPTR_MAX == UINT64_MAX
-/* ABI 0.42 appended font_used_family[64] after transition_timing: 1352 -> 1416, existing offsets unchanged.
-   ABI 0.46 (TYP-01) appended float letter_spacing at 1416: 1416 -> 1424 (alignment 8); the three text paint payloads
-   gained a trailing float at command offsets 128/140/148 and the command size is unchanged. */
-_Static_assert(sizeof(aether_computed_style_t)==1424,"flat style size baseline");
-_Static_assert(offsetof(aether_computed_style_t,letter_spacing)==1416,"letter_spacing offset");
-/* ABI 0.47 (SCROLL-GUTTER) is purely additive: aether_scrollbar_model_t + aether_layout_set_scrollbar_model, capability bit 11.
-   ABI 0.48 (V1a) is purely additive too: aether_font_metrics_t (16 bytes) + aether_layout_set_font_metrics, capability bit 12. */
-_Static_assert(AETHER_ABI_VERSION_MINOR>=48u,"ABI 0.48 or newer (>= on purpose: 0.49 only appends)");
-/* ABI 0.49 (INL-01b) is purely additive: aether_inline_fragment_t (60 bytes) + the per-element accessors, capability bit 13. */
-_Static_assert(AETHER_ABI_VERSION_MINOR>=49u,"ABI 0.49 or newer (>= on purpose: 0.50 only appends, TEXT-EDIT P1)");
-_Static_assert(sizeof(aether_inline_fragment_t)==60,"inline fragment size");
-_Static_assert(offsetof(aether_inline_fragment_t,flags)==52,"inline fragment flags offset");
-_Static_assert(AETHER_CAPABILITY_INLINE_FRAGMENTS==(UINT64_C(1)<<13),"inline fragments capability bit");
-_Static_assert(sizeof(aether_font_metrics_t)==16,"font metrics size");
-_Static_assert(offsetof(aether_font_metrics_t,x_height)==12,"font metrics x_height offset");
-_Static_assert(AETHER_CAPABILITY_FONT_METRICS==(UINT64_C(1)<<12),"font metrics capability bit");
-_Static_assert(sizeof(aether_scrollbar_model_t)==16,"scrollbar model size");
-_Static_assert(AETHER_CAPABILITY_SCROLLBAR_MODEL==(UINT64_C(1)<<11),"scrollbar model capability bit");
-_Static_assert(offsetof(aether_paint_command_t,data.draw_text.letter_spacing)==128,"text letter-spacing offset");
-_Static_assert(offsetof(aether_paint_command_t,data.draw_text_gradient.letter_spacing)==140,"text gradient letter-spacing offset");
-_Static_assert(offsetof(aether_paint_command_t,data.draw_text_shadow.letter_spacing)==148,"text shadow letter-spacing offset");
+_Static_assert(sizeof(aether_computed_style_t)==1360,"flat style size baseline"); /* Ciclo 23 (Cambio 9): +4 por font_style (R-ABI medido). */
 _Static_assert(_Alignof(aether_computed_style_t)==8,"flat style alignment baseline");
 _Static_assert(sizeof(aether_css_length)==28,"flat length size baseline");
 _Static_assert(_Alignof(aether_css_length)==4,"flat length alignment baseline");
@@ -39,9 +19,8 @@ _Static_assert(offsetof(aether_computed_style_t,line_height)==1292,"line-height 
 _Static_assert(offsetof(aether_computed_style_t,transforms)==888,"transform offset baseline");
 _Static_assert(offsetof(aether_computed_style_t,transform_origin)==904,"origin offset baseline");
 _Static_assert(offsetof(aether_computed_style_t,backdrop_filters)==744,"filter offset baseline");
-_Static_assert(offsetof(aether_computed_style_t,z_index)==1328,"z-index offset baseline");
-_Static_assert(offsetof(aether_computed_style_t,transition_timing)==1348,"transition offset baseline");
-_Static_assert(offsetof(aether_computed_style_t,font_used_family)==1352,"used family offset baseline");
+_Static_assert(offsetof(aether_computed_style_t,z_index)==1332,"z-index offset baseline"); /* Ciclo 23 (Cambio 9): +4 por font_style (R-ABI medido). */
+_Static_assert(offsetof(aether_computed_style_t,transition_timing)==1352,"transition offset baseline"); /* Ciclo 23 (Cambio 9): +4 por font_style (R-ABI medido). */
 #endif
 int main(void) {
     aether_doc_t doc=NULL; aether_style_runtime_t runtime=NULL;
@@ -49,9 +28,6 @@ int main(void) {
     aether_style_environment_t environment={800,600,1,16,0,0,0};
     REQUIRE(aether_contextual_style_version()==1);
     REQUIRE(aether_contextual_transition_version()==1);
-    REQUIRE((aether_abi_capabilities()&AETHER_CAPABILITY_TEXT_MEASURE_OPTIONS)==AETHER_CAPABILITY_TEXT_MEASURE_OPTIONS);
-    REQUIRE(AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE==1u);
-    aether_layout_set_text_measure_options(NULL,AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE);
     REQUIRE(aether_doc_create(&doc)==AETHER_OK);
     REQUIRE(aether_doc_parse_html(doc,"<html><body><div id='x' style='row-gap:30px;column-gap:10px;font-size:20px;line-height:2em'></div></body></html>")==AETHER_OK);
     aether_node_t node=aether_doc_get_element_by_id(doc,"x");

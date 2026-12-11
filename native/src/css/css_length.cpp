@@ -81,8 +81,16 @@ static bool parse_numeric_token(std::string_view source, size_t& position, calc_
     if (unit.empty()) value.number = number;
     else {
         value.kind = calc_value_kind_e::length;
-        if (unit == "%") value.length.unit = AETHER_CSS_UNIT_PERCENT;
-        else if (!aether::css::css_unit_from_ident(unit, value.length.unit)) return false;
+        if (ascii_iequals(unit, "px")) value.length.unit = AETHER_CSS_UNIT_PX;
+        else if (unit == "%") value.length.unit = AETHER_CSS_UNIT_PERCENT;
+        else if (ascii_iequals(unit, "em")) value.length.unit = AETHER_CSS_UNIT_EM;
+        else if (ascii_iequals(unit, "rem")) value.length.unit = AETHER_CSS_UNIT_REM;
+        else if (ascii_iequals(unit, "vw")) value.length.unit = AETHER_CSS_UNIT_VW;
+        else if (ascii_iequals(unit, "vh")) value.length.unit = AETHER_CSS_UNIT_VH;
+        else if (ascii_iequals(unit, "dvh")) value.length.unit = AETHER_CSS_UNIT_DVH;
+        else if (ascii_iequals(unit, "svh")) value.length.unit = AETHER_CSS_UNIT_SVH;
+        else if (ascii_iequals(unit, "lvh")) value.length.unit = AETHER_CSS_UNIT_LVH;
+        else return false;
         if (!store_length_component(number, value.length.value)) return false;
     }
     position = end;
@@ -103,6 +111,9 @@ static aether_css_length calc_linear_length(aether_css_length value) {
         case AETHER_CSS_UNIT_REM:     linear.linear_rem = value.value; break;
         case AETHER_CSS_UNIT_VW:      linear.linear_vw = value.value; break;
         case AETHER_CSS_UNIT_VH:      linear.linear_vh = value.value; break;
+        case AETHER_CSS_UNIT_DVH:     linear.linear_vh = value.value; break;
+        case AETHER_CSS_UNIT_SVH:     linear.linear_vh = value.value; break;
+        case AETHER_CSS_UNIT_LVH:     linear.linear_vh = value.value; break;
         default: break;
     }
     return linear;
@@ -166,8 +177,7 @@ static bool calc_divide(calc_value_s& left, const calc_value_s& right) {
 
 class calc_parser_s {
 public:
-    explicit calc_parser_s(std::string_view source, bool allow_nested_calc = false)
-        : source_(source), allow_nested_calc_(allow_nested_calc) {}
+    explicit calc_parser_s(std::string_view source) : source_(source) {}
 
     bool parse(calc_value_s& output) {
         if (!skip_trivia()) return false;
@@ -226,22 +236,8 @@ private:
             if (!skip_trivia()) return false;
             return consume(')');
         }
-        // Opt-in CSS Values 4 nested calc(): "calc(" is a parenthesised group.
-        // The identifier must be adjacent to '(' (no trivia), as for the outer call.
-        if (allow_nested_calc_) {
-            const size_t saved = position_;
-            if (consume_identifier("calc") && consume('(')) {
-                if (!parse_sum(output)) return false;
-                if (!skip_trivia()) return false;
-                return consume(')');
-            }
-            position_ = saved;
-        }
 
         if (!parse_numeric_token(source_, position_, output, locale_)) return false;
-        // vmin/vmax are min/max of two viewport axes: not a linear combination.
-        if (output.kind == calc_value_kind_e::length &&
-            (output.length.unit == AETHER_CSS_UNIT_VMIN || output.length.unit == AETHER_CSS_UNIT_VMAX)) return false;
         if (output.kind == calc_value_kind_e::length) output = calc_length(output.length);
         return true;
     }
@@ -280,7 +276,6 @@ private:
     aether::css::c_numeric_locale locale_;
     std::string_view source_;
     size_t position_ = 0;
-    bool allow_nested_calc_ = false;
 };
 
 } // namespace
@@ -298,8 +293,8 @@ bool aether::css::try_parse_numeric_literal(std::string_view source, calc_value_
     return true;
 }
 
-bool aether::css::try_parse_calc(std::string_view source, calc_value_s& output, bool allow_nested_calc) {
-    return calc_parser_s(source, allow_nested_calc).parse(output);
+bool aether::css::try_parse_calc(std::string_view source, calc_value_s& output) {
+    return calc_parser_s(source).parse(output);
 }
 
 // The private parser regression compiles only the internal helpers and uses
@@ -345,8 +340,9 @@ AETHER_API float aether_css_length_resolve_scaled(aether_css_length l, float ref
         case AETHER_CSS_UNIT_REM: value = double(root_font_size) * l.value; break;
         case AETHER_CSS_UNIT_VW: value = double(viewport_width) * l.value / 100.; break;
         case AETHER_CSS_UNIT_VH: value = double(viewport_height) * l.value / 100.; break;
-        case AETHER_CSS_UNIT_VMIN: value = double(std::fmin(viewport_width, viewport_height)) * l.value / 100.; break;
-        case AETHER_CSS_UNIT_VMAX: value = double(std::fmax(viewport_width, viewport_height)) * l.value / 100.; break;
+        case AETHER_CSS_UNIT_DVH: value = double(viewport_height) * l.value / 100.; break;
+        case AETHER_CSS_UNIT_SVH: value = double(viewport_height) * l.value / 100.; break;
+        case AETHER_CSS_UNIT_LVH: value = double(viewport_height) * l.value / 100.; break;
         case AETHER_CSS_UNIT_LINEAR:
             value = double(l.value) * s + double(reference) * l.linear_percent / 100.
                 + double(font_size) * l.linear_em
@@ -361,42 +357,38 @@ AETHER_API float aether_css_length_resolve_scaled(aether_css_length l, float ref
 }
 
 AETHER_API aether_bool_t aether_css_length_try_parse(const char* input, aether_css_length* out) {
-    return aether::css::try_parse_length(input, out, false) ? AETHER_TRUE : AETHER_FALSE;
-}
-
-bool aether::css::try_parse_length(const char* input, aether_css_length* out, bool allow_nested_calc) {
-    if (!input || !out) return false;
+    if (!input || !out) return AETHER_FALSE;
     *out = aether_css_length_auto();
 
     std::string source(input);
     const auto first = source.find_first_not_of(" \t\r\n\f");
-    if (first == std::string::npos) return false;
+    if (first == std::string::npos) return AETHER_FALSE;
     const auto last = source.find_last_not_of(" \t\r\n\f");
     source = source.substr(first, last - first + 1);
 
     calc_value_s calculated{};
-    if (aether::css::try_parse_calc(source, calculated, allow_nested_calc)) {
-        if (calculated.kind != calc_value_kind_e::length) return false;
+    if (aether::css::try_parse_calc(source, calculated)) {
+        if (calculated.kind != calc_value_kind_e::length) return AETHER_FALSE;
         *out = calculated.length;
-        return true;
+        return AETHER_TRUE;
     }
-    if (source.size() >= 5 && ascii_iequals(std::string_view(source).substr(0, 5), "calc(")) return false;
+    if (source.size() >= 5 && ascii_iequals(std::string_view(source).substr(0, 5), "calc(")) return AETHER_FALSE;
 
     if (source == "auto") {
         *out = aether_css_length_auto();
-        return true;
+        return AETHER_TRUE;
     }
 
     calc_value_s literal{};
-    if (!aether::css::try_parse_numeric_literal(source, literal)) return false;
+    if (!aether::css::try_parse_numeric_literal(source, literal)) return AETHER_FALSE;
     if (literal.kind == calc_value_kind_e::length) *out = literal.length;
     else {
         // Preserve the ordinary-property API's historical unitless-to-px policy.
         aether_css_length length = aether_css_length_zero();
-        if (!store_length_component(literal.number, length.value)) return false;
+        if (!store_length_component(literal.number, length.value)) return AETHER_FALSE;
         *out = length;
     }
-    return true;
+    return AETHER_TRUE;
 }
 
 AETHER_API aether_css_edges aether_css_edges_zero(void) {

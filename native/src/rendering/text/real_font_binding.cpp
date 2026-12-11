@@ -37,7 +37,7 @@ BindingResult RealFontBinding::create(std::shared_ptr<const FontSource> source,
  try {
   if(cancelled())return BindingError::cancelled;
   if(!source||size<1||size>8192)return BindingError::invalid_input;
-  if(flags!=q1_unhinted)return BindingError::unsupported;
+  if(flags!=q1_unhinted&&flags!=q1_oblique)return BindingError::unsupported; /* Ciclo 23 (Cambio 7(d)): aceptar la oblicua sintetica. */
   work.face_started=true;
   auto face_result=ValidatedFace::create(source,0,cancel,&work.face);
   if(!sum(work))return BindingError::limit_exceeded;

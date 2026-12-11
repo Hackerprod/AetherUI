@@ -33,10 +33,10 @@ int main(int argc,char** argv){
  h::OwnedBudget budget;const auto initial=budget.total().current;
  {
  auto provider=h::PersistentFontProvider::create(budget,data.data(),data.size(),nullptr,0);auto operation=provider->operation();auto owned=provider->product("A",16,400,24);auto oo=provider->outline(owned->binding,owned->run->glyphs.front().id);
- h::FontProvider legacy(data,{},2);auto product=legacy.product("A",16,400,24);auto lo=legacy.outline(product.binding,product.glyphs.front().id);
+ h::FontProvider legacy(data,{},2);auto product=legacy.product("A",16,400,24,AETHER_FONT_STYLE_NORMAL);auto lo=legacy.outline(product.binding,product.glyphs.front().id);
  // Curves, composite glyphs, empty outlines and generated password bullet.
  for(const char* sample:{"O","\xc3\xa9"," ","\xe2\x80\xa2"}){
-  auto op=provider->product(sample,16,400,24);auto lp=legacy.product(sample,16,400,24);
+  auto op=provider->product(sample,16,400,24);auto lp=legacy.product(sample,16,400,24,AETHER_FONT_STYLE_NORMAL);
   auto oline=provider->outline(op->binding,op->run->glyphs.front().id);auto lline=legacy.outline(lp.binding,lp.glyphs.front().id);
   for(unsigned phase:{0u,16u,63u}){
    tt::AggregateBudget a{512000000},m{16*1024*1024},b=a,n=m;tt::RasterWork aw{},bw{};

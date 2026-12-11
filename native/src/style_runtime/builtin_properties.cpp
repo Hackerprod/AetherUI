@@ -9,7 +9,6 @@ using namespace aether::style;
 #include "shadow_values.h"
 #include "css_component_values.h"
 #include "gap_length_source.h"
-#include "../css/math_slots.h"
 #include "../primitives/ascii_text.h"
 #include <limits>
 #include <charconv>
@@ -44,7 +43,7 @@ static bool bi_css_length(const std::string& text, aether_css_length& length,
     aether::css::calc_value_s result;
     double original_number = 0.0;
     const bool calc = (text.size() >= 5 && str_iequals(text.substr(0, 5), "calc("));
-    if (!(calc ? aether::css::try_parse_calc(text, result, true) :
+    if (!(calc ? aether::css::try_parse_calc(text, result) :
                  aether::css::try_parse_numeric_literal(text, result, &original_number))) return false;
     if (nonnegative && !calc && original_number < 0.0) return false;
     if (result.kind == aether::css::calc_value_kind_e::number) {
@@ -77,84 +76,11 @@ static bool bi_try_non_negative_length(const char* src, std::string& out) {
     return false;
 }
 
-// TABLES S0: splits a space separated value list at top level (parentheses of calc() are not split).
-static bool bi_split_spacing_tokens(const std::string& text, std::vector<std::string>& tokens) {
-    int depth = 0;
-    std::string current;
-    for (const char c : text) {
-        if (c == '(') ++depth;
-        if (c == ')' && --depth < 0) return false;
-        if (depth == 0 && std::isspace(static_cast<unsigned char>(c))) {
-            if (!current.empty()) { tokens.push_back(current); current.clear(); }
-        } else current += c;
-    }
-    if (depth != 0) return false;
-    if (!current.empty()) tokens.push_back(current);
-    return true;
-}
-
-static bool bi_contextual_length(const std::string& value, aether::css::math_tree& tree);
 static bool bi_try_gap_length(const char* source, std::string& out) {
     if (!source) return false;
     std::string normalized;
-    if (!gap_length_source(str_trim(source), normalized)) return false;
-    if (bi_try_non_negative_length(normalized.c_str(), out)) return true;
-    // P0-04b: min()/max()/clamp()/calc() the flat form cannot hold (percentage-bearing or vmin/vmax); the value is
-    // resolved by the contextual route and clamped to >= 0 at layout.
-    aether::css::math_tree tree;
-    if (!bi_contextual_length(normalized, tree)) return false;
-    out = normalized; return true;
-}
-
-
-// ═══ P0-04 grid helpers ═══════════════════════════════════════
-// Track lengths are non-negative <length-percentage> only (calc()/min()/max()/clamp() inside a track list are not
-// supported and drop the declaration). With `inputs` the length is computed to px (em/rem/viewport units, dpi scale)
-// exactly once, like gap; without it (compile-time validation) only the syntax is checked.
-static aether::css::grid_length_fn bi_grid_length_fn(const measure_inputs_s* inputs) {
-    return [inputs](const std::string& token, aether::css::grid_breadth& out) -> bool {
-        aether_css_length length;
-        if (!bi_css_length(token, length, true)) return false;
-        if (length.unit == AETHER_CSS_UNIT_AUTO || length.unit == AETHER_CSS_UNIT_LINEAR) return false;
-        if (length.unit == AETHER_CSS_UNIT_PERCENT) { out = {aether::css::grid_breadth_kind::percent, length.value}; return true; }
-        if (inputs) length = measure_compute_length(length, *inputs);   // throws on overflow: the declaration is dropped
-        out = {aether::css::grid_breadth_kind::px, length.value};
-        return true;
-    };
-}
-static std::string bi_grid_canonical(const char* source) {
-    std::string out;
-    bool space = false;
-    for (const char c : str_trim(source ? source : "")) {
-        if (aether::css::grid_detail::is_space(c)) { space = true; continue; }
-        if (space && !out.empty()) out.push_back(' ');
-        space = false;
-        out.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
-    }
-    return out;
-}
-template<class F> static void bi_grid_modify(property_apply_context_s& context, F&& change) {
-    if (!context.measures) return;
-    const auto current = context.measures->read().grid();
-    aether::css::grid_style_s next = current ? *current : aether::css::grid_style_s{};
-    change(next);
-    context.measures->set_grid(next == aether::css::grid_style_s{} ? aether::css::grid_style_ref{}
-        : std::make_shared<const aether::css::grid_style_s>(std::move(next)));
-}
-// `left`/`right` are valid only for the inline axis (justify-*); the block axis (align-*) rejects them.
-static bool bi_grid_axis_keyword(const std::string& token, bool inline_axis, bool allow_auto, bool allow_space) {
-    aether::css::grid_align ignored;
-    const auto t = aether::css::grid_detail::lower(token);
-    if (!inline_axis && (t == "left" || t == "right")) return false;
-    return aether::css::grid_parse_align(t, allow_auto, allow_space, ignored);
-}
-// justify-content / align-content canonical form: "<flat value>|<keyword>" for the flat flex projection plus the
-// authored keyword (the cascade applies the CSS initial value as the raw keyword, so both spellings are accepted).
-static aether::css::grid_align bi_grid_content_keyword(const std::string& value) {
-    const auto bar = value.find('|');
-    aether::css::grid_align out = aether::css::grid_align::normal;
-    aether::css::grid_parse_align(bar == std::string::npos ? value : value.substr(bar + 1), false, true, out);
-    return out;
+    return gap_length_source(str_trim(source), normalized) &&
+        bi_try_non_negative_length(normalized.c_str(), out);
 }
 
 static bool bi_try_size(const char* src, std::string& out) {
@@ -175,34 +101,6 @@ static bool bi_contextual_length(const std::string& value, aether::css::math_tre
     if (!cursor.next(component) || component.token.kind != css_variable_token_kind::function) return false;
     return aether::css::parse_contextual_math(value, tree);
 }
-// Sizing properties (width/height/min-/max-/margin/inset longhands) accept
-// min()/max()/clamp() and calc() that the linear calc form cannot hold
-// (vmin/vmax), but only without percentages: there is no deferred tree for
-// them, so the expression is computed to a px length at cascade time.
-static bool bi_is_sizing_math_property(const std::string& name) {
-    static const char* const names[] = {"width", "height", "min-width", "min-height", "max-width",
-        "max-height", "margin-top", "margin-right", "margin-bottom", "margin-left",
-        "top", "right", "bottom", "left"};
-    for (const char* candidate : names) if (name == candidate) return true;
-    return false;
-}
-// P0-04b: percentage-bearing math (min(100%,28rem), clamp(...%...)) is admitted per property: the tree stays in the
-// measures sidecar and the flat field carries a typed marker (css/math_slots.h) that layout resolves against the
-// property's percentage basis. Properties not listed here keep the percentage-free-only rule (declaration dropped).
-static bool bi_percent_math_property(const std::string& name) {
-    static const char* const names[] = {"width", "min-width", "max-width",
-        "margin-top", "margin-right", "margin-bottom", "margin-left",
-        "height", "min-height", "max-height", "top", "right", "bottom", "left"};
-    for (const char* candidate : names) if (name == candidate) return true;
-    return false;
-}
-// Flat linear calc() (calc(100% - 32px)) stays a flat LINEAR length; only what the flat form cannot hold needs a tree.
-static bool bi_sizing_math_needs_tree(const std::string& source, aether::css::math_tree& tree) {
-    const std::string value = str_trim(source);
-    aether_css_length flat;
-    if (bi_css_length(value, flat, false)) return false;
-    return bi_contextual_length(value, tree);
-}
 static bool bi_try_contextual_nonnegative(const char* source, std::string& output) {
     if (bi_try_non_negative_length(source, output)) return true;
     const std::string value = str_trim(source ? source : "");
@@ -214,8 +112,6 @@ static bool bi_try_contextual_nonnegative(const char* source, std::string& outpu
 static aether::css::intrinsic_size_keyword bi_intrinsic_keyword(const std::string& source) {
     std::string value;
     if (!css_single_identifier(source, value)) return aether::css::intrinsic_size_keyword::none;
-    // LAY-01: the legacy -webkit- spellings are exact aliases (Chrome serialises them as the standard keyword; -moz- is invalid there).
-    if (value.rfind("-webkit-", 0) == 0) value.erase(0, 8);
     if (value == "min-content") return aether::css::intrinsic_size_keyword::min_content;
     if (value == "max-content") return aether::css::intrinsic_size_keyword::max_content;
     if (value == "fit-content") return aether::css::intrinsic_size_keyword::fit_content;
@@ -492,7 +388,7 @@ static bool bi_parse_border_width(const std::string& value, aether_css_length& o
     if (str_iequals(value, "thin")) { out = aether_css_length_zero(); out.value = 1.f; out.unit = AETHER_CSS_UNIT_PX; return true; }
     if (str_iequals(value, "medium")) { out = aether_css_length_zero(); out.value = 3.f; out.unit = AETHER_CSS_UNIT_PX; return true; }
     if (str_iequals(value, "thick")) { out = aether_css_length_zero(); out.value = 5.f; out.unit = AETHER_CSS_UNIT_PX; return true; }
-    return aether::css::try_parse_length(value.c_str(), &out, true);
+    return aether_css_length_try_parse(value.c_str(), &out) != AETHER_FALSE;
 }
 
 static bool bi_try_border_style(const char* src, std::string& out) {
@@ -831,7 +727,7 @@ static void apply_length_field(aether_css_length* field, const std::string& valu
         *field = aether_css_length_auto();
     } else {
         aether_css_length l;
-        if (aether::css::try_parse_length(value.c_str(), &l, true)) *field = l;
+        if (aether_css_length_try_parse(value.c_str(), &l)) *field = l;
     }
 }
 
@@ -845,16 +741,11 @@ void builtin_properties_register(style_property_registry_s* reg) {
     // display
     {
         static const char* kw[] = { "none", "block", "inline", "inline-block", "flex", "line-break",
-                                    "table", "table-row", "table-cell", "contents",
-                                    "list-item", "table-row-group", "table-header-group",
-                                    "table-footer-group", "table-caption", "inline-flex", "grid" };
+                                    "table", "table-row", "table-cell", "contents" };
         static const int32_t vals[] = {
             AETHER_DISPLAY_NONE, AETHER_DISPLAY_BLOCK, AETHER_DISPLAY_INLINE,
             AETHER_DISPLAY_INLINE_BLOCK, AETHER_DISPLAY_FLEX, AETHER_DISPLAY_LINE_BREAK,
-            AETHER_DISPLAY_TABLE, AETHER_DISPLAY_TABLE_ROW, AETHER_DISPLAY_TABLE_CELL, AETHER_DISPLAY_CONTENTS,
-            AETHER_DISPLAY_LIST_ITEM, AETHER_DISPLAY_TABLE_ROW_GROUP, AETHER_DISPLAY_TABLE_HEADER_GROUP,
-            AETHER_DISPLAY_TABLE_FOOTER_GROUP, AETHER_DISPLAY_TABLE_CAPTION, AETHER_DISPLAY_INLINE_FLEX,
-            AETHER_DISPLAY_GRID
+            AETHER_DISPLAY_TABLE, AETHER_DISPLAY_TABLE_ROW, AETHER_DISPLAY_TABLE_CELL, AETHER_DISPLAY_CONTENTS
         };
         reg->register_property("display", false,
             STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST,
@@ -1010,7 +901,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
             return [side](aether_computed_style_t* st, const std::string& v) {
                 aether_css_length l;
                 if (v == "auto" || v.empty()) l = aether_css_length_auto();
-                else aether::css::try_parse_length(v.c_str(), &l, true);
+                else aether_css_length_try_parse(v.c_str(), &l);
                 switch (side) {
                     case 0: st->margin.top = l; break;
                     case 1: st->margin.right = l; break;
@@ -1031,7 +922,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
         auto pa = [](int side) -> property_apply_fn {
             return [side](aether_computed_style_t* st, const std::string& v) {
                 aether_css_length l;
-                aether::css::try_parse_length(v.c_str(), &l, true);
+                aether_css_length_try_parse(v.c_str(), &l);
                 switch (side) {
                     case 0: st->padding.top = l; break;
                     case 1: st->padding.right = l; break;
@@ -1052,7 +943,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
         auto ia = [](int side) -> property_apply_fn {
             return [side](aether_computed_style_t* st, const std::string& v) {
                 aether_css_length length;
-                aether::css::try_parse_length(v.c_str(), &length, true);
+                aether_css_length_try_parse(v.c_str(), &length);
                 switch (side) {
                     case 0: st->inset.top = length; break;
                     case 1: st->inset.right = length; break;
@@ -1140,7 +1031,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 return;
             }
             aether_css_length length{};
-            if (!aether::css::try_parse_length(v.c_str(), &length, true)) return;
+            if (aether_css_length_try_parse(v.c_str(), &length) != AETHER_TRUE) return;
             st->flex_basis = {
                 length.unit == AETHER_CSS_UNIT_AUTO ? AETHER_FLEX_BASIS_AUTO : AETHER_FLEX_BASIS_LENGTH,
                 length
@@ -1149,61 +1040,41 @@ void builtin_properties_register(style_property_registry_s* reg) {
 
     // justify-content
     {
-        // P0-04: `normal` (the CSS initial value) and `stretch` join the list; both behave as flex-start for flex.
-        // `left`/`right` fold to the logical start/end of a left-to-right row. The canonical value keeps the authored
-        // keyword after the flat flex value ("3|space-between") so grid can tell `normal` from an explicit `flex-start`
-        // and honour space-around/space-evenly. P0-05b (ABI 0.45): the flat value now carries the real flex keyword.
         static const char* kw[] = {
-            "normal","stretch","start","flex-start","end","flex-end","center","space-between","space-around","space-evenly",
-            "left","right"
+            "start","flex-start","end","flex-end","center","space-between","space-around","space-evenly"
         };
         static const int32_t vals[] = {
-            AETHER_JUSTIFY_FLEX_START,AETHER_JUSTIFY_FLEX_START,
             AETHER_JUSTIFY_LOGICAL_START,AETHER_JUSTIFY_FLEX_START,
             AETHER_JUSTIFY_LOGICAL_END,AETHER_JUSTIFY_FLEX_END,
-            AETHER_JUSTIFY_CENTER,AETHER_JUSTIFY_SPACE_BETWEEN,AETHER_JUSTIFY_SPACE_AROUND,AETHER_JUSTIFY_SPACE_EVENLY,
-            AETHER_JUSTIFY_LOGICAL_START,AETHER_JUSTIFY_LOGICAL_END
+            AETHER_JUSTIFY_CENTER,AETHER_JUSTIFY_SPACE_BETWEEN,AETHER_JUSTIFY_CENTER,AETHER_JUSTIFY_CENTER
         };
-        reg->register_property("justify-content", false, STYLE_IMPACT_LAYOUT, "normal",
+        reg->register_property("justify-content", false, STYLE_IMPACT_LAYOUT, "flex-start",
             [](const char* s, std::string& o) -> bool {
                 std::string v;
-                if (!bi_try_keyword(s, kw, 12, v)) return false;
-                for (int i = 0; i < 12; ++i)
-                    if (str_iequals(v, kw[i])) { o = std::to_string(vals[i]) + "|" + kw[i]; return true; }
+                if (!bi_try_keyword(s, kw, 8, v)) return false;
+                for (int i = 0; i < 8; ++i)
+                    if (str_iequals(v, kw[i])) { o = std::to_string(vals[i]); return true; }
                 return false;
             },
             [](aether_computed_style_t* st, const std::string& v) { st->justify_content = std::atoi(v.c_str()); });
         reg->definitions.back().css_wide = bi_origin_css_wide;
-        reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
-            context.style->justify_content = std::atoi(value.c_str());
-            const auto keyword = bi_grid_content_keyword(value);
-            bi_grid_modify(context, [&](aether::css::grid_style_s& g) { g.justify_content = keyword; });
-        };
-        // An explicit `inherit` must also carry the flat flex value (the cascade calls only inherit_context here).
-        reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView parent,
-                                                    const MeasuresReadView* parent_measures) {
-            context.style->justify_content = parent.scalars().justify_content;
-            const auto grid = parent_measures ? parent_measures->grid() : aether::css::grid_style_ref{};
-            const auto keyword = grid ? grid->justify_content : aether::css::grid_align::normal;
-            bi_grid_modify(context, [&](aether::css::grid_style_s& g) { g.justify_content = keyword; });
+        reg->definitions.back().inherit_explicit = [](aether_computed_style_t* st, ComputedStyleReadView parent) {
+            st->justify_content = parent.scalars().justify_content;
         };
     }
 
     // align-items
     {
-        // P0-05b (ABI 0.45): `baseline` / `first baseline` are the real first-baseline value (flex rows); `last baseline` is dropped.
-        static const char* kw[] = { "stretch","start","flex-start","end","flex-end","center","baseline",
-            "normal","self-start","self-end","first baseline" };
+        static const char* kw[] = { "stretch","start","flex-start","end","flex-end","center","baseline" };
         static const int32_t vals[] = {
             AETHER_ALIGN_STRETCH,AETHER_ALIGN_START,AETHER_ALIGN_START,
-            AETHER_ALIGN_END,AETHER_ALIGN_END,AETHER_ALIGN_CENTER,AETHER_ALIGN_BASELINE,
-            AETHER_ALIGN_STRETCH,AETHER_ALIGN_START,AETHER_ALIGN_END,AETHER_ALIGN_BASELINE
+            AETHER_ALIGN_END,AETHER_ALIGN_END,AETHER_ALIGN_CENTER,AETHER_ALIGN_START
         };
         reg->register_property("align-items", false, STYLE_IMPACT_LAYOUT, "stretch",
             [](const char* s, std::string& o) -> bool {
                 std::string v;
-                if (!bi_try_keyword(s, kw, 11, v)) return false;
-                for (int i = 0; i < 11; ++i)
+                if (!bi_try_keyword(s, kw, 7, v)) return false;
+                for (int i = 0; i < 7; ++i)
                     if (str_iequals(v, kw[i])) { o = std::to_string(vals[i]); return true; }
                 return false;
             },
@@ -1212,19 +1083,17 @@ void builtin_properties_register(style_property_registry_s* reg) {
 
     // align-self
     {
-        static const char* kw[] = { "auto","stretch","start","flex-start","end","flex-end","center","baseline",
-            "normal","self-start","self-end","first baseline" };
+        static const char* kw[] = { "auto","stretch","start","flex-start","end","flex-end","center","baseline" };
         static const int32_t vals[] = {
             AETHER_ALIGN_SELF_AUTO, AETHER_ALIGN_SELF_STRETCH, AETHER_ALIGN_SELF_START,
             AETHER_ALIGN_SELF_START, AETHER_ALIGN_SELF_END, AETHER_ALIGN_SELF_END,
-            AETHER_ALIGN_SELF_CENTER, AETHER_ALIGN_SELF_BASELINE,
-            AETHER_ALIGN_SELF_STRETCH, AETHER_ALIGN_SELF_START, AETHER_ALIGN_SELF_END, AETHER_ALIGN_SELF_BASELINE
+            AETHER_ALIGN_SELF_CENTER, AETHER_ALIGN_SELF_START
         };
         reg->register_property("align-self", false, STYLE_IMPACT_LAYOUT, "auto",
             [](const char* s, std::string& o) -> bool {
                 std::string v;
-                if (!bi_try_keyword(s, kw, 12, v)) return false;
-                for (int i = 0; i < 12; ++i)
+                if (!bi_try_keyword(s, kw, 8, v)) return false;
+                for (int i = 0; i < 8; ++i)
                     if (str_iequals(v, kw[i])) { o = std::to_string(vals[i]); return true; }
                 return false;
             },
@@ -1233,33 +1102,19 @@ void builtin_properties_register(style_property_registry_s* reg) {
 
     // align-content
     {
-        // The value is stored in the grid sidecar only (no flat field); flex-wrap layout (P0-05b) reads it from there.
-        // `normal` is the CSS initial value (behaves as stretch for grid).
         static const char* kw[] = {
-            "normal","stretch","start","flex-start","end","flex-end","center","space-between","space-around","space-evenly"
+            "stretch","start","flex-start","end","flex-end","center","space-between","space-around","space-evenly"
         };
-        reg->register_property("align-content", false, STYLE_IMPACT_LAYOUT, "normal",
-            [](const char* s, std::string& o) -> bool { return bi_try_keyword(s, kw, 10, o); },
+        reg->register_property("align-content", false, STYLE_IMPACT_LAYOUT, "stretch",
+            [](const char* s, std::string& o) -> bool { return bi_try_keyword(s, kw, 9, o); },
             [](aether_computed_style_t* st, const std::string& v) { (void)st; (void)v; });
-        reg->definitions.back().css_wide = bi_origin_css_wide;
-        reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
-            const auto keyword = bi_grid_content_keyword(value);
-            bi_grid_modify(context, [&](aether::css::grid_style_s& g) { g.align_content = keyword; });
-        };
-        reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView,
-                                                    const MeasuresReadView* parent_measures) {
-            const auto grid = parent_measures ? parent_measures->grid() : aether::css::grid_style_ref{};
-            const auto keyword = grid ? grid->align_content : aether::css::grid_align::normal;
-            bi_grid_modify(context, [&](aether::css::grid_style_s& g) { g.align_content = keyword; });
-        };
     }
 
     // row-gap
     reg->register_property("row-gap", false, STYLE_IMPACT_LAYOUT, "0",
         bi_try_gap_length,
         [](aether_computed_style_t* st, const std::string& v) {
-            aether_css_length l = aether_css_length_zero();
-            if (!aether::css::try_parse_length(v.c_str(), &l, true)) return;   // math the flat form cannot hold: contextual route only
+            aether_css_length l; aether_css_length_try_parse(v.c_str(), &l);
             st->gap = aether_css_length_resolve(l, 0.0f, 16.0f, 16.0f, 1920.0f, 1080.0f);
         });
 
@@ -1267,8 +1122,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
     reg->register_property("column-gap", false, STYLE_IMPACT_LAYOUT, "0",
         bi_try_gap_length,
         [](aether_computed_style_t* st, const std::string& v) {
-            aether_css_length l = aether_css_length_zero();
-            if (!aether::css::try_parse_length(v.c_str(), &l, true)) return;   // math the flat form cannot hold: contextual route only
+            aether_css_length l; aether_css_length_try_parse(v.c_str(), &l);
             st->gap = aether_css_length_resolve(l, 0.0f, 16.0f, 16.0f, 1920.0f, 1080.0f);
         });
 
@@ -1302,345 +1156,6 @@ void builtin_properties_register(style_property_registry_s* reg) {
         if (context.measures) context.measures->set_direction_rtl(parent && parent->direction_rtl());
     };
 
-    // P0-06: long-text breaking. Both values are inherited and live ONLY in the measure sidecar (like
-    // direction); the flat ABI struct is untouched. Unsupported values fail parse() so the declaration
-    // is dropped and the previous cascade value stays (Chrome parity); nothing can fail layout or style copy.
-    {
-        static const char* const wrap_kw[] = {"normal", "break-word", "anywhere"};
-        static const char* const break_kw[] = {"normal", "break-all", "keep-all", "break-word"};
-        const auto sidecar_keyword = [reg](const char* name, const char* const* kw, int count, bool wrap) {
-            reg->register_property(name, true, STYLE_IMPACT_TEXT_LAYOUT | STYLE_IMPACT_LAYOUT, "normal",
-                [kw, count](const char* source, std::string& out) { return bi_try_keyword(source, kw, count, out); },
-                [](aether_computed_style_t*, const std::string&) {});
-            auto& def = reg->definitions.back();
-            def.css_wide = bi_origin_css_wide;
-            def.apply_with_context = [kw, count, wrap](property_apply_context_s& context, const std::string& value) {
-                if (!context.measures) return;
-                int32_t index = 0;
-                for (int i = 0; i < count; ++i) if (value == kw[i]) index = i;
-                if (wrap) context.measures->set_overflow_wrap(index); else context.measures->set_word_break(index);
-            };
-            def.inherit_context = [wrap](property_apply_context_s& context, ComputedStyleReadView,
-                                         const MeasuresReadView* parent) {
-                if (!context.measures) return;
-                if (wrap) context.measures->set_overflow_wrap(parent ? parent->overflow_wrap() : 0);
-                else context.measures->set_word_break(parent ? parent->word_break() : 0);
-            };
-        };
-        sidecar_keyword("overflow-wrap", wrap_kw, 3, true);
-        sidecar_keyword("word-break", break_kw, 4, false);
-        // word-wrap is the legacy exact alias of overflow-wrap (shared later-wins cascade).
-        reg->register_shorthand("word-wrap",
-            [](const char* source, style_shorthand_writer_s& writer) -> bool {
-                const std::string text = str_trim(source ? source : "");
-                std::string keyword;
-                if (bi_is_global_keyword(text)) { writer.set("overflow-wrap", text.c_str()); return true; }
-                if (!bi_try_keyword(text.c_str(), wrap_kw, 3, keyword)) return false;
-                writer.set("overflow-wrap", keyword.c_str());
-                return true;
-            }, {"overflow-wrap"});
-    }
-
-    // P0-07: text-overflow. Non-inherited, sidecar only. Accepts one or two keywords from {clip, ellipsis}; the
-    // computed value is the END value (the engine is ltr only). The <string> and fade forms fail parse() and are
-    // dropped (previous cascade value stays), so nothing can fail layout or aether_computed_style_copy.
-    reg->register_property("text-overflow", false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "clip",
-        [](const char* source, std::string& out) {
-            static const char* const kw[] = {"clip", "ellipsis"};
-            if (!source) return false;
-            const std::string text = str_trim(source);
-            if (text.empty()) return false;
-            const auto split = text.find_first_of(" \t\r\n\f");
-            if (split == std::string::npos) return bi_try_keyword(text.c_str(), kw, 2, out);
-            const std::string head = text.substr(0, split);
-            const std::string tail = str_trim(text.substr(split).c_str());
-            std::string first, last;
-            if (tail.empty() || tail.find_first_of(" \t\r\n\f") != std::string::npos) return false;
-            if (!bi_try_keyword(head.c_str(), kw, 2, first)) return false;
-            if (!bi_try_keyword(tail.c_str(), kw, 2, last)) return false;
-            out = last;
-            return true;
-        }, [](aether_computed_style_t*, const std::string&) {});
-    reg->definitions.back().css_wide = bi_origin_css_wide;
-    reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
-        if (context.measures) context.measures->set_text_overflow(value == "ellipsis" ? 1 : 0);
-    };
-    reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView,
-                                                const MeasuresReadView* parent) {
-        if (context.measures) context.measures->set_text_overflow(parent ? parent->text_overflow() : 0);
-    };
-
-    // TABLES S0: border-collapse and border-spacing. BOTH are inherited and live only in the table_style sidecar (no
-    // flat ABI field). Blink: ComputedStyle border_collapse / border_horizontal_spacing / border_vertical_spacing are
-    // inherited ("inherited": true in core/style/computed_style_extra_fields.json5); CSSValue parse in
-    // core/css/properties/longhands/border_spacing_custom (1-2 non-negative <length>, percentages are invalid).
-    // Unsupported grammar fails parse() so the declaration is dropped and the previous cascade value stays.
-    reg->register_property("border-collapse", true, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "separate",
-        [](const char* source, std::string& out) {
-            static const char* const kw[] = {"separate", "collapse"};
-            return bi_try_keyword(source, kw, 2, out);
-        }, [](aether_computed_style_t*, const std::string&) {});
-    reg->definitions.back().css_wide = bi_origin_css_wide;
-    reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
-        if (!context.measures) return;
-        auto table = context.measures->read().table_style();
-        table.border_collapse = value == "collapse" ? 1 : 0;
-        context.measures->set_table_style(table);
-    };
-    reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView,
-                                                const MeasuresReadView* parent) {
-        if (!context.measures) return;
-        auto table = context.measures->read().table_style();
-        table.border_collapse = parent ? parent->table_style().border_collapse : 0;
-        context.measures->set_table_style(table);
-    };
-    reg->register_property("border-spacing", true, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "0",
-        [](const char* source, std::string& out) {
-            if (!source) return false;
-            std::vector<std::string> tokens;
-            if (!bi_split_spacing_tokens(str_trim(source), tokens) || tokens.empty() || tokens.size() > 2) return false;
-            std::string canonical;
-            for (const auto& token : tokens) {
-                aether_css_length length;
-                if (!bi_css_length(token, length, true, false)) return false;
-                canonical += (canonical.empty() ? "" : " ") + token;
-            }
-            out = canonical;
-            return true;
-        }, [](aether_computed_style_t*, const std::string&) {});
-    reg->definitions.back().css_wide = bi_origin_css_wide;
-    reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
-        if (!context.measures) return;
-        auto& m = *context.measures;
-        m.set_property_dependencies(measure_source_dependencies(value));
-        std::vector<std::string> tokens;
-        if (!bi_split_spacing_tokens(value, tokens) || tokens.empty() || tokens.size() > 2)
-            throw std::invalid_argument("Invalid border-spacing");
-        float px[2] = {0.f, 0.f};
-        for (size_t i = 0; i < tokens.size(); ++i) {
-            aether_css_length parsed;
-            if (!bi_css_length(tokens[i], parsed, true, false)) throw std::invalid_argument("Invalid border-spacing");
-            const auto computed = measure_compute_length(parsed, m.read().inputs());   // throws on overflow: declaration dropped
-            if (!std::isfinite(computed.value)) throw std::overflow_error("Non-finite computed border-spacing");
-            px[i] = std::max(0.f, computed.value);
-        }
-        auto table = m.read().table_style();
-        table.border_spacing_x = px[0];
-        table.border_spacing_y = tokens.size() == 2 ? px[1] : px[0];
-        m.set_table_style(table);
-    };
-    reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView,
-                                                const MeasuresReadView* parent) {
-        if (!context.measures) return;
-        auto table = context.measures->read().table_style();
-        const auto from = parent ? parent->table_style() : table_style_s{};
-        table.border_spacing_x = from.border_spacing_x;
-        table.border_spacing_y = from.border_spacing_y;
-        context.measures->set_table_style(table);
-        context.measures->set_property_dependencies(MEASURE_PARENT);
-    };
-
-    // TABLES T2: table-layout (auto | fixed), NOT inherited, stored in the table_style sidecar next to the inherited fields.
-    // Blink: core/css/properties/longhands table_layout (keywords auto|fixed), ComputedStyle::IsFixedTableLayout.
-    reg->register_property("table-layout", false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "auto",
-        [](const char* source, std::string& out) {
-            static const char* const kw[] = {"auto", "fixed"};
-            return bi_try_keyword(source, kw, 2, out);
-        }, [](aether_computed_style_t*, const std::string&) {});
-    reg->definitions.back().css_wide = bi_origin_css_wide;
-    reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
-        if (!context.measures) return;
-        auto table = context.measures->read().table_style();
-        table.table_layout = value == "fixed" ? 1 : 0;
-        context.measures->set_table_style(table);
-    };
-    reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView,
-                                                const MeasuresReadView* parent) {
-        if (!context.measures) return;
-        auto table = context.measures->read().table_style();
-        table.table_layout = parent ? parent->table_style().table_layout : 0;
-        context.measures->set_table_style(table);
-    };
-
-    // V1a: vertical-align. NOT inherited, sidecar only (valign_style, no flat ABI field).
-    // Blink: core/css/properties/longhands/vertical_align_custom.cc parses `baseline | sub | super | text-top | text-bottom
-    // | middle | top | bottom | <length-percentage>` (unitless non-zero numbers are invalid); the computed value is the
-    // keyword or the length; a percentage is taken of the element's OWN line-height at layout (inline_box_state.cc:1403-1418,
-    // ComputedStyle::ComputedLineHeightAsFixed). `calc()` is accepted without a percentage (resolved here like
-    // border-spacing); a percentage-bearing calc, baseline-middle/center/first/last and any other grammar fail parse() so
-    // the declaration is dropped (LAY-01 rule).
-    reg->register_property("vertical-align", false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "baseline",
-        [](const char* source, std::string& out) {
-            static const char* const kw[] = {"baseline", "sub", "super", "text-top", "text-bottom", "middle", "top", "bottom"};
-            if (!source) return false;
-            const std::string text = str_trim(source);
-            if (text.empty()) return false;
-            if (bi_try_keyword(text.c_str(), kw, 8, out)) return true;
-            aether_css_length length;
-            const bool calc = text.size() >= 5 && str_iequals(text.substr(0, 5), "calc(");
-            if (!calc && text.back() == '%') {
-                if (!bi_css_length(text, length, false, true) || length.unit != AETHER_CSS_UNIT_PERCENT) return false;
-            } else {
-                if (!bi_css_length(text, length, false, false)) return false;
-                if (length.unit == AETHER_CSS_UNIT_PERCENT || length.unit == AETHER_CSS_UNIT_AUTO) return false;
-                if (length.unit == AETHER_CSS_UNIT_LINEAR && length.linear_percent != 0) return false;
-            }
-            out = text;
-            return true;
-        }, [](aether_computed_style_t*, const std::string&) {});
-    reg->definitions.back().css_wide = bi_origin_css_wide;
-    reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
-        if (!context.measures) return;
-        auto& m = *context.measures;
-        static const std::pair<const char*, int32_t> kws[] = {
-            {"baseline", VALIGN_BASELINE}, {"sub", VALIGN_SUB}, {"super", VALIGN_SUPER}, {"text-top", VALIGN_TEXT_TOP},
-            {"text-bottom", VALIGN_TEXT_BOTTOM}, {"middle", VALIGN_MIDDLE}, {"top", VALIGN_TOP}, {"bottom", VALIGN_BOTTOM}};
-        valign_style_s style;
-        bool keyword = false;
-        for (const auto& [name, kind] : kws) if (value == name) { style.kind = kind; keyword = true; break; }
-        // Only the font/viewport inputs matter (a percentage is relative to the element's own line-height, not to a
-        // containing block): never MEASURE_PERCENTAGE.
-        m.set_property_dependencies(keyword ? 0 : (measure_source_dependencies(value) & ~uint32_t(MEASURE_PERCENTAGE)));
-        if (!keyword) {
-            aether_css_length parsed;
-            const bool calc = value.size() >= 5 && str_iequals(value.substr(0, 5), "calc(");
-            const bool percent = !calc && !value.empty() && value.back() == '%';
-            if (!bi_css_length(value, parsed, false, percent)) throw std::invalid_argument("Invalid vertical-align");
-            if (percent) {
-                if (parsed.unit != AETHER_CSS_UNIT_PERCENT) throw std::invalid_argument("Invalid vertical-align");
-                style.kind = VALIGN_PERCENT;
-                style.value = parsed.value;   // percent units (Blink: maximum * Percent() / 100, truncated to 1/64 at layout)
-            } else {
-                const auto computed = measure_compute_length(parsed, m.read().inputs());   // throws on overflow: dropped
-                if (!std::isfinite(computed.value)) throw std::overflow_error("Non-finite computed vertical-align");
-                style.kind = VALIGN_LENGTH;
-                style.value = computed.value;
-            }
-        }
-        m.set_valign_style(style);
-    };
-    reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView,
-                                                const MeasuresReadView* parent) {
-        if (!context.measures) return;
-        context.measures->set_valign_style(parent ? parent->valign_style() : valign_style_s{});
-        context.measures->set_property_dependencies(MEASURE_PARENT);
-    };
-
-    // UA-CB: appearance / -webkit-appearance. Parse-only: the keyword list of css-ui-4 plus the -webkit-* compat forms;
-    // the only distinction layout/paint needs is none vs not-none (Blink layout_theme.cc:210-290: every other value maps to
-    // the element's own auto appearance). Sidecar bit APPEARANCE_NONE, not inherited, no ABI field.
-    for (const char* appearance_name : {"appearance", "-webkit-appearance"}) {
-        reg->register_property(appearance_name, false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "auto",
-            [](const char* source, std::string& out) {
-                static const char* const kw[] = {"none", "auto", "base", "base-select", "checkbox", "radio", "button", "push-button",
-                    "square-button", "textfield", "searchfield", "textarea", "menulist", "menulist-button", "listbox", "meter",
-                    "progress-bar", "slider-horizontal", "slider-vertical", "slider-thumb-horizontal", "slider-thumb-vertical",
-                    "searchfield-cancel-button", "inner-spin-button", "switch", "menulist-textfield", "media-slider", "media-volume-slider"};
-                return bi_try_keyword(source, kw, static_cast<int>(sizeof(kw) / sizeof(kw[0])), out);
-            }, [](aether_computed_style_t*, const std::string&) {});
-        reg->definitions.back().css_wide = bi_origin_css_wide;
-        reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
-            if (!context.measures) return;
-            const int32_t flags = context.measures->read().box_flags() & ~BOX_FLAG_APPEARANCE_NONE;
-            context.measures->set_box_flags(flags | (value == "none" ? BOX_FLAG_APPEARANCE_NONE : 0));
-        };
-        reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView,
-                                                    const MeasuresReadView* parent) {
-            if (!context.measures) return;
-            const int32_t flags = context.measures->read().box_flags() & ~BOX_FLAG_APPEARANCE_NONE;
-            context.measures->set_box_flags(flags | (parent ? (parent->box_flags() & BOX_FLAG_APPEARANCE_NONE) : 0));
-        };
-    }
-
-    // SCROLL-GUTTER: scrollbar-width / scrollbar-gutter / scrollbar-color. Not inherited, sidecar only (no ABI field).
-    // Blink: scrollbar-width -> UsedScrollbarWidth (paint_layer_scrollable_area.cc:1766 none = no bars); a non-auto
-    // value or any scrollbar-color disables ::-webkit-scrollbar (computed_style.cc:2514-2531 UsesStandardScrollbarStyle).
-    reg->register_property("scrollbar-width", false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "auto",
-        [](const char* source, std::string& out) {
-            static const char* const kw[] = {"auto", "thin", "none"};
-            return bi_try_keyword(source, kw, 3, out);
-        }, [](aether_computed_style_t*, const std::string&) {});
-    reg->definitions.back().css_wide = bi_origin_css_wide;
-    reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
-        if (!context.measures) return;
-        auto sb = context.measures->read().scrollbar();
-        sb.width_kind = value == "thin" ? 1 : value == "none" ? 2 : 0;
-        context.measures->set_scrollbar(sb);
-    };
-    reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView, const MeasuresReadView*) {
-        if (!context.measures) return;
-        auto sb = context.measures->read().scrollbar();
-        sb.width_kind = 0;
-        context.measures->set_scrollbar(sb);
-    };
-    reg->register_property("scrollbar-gutter", false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "auto",
-        [](const char* source, std::string& out) {
-            if (!source) return false;
-            const std::string text = str_trim(source);
-            if (str_iequals(text, "auto")) { out = "auto"; return true; }
-            bool stable = false, both = false;
-            size_t i = 0;
-            int tokens = 0;
-            while (i < text.size()) {
-                while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i]))) ++i;
-                size_t j = i;
-                while (j < text.size() && !std::isspace(static_cast<unsigned char>(text[j]))) ++j;
-                if (j == i) break;
-                const std::string token = text.substr(i, j - i);
-                if (str_iequals(token, "stable") && !stable) stable = true;
-                else if (str_iequals(token, "both-edges") && !both) both = true;
-                else return false;
-                ++tokens; i = j;
-            }
-            if (!stable || tokens > 2) return false;
-            out = both ? "stable both-edges" : "stable";
-            return true;
-        }, [](aether_computed_style_t*, const std::string&) {});
-    reg->definitions.back().css_wide = bi_origin_css_wide;
-    reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
-        if (!context.measures) return;
-        auto sb = context.measures->read().scrollbar();
-        sb.gutter = value == "stable" ? 1 : value == "stable both-edges" ? 3 : 0;
-        context.measures->set_scrollbar(sb);
-    };
-    reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView, const MeasuresReadView*) {
-        if (!context.measures) return;
-        auto sb = context.measures->read().scrollbar();
-        sb.gutter = 0;
-        context.measures->set_scrollbar(sb);
-    };
-    // scrollbar-color: auto | <color>{2}. Painting is out of scope; only "is a standard style in use" matters.
-    reg->register_property("scrollbar-color", false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "auto",
-        [](const char* source, std::string& out) {
-            if (!source) return false;
-            const std::string text = str_trim(source);
-            if (str_iequals(text, "auto")) { out = "auto"; return true; }
-            int depth = 0, tokens = 0; bool in_token = false;
-            for (const char c : text) {
-                if (c == '(') ++depth;
-                if (c == ')') --depth;
-                if (depth < 0) return false;
-                const bool space = depth == 0 && std::isspace(static_cast<unsigned char>(c));
-                if (space) in_token = false; else if (!in_token) { in_token = true; ++tokens; }
-            }
-            if (depth != 0 || tokens != 2) return false;
-            out = "set";
-            return true;
-        }, [](aether_computed_style_t*, const std::string&) {});
-    reg->definitions.back().css_wide = bi_origin_css_wide;
-    reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
-        if (!context.measures) return;
-        auto sb = context.measures->read().scrollbar();
-        sb.color_set = value == "set" ? 1 : 0;
-        context.measures->set_scrollbar(sb);
-    };
-    reg->definitions.back().inherit_context = [](property_apply_context_s& context, ComputedStyleReadView, const MeasuresReadView*) {
-        if (!context.measures) return;
-        auto sb = context.measures->read().scrollbar();
-        sb.color_set = 0;
-        context.measures->set_scrollbar(sb);
-    };
-
     // order
     reg->register_property("order", false, STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST, "0",
         [](const char* source, std::string& out) {
@@ -1670,111 +1185,6 @@ void builtin_properties_register(style_property_registry_s* reg) {
                                                 const MeasuresReadView* parent) {
         if (context.measures) context.measures->set_flex_order(parent ? parent->flex_order() : 0);
     };
-
-    // ── Grid (P0-04) ───────────────────────────────────────────
-    // Every grid property writes the one grid sidecar (measure_state_s::grid); nothing reaches the flat struct. An
-    // unsupported grammar fails parse(), so the declaration is dropped and never affects layout or style copy.
-    {
-        using namespace aether::css;
-        const uint32_t grid_impact = STYLE_IMPACT_LAYOUT | STYLE_IMPACT_PAINT | STYLE_IMPACT_HITTEST;
-        const auto noop_apply = [](aether_computed_style_t*, const std::string&) {};
-        const auto add_inherit = [](style_property_definition_s& def, auto copy) {
-            def.css_wide = bi_origin_css_wide;
-            def.inherit_context = [copy](property_apply_context_s& context, ComputedStyleReadView, const MeasuresReadView* parent) {
-                const auto source = parent ? parent->grid() : grid_style_ref{};
-                const grid_style_s defaults;
-                bi_grid_modify(context, [&](grid_style_s& g) { copy(g, source ? *source : defaults); });
-            };
-        };
-        for (const bool columns : {true, false}) {
-            reg->register_property(columns ? "grid-template-columns" : "grid-template-rows", false, grid_impact, "none",
-                [](const char* s, std::string& o) -> bool {
-                    grid_track_list list;
-                    if (!s || !grid_parse_track_list(s, bi_grid_length_fn(nullptr), true, list)) return false;
-                    o = bi_grid_canonical(s);
-                    return true;
-                }, noop_apply);
-            reg->definitions.back().apply_with_context = [columns](property_apply_context_s& context, const std::string& value) {
-                if (!context.measures) return;
-                const auto inputs = context.measures->read().inputs();
-                grid_track_list list;
-                if (!grid_parse_track_list(value, bi_grid_length_fn(&inputs), true, list)) list = {};
-                bi_grid_modify(context, [&](grid_style_s& g) { (columns ? g.columns : g.rows) = std::move(list); });
-            };
-            add_inherit(reg->definitions.back(), [columns](grid_style_s& g, const grid_style_s& p) { (columns ? g.columns : g.rows) = columns ? p.columns : p.rows; });
-
-            reg->register_property(columns ? "grid-auto-columns" : "grid-auto-rows", false, grid_impact, "auto",
-                [](const char* s, std::string& o) -> bool {
-                    std::vector<grid_track_size> sizes;
-                    if (!s || !grid_parse_auto_tracks(s, bi_grid_length_fn(nullptr), sizes)) return false;
-                    o = bi_grid_canonical(s);
-                    return true;
-                }, noop_apply);
-            reg->definitions.back().apply_with_context = [columns](property_apply_context_s& context, const std::string& value) {
-                if (!context.measures) return;
-                const auto inputs = context.measures->read().inputs();
-                std::vector<grid_track_size> sizes;
-                if (!grid_parse_auto_tracks(value, bi_grid_length_fn(&inputs), sizes)) sizes.clear();
-                // The initial value (one `auto`) is the empty vector so that an all-default style stays a null sidecar.
-                if (sizes.size() == 1 && sizes[0] == grid_track_size{}) sizes.clear();
-                bi_grid_modify(context, [&](grid_style_s& g) { (columns ? g.auto_columns : g.auto_rows) = std::move(sizes); });
-            };
-            add_inherit(reg->definitions.back(), [columns](grid_style_s& g, const grid_style_s& p) { (columns ? g.auto_columns : g.auto_rows) = columns ? p.auto_columns : p.auto_rows; });
-        }
-
-        reg->register_property("grid-auto-flow", false, grid_impact, "row",
-            [](const char* s, std::string& o) -> bool {
-                uint8_t flow = 0;
-                if (!s || !grid_parse_auto_flow(s, flow)) return false;
-                o = grid_auto_flow_text(flow);
-                return true;
-            }, noop_apply);
-        reg->definitions.back().apply_with_context = [](property_apply_context_s& context, const std::string& value) {
-            uint8_t flow = 0;
-            if (!grid_parse_auto_flow(value, flow)) flow = 0;
-            bi_grid_modify(context, [&](grid_style_s& g) { g.auto_flow = flow; });
-        };
-        add_inherit(reg->definitions.back(), [](grid_style_s& g, const grid_style_s& p) { g.auto_flow = p.auto_flow; });
-
-        struct line_property { const char* name; grid_line grid_style_s::* field; };
-        static const line_property line_properties[] = {
-            {"grid-column-start", &grid_style_s::col_start}, {"grid-column-end", &grid_style_s::col_end},
-            {"grid-row-start", &grid_style_s::row_start}, {"grid-row-end", &grid_style_s::row_end},
-        };
-        for (const auto& line : line_properties) {
-            const auto field = line.field;
-            reg->register_property(line.name, false, grid_impact, "auto",
-                [](const char* s, std::string& o) -> bool {
-                    grid_line parsed;
-                    if (!s || !grid_parse_line(s, parsed)) return false;
-                    o = grid_line_text(parsed);
-                    return true;
-                }, noop_apply);
-            reg->definitions.back().apply_with_context = [field](property_apply_context_s& context, const std::string& value) {
-                grid_line parsed;
-                if (!grid_parse_line(value, parsed)) parsed = {};
-                bi_grid_modify(context, [&](grid_style_s& g) { g.*field = parsed; });
-            };
-            add_inherit(reg->definitions.back(), [field](grid_style_s& g, const grid_style_s& p) { g.*field = p.*field; });
-        }
-
-        for (const bool self : {false, true}) {
-            reg->register_property(self ? "justify-self" : "justify-items", false, grid_impact, self ? "auto" : "normal",
-                [self](const char* s, std::string& o) -> bool {
-                    const auto text = bi_grid_canonical(s);
-                    if (!bi_grid_axis_keyword(text, true, self, false)) return false;
-                    o = text;
-                    return true;
-                }, noop_apply);
-            reg->definitions.back().apply_with_context = [self](property_apply_context_s& context, const std::string& value) {
-                grid_align align = self ? grid_align::auto_ : grid_align::normal;
-                grid_parse_align(value, self, false, align);
-                bi_grid_modify(context, [&](grid_style_s& g) { (self ? g.justify_self : g.justify_items) = align; });
-            };
-            add_inherit(reg->definitions.back(), [self](grid_style_s& g, const grid_style_s& p) {
-                (self ? g.justify_self : g.justify_items) = self ? p.justify_self : p.justify_items; });
-        }
-    }
 
     // ── Text ───────────────────────────────────────────────────
 
@@ -1815,7 +1225,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
         "16px", bi_try_font_size,
         [](aether_computed_style_t* st, const std::string& v) {
             aether_css_length l;
-            if (aether::css::try_parse_length(v.c_str(), &l, true))
+            if (aether_css_length_try_parse(v.c_str(), &l))
                 st->font_size = aether_css_length_resolve(l, 0.0f, 16.0f, 16.0f, 1920.0f, 1080.0f);
         });
 
@@ -1825,14 +1235,18 @@ void builtin_properties_register(style_property_registry_s* reg) {
         "400", bi_try_font_weight,
         [](aether_computed_style_t* st, const std::string& v) { st->font_weight = std::atoi(v.c_str()); });
 
-    // font-style
+    // font-style (Ciclo 23, Cambio 3: el apply deja de ser no-op y escribe el campo.)
     {
         static const char* kw[] = { "normal", "italic", "oblique" };
         reg->register_property("font-style", true,
             STYLE_IMPACT_TEXT_LAYOUT | STYLE_IMPACT_PAINT,
             "normal",
             [](const char* s, std::string& o) -> bool { return bi_try_keyword(s, kw, 3, o); },
-            [](aether_computed_style_t* st, const std::string& v) { (void)st; (void)v; });
+            [](aether_computed_style_t* st, const std::string& v) {
+                st->font_style = (v == "italic")  ? AETHER_FONT_STYLE_ITALIC
+                               : (v == "oblique") ? AETHER_FONT_STYLE_OBLIQUE
+                                                  : AETHER_FONT_STYLE_NORMAL;
+            });
     }
 
     // line-height
@@ -1848,21 +1262,18 @@ void builtin_properties_register(style_property_registry_s* reg) {
 
     // text-align
     {
-        // `-internal-center` (Blink html.css:316-319 `th{text-align:-internal-center}`) is a private value resolved in compute_node
-        // (longhands_custom.cc:9987-9997). Blink rejects it from author CSS; the engine accepts it (unreachable from real CSS).
-        static const char* kw[] = { "start","end","left","right","center","justify","-internal-center" };
+        static const char* kw[] = { "start","end","left","right","center","justify" };
         static const int32_t vals[] = {
             AETHER_TEXT_ALIGN_START,AETHER_TEXT_ALIGN_END,AETHER_TEXT_ALIGN_LEFT,
-            AETHER_TEXT_ALIGN_RIGHT,AETHER_TEXT_ALIGN_CENTER,AETHER_TEXT_ALIGN_JUSTIFY,
-            AETHER_TEXT_ALIGN_INTERNAL_CENTER
+            AETHER_TEXT_ALIGN_RIGHT,AETHER_TEXT_ALIGN_CENTER,AETHER_TEXT_ALIGN_JUSTIFY
         };
         reg->register_property("text-align", true,
             STYLE_IMPACT_TEXT_LAYOUT | STYLE_IMPACT_PAINT,
             "start",
             [](const char* s, std::string& o) -> bool {
                 std::string v;
-                if (!bi_try_keyword(s, kw, 7, v)) return false;
-                for (int i = 0; i < 7; ++i)
+                if (!bi_try_keyword(s, kw, 6, v)) return false;
+                for (int i = 0; i < 6; ++i)
                     if (str_iequals(v, kw[i])) { o = std::to_string(vals[i]); return true; }
                 return false;
             },
@@ -1922,20 +1333,9 @@ void builtin_properties_register(style_property_registry_s* reg) {
         [](const char* src, std::string& o) -> bool {
             std::string t = str_trim(src);
             if (str_iequals(t, "normal")) { o = "0"; return true; }
-            // TYP-01: Chrome keeps a percentage unresolved (against the element's own font-size at use time), which a
-            // px-valued inherited scalar cannot represent: `%` and calc() containing it drop the declaration.
-            aether_css_length l;
-            if (!bi_css_length(t, l, false) || l.unit == AETHER_CSS_UNIT_PERCENT || l.unit == AETHER_CSS_UNIT_AUTO ||
-                (l.unit == AETHER_CSS_UNIT_LINEAR && l.linear_percent != 0)) return false;
-            o = t; return true;
+            return bi_try_length(src, o);
         },
-        // Flat route (no measures sidecar): only absolute px and em against the flat font-size can be resolved.
-        [](aether_computed_style_t* st, const std::string& v) {
-            aether_css_length l;
-            if (!bi_css_length(str_trim(v), l, false)) return;
-            if (l.unit == AETHER_CSS_UNIT_PX) st->letter_spacing = l.value;
-            else if (l.unit == AETHER_CSS_UNIT_EM) st->letter_spacing = l.value * st->font_size;
-        });
+        [](aether_computed_style_t* st, const std::string& v) { (void)st; (void)v; });
 
     // ── Paint ──────────────────────────────────────────────────
 
@@ -2082,10 +1482,10 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 aether_border_width_for_side(st->border_width, side) = l;
             };
         };
-        reg->register_property("border-top-width",    false, STYLE_IMPACT_LAYOUT|STYLE_IMPACT_PAINT|STYLE_IMPACT_HITTEST, "medium", bi_try_border_width, bwa(aether_border_side_t::top));
-        reg->register_property("border-right-width",  false, STYLE_IMPACT_LAYOUT|STYLE_IMPACT_PAINT|STYLE_IMPACT_HITTEST, "medium", bi_try_border_width, bwa(aether_border_side_t::right));
-        reg->register_property("border-bottom-width", false, STYLE_IMPACT_LAYOUT|STYLE_IMPACT_PAINT|STYLE_IMPACT_HITTEST, "medium", bi_try_border_width, bwa(aether_border_side_t::bottom));
-        reg->register_property("border-left-width",   false, STYLE_IMPACT_LAYOUT|STYLE_IMPACT_PAINT|STYLE_IMPACT_HITTEST, "medium", bi_try_border_width, bwa(aether_border_side_t::left));
+        reg->register_property("border-top-width",    false, STYLE_IMPACT_LAYOUT|STYLE_IMPACT_PAINT|STYLE_IMPACT_HITTEST, "0", bi_try_border_width, bwa(aether_border_side_t::top));
+        reg->register_property("border-right-width",  false, STYLE_IMPACT_LAYOUT|STYLE_IMPACT_PAINT|STYLE_IMPACT_HITTEST, "0", bi_try_border_width, bwa(aether_border_side_t::right));
+        reg->register_property("border-bottom-width", false, STYLE_IMPACT_LAYOUT|STYLE_IMPACT_PAINT|STYLE_IMPACT_HITTEST, "0", bi_try_border_width, bwa(aether_border_side_t::bottom));
+        reg->register_property("border-left-width",   false, STYLE_IMPACT_LAYOUT|STYLE_IMPACT_PAINT|STYLE_IMPACT_HITTEST, "0", bi_try_border_width, bwa(aether_border_side_t::left));
     }
 
     // border-style (top/right/bottom/left)
@@ -2164,25 +1564,20 @@ void builtin_properties_register(style_property_registry_s* reg) {
     {
         static const char* kw[] = {
             "default","pointer","text","move","crosshair","wait","help","not-allowed",
-            "grab","grabbing","ew-resize","col-resize","ns-resize","row-resize",
-            // UA-C 1: `auto` must be a valid declaration so it can override an inherited `pointer` (Chrome keeps a distinct
-            // `auto`; the ABI has only default/pointer/text, so it folds to default like the host does). The other CSS
-            // keywords are accepted (not dropped) and fold to default until the cursor enum grows (separate ABI item).
-            "auto","none","alias","cell","copy","no-drop","progress","zoom-in","zoom-out","all-scroll","context-menu",
-            "vertical-text","n-resize","e-resize","s-resize","w-resize","ne-resize","nw-resize","se-resize","sw-resize",
-            "nesw-resize","nwse-resize"
+            "grab","grabbing","ew-resize","col-resize","ns-resize","row-resize"
         };
-        static constexpr int kn = static_cast<int>(sizeof(kw) / sizeof(kw[0]));
+        static const int32_t vals[] = {
+            AETHER_CURSOR_DEFAULT,AETHER_CURSOR_POINTER,AETHER_CURSOR_TEXT,
+            AETHER_CURSOR_DEFAULT,AETHER_CURSOR_DEFAULT,AETHER_CURSOR_DEFAULT,AETHER_CURSOR_DEFAULT,
+            AETHER_CURSOR_DEFAULT,AETHER_CURSOR_DEFAULT,AETHER_CURSOR_DEFAULT,AETHER_CURSOR_DEFAULT,
+            AETHER_CURSOR_DEFAULT,AETHER_CURSOR_DEFAULT,AETHER_CURSOR_DEFAULT
+        };
         reg->register_property("cursor", true, STYLE_IMPACT_CURSOR, "default",
             [](const char* s, std::string& o) -> bool {
                 std::string v;
-                if (!bi_try_keyword(s, kw, kn, v)) return false;
-                // kw[1] = pointer, kw[2] = text; every other keyword folds to default.
-                for (int i = 0; i < kn; ++i)
-                    if (str_iequals(v, kw[i])) {
-                        o = std::to_string(i == 1 ? AETHER_CURSOR_POINTER : i == 2 ? AETHER_CURSOR_TEXT : AETHER_CURSOR_DEFAULT);
-                        return true;
-                    }
+                if (!bi_try_keyword(s, kw, 14, v)) return false;
+                for (int i = 0; i < 14; ++i)
+                    if (str_iequals(v, kw[i])) { o = std::to_string(vals[i]); return true; }
                 return false;
             },
             [](aether_computed_style_t* st, const std::string& v) { st->cursor = std::atoi(v.c_str()); });
@@ -2316,8 +1711,8 @@ void builtin_properties_register(style_property_registry_s* reg) {
             return true;
         }, {"overflow-x", "overflow-y"});
 
-    // gap shorthand (grid-gap is the legacy alias)
-    const shorthand_expand_fn gap_expand =
+    // gap shorthand
+    reg->register_shorthand("gap",
         [](const char* source, style_shorthand_writer_s& writer) -> bool {
             std::string t = str_trim(source);
             if (bi_is_global_keyword(t)) {
@@ -2339,67 +1734,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 writer.set("column-gap", v1.c_str());
             }
             return true;
-        };
-    reg->register_shorthand("gap", gap_expand, {"row-gap", "column-gap"});
-    reg->register_shorthand("grid-gap", gap_expand, {"row-gap", "column-gap"});
-
-    // ── Grid shorthands (P0-04): all-or-nothing, an invalid component drops the whole declaration ──
-    {
-        const auto line_shorthand = [](const char* start_property, const char* end_property) {
-            return [start_property, end_property](const char* source, style_shorthand_writer_s& writer) -> bool {
-                const std::string text = str_trim(source);
-                if (bi_is_global_keyword(text)) { writer.set(start_property, text.c_str()); writer.set(end_property, text.c_str()); return true; }
-                std::vector<std::string> parts;
-                if (!aether::css::grid_detail::split_top(text, '/', parts) || parts.empty() || parts.size() > 2) return false;
-                aether::css::grid_line start, end;
-                if (!aether::css::grid_parse_line(parts[0], start)) return false;
-                if (parts.size() == 2 && !aether::css::grid_parse_line(parts[1], end)) return false;
-                writer.set(start_property, aether::css::grid_line_text(start).c_str());
-                writer.set(end_property, aether::css::grid_line_text(end).c_str());
-                return true;
-            };
-        };
-        reg->register_shorthand("grid-column", line_shorthand("grid-column-start", "grid-column-end"), {"grid-column-start", "grid-column-end"});
-        reg->register_shorthand("grid-row", line_shorthand("grid-row-start", "grid-row-end"), {"grid-row-start", "grid-row-end"});
-
-        // place-items / place-self / place-content: <align-*> [<justify-*>], the second value defaults to the first.
-        const auto place_shorthand = [](const char* block_property, const char* inline_property, bool allow_auto, bool allow_space) {
-            return [=](const char* source, style_shorthand_writer_s& writer) -> bool {
-                const std::string text = str_trim(source);
-                if (bi_is_global_keyword(text)) { writer.set(block_property, text.c_str()); writer.set(inline_property, text.c_str()); return true; }
-                std::vector<std::string> parts;
-                if (!aether::css::grid_detail::split_top(text, 0, parts) || parts.empty() || parts.size() > 2) return false;
-                const auto& first = parts[0];
-                const auto& second = parts.size() == 2 ? parts[1] : parts[0];
-                if (!bi_grid_axis_keyword(first, false, allow_auto, allow_space) || !bi_grid_axis_keyword(second, true, allow_auto, allow_space)) return false;
-                writer.set(block_property, first.c_str());
-                writer.set(inline_property, second.c_str());
-                return true;
-            };
-        };
-        reg->register_shorthand("place-items", place_shorthand("align-items", "justify-items", false, false), {"align-items", "justify-items"});
-        reg->register_shorthand("place-self", place_shorthand("align-self", "justify-self", true, false), {"align-self", "justify-self"});
-        reg->register_shorthand("place-content", place_shorthand("align-content", "justify-content", false, true), {"align-content", "justify-content"});
-
-        // Legacy gap spellings (CSS Grid 1): exact aliases.
-        const auto gap_alias = [](const char* row_property, const char* column_property) {
-            return [row_property, column_property](const char* source, style_shorthand_writer_s& writer) -> bool {
-                const std::string text = str_trim(source);
-                if (bi_is_global_keyword(text)) {
-                    if (row_property) writer.set(row_property, text.c_str());
-                    if (column_property) writer.set(column_property, text.c_str());
-                    return true;
-                }
-                std::string value;
-                if (!bi_try_gap_length(text.c_str(), value)) return false;
-                if (row_property) writer.set(row_property, value.c_str());
-                if (column_property) writer.set(column_property, value.c_str());
-                return true;
-            };
-        };
-        reg->register_shorthand("grid-row-gap", gap_alias("row-gap", nullptr), {"row-gap"});
-        reg->register_shorthand("grid-column-gap", gap_alias(nullptr, "column-gap"), {"column-gap"});
-    }
+        }, {"row-gap", "column-gap"});
 
     // background shorthand
     reg->register_shorthand("background",
@@ -2711,58 +2046,18 @@ void builtin_properties_register(style_property_registry_s* reg) {
         };
         aether_computed_style_t dummy{};
         if (!field(dummy) && name != "font-size" && name != "line-height" &&
-            name != "row-gap" && name != "column-gap" && name != "letter-spacing") continue;
+            name != "row-gap" && name != "column-gap") continue;
         const auto legacy = definition.apply;
         definition.css_wide = bi_origin_css_wide;
         definition.apply_with_context = [name, field, legacy](property_apply_context_s& c, const std::string& value) {
-            aether::css::math_tree sizing_tree;
-            const bool sizing_math = bi_is_sizing_math_property(name) && bi_sizing_math_needs_tree(value, sizing_tree);
-            if (!c.measures) {
-                if (sizing_math) throw std::invalid_argument("CSS comparison math requires contextual style");
-                if (legacy) legacy(c.style, value);
-                return;
-            }
+            if (!c.measures) { if (legacy) legacy(c.style, value); return; }
             auto& m = *c.measures;
             m.set_property_dependencies(measure_source_dependencies(value));
-            const bool sizing_property = bi_is_sizing_math_property(name);
-            if (sizing_property && !sizing_math) m.set_tree(name, {});   // a winning flat value clears an earlier tree
-            if (sizing_math) {
-                const auto inputs = m.read().inputs();
-                const auto computed = aether::css::compute_contextual_math(sizing_tree, inputs.self_font_size,
-                    inputs.root_font_size, inputs.viewport_width, inputs.viewport_height, inputs.dpi_scale);
-                if (aether::css::math_has_percentage(sizing_tree)) {
-                    if (!bi_percent_math_property(name)) throw std::invalid_argument("Percentage math is not supported here");
-                    // A value that is not representable even against a 0 or 1px basis is dropped here (the
-                    // declaration, never the page); anything larger overflows at layout and acts as auto/none/0.
-                    double probe = 0;
-                    if (!aether::css::resolve_contextual_math(computed, 0, probe) ||
-                        !aether::css::resolve_contextual_math(computed, 1, probe))
-                        throw std::overflow_error("Non-finite computed CSS math");
-                    const auto deps = aether::css::math_dependencies(sizing_tree);
-                    const uint32_t dependencies = ((deps & 1) ? MEASURE_PERCENTAGE : 0) |
-                        ((deps & 2) ? MEASURE_SELF_FONT : 0) | ((deps & 4) ? MEASURE_ROOT_FONT : 0) |
-                        ((deps & 8) ? MEASURE_VIEWPORT : 0);
-                    m.set_tree(name, computed);
-                    m.set_property_dependencies(dependencies);
-                    if (auto* target = field(*c.style))
-                        *target = aether::css::math_marker(aether::css::math_slot_from_name(name.c_str()));
-                    return;
-                }
-                m.set_tree(name, {});
-                double used = 0;
-                if (!aether::css::resolve_contextual_math(computed, 0, used))
-                    throw std::overflow_error("Non-finite computed CSS math");
-                // Stored unclamped like calc(); layout owns negative used values.
-                auto length = aether_css_length_zero();
-                length.value = static_cast<float>(used);
-                if (auto* target = field(*c.style)) *target = length;
-                return;
-            }
             if (name == "font-size") {
                 const auto units = m.read().inputs_with_self_font(m.read().parent_font_size());
                 aether_css_length parsed;
                 float font = units.initial_font_size;
-                if (aether::css::try_parse_length(value.c_str(), &parsed, true)) {
+                if (aether_css_length_try_parse(value.c_str(), &parsed)) {
                     const auto computed = measure_compute_length(parsed, units);
                     const auto used = measure_resolve_used_length(computed, m.read().parent_font_size(), true);
                     if (used.kind != measure_used_kind_e::resolved)
@@ -2776,9 +2071,6 @@ void builtin_properties_register(style_property_registry_s* reg) {
                     for (int i = 0; i < 7; ++i) if (value == names[i]) font *= factors[i];
                 }
                 if (!std::isfinite(font)) throw std::overflow_error("Non-finite computed font-size");
-                // DPI-01: the flat projection keeps the exact computed size (Chrome keeps fractional font sizes and only snaps
-                // at paint). Only the B0 / html_ltr profile (integer inventory, floor(size)==size gates) opts in to the
-                // legacy Ciclo 17 half-up rounding at fractional dpi (integral_font_projection).
                 // Ciclo 17 (R1): la proyeccion plana redondea half-up cuando
                 // la escala es fraccionaria (el gate B0 :194 exige entero y
                 // la superficie :48 compara contra el inventario entero
@@ -2786,7 +2078,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 // resuelven contra self_font_size exacto (§0.2, §1.2).
                 // La guarda hace el cambio identidad a dpi 1 y 2.
                 const float dpi_scale = m.read().inputs().dpi_scale;
-                c.style->font_size = std::max(0.f, (m.read().inputs().integral_font_projection && dpi_scale != std::floor(dpi_scale)) ? std::round(font) : font);
+                c.style->font_size = std::max(0.f, dpi_scale != std::floor(dpi_scale) ? std::round(font) : font);
                 m.set_self_font_size(std::max(0.f, font));
                 auto dep = m.property_dependencies();
                 if (dep & (MEASURE_SELF_FONT | MEASURE_PERCENTAGE)) dep = (dep & ~MEASURE_SELF_FONT) | MEASURE_PARENT;
@@ -2824,65 +2116,45 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 // daria (19,18) y el gate lh<size rechaza). measures quedan en float.
                 if (resolved_absolute) {
                     const float dpi_scale = m.read().inputs().dpi_scale;
-                    c.style->line_height = static_cast<float>((m.read().inputs().integral_font_projection && dpi_scale != std::floor(dpi_scale)) ? std::round(used_height) : used_height);
+                    c.style->line_height = static_cast<float>(dpi_scale != std::floor(dpi_scale) ? std::round(used_height) : used_height);
                 }
-                return;
-            }
-            if (name == "letter-spacing") {
-                // TYP-01: computed px against the element's own final font-size (font-size is applied first in the
-                // cascade); descendants inherit the px value. The parser already rejected %/calc(%).
-                aether_css_length parsed;
-                if (!bi_css_length(str_trim(value), parsed, false) || parsed.unit == AETHER_CSS_UNIT_PERCENT ||
-                    parsed.unit == AETHER_CSS_UNIT_AUTO || (parsed.unit == AETHER_CSS_UNIT_LINEAR && parsed.linear_percent != 0))
-                    throw std::invalid_argument("Invalid letter-spacing");
-                const auto computed = measure_compute_length(parsed, m.read().inputs());   // throws on overflow: declaration dropped
-                if (!std::isfinite(computed.value)) throw std::overflow_error("Non-finite computed letter-spacing");
-                c.style->letter_spacing = computed.value;
                 return;
             }
             if (name == "row-gap" || name == "column-gap") {
                 aether_css_length parsed;
-                aether::css::math_tree gap_tree;
-                const bool flat_gap = aether::css::try_parse_length(value.c_str(), &parsed, true);
-                if (!flat_gap && bi_contextual_length(str_trim(value), gap_tree)) {
-                    // P0-04b: gap math. The tree (percent basis: the content box, indefinite = 0) lives under the
-                    // property name; the stored length is a finite 0px placeholder so no NaN reaches the host or the diff.
-                    const auto inputs = m.read().inputs();
-                    const auto computed = aether::css::compute_contextual_math(gap_tree, inputs.self_font_size,
-                        inputs.root_font_size, inputs.viewport_width, inputs.viewport_height, inputs.dpi_scale);
-                    double used = 0, probe = 0;
-                    const bool percent = aether::css::math_has_percentage(gap_tree);
-                    if (!aether::css::resolve_contextual_math(computed, 0, used) ||
-                        (percent && !aether::css::resolve_contextual_math(computed, 1, probe)))
-                        throw std::overflow_error("Non-finite computed CSS math");
-                    auto placeholder = aether_css_length_zero();
-                    if (percent) {
-                        const auto deps = aether::css::math_dependencies(gap_tree);
-                        m.set_tree(name, computed);
-                        m.set_property_dependencies(((deps & 1) ? MEASURE_PERCENTAGE : 0) | ((deps & 2) ? MEASURE_SELF_FONT : 0) |
-                            ((deps & 4) ? MEASURE_ROOT_FONT : 0) | ((deps & 8) ? MEASURE_VIEWPORT : 0));
-                        used = 0;
-                    } else {
-                        m.set_tree(name, {});
-                        placeholder.value = static_cast<float>(std::max(0., used));
-                    }
-                    if (name == "row-gap") m.set_row_gap(placeholder); else m.set_column_gap(placeholder);
-                    c.style->gap = percent ? 0.f : placeholder.value;
-                    return;
-                }
-                m.set_tree(name, {});
-                if (flat_gap) {
+                if (aether_css_length_try_parse(value.c_str(), &parsed)) {
                     const auto computed = measure_compute_length(parsed, m.read().inputs());
                     if (name == "row-gap") m.set_row_gap(computed); else m.set_column_gap(computed);
-                    // GAP-01: the flat projection is the computed physical px (em/rem/vw/vh/dpi resolved by the same inputs as the
-                    // sidecar; LINEAR = its px part; percentage = 0, the exact value lives in the sidecar). The legacy apply resolved
-                    // against a hard-coded 16px / 1920x1080 and is only used by the non-flat fallthrough below.
-                    c.style->gap = computed.unit == AETHER_CSS_UNIT_PERCENT ? 0.f : computed.value;
+                    if (legacy) {
+                        legacy(c.style, value);
+                        // Ciclo 16 (M7, Rev 3; n5 B3): la proyección plana de gap es el px legado;
+                        // llevarla a físico con dpi_scale, igual que el bucle hace con los campos
+                        // con field() (:2125). A escala 1 es identidad. Ningún gate compara el gap
+                        // plano (layout_used_gap usa measures cuando existen, layout_internal.h:347).
+                        // El *= va guardado por if (legacy): el legacy es no-nulo por registro para
+                        // estas dos propiedades, pero sin él multiplicaría un valor heredado/rancio.
+                        c.style->gap *= m.read().inputs().dpi_scale;
+                    }
                 } else if (legacy) legacy(c.style, value);
                 return;
             }
             if (legacy) legacy(c.style, value);
-            if (auto* length = field(*c.style)) *length = measure_compute_length(*length, m.read().inputs());
+            if (auto* length = field(*c.style)) {
+                *length = measure_compute_length(*length, m.read().inputs());
+                // P0-01a (Cambio 7, D1): calc() resuelto (LINEAR con percent 0)
+                // se proyecta a PX en el estilo plano, patron line-height :2097;
+                // si no, verify_style exige PX y da -14.
+                if ((name == "width" || name == "height") &&
+                    length->unit == AETHER_CSS_UNIT_LINEAR && length->linear_percent == 0) {
+                    const auto used = measure_resolve_used_length(*length, m.read().parent_font_size(), true);
+                    if (used.kind != measure_used_kind_e::resolved)
+                        throw std::overflow_error("Invalid computed length percentage");
+                    auto px = aether_css_length_zero();
+                    px.value = used.px;
+                    px.unit = AETHER_CSS_UNIT_PX;
+                    *length = px;
+                }
+            }
         };
         definition.inherit_context = [name, field](property_apply_context_s& c, ComputedStyleReadView parent_view, const MeasuresReadView* pm) {
             const auto& parent=parent_view.scalars();
@@ -2890,14 +2162,10 @@ void builtin_properties_register(style_property_registry_s* reg) {
                 auto copy = parent;
                 *dst = *field(copy);
                 if (name == "flex-basis") c.style->flex_basis.kind = parent.flex_basis.kind;
-                // P0-04b: an inherited marker needs the parent's tree under the same property name.
-                if (bi_is_sizing_math_property(name) && c.measures)
-                    c.measures->set_tree(name, pm ? pm->contextual_tree(name) : aether::css::math_tree{});
             } else if (name == "font-size") { c.style->font_size = parent.font_size; c.measures->set_self_font_size(parent.font_size); }
             else if (name == "line-height") { c.style->line_height = parent.line_height; if (pm) c.measures->set_line_height(pm->line_height()); }
-            else if (name == "letter-spacing") c.style->letter_spacing = parent.letter_spacing;
-            else if (pm && name == "row-gap") { c.measures->set_row_gap(pm->row_gap()); c.measures->set_tree(name, pm->contextual_tree(name)); }
-            else if (pm && name == "column-gap") { c.measures->set_column_gap(pm->column_gap()); c.measures->set_tree(name, pm->contextual_tree(name)); }
+            else if (pm && name == "row-gap") c.measures->set_row_gap(pm->row_gap());
+            else if (pm && name == "column-gap") c.measures->set_column_gap(pm->column_gap());
             uint32_t inherited_dependencies = MEASURE_PARENT;
             if (pm) {
                 inherited_dependencies |= pm->dependency(name) & MEASURE_PERCENTAGE;
@@ -2954,7 +2222,7 @@ void builtin_properties_register(style_property_registry_s* reg) {
             }
             const auto inputs = c.measures->read().inputs();
             auto computed = aether::css::compute_contextual_math(tree, inputs.self_font_size,
-                inputs.root_font_size, inputs.viewport_width, inputs.viewport_height, inputs.dpi_scale);
+                inputs.root_font_size, inputs.viewport_width, inputs.viewport_height);
             const auto deps = aether::css::math_dependencies(tree);
             uint32_t dependencies = ((deps & 1) ? MEASURE_PERCENTAGE : 0) |
                 ((deps & 2) ? MEASURE_SELF_FONT : 0) | ((deps & 4) ? MEASURE_ROOT_FONT : 0) |
@@ -2975,36 +2243,6 @@ void builtin_properties_register(style_property_registry_s* reg) {
         definition.inherit_context = [name, inherit](property_apply_context_s& c, ComputedStyleReadView p, const MeasuresReadView* pm) {
             if (inherit) inherit(c, p, pm);
             c.measures->set_tree(name, pm ? pm->contextual_tree(name) : aether::css::math_tree{});
-        };
-    }
-
-    // Percentage-free comparison math on sizing longhands: admitted at parse
-    // time, computed by the contextual route above. Flat callers cannot hold it
-    // and fail without mutation (same contract as padding/flex-basis).
-    for (auto& definition : reg->definitions) {
-        const auto name = definition.name;
-        if (!bi_is_sizing_math_property(name)) continue;
-        const auto parse = definition.parse;
-        definition.parse = [parse, name](const char* source, std::string& out) {
-            if (parse && parse(source, out)) return true;
-            const std::string value = str_trim(source ? source : "");
-            aether::css::math_tree tree;
-            if (!bi_contextual_length(value, tree)) return false;
-            if (aether::css::math_has_percentage(tree) && !bi_percent_math_property(name)) return false;
-            out = value; return true;
-        };
-        const auto legacy = definition.apply;
-        definition.apply_checked = [legacy](aether_computed_style_t* st, const std::string& value) {
-            aether::css::math_tree tree;
-            if (bi_sizing_math_needs_tree(value, tree))
-                return property_apply_result_s::failure("AETHER-CSS-CONTEXT-REQUIRED", "CSS comparison math requires an owning contextual style.");
-            if (legacy) legacy(st, value);
-            return property_apply_result_s{};
-        };
-        definition.apply = [legacy](aether_computed_style_t* st, const std::string& value) {
-            aether::css::math_tree tree;
-            if (bi_sizing_math_needs_tree(value, tree)) throw std::invalid_argument("CSS comparison math requires contextual style");
-            if (legacy) legacy(st, value);
         };
     }
 

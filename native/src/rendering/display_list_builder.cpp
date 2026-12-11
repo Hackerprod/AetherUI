@@ -18,13 +18,7 @@
 #include "background_image_geometry.h"
 #include "transform_matrix.h"
 #include "stacking.h"
-#include <aether/aether_text_edit.h>
-#include "../editing/text_edit.h"
-#include "../editing/text_edit_geometry.h"
-#include "../layout/text_spacing.h"
-#include "../css/text_transform.h"
 
-#include <functional>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -191,7 +185,7 @@ static void emit_stroke_rounded_rect(std::vector<aether_paint_command_t>& cmds,
 static void emit_draw_text(std::vector<aether_paint_command_t>& cmds,
                             const char* text, aether_rectf rect,
                             const char* font_family, float font_size, int32_t font_weight,
-                            int32_t text_align, aether_color_rgba color, bool wrap, float letter_spacing = 0.f) {
+                            int32_t text_align, aether_color_rgba color, bool wrap) {
     aether_paint_command_t cmd{};
     paint_command_guard_s guard{cmd};
     cmd.tag = AETHER_PAINT_DRAW_TEXT;
@@ -203,7 +197,6 @@ static void emit_draw_text(std::vector<aether_paint_command_t>& cmds,
     cmd.data.draw_text.text_align = text_align;
     cmd.data.draw_text.color = color;
     cmd.data.draw_text.wrap = wrap ? AETHER_TRUE : AETHER_FALSE;
-    cmd.data.draw_text.letter_spacing = letter_spacing;
     cmds.push_back(cmd);
     guard.release();
 }
@@ -211,8 +204,7 @@ static void emit_draw_text(std::vector<aether_paint_command_t>& cmds,
 static void emit_draw_text_gradient(std::vector<aether_paint_command_t>& cmds,
                                      const char* text, aether_rectf rect,
                                      const char* font_family, float font_size, int32_t font_weight,
-                                     int32_t text_align, const aether_linear_gradient& gradient, float opacity,
-                                     float letter_spacing = 0.f) {
+                                     int32_t text_align, const aether_linear_gradient& gradient, float opacity) {
     aether_paint_command_t cmd{};
     paint_command_guard_s guard{cmd};
     cmd.tag = AETHER_PAINT_DRAW_TEXT_GRADIENT;
@@ -224,7 +216,6 @@ static void emit_draw_text_gradient(std::vector<aether_paint_command_t>& cmds,
     cmd.data.draw_text_gradient.text_align = text_align;
     cmd.data.draw_text_gradient.gradient = copy_gradient(gradient);
     cmd.data.draw_text_gradient.opacity = opacity;
-    cmd.data.draw_text_gradient.letter_spacing = letter_spacing;
     cmds.push_back(cmd);
     guard.release();
 }
@@ -232,7 +223,7 @@ static void emit_draw_text_gradient(std::vector<aether_paint_command_t>& cmds,
 static void emit_draw_text_shadow(std::vector<aether_paint_command_t>& cmds,
                                   const char* text, aether_rectf rect,
                                   const char* font_family, float font_size, int32_t font_weight,
-                                  int32_t text_align, aether_shadow shadow, bool wrap, float letter_spacing = 0.f) {
+                                  int32_t text_align, aether_shadow shadow, bool wrap) {
     aether_paint_command_t cmd{};
     paint_command_guard_s guard{cmd};
     cmd.tag = AETHER_PAINT_DRAW_TEXT_SHADOW;
@@ -244,7 +235,6 @@ static void emit_draw_text_shadow(std::vector<aether_paint_command_t>& cmds,
     cmd.data.draw_text_shadow.text_align = text_align;
     cmd.data.draw_text_shadow.shadow = shadow;
     cmd.data.draw_text_shadow.wrap = wrap ? AETHER_TRUE : AETHER_FALSE;
-    cmd.data.draw_text_shadow.letter_spacing = letter_spacing;
     cmds.push_back(cmd);
     guard.release();
 }
@@ -263,8 +253,8 @@ static void emit_text_shadows(std::vector<aether_paint_command_t>& cmds,
     for (size_t index = shadows.size(); index-- > 0;) {
         auto shadow = shadows[index];
         shadow.color = apply_opacity(shadow.color, opacity);
-        emit_draw_text_shadow(cmds, text, rect, style.text_family(), style.font_size,
-                              style.font_weight, text_align, shadow, wrap, style.letter_spacing);
+        emit_draw_text_shadow(cmds, text, rect, style.font_family.data(), style.font_size,
+                              style.font_weight, text_align, shadow, wrap);
     }
 }
 
@@ -340,10 +330,6 @@ static void paint_box_shadows(aether_display_list_builder_s* builder,
 static void paint_background_and_border(aether_display_list_builder_s* builder, aether_layout_box_s* box,
                                          bool suppress_background, const paint_context_s& ctx,
                                          std::vector<aether_paint_command_t>& cmds);
-static void paint_table_part_background(aether_display_list_builder_s* builder, aether_layout_box_s* box,
-                                        const paint_context_s& ctx, std::vector<aether_paint_command_t>& cmds);
-static void paint_table_collapsed_edges(aether_layout_box_s* box, const paint_context_s& ctx,
-                                        std::vector<aether_paint_command_t>& cmds);
 
 static bool box_has_scrollbar_chrome(const aether_display_list_builder_s* builder,
                                      aether_layout_box_s* box);
@@ -363,84 +349,6 @@ static AETHER_PAINT_CONTROL_NOINLINE void paint_control(aether_display_list_buil
                            aether_node_s* focused_element,
                            const paint_context_s& ctx,
                            std::vector<aether_paint_command_t>& cmds);
-
-/* ── native checkbox / radio painter (UA-CB) ───────────────────────── */
-/* Blink paints the theme part in UNZOOMED space (theme_painter_default.cc:926-941 ApplyZoomToRect), so every constant scales
-   with the document device scale (box->checkable_scale, the style environment dpi_scale). Geometry: ui/native_theme/native_theme_base.cc:1082-1137 PaintCheckboxRadioCommon
-   (largest centred square, <= 2 px: one border-coloured square, background inset kBorderWidth*0.2, 1 px border stroke inset 0.5,
-   no border for a checked checkbox), :599-648 PaintCheckbox (accent rrect, white polyline (0.2w,cy) -> +(0.2w,0.2h) ->
-   (w-0.2w, y+0.2h) of width 0.16h), :909-935 PaintRadio (dot inset 0.2), :115-129 radii (checkbox 2, radio size/2). The rect is
-   snapped like paint/theme_painter.cc:62-72 SnapRectForPaint (origin and size rounded independently). Colours are Chrome 159
-   pixel measurements (the ColorProvider ids are outside the sparse checkout); the author background/border/colour are not used. */
-static aether_corner_radii uniform_corner_radii(float r) { return {r, r, r, r, r, r, r, r}; }
-
-static void paint_native_checkable(aether_display_list_builder_s* builder, aether_layout_box_s* box,
-                                   const paint_context_s& ctx, std::vector<aether_paint_command_t>& cmds)
-{
-    (void)builder;
-    const float sc = box->checkable_scale;
-    const auto snap = [](float v) { return std::floor(v + 0.5f); };
-    const aether_rectf r{snap(box->border_box.x), snap(box->border_box.y), snap(box->border_box.width), snap(box->border_box.height)};
-    const float s = std::min(r.width, r.height);
-    if (!(s > 0.f)) return;
-    const aether_rectf sq{r.x + (r.width - s) / 2.f, r.y + (r.height - s) / 2.f, s, s};
-    const bool radio = box->checkable_kind == AETHER_CHECKABLE_RADIO;
-    const bool checked = box->checkable_checked, disabled = box->checkable_disabled;
-    const auto color = [&](float r8, float g8, float b8, float a) {
-        return apply_opacity({r8 / 255.f, g8 / 255.f, b8 / 255.f, a}, ctx.effective_opacity);
-    };
-    // Enabled: exact. Disabled: translucent (Blink PaintLightenLayer, native_theme_base.cc:483-498) flattened to one colour per part,
-    // refitted on the samples over #fff and #0a0a0a (work/UA-CB/scratch/m1.png, m2.png), within +-2 levels.
-    const auto background = disabled ? color(245, 245, 245, .68f) : color(255, 255, 255, 1.f);
-    const auto border = disabled ? color(190, 190, 190, .69f) : color(118, 118, 118, 1.f);          // #767676
-    const auto accent = disabled ? color(196, 196, 196, .78f) : color(0, 117, 255, 1.f);            // #0075ff
-    const auto mark = disabled ? color(255, 255, 255, .58f) : color(255, 255, 255, 1.f);
-    if (s <= 2.f * sc) {
-        emit_fill_rounded_rect(cmds, sq, {}, border);
-        return;
-    }
-    const float radius = radio ? s / 2.f : 2.f * sc;
-    const auto inset = [](aether_rectf rc, float d) { return aether_rectf{rc.x + d, rc.y + d, rc.width - 2.f * d, rc.height - 2.f * d}; };
-    const auto radius_in = [&](float d) { return std::max(0.f, radius - d); };
-    const bool fill_whole = checked && !radio;   // a checked checkbox has no border: the accent rrect covers the square
-    if (!(fill_whole && disabled))                // the translucent disabled fill replaces, not overlays, the white underlay
-        emit_fill_rounded_rect(cmds, inset(sq, 0.2f * sc), uniform_corner_radii(radius_in(0.2f * sc)), background);
-    if (fill_whole) {
-        emit_fill_rounded_rect(cmds, sq, uniform_corner_radii(radius), accent);
-        // Check mark: two butt-capped segments of width 0.16s as rotated rects, plus a disc at the join shifted 0.2 css px along the
-        // outer bisector (the validator measured the worst pixel against Chrome's miter join: 31% -> 15%).
-        struct pt { float x, y; };
-        const pt p0{sq.x + 0.2f * s, sq.y + s / 2.f}, p1{p0.x + 0.2f * s, p0.y + 0.2f * s}, p2{sq.x + s - 0.2f * s, sq.y + 0.2f * s};
-        const float width = 0.16f * s;
-        const auto segment = [&](pt a, pt b) {
-            const float dx = b.x - a.x, dy = b.y - a.y, len = std::sqrt(dx * dx + dy * dy);
-            if (!(len > 0.f)) return;
-            const float cs = dx / len, sn = dy / len, cx = (a.x + b.x) / 2.f, cy = (a.y + b.y) / 2.f;
-            emit_push_transform(cmds, {cs, sn, -sn, cs, cx - cx * cs + cy * sn, cy - cx * sn - cy * cs});
-            emit_fill_rounded_rect(cmds, {cx - len / 2.f, cy - width / 2.f, len, width}, {}, mark);
-            emit_pop_transform(cmds);
-        };
-        segment(p0, p1);
-        segment(p1, p2);
-        const auto unit = [](pt from, pt to) {
-            const float dx = to.x - from.x, dy = to.y - from.y, len = std::sqrt(dx * dx + dy * dy);
-            return pt{dx / len, dy / len};
-        };
-        const pt a = unit(p1, p0), b = unit(p1, p2);
-        pt outward{-(a.x + b.x), -(a.y + b.y)};
-        const float ol = std::sqrt(outward.x * outward.x + outward.y * outward.y);
-        const float shift = 0.2f / 13.f * s;
-        if (ol > 0.f) { outward.x = outward.x / ol * shift; outward.y = outward.y / ol * shift; }
-        const float dr = width / 2.f;
-        emit_fill_rounded_rect(cmds, {p1.x + outward.x - dr, p1.y + outward.y - dr, 2.f * dr, 2.f * dr}, uniform_corner_radii(dr), mark);
-        return;
-    }
-    // Unchecked checkbox / any radio: 1 px border stroke inset 0.5 (checked radio: accent ring plus an accent dot inset 0.2s).
-    const auto ring = checked ? (disabled ? border : accent) : border;
-    emit_stroke_rounded_rect(cmds, inset(sq, 0.5f * sc), uniform_corner_radii(radius_in(0.5f * sc)), sc, ring);
-    if (radio && checked)
-        emit_fill_rounded_rect(cmds, inset(sq, 0.2f * s), uniform_corner_radii(radius_in(0.2f * s)), accent);
-}
 
 /* ── paint_children (stacking-aware emission) ─────────────────────── */
 
@@ -476,7 +384,6 @@ static void paint_box(aether_display_list_builder_s* builder,
                       const paint_context_s& parent_ctx,
                       std::vector<aether_paint_command_t>& cmds)
 {
-    if (box->ellipsis_hidden) return;   // P0-07: cut off by text-overflow, before any chunk/clip push
     const auto view = style_for_box(builder, box);
     const auto& style = view.scalars();
     if (style.display == AETHER_DISPLAY_NONE) return;
@@ -577,17 +484,15 @@ static void paint_box(aether_display_list_builder_s* builder,
                 if (resolve_gradient_for_paint(builder, view.text_gradient(), box->content_box,
                                                style.font_size, &gradient)) {
                     emit_draw_text_gradient(cmds, box->text.c_str(), box->content_box,
-                                            style.text_family(), style.font_size, style.font_weight,
-                                            AETHER_TEXT_ALIGN_START, gradient, ctx.effective_opacity,
-                                            style.letter_spacing);
+                                            style.font_family.data(), style.font_size, style.font_weight,
+                                            AETHER_TEXT_ALIGN_START, gradient, ctx.effective_opacity);
                     /* resolved gradient owned by its scope */
                 }
             } else {
                 emit_draw_text(cmds, box->text.c_str(), box->content_box,
-                               style.text_family(), style.font_size, style.font_weight,
+                               style.font_family.data(), style.font_size, style.font_weight,
                                AETHER_TEXT_ALIGN_START,
-                               apply_opacity(style.color, ctx.effective_opacity), false,
-                               style.letter_spacing);
+                               apply_opacity(style.color, ctx.effective_opacity), false);
             }
         }
             if(builder->native_text_runs && cmds.size()!=first_text_command) {
@@ -599,7 +504,7 @@ static void paint_box(aether_display_list_builder_s* builder,
                 while(draw_index<cmds.size() && cmds[draw_index].tag==AETHER_PAINT_DRAW_TEXT_SHADOW) {
                     const auto& sh=cmds[draw_index].data.draw_text_shadow;
                     if(!sh.text || std::string_view(sh.text)!=box->text || sh.rect.x!=box->content_box.x || sh.rect.y!=box->content_box.y || sh.rect.width!=box->content_box.width || sh.rect.height!=box->content_box.height ||
-                       std::string_view(sh.font_family,strnlen(sh.font_family,sizeof(sh.font_family)))!=std::string_view(style.text_family(),strnlen(style.text_family(),style.font_family.size())) ||
+                       std::string_view(sh.font_family,strnlen(sh.font_family,sizeof(sh.font_family)))!=std::string_view(style.font_family.data(),strnlen(style.font_family.data(),style.font_family.size())) ||
                        sh.font_size!=style.font_size || sh.font_weight!=style.font_weight ||
                        sh.text_align!=AETHER_TEXT_ALIGN_START) throw std::runtime_error("native text effects unsupported");
                     ++draw_index;
@@ -618,15 +523,9 @@ static void paint_box(aether_display_list_builder_s* builder,
         // Box shadows (paint behind background)
         paint_box_shadows(builder, box, cmds);
 
-        // Background fill + border stroke. A native checkbox/radio is painted by the theme: the author background and
-        // border are not painted (box_fragment_painter.cc:1873-1890).
-        if (box->checkable_native)
-            paint_native_checkable(builder, box, ctx, cmds);
-        else if (box->table_part)
-            paint_table_part_background(builder, box, ctx, cmds);
-        else
-            paint_background_and_border(builder, box, box->element == builder->canvas_background_source,
-                                        ctx, cmds);
+        // Background fill + border stroke
+        paint_background_and_border(builder, box, box->element == builder->canvas_background_source,
+                                    ctx, cmds);
 
         // Ciclo 12: <img> reutiliza DRAW_BACKGROUND_IMAGE (ver plan Q1).
         // El tag es historico: el comando significa "pintar rect de imagen"
@@ -667,14 +566,11 @@ static void paint_box(aether_display_list_builder_s* builder,
     bool clips = layout_box_clips(style);
     if (clips) {
         const auto outer = aether_border_radii_resolve(style.border_radii, box->border_box, style.font_size, builder->root_font_size, builder->viewport.width, builder->viewport.height, 4); // M11, Rev 4: radios planos físicos (:991)
-        // SCROLL-GUTTER: scrolled content is clipped to the scrollport (padding box minus the reserved bars) so it
-        // never shows under a transparent track (== padding_box in the overlay model).
-        const auto scrollport = box->client_box();
         const auto clip = aether_corner_radii_inset(outer,
-            scrollport.x - box->border_box.x, scrollport.y - box->border_box.y,
-            box->border_box.x + box->border_box.width - (scrollport.x + scrollport.width),
-            box->border_box.y + box->border_box.height - (scrollport.y + scrollport.height));
-        emit_push_clip(cmds, scrollport, clip);
+            box->padding_box.x - box->border_box.x, box->padding_box.y - box->border_box.y,
+            box->border_box.x + box->border_box.width - (box->padding_box.x + box->padding_box.width),
+            box->border_box.y + box->border_box.height - (box->padding_box.y + box->padding_box.height));
+        emit_push_clip(cmds, box->padding_box, clip);
     }
 
     const bool dynamic_scroll = layout_box_has_dynamic_scroll(builder->layout, box);
@@ -687,19 +583,21 @@ static void paint_box(aether_display_list_builder_s* builder,
         if (visible) paint_control(builder, box, focused_element, ctx, cmds);
     } else {
         paint_children(builder, box, focused_element, ctx, cmds);
-        // TABLES T1b: collapsed borders paint after the cell backgrounds (Blink box_fragment_painter.cc:1137-1141).
-        if (visible && !box->collapsed_edges.empty()) paint_table_collapsed_edges(box, ctx, cmds);
     }
 
     if (dynamic_scroll) { emit_pop_scroll_offset(cmds); if(builder->opacity_events)--builder->native_scroll_depth; }
-    // Scrollbar chrome is retained separately from content offset. Bindings
-    // resolve its live thumb position from the same native geometry formula
-    // used by hit-testing.
-    if (scrollbar_chrome) emit_draw_scrollbar_chrome(cmds, box->element->style_node_id);
 
     if (clips) {
         emit_pop_clip(cmds);
     }
+
+    // Scrollbar chrome is retained separately from content offset. Bindings
+    // resolve its live thumb position from the same native geometry formula
+    // used by hit-testing. Ciclo 20: el chrome se emite tras PopClip para
+    // que el clip de contenido de la raíz no recorte el thumb en página
+    // corta (D-CHROME-CLIP); en cajas no-raíz es un no-op (el thumb vive
+    // dentro del padding_box propio).
+    if (scrollbar_chrome) emit_draw_scrollbar_chrome(cmds, box->element->style_node_id);
 
     // Focus ring
     if (visible && !empty_border_box && box->element == focused_element) {
@@ -885,44 +783,10 @@ static void paint_background_and_border(aether_display_list_builder_s* builder, 
     // would square opacity for the very same element. Legacy output is unchanged.
     auto border_style = style;
     if (builder->opacity_events) border_style.opacity = 1.f;
-    // TABLES T1b: a collapsed table's cells and the table itself paint no border here; the table paints every edge band.
-    if (!box->border_painted_by_table) aether_paint_border(border_style, box->border_box, radii, box->used_border, cmds);
+    aether_paint_border(border_style, box->border_box, radii, box->used_border, cmds);
     if (builder->border_groups && cmds.size() > border_begin &&
         cmds[border_begin].tag == AETHER_PAINT_FILL_BORDER_SIDE)
         builder->border_groups->push_back({border_begin, cmds.size()-border_begin});
-}
-
-// TABLES T1a: a row group / row paints its background into each of its cells (Blink table_painters.cc:731-826, :883): the spacing
-// between cells stays unpainted, and the part has no border of its own in the separated model. The layers are laid out against the
-// cell's border box (Blink positions them against the part and clips to the cell: identical for colors and for a single tile).
-static void paint_table_part_background(aether_display_list_builder_s* builder, aether_layout_box_s* box,
-                                        const paint_context_s& ctx, std::vector<aether_paint_command_t>& cmds)
-{
-    const auto view = style_for_box(builder, box);
-    const std::function<void(aether_layout_box_s*)> cells = [&](aether_layout_box_s* part) {
-        for (auto* child : part->children) {
-            if (child->kind != LAYOUT_BOX_ELEMENT) continue;
-            if (child->table_part) { cells(child); continue; }
-            if (!child->element || rect_is_empty(child->border_box)) continue;
-            paint_background_layers(builder, view, box->element, child->border_box, {}, ctx, cmds);
-        }
-    };
-    cells(box);
-}
-
-// TABLES T1b: the resolved edge bands of a collapsed table (layout_table.cpp builds them relative to the content origin). Every
-// coordinate is pixel snapped, so adjacent bands share their snapped edge (Blink paints collapsed borders pixel snapped).
-static void paint_table_collapsed_edges(aether_layout_box_s* box, const paint_context_s& ctx,
-                                        std::vector<aether_paint_command_t>& cmds)
-{
-    const auto snap = [](float v) { return std::floor(v + 0.5f); };
-    for (const auto& edge : box->collapsed_edges) {
-        const float x0 = snap(box->content_box.x + edge.rect.x), x1 = snap(box->content_box.x + edge.rect.x + edge.rect.width);
-        const float y0 = snap(box->content_box.y + edge.rect.y), y1 = snap(box->content_box.y + edge.rect.y + edge.rect.height);
-        aether_rectf rect{x0, y0, std::max(x1 - x0, edge.rect.width > 0.f ? 1.f : 0.f), std::max(y1 - y0, edge.rect.height > 0.f ? 1.f : 0.f)};
-        aether_paint_border_segment(rect, static_cast<aether_border_side_t>(edge.side), edge.style,
-                                    apply_opacity(edge.color, ctx.effective_opacity), cmds);
-    }
 }
 
 static bool has_canvas_eligible_background(ComputedStyleReadView style) {
@@ -1045,177 +909,23 @@ static void paint_canvas_background(aether_display_list_builder_s* builder,
 static bool box_has_scrollbar_chrome(const aether_display_list_builder_s* builder,
                                      aether_layout_box_s* box)
 {
-    (void)builder;
+    /* Ciclo 19 (Cambio 3, sitio 2 — decision de emision): la raiz usa el
+       rect del viewport y el overflow propagado; el resto, sus valores.
+       El offset {0,0} es solo para la VISIBILIDAD: el thumb existe con
+       offset 0 (SR-G0b); su posicion con el offset real se calcula en
+       build_scroll (sitio 3). */
+    if (builder && builder->layout && builder->layout->root && box == builder->layout->root) {
+        const aether_rectf area{0.f, 0.f, builder->layout->viewport.width,
+            builder->layout->viewport.height};
+        const auto geometry = aether_resolve_scrollbar_geometry_for(area,
+            builder->layout->viewport_overflow_x, builder->layout->viewport_overflow_y,
+            {box->scroll.scrollable_overflow_x, box->scroll.scrollable_overflow_y},
+            {0.f, 0.f});
+        return geometry.vertical_visible || geometry.horizontal_visible;
+    }
     const auto geometry = aether_resolve_scrollbar_geometry(*box);
     return geometry.vertical_visible || geometry.horizontal_visible;
 }
-
-
-/* ── TEXT-EDIT P1: caret / scroll geometry of a focused single-line text control ───────────────────────────────────────────────────────────
-   Rules: src/editing/text_edit_geometry.h (Blink caret_rect.cc, shape_result.cc, scroll_into_view_util.cc, line_utils.cc). The text is the
-   host's UTF-16 value (text_edit_paint_view_s), never the DOM attribute. Prefix widths are measured with an unbounded width (the legacy caret
-   measured at content-box width, so a long value wrapped and the caret stuck at the right edge). */
-namespace {
-
-constexpr float kUnboundedMeasureWidth = 1.0e6f;   // the host measurers treat <= 0 and >= this as "do not wrap"
-
-struct text_edit_geometry_s {
-    aether_rectf content{};
-    std::string displayed;                 // what is drawn for a non-empty value (UTF-8)
-    bool empty_value = true;               // the control shows its placeholder (or nothing)
-    float device_scale = 1.f;
-    float caret_width = 1.f;
-    float text_width = 0.f;                // whole displayed value, letter-spacing included; 0 for an empty value
-    float ascent = 0.f, descent = 0.f;
-    aether::editing::caret_text_align align = aether::editing::caret_text_align::start;
-    const text_edit_paint_view_s* view = nullptr;
-    std::function<float(const std::string&)> measure;   // width of a UTF-8 string, letter-spacing included
-    std::string value8;
-    bool password = false;
-    int32_t text_transform = 0;
-    std::vector<aether::text_offset_map::entry> edits;
-
-    // UTF-16 offset of the value -> byte offset in `displayed` (Blink maps through the inline offset mapping; text-transform edits use the
-    // engine's TextOffsetMap port, password text is one bullet per scalar).
-    std::size_t displayed_offset(std::size_t offset16) const {
-        const std::size_t off8 = aether::editing::utf8_offset_of_utf16(view->value, offset16);
-        if (password) {
-            std::size_t scalars = 0;
-            for (std::size_t i = 0; i < off8 && i < value8.size(); ++i)
-                if ((static_cast<unsigned char>(value8[i]) & 0xC0) != 0x80) ++scalars;
-            return std::min(scalars * 3, displayed.size());
-        }
-        if (text_transform != 0) return std::min(aether::text_offset_map::map_source_to_transformed(edits, off8), displayed.size());
-        return std::min(off8, displayed.size());
-    }
-    float boundary_x(std::size_t offset16) const {
-        if (empty_value || offset16 == 0) return 0.f;
-        if (offset16 >= view->value.size()) return text_width;
-        return measure(displayed.substr(0, displayed_offset(offset16)));
-    }
-};
-
-static aether::editing::caret_text_align caret_align_of(int32_t text_align) {
-    using aether::editing::caret_text_align;
-    switch (text_align) {
-    case AETHER_TEXT_ALIGN_CENTER: return caret_text_align::center;
-    case AETHER_TEXT_ALIGN_END: return caret_text_align::end;
-    case AETHER_TEXT_ALIGN_LEFT: return caret_text_align::left;
-    case AETHER_TEXT_ALIGN_RIGHT: return caret_text_align::right;
-    default: return caret_text_align::start;
-    }
-}
-
-static text_edit_geometry_s make_text_edit_geometry(aether_display_list_builder_s* builder, const aether_layout_box_s* box,
-                                                    const text_edit_paint_view_s& view)
-{
-    text_edit_geometry_s g;
-    g.view = &view;
-    g.content = box->content_box;
-    g.device_scale = std::max(0.25f, static_cast<float>(builder->scale_quarters) / 4.f);
-    g.caret_width = aether::editing::bar_caret_width(g.device_scale);
-    const auto style_view = style_for_box(builder, box);
-    const auto& style = style_view.scalars();
-    g.align = caret_align_of(style.text_align);
-    auto* element = box->element;
-    g.password = false;
-    if (element) {
-        const auto type = element->attributes.find("type");
-        g.password = type != element->attributes.end() && aether::ascii_iequals(type->second, "password");
-    }
-    g.text_transform = style.text_transform;
-    g.empty_value = view.value.empty();
-    g.value8 = aether::editing::utf16_to_utf8(view.value);
-    if (!g.empty_value) {
-        if (g.password) {
-            std::size_t scalars = 0;
-            for (const char ch : g.value8) if ((static_cast<unsigned char>(ch) & 0xC0) != 0x80) ++scalars;
-            g.displayed.reserve(scalars * 3);
-            for (std::size_t i = 0; i < scalars; ++i) g.displayed.append("\xE2\x80\xA2", 3);
-        } else if (style.text_transform != 0) {
-            auto mapped = aether_apply_text_transform_mapped(g.value8, style.text_transform, true);
-            g.displayed = std::move(mapped.text);
-            g.edits = std::move(mapped.edits);
-        } else {
-            g.displayed = g.value8;
-        }
-    }
-
-    const auto measures = builder->style_pin->lookup().lookup_measures(element);
-    auto callback_style = std::make_shared<aether::style::CallbackStyleCopy>();
-    const auto copy_status = callback_style->prepare(style_view);
-    if (copy_status == AETHER_ERROR_OUT_OF_MEMORY) throw std::bad_alloc();
-    if (copy_status != AETHER_OK) throw std::runtime_error("Cannot copy callback style");
-    const float used_line_height = measure_used_line_height(measures ? &*measures : nullptr, style);
-    const auto contextual_measurer = builder->contextual_text_measurer;
-    const auto measurer = builder->text_measurer;
-    void* const callback_data = contextual_measurer ? builder->contextual_text_measurer_data : builder->text_measurer_data;
-    const float letter_spacing = style.letter_spacing;
-    const auto raw_measure = [=](const char* text, float line_height) {
-        return contextual_measurer ? contextual_measurer(text, callback_style->get(), line_height, kUnboundedMeasureWidth, callback_data)
-                                   : measurer(text, callback_style->get(), kUnboundedMeasureWidth, callback_data);
-    };
-    g.measure = [builder, raw_measure, used_line_height, letter_spacing](const std::string& text) {
-        if (text.empty()) return 0.f;
-        const auto metrics = checked_paint_callback(builder, [&] { return raw_measure(text.c_str(), used_line_height); });
-        return aether::layout_text::add_letter_spacing(metrics.width, letter_spacing, text.c_str());
-    };
-    if (!g.empty_value) g.text_width = g.measure(g.displayed);
-
-    // ascent / descent of the primary font: the host callback (rounded Blink values) or, like layout_font_metrics, the strut of the measurer.
-    bool have_metrics = false;
-    if (view.font_metrics) {
-        aether_font_metrics_t host{};
-        host.size = sizeof(host);
-        const auto status = checked_paint_callback(builder, [&] { return view.font_metrics(callback_style->get(), &host, view.font_metrics_user_data); });
-        const auto usable = [](float v) { return std::isfinite(v) && v > 0.f; };
-        if (status == AETHER_OK && usable(host.ascent) && usable(host.descent)) {
-            g.ascent = host.ascent;
-            g.descent = host.descent;
-            have_metrics = true;
-        }
-    }
-    if (!have_metrics) {
-        const auto strut = checked_paint_callback(builder, [&] { return raw_measure("", -1.f); });
-        g.ascent = std::max(0.f, strut.baseline);
-        g.descent = std::max(0.f, strut.height - strut.baseline);
-        if (g.ascent + g.descent <= 0.f) { g.ascent = style.font_size * 0.8f; g.descent = style.font_size * 0.2f; }
-    }
-    return g;
-}
-
-// caret_rect.cc:186-262: the caret rectangle of `offset16` in layout space.
-static aether_rectf text_edit_caret_rect(const text_edit_geometry_s& g, std::size_t offset16) {
-    aether::editing::caret_line_input in;
-    in.container_width = g.content.width;
-    in.text_width = g.text_width;
-    in.prefix_x = g.boundary_x(offset16);
-    in.text_align = g.align;
-    in.caret_width = g.caret_width;
-    in.device_scale = g.device_scale;
-    const auto line = aether::editing::compute_caret_in_line(in);
-    const float x = g.content.x - g.view->scroll_x + line.caret_left;
-    const auto vertical = aether::editing::compute_caret_vertical(g.content.y, g.content.height, g.ascent, g.descent, g.device_scale);
-    return {x, vertical.top, g.caret_width, vertical.height};
-}
-
-// ScrollAlignment::ToEdgeIfNeeded for the caret of `offset16`, from view.scroll_x. The scrollport is the content box plus the caret width: the
-// measured Chrome 159 behaviour (a caret one pixel past the content box edge does not scroll; scrollLeft = floor(prefix) - clientWidth when the
-// caret leaves on the right), see text_edit_geometry.h.
-static float text_edit_reveal(const text_edit_geometry_s& g, std::size_t offset16) {
-    aether::editing::caret_line_input in;
-    in.container_width = g.content.width;
-    in.text_width = g.text_width;
-    in.prefix_x = g.boundary_x(offset16);
-    in.text_align = g.align;
-    in.caret_width = g.caret_width;
-    in.device_scale = g.device_scale;
-    const auto line = aether::editing::compute_caret_in_line(in);
-    const float max_scroll = std::max(0.f, std::ceil(g.text_width) - g.content.width);
-    return aether::editing::reveal_scroll_offset(line.caret_left, g.caret_width, g.view->scroll_x, g.content.width + g.caret_width, max_scroll);
-}
-
-} // namespace
 
 /* ── paint_control (opaque input text + caret) ────────────────────── */
 
@@ -1225,8 +935,6 @@ static AETHER_PAINT_CONTROL_NOINLINE void paint_control(aether_display_list_buil
                            const paint_context_s& ctx,
                            std::vector<aether_paint_command_t>& cmds)
 {
-    // UA-CB: a checkbox/radio has no text and no caret (a focused one draws only the generic focus ring).
-    if (box->checkable_kind != 0) return;
     if (builder->native_text_runs) {
         using namespace aether::rendering;
         const auto& atomic = box->atomic_control;
@@ -1283,13 +991,12 @@ static AETHER_PAINT_CONTROL_NOINLINE void paint_control(aether_display_list_buil
         command.data.draw_text.rect = evidence.run_rect;
         // The immutable resolved owner supplies the alias, just as for ordinary
         // text. Native profiles validate the alias against their bound font bytes.
-        strncpy(command.data.draw_text.font_family, box->style.text_family(), sizeof(command.data.draw_text.font_family)-1);
+        strncpy(command.data.draw_text.font_family, box->style.font_family.data(), sizeof(command.data.draw_text.font_family)-1);
         command.data.draw_text.font_size = box->style.font_size;
         command.data.draw_text.font_weight = box->style.font_weight;
         command.data.draw_text.text_align = AETHER_TEXT_ALIGN_START;
         command.data.draw_text.color = presentation->color;
         command.data.draw_text.wrap = AETHER_FALSE;
-        command.data.draw_text.letter_spacing = box->style.letter_spacing;
         cmds.push_back(command);
         guard.release();
         auto placement = atomic.text;
@@ -1318,46 +1025,12 @@ static AETHER_PAINT_CONTROL_NOINLINE void paint_control(aether_display_list_buil
         ? style.color
         : aether_color_rgba{0.42f, 0.45f, 0.5f, 1.0f};
 
-    // TEXT-EDIT P1: with a host edit view for this focused control the text is the host's value, scrolled by view.scroll_x, and the caret is
-    // placed by the Blink caret rules (text_edit_geometry.h); without one the historic end-of-text caret below is kept verbatim.
-    const auto& edit_view = builder->text_edit;
-    const bool edit_active = edit_view.element && edit_view.element == element && element == focused_element &&
-        (builder->contextual_text_measurer || builder->text_measurer);
-    if (edit_active) {
-        const auto geometry = make_text_edit_geometry(builder, box, edit_view);
-        const std::string& drawn = geometry.empty_value ? displayed : geometry.displayed;
-        const bool overflows = geometry.text_width > box->content_box.width;
-        aether_rectf text_rect = box->content_box;
-        const bool shifted = overflows || edit_view.scroll_x != 0.f;
-        if (shifted) {
-            text_rect.x = box->content_box.x - edit_view.scroll_x;
-            text_rect.width = std::max(box->content_box.width + edit_view.scroll_x, std::ceil(geometry.text_width) + 2.f);
-            emit_push_clip(cmds, box->content_box, {});
-        }
-        emit_text_shadows(cmds, view, drawn.c_str(), text_rect, style.text_align, false, ctx.effective_opacity);
-        emit_draw_text(cmds, drawn.c_str(), text_rect,
-                       style.text_family(), style.font_size, style.font_weight,
-                       shifted ? static_cast<int32_t>(AETHER_TEXT_ALIGN_START) : style.text_align,
-                       apply_opacity(color, ctx.effective_opacity), false, style.letter_spacing);
-        if (shifted) emit_pop_clip(cmds);
-        const std::size_t length = edit_view.value.size();
-        const std::size_t anchor = std::min<std::size_t>(static_cast<std::size_t>(std::max(0, edit_view.anchor)), length);
-        const std::size_t focus = std::min<std::size_t>(static_cast<std::size_t>(std::max(0, edit_view.focus)), length);
-        // frame_caret.cc:318-351 ShouldShowCaret: a caret only for a collapsed selection, in the visible blink phase.
-        if (anchor == focus && (edit_view.flags & AETHER_TEXT_EDIT_VIEW_CARET_VISIBLE) &&
-            box->content_box.width > 0.f && box->content_box.height > 0.f) {
-            const auto rect = text_edit_caret_rect(geometry, focus);
-            emit_fill_rounded_rect(cmds, rect, {}, apply_opacity(style.color, ctx.effective_opacity));
-        }
-        return;
-    }
-
     emit_text_shadows(cmds, view, displayed.c_str(), box->content_box, style.text_align, false,
                       ctx.effective_opacity);
     emit_draw_text(cmds, displayed.c_str(), box->content_box,
-                   style.text_family(), style.font_size, style.font_weight,
+                   style.font_family.data(), style.font_size, style.font_weight,
                    style.text_align,
-                   apply_opacity(color, ctx.effective_opacity), false, style.letter_spacing);
+                   apply_opacity(color, ctx.effective_opacity), false);
 
     // Caret for focused input
     if (element == focused_element && (builder->contextual_text_measurer || builder->text_measurer)) {
@@ -1374,8 +1047,6 @@ static AETHER_PAINT_CONTROL_NOINLINE void paint_control(aether_display_list_buil
             ? contextual_measurer(displayed.c_str(), callback_style.get(),
                 measure_used_line_height(measures ? &*measures : nullptr, style), box->content_box.width, callback_data)
             : measurer(displayed.c_str(), callback_style.get(), box->content_box.width, callback_data); });
-        // TYP-01: this direct host call bypasses engine_measure_text, so it adds the same letter-spacing.
-        metrics.width = aether::layout_text::add_letter_spacing(metrics.width, style.letter_spacing, displayed.c_str());
         float caret_x = std::min(box->content_box.x + box->content_box.width - 1,
                                  box->content_box.x + metrics.width + 1);
         float caret_top = box->content_box.y
@@ -1598,7 +1269,6 @@ AETHER_API aether_status_t aether_display_list_get_command(
             out_cmd->data.draw_text.text_align = src.data.draw_text.text_align;
             out_cmd->data.draw_text.color = src.data.draw_text.color;
             out_cmd->data.draw_text.wrap = src.data.draw_text.wrap;
-            out_cmd->data.draw_text.letter_spacing = src.data.draw_text.letter_spacing;
             break;
         case AETHER_PAINT_DRAW_TEXT_GRADIENT:
             out_cmd->data.draw_text_gradient.text = checked_strdup(src.data.draw_text_gradient.text);
@@ -1610,7 +1280,6 @@ AETHER_API aether_status_t aether_display_list_get_command(
             out_cmd->data.draw_text_gradient.text_align = src.data.draw_text_gradient.text_align;
             out_cmd->data.draw_text_gradient.gradient = copy_gradient(src.data.draw_text_gradient.gradient);
             out_cmd->data.draw_text_gradient.opacity = src.data.draw_text_gradient.opacity;
-            out_cmd->data.draw_text_gradient.letter_spacing = src.data.draw_text_gradient.letter_spacing;
             break;
         case AETHER_PAINT_DRAW_TEXT_SHADOW:
             out_cmd->data.draw_text_shadow.text = checked_strdup(src.data.draw_text_shadow.text);
@@ -1622,7 +1291,6 @@ AETHER_API aether_status_t aether_display_list_get_command(
             out_cmd->data.draw_text_shadow.text_align = src.data.draw_text_shadow.text_align;
             out_cmd->data.draw_text_shadow.shadow = src.data.draw_text_shadow.shadow;
             out_cmd->data.draw_text_shadow.wrap = src.data.draw_text_shadow.wrap;
-            out_cmd->data.draw_text_shadow.letter_spacing = src.data.draw_text_shadow.letter_spacing;
             break;
         case AETHER_PAINT_PUSH_CLIP:
             out_cmd->data.push_clip = src.data.push_clip;
@@ -1750,7 +1418,10 @@ aether_status_t build_scroll(aether_display_list_builder_t b,aether_layout_resul
   for(const auto& item:l->primary_boxes)if(item.first)boxes.emplace(item.first->style_node_id,item.second);
   for(const auto& offset:sorted) {
    const auto it=boxes.find(offset.id);
-   if(it==boxes.end()||it->second==l->root)return AETHER_ERROR_INVALID_STATE;
+   /* Ciclo 19 (Cambio 4): la raiz ya no se rechaza; es una caja como las
+      demas. Los chequeos de rango (abajo) y de representabilidad float
+      exacta siguen acotando sus offsets. */
+   if(it==boxes.end())return AETHER_ERROR_INVALID_STATE;
    const auto& box=*it->second;
    const double rx=box.scroll.scrollable_overflow_x,ry=box.scroll.scrollable_overflow_y;
    if(!std::isfinite(rx)||!std::isfinite(ry)||rx<0||ry<0||rx>65536||ry>65536||
@@ -1760,7 +1431,16 @@ aether_status_t build_scroll(aether_display_list_builder_t b,aether_layout_resul
    // content use precisely the same frozen offset rather than separate rounding.
    const float x=static_cast<float>(offset.x),y=static_cast<float>(offset.y);
    if(double(x)!=offset.x||double(y)!=offset.y)return AETHER_ERROR_INVALID_STATE;
-   candidate->scroll.push_back({offset.id,offset.x,offset.y,rx,ry,aether_resolve_scrollbar_geometry(box,{x,y})});
+   /* Ciclo 19 (Cambio 3, sitio 3 — geometria guardada): la raiz usa el
+      rect del viewport y el overflow propagado, con el offset real pedido
+      (ya validado en rango arriba). */
+   const auto chrome = (l && l->root && &box == l->root)
+       ? aether_resolve_scrollbar_geometry_for(
+           aether_rectf{0.f, 0.f, l->viewport.width, l->viewport.height},
+           l->viewport_overflow_x, l->viewport_overflow_y,
+           {box.scroll.scrollable_overflow_x, box.scroll.scrollable_overflow_y}, {x, y})
+       : aether_resolve_scrollbar_geometry(box, {x, y});
+   candidate->scroll.push_back({offset.id,offset.x,offset.y,rx,ry,chrome});
   }
   out=std::move(candidate);return AETHER_OK;
  }catch(const std::bad_alloc&){return AETHER_ERROR_OUT_OF_MEMORY;}catch(...){return AETHER_ERROR_INVALID_STATE;}
@@ -1780,126 +1460,3 @@ aether_status_t build_native_interaction(aether_display_list_builder_t b,aether_
 }
 
 }
-
-/* ── TEXT-EDIT P1 (ABI 0.50): text edit view + geometry queries ─────────────────────────────────────────────────────────────────────────── */
-
-static aether_status_t validate_text_edit_view(const aether_text_edit_view_t* view) {
-    if (!view) return AETHER_ERROR_NULL_ARG;
-    if (view->size < sizeof(aether_text_edit_view_t)) return AETHER_ERROR_INVALID_ARGUMENT;
-    for (const auto r : view->reserved) if (r != 0) return AETHER_ERROR_INVALID_ARGUMENT;
-    if ((view->flags & ~AETHER_TEXT_EDIT_VIEW_CARET_VISIBLE) != 0) return AETHER_ERROR_INVALID_ARGUMENT;
-    if (!view->value && view->value_length != 0) return AETHER_ERROR_NULL_ARG;
-    if (view->anchor < 0 || view->focus < 0) return AETHER_ERROR_INVALID_ARGUMENT;
-    if (!std::isfinite(view->scroll_x) || view->scroll_x < 0.f) return AETHER_ERROR_INVALID_ARGUMENT;
-    return AETHER_OK;
-}
-
-static text_edit_paint_view_s copy_text_edit_view(aether_node_t element, const aether_text_edit_view_t* view) {
-    text_edit_paint_view_s copy;
-    copy.element = element;
-    if (view->value_length) copy.value.assign(reinterpret_cast<const char16_t*>(view->value), view->value_length);
-    copy.anchor = view->anchor;
-    copy.focus = view->focus;
-    copy.scroll_x = view->scroll_x;
-    copy.flags = view->flags;
-    copy.font_metrics = view->font_metrics;
-    copy.font_metrics_user_data = view->font_metrics_user_data;
-    return copy;
-}
-
-template <typename Query>
-static aether_status_t run_text_edit_query(aether_display_list_builder_t builder, aether_layout_result_t layout, aether_style_map_t current_styles,
-                                           aether_node_t element, const aether_text_edit_view_t* view, Query&& query)
-{
-    if (!builder || !layout || !element) return AETHER_ERROR_NULL_ARG;
-    if (const auto status = validate_text_edit_view(view); status != AETHER_OK) return status;
-    if (builder->style_pin) return AETHER_ERROR_INVALID_STATE;
-    if (!builder->contextual_text_measurer && !builder->text_measurer) return AETHER_ERROR_INVALID_STATE;
-    aether::layout::LayoutOperationPin geometry_pin(layout);
-    aether::layout::StyleOperationPin style_pin(layout->assets, aether::style::pin_style_map(current_styles), current_styles != nullptr);
-    if (!layout->root || !style_pin.structure_valid() || !style_pin.accepts_override()) return AETHER_ERROR_INVALID_STATE;
-    const aether::layout::CallbackEpochGuard base_epoch(style_pin.base_version());
-    const aether::layout::CallbackEpochGuard selected_epoch(style_pin.selected_version());
-    const aether::layout::CallbackEpochGuard document_epoch(style_pin.document_lifetime());
-    struct query_scope_s {
-        aether_display_list_builder_s* builder;
-        ~query_scope_s() { builder->style_pin = nullptr; builder->layout = nullptr; }
-    } scope{builder};
-    builder->viewport = layout->viewport;
-    builder->root_font_size = layout->root_font_size;
-    builder->scale_quarters = layout->scale_quarters;
-    builder->style_pin = &style_pin;
-    builder->layout = layout;
-    try {
-        auto* box = layout->find_primary_box(element);
-        if (!box || !aether_form_control_is_opaque_single_line(element) || box->checkable_kind != 0) return AETHER_ERROR_INVALID_ARGUMENT;
-        const auto copy = copy_text_edit_view(element, view);
-        const auto geometry = make_text_edit_geometry(builder, box, copy);
-        if (!base_epoch.valid() || !selected_epoch.valid() || !document_epoch.valid() || !style_pin.structure_valid()) return AETHER_ERROR_INVALID_STATE;
-        query(geometry, copy);
-        return AETHER_OK;
-    } catch (const std::bad_alloc&) { return AETHER_ERROR_OUT_OF_MEMORY; }
-    catch (...) { return AETHER_ERROR_INVALID_STATE; }
-}
-
-extern "C" {
-
-AETHER_API aether_status_t aether_display_list_builder_set_text_edit_view(
-    aether_display_list_builder_t builder, aether_node_t element, const aether_text_edit_view_t* view)
-{
-    if (!builder) return AETHER_ERROR_NULL_ARG;
-    if (!element || !view) {
-        builder->text_edit = text_edit_paint_view_s{};
-        return AETHER_OK;
-    }
-    if (const auto status = validate_text_edit_view(view); status != AETHER_OK) return status;
-    try {
-        builder->text_edit = copy_text_edit_view(element, view);
-    } catch (const std::bad_alloc&) { return AETHER_ERROR_OUT_OF_MEMORY; }
-    return AETHER_OK;
-}
-
-AETHER_API aether_status_t aether_display_list_builder_text_edit_offset_at_point(
-    aether_display_list_builder_t builder, aether_layout_result_t layout, aether_style_map_t styles, aether_node_t element,
-    const aether_text_edit_view_t* view, float x, int32_t* out_offset)
-{
-    if (!out_offset) return AETHER_ERROR_NULL_ARG;
-    if (!std::isfinite(x)) return AETHER_ERROR_INVALID_ARGUMENT;
-    return run_text_edit_query(builder, layout, styles, element, view, [&](const text_edit_geometry_s& g, const text_edit_paint_view_s& v) {
-        aether::editing::caret_line_input in;
-        in.container_width = g.content.width;
-        in.text_width = g.text_width;
-        in.text_align = g.align;
-        in.caret_width = g.caret_width;
-        in.device_scale = g.device_scale;
-        const float line_left = aether::editing::compute_caret_in_line(in).line_left;
-        // The text-relative x: layout x - content box left + scroll - the line's alignment offset.
-        const float text_x = x - g.content.x + v.scroll_x - line_left;
-        *out_offset = static_cast<int32_t>(aether::editing::caret_offset_for_hit_test(
-            v.value, text_x, [&](std::size_t offset) { return g.boundary_x(offset); }));
-    });
-}
-
-AETHER_API aether_status_t aether_display_list_builder_text_edit_caret_rect(
-    aether_display_list_builder_t builder, aether_layout_result_t layout, aether_style_map_t styles, aether_node_t element,
-    const aether_text_edit_view_t* view, int32_t offset, aether_rectf* out_rect)
-{
-    if (!out_rect) return AETHER_ERROR_NULL_ARG;
-    if (offset < 0) return AETHER_ERROR_INVALID_ARGUMENT;
-    return run_text_edit_query(builder, layout, styles, element, view, [&](const text_edit_geometry_s& g, const text_edit_paint_view_s& v) {
-        *out_rect = text_edit_caret_rect(g, std::min<std::size_t>(static_cast<std::size_t>(offset), v.value.size()));
-    });
-}
-
-AETHER_API aether_status_t aether_display_list_builder_text_edit_reveal(
-    aether_display_list_builder_t builder, aether_layout_result_t layout, aether_style_map_t styles, aether_node_t element,
-    const aether_text_edit_view_t* view, int32_t offset, float* out_scroll_x)
-{
-    if (!out_scroll_x) return AETHER_ERROR_NULL_ARG;
-    if (offset < 0) return AETHER_ERROR_INVALID_ARGUMENT;
-    return run_text_edit_query(builder, layout, styles, element, view, [&](const text_edit_geometry_s& g, const text_edit_paint_view_s& v) {
-        *out_scroll_x = text_edit_reveal(g, std::min<std::size_t>(static_cast<std::size_t>(offset), v.value.size()));
-    });
-}
-
-} // extern "C"

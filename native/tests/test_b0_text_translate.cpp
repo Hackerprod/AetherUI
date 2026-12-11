@@ -130,15 +130,17 @@ int main(int argc, char** argv) {
         expect_count(out.pixels, 0, 0, 40, 28, 0);
         expect_pixel(out.pixels, 57, 42, 32, 32, 32, 254);
     }
-    // B-TT3: translate(0.5px,0px) solo-X -> 138 px MEDIDO.
+    // B-TT3: translate(0.5px,0px) solo-X -> 138 px de texto + 800 px de
+    // thumb horizontal de raíz (ciclo 19, D2: rango de raíz 0.5px) = 938.
     {
         B0SourceSession session(page("<p style=\"transform:translate(0.5px,0px);\">ab</p>"), regular, bold,
                                 Viewport{200, 100, 1});
         auto out = render_session_attempt(session);
         assert(out.status == s::Status::ok);
         assert(out.sequence == 1);
-        expect_count(out.pixels, 0, 0, 200, 100, 138);
+        expect_count(out.pixels, 0, 0, 200, 100, 938);
         expect_pixel(out.pixels, 7, 12, 32, 32, 32, 253);
+        expect_pixel(out.pixels, 100, 95, 70, 70, 70, 140);
     }
     // B-TT4: translate(50px,30.5px) solo-Y -> 136 px MEDIDO.
     {
@@ -197,7 +199,9 @@ int main(int argc, char** argv) {
         expect_pixel(out.pixels, 57, 42, 32, 32, 32, 253);
     }
     // B-TT9: dos <p> con 50.5 y 50.25 -> 270 = 138+132 MEDIDO, sin solape
-    // (p1 y 35..47, p2 y 59..71; line-height 24 explícito).
+    // (p1 y 35..47, p2 y 59..71; line-height 24 explícito) + 640 px de
+    // thumb horizontal de raíz (ciclo 19, D2: translate +50.5px de los
+    // dos <p>, rango 50.5) = 910.
     {
         B0SourceSession session(page("<p style=\"transform:translate(50.5px,30px);\">ab</p>"
                                      "<p style=\"transform:translate(50.25px,30px);\">ab</p>"),
@@ -205,8 +209,9 @@ int main(int argc, char** argv) {
         auto out = render_session_attempt(session);
         assert(out.status == s::Status::ok);
         assert(out.sequence == 1);
-        expect_count(out.pixels, 0, 0, 200, 100, 270);
+        expect_count(out.pixels, 0, 0, 200, 100, 910);
         expect_count(out.pixels, 0, 0, 40, 52, 0);
+        expect_pixel(out.pixels, 80, 95, 70, 70, 70, 140);
     }
     // B-TT10 (ciclo 17, Rev 2): input value=ab + translate(50.5px,30px) -> el
     // clip del control ya no rechaza (K2, decision (a)): renderiza el texto

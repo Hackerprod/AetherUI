@@ -3,6 +3,7 @@
 #include "glyph_mask_a8.h"
 namespace aether::rendering::text::truetype {
 inline constexpr std::uint32_t q1_unhinted=1;
+inline constexpr std::uint32_t q1_oblique=2; /* Ciclo 23 (Cambio 7(a)): flag de oblicua sintetica (shear en el rasterizador). */
 inline constexpr std::uint64_t max_raster_work=50000000;
 enum class RasterError { invalid_input, unsupported, numeric_failure, budget_exceeded, out_of_memory, cancelled };
 // split_segments counts retained nonhorizontal pieces (the scan cost S).

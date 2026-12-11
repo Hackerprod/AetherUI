@@ -113,12 +113,12 @@ FontProvider::FontProvider(std::vector<std::uint8_t> regular,std::vector<std::ui
  regular_=std::make_shared<const text::FontSource>(std::move(regular),"HTML LTR regular");validate_source(regular_);
  if(!bold.empty()){reserve_payload(bold.size()+text::FontSource::legacy_reservation_bytes());bold_=std::make_shared<const text::FontSource>(std::move(bold),"HTML LTR bold");validate_source(bold_);}
 }
-std::shared_ptr<const tt::RealFontBinding> FontProvider::binding(int size,int weight){
+std::shared_ptr<const tt::RealFontBinding> FontProvider::binding(int size,int weight,int style){
  if(size<8||size>48||(weight!=400&&weight!=700))fail(AETHER_ERROR_INTERNAL);
  const auto source=weight==700?bold_:regular_;if(!source)fail(AETHER_ERROR_UNSUPPORTED);
- const auto key=std::pair{size,weight};if(auto it=bindings_.find(key);it!=bindings_.end())return it->second;
+ const auto key=std::tuple{size,weight,style};if(auto it=bindings_.find(key);it!=bindings_.end())return it->second;
  reserve(1,usage_.instances,16);reserve_payload(binding_temporary_max+map_entry_overhead);
- auto result=tt::RealFontBinding::create(source,size*64);if(auto e=std::get_if<tt::BindingError>(&result))check(*e);
+ auto result=tt::RealFontBinding::create(source,size*64,style==AETHER_FONT_STYLE_NORMAL?tt::q1_unhinted:tt::q1_oblique);if(auto e=std::get_if<tt::BindingError>(&result))check(*e);
  auto b=std::get<std::shared_ptr<const tt::RealFontBinding>>(std::move(result));
  const auto retained=b->face()->logical_payload_bytes()+b->map()->logical_payload_bytes()+sizeof(text::FontInstance)+sizeof(tt::RealFontBinding);
  if(retained>binding_temporary_max)fail(AETHER_ERROR_INTERNAL);
@@ -147,7 +147,7 @@ std::shared_ptr<const tt::Outline> FontProvider::outline(const std::shared_ptr<c
  if(retained>outline_retained_max)fail(AETHER_ERROR_INTERNAL);
  outlines_.emplace(key,ol);usage_.payload-=outline_temporary_max-retained;return ol;
 }
-FontProduct FontProvider::product(std::string_view source,int size,int weight,int line_height){
+FontProduct FontProvider::product(std::string_view source,int size,int weight,int line_height,int style){
 #ifdef AETHER_HTML_LTR_TESTING
  HTML_LTR_STAGE(font_product);
 #endif
@@ -161,7 +161,7 @@ FontProduct FontProvider::product(std::string_view source,int size,int weight,in
  if(n>text::max_glyphs)fail(AETHER_ERROR_LIMIT_EXCEEDED);
  // n is bounded by max_glyphs before products and reservations.
  reserve_payload(sizeof(FontProduct)+source.size()+n*sizeof(text::Glyph)+(n+1)*sizeof(std::uint64_t));
- FontProduct product;product.binding=binding(size,weight);product.source=source;product.glyphs.reserve(n);product.prefixes.reserve(n+1);product.prefixes.push_back(0);
+ FontProduct product;product.binding=binding(size,weight,style);product.source=source;product.glyphs.reserve(n);product.prefixes.reserve(n+1);product.prefixes.push_back(0);
  auto vertical=tt::read_vertical_metrics(product.binding);if(auto e=std::get_if<tt::BindingError>(&vertical))check(*e);
  const auto vm=std::get<tt::FontVerticalMetrics>(vertical);
  product.metrics=shape_font_product(source,product.glyphs,product.prefixes,vm,size,line_height,

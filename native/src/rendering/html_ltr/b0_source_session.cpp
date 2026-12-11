@@ -1,4 +1,3 @@
-#include "../../style_runtime/integral_font_projection.h"
 #include "b0_source_session.h"
 #include "image_registry.h"
 #include "../../style_runtime/dom_stylesheet.h"
@@ -21,6 +20,123 @@
 #include <thread>
 namespace aether::rendering::html_ltr {
 using namespace session_validation;
+
+/* Ciclo 25 (Cambio 6): paseo de hilado de capitalize por IFC
+   (D-CAP-THREAD, plan §0.4.1). Misma forma que el Cambio 5, con las reglas
+   B2 de D8 (el camino B0 usa append_inline_node): solo-blancos actualiza
+   el estado; out-of-flow se ignora sin tocar el estado; bloque resetea
+   tras él y su contenido es su propio IFC; comentario/texto vacío no
+   actualizan. El colapso es el legacy de collect_source_units (la trampa
+   solo compara en el camino no-B2): espacio = ' ', '\r', '\n' (con salto
+   de '\n' tras '\r'); la racha colapsada se atribuye al owner del primer
+   espacio y solo se emite si hay contenido previo en el segmento. */
+template <typename TtOf>
+static std::map<aether_node_t, std::string> cap_build_expected(
+    aether_style_map_t map, aether_node_t root, TtOf&& tt_of) {
+    struct Walk {
+        aether_style_map_t map;
+        TtOf tt_of;
+        std::map<aether_node_t, std::string> expected;
+        bool starts_word = true;
+        bool line_content = false;
+        bool pending_space = false;
+        aether_node_t pending_owner = nullptr;
+        bool previous_cr = false;
+
+        std::optional<aether::layout::BoxStyleSnapshot> style_of(aether_node_t node) {
+            auto record = map->current->backing()->find_owner(node);
+            if (!record) return std::nullopt;
+            return aether::layout::BoxStyleSnapshot(record->style(), record->measures());
+        }
+        static bool is_space_byte(unsigned char c) {
+            return c == ' ' || c == '\r' || c == '\n';
+        }
+        void flush_pending() {
+            if (!pending_space) return;
+            expected[pending_owner] += ' ';
+            pending_space = false;
+            pending_owner = nullptr;
+        }
+        void discard_pending() {
+            pending_space = false;
+            pending_owner = nullptr;
+        }
+        void append_text(const std::string& transformed, aether_node_t owner) {
+            for (const unsigned char uc : transformed) {
+                const char c = static_cast<char>(uc);
+                if (c == '\n' && previous_cr) { previous_cr = false; continue; }
+                previous_cr = (c == '\r');
+                if (is_space_byte(uc)) {
+                    if (line_content && !pending_space) {
+                        pending_space = true;
+                        pending_owner = owner;
+                    }
+                    continue;
+                }
+                flush_pending();
+                expected[owner] += c;
+                line_content = true;
+            }
+        }
+        void child(aether_node_t node) {
+            if (node->type == AETHER_NODE_TEXT) {
+                auto* owner = node->parent;
+                const std::string transformed =
+                    aether_apply_text_transform(node->text, tt_of(owner), starts_word);
+                append_text(transformed, owner);
+                if (!transformed.empty())
+                    cap_note_byte(starts_word, static_cast<unsigned char>(transformed.back()));
+                return;
+            }
+            if (node->type != AETHER_NODE_ELEMENT) return;  // comentario: sin efecto
+            expected[node];  // tocar: todo owner tiene entrada (aunque vacía)
+            const auto st_opt = style_of(node);
+            if (!st_opt) return;  // sin registro: verify_style ya lo habría rechazado
+            const auto& st = *st_opt;
+            if (st.display == AETHER_DISPLAY_NONE) return;
+            if (st.position == AETHER_POSITION_ABSOLUTE || st.position == AETHER_POSITION_FIXED) return;
+            if (st.display == AETHER_DISPLAY_LINE_BREAK) {
+                discard_pending();
+                line_content = false;
+                previous_cr = false;
+                starts_word = true;
+                return;
+            }
+            if (aether_form_control_is_opaque_single_line(node) ||
+                st.display == AETHER_DISPLAY_INLINE_BLOCK) {
+                starts_word = true;  // atómico: solo resetea el estado
+                return;
+            }
+            if (st.display == AETHER_DISPLAY_BLOCK || st.display == AETHER_DISPLAY_FLEX ||
+                st.display == AETHER_DISPLAY_TABLE) {
+                discard_pending();
+                line_content = false;
+                previous_cr = false;
+                ifc(node);
+                starts_word = true;
+                line_content = false;
+                previous_cr = false;
+                return;
+            }
+            children(node);  // inline: mismo IFC, estado compartido
+        }
+        void children(aether_node_t parent) {
+            for (auto* c : parent->children) child(c);
+        }
+        void ifc(aether_node_t block) {
+            starts_word = true;
+            line_content = false;
+            pending_space = false;
+            pending_owner = nullptr;
+            previous_cr = false;
+            children(block);
+            discard_pending();
+        }
+    };
+    Walk w{map, tt_of};
+    w.ifc(root);
+    return w.expected;
+}
 
 struct B0SourceSession::State {
  struct Owner {size_t ordinal; aether::style::FrozenNodeRef record;std::shared_ptr<const FontProduct> whole;std::shared_ptr<const ControlPresentation> control;};
@@ -61,9 +177,9 @@ struct B0SourceSession::State {
   valid();if(provenance)provenance->counters().charge(aether::layout::b2::Quota::bridge_calls);require(raw&&std::isfinite(width)&&width==0&&owners.contains(node));const auto& owner=owners.at(node);
   require(node->identity==owner.record->node_lifetime()&&node->identity->alive&&node->identity->attached&&node->identity->owner==node&&st.style_owner()==owner.record->style());
   if(owner.control){check_control(owner.control,node,st);require(std::string_view(raw)==owner.control->text);}else require(b2_enabled||visible.contains(node));
-  aether::layout::BoxStyleSnapshot exp(owner.record->style(),owner.record->measures());require(st.font_size==exp.font_size&&st.font_weight==exp.font_weight&&st.line_height==exp.line_height&&same(st.color,exp.color));
+  aether::layout::BoxStyleSnapshot exp(owner.record->style(),owner.record->measures());require(st.font_size==exp.font_size&&st.font_weight==exp.font_weight&&st.font_style==exp.font_style&&st.line_height==exp.line_height&&same(st.color,exp.color));
   HTML_LTR_STAGE(occurrence);
-  auto product=std::make_shared<const FontProduct>(fonts.product(raw,int(exp.font_size),exp.font_weight,int(exp.line_height)));
+  auto product=std::make_shared<const FontProduct>(fonts.product(raw,int(exp.font_size),exp.font_weight,int(exp.line_height),exp.font_style));
   if(!transport)return {product->metrics,{}};
   require(*raw);fonts.reserve_payload(sizeof(Occurrence)+sizeof(text::ShapedRun)+product->glyphs.size()*sizeof(text::Glyph)+std::strlen(raw));
   validate_run_transport(raw,product->glyphs,product->metrics.width,product->metrics.height,product->metrics.baseline);
@@ -84,7 +200,7 @@ struct B0SourceSession::State {
  // DOM and style validators below.
  static constexpr const char* b0_ua=
  "html,head,title,style,meta,body,div,main,section,aside,h1,h2,p,form,label,input,button,img {display:block;position:static;box-sizing:content-box;width:auto;height:auto;margin-top:0px;margin-right:0px;margin-bottom:0px;margin-left:0px;padding-top:0px;padding-right:0px;padding-bottom:0px;padding-left:0px;border-width:0px;border-style:none;overflow:visible;opacity:1;background-color:transparent;}"
- "html {overflow-x:clip;overflow-y:clip;font-family:AetherB0;font-size:16px;font-weight:400;line-height:24px;color:#202020;white-space:nowrap;text-align:start;direction:ltr;writing-mode:horizontal-tb;}"
+ "html {overflow-x:visible;overflow-y:visible;font-family:AetherB0;font-size:16px;font-weight:400;line-height:24px;color:#202020;white-space:nowrap;text-align:start;direction:ltr;writing-mode:horizontal-tb;}"
  "head,title,style,meta {display:none;}"
  "span,strong,a,br {position:static;box-sizing:content-box;width:auto;height:auto;margin-top:0px;margin-right:0px;margin-bottom:0px;margin-left:0px;padding-top:0px;padding-right:0px;padding-bottom:0px;padding-left:0px;border-width:0px;border-style:none;overflow:visible;opacity:1;background-color:transparent;}"
  "span,strong,a {display:inline;}strong {font-weight:700;}input,button{white-space:nowrap;text-align:start;}";
@@ -100,6 +216,33 @@ struct B0SourceSession::State {
  static bool br(aether_node_t n){return n->tag_name=="br";}
  static bool paragraph(aether_node_t n){return leaf(n)&&!control(n);}
  static bool trivia(std::string_view s){for(char c:s)if(c!=' '&&c!='\t'&&c!='\r'&&c!='\n')return false;return true;}
+ // Ciclo 20 (Cambios 2(c)/2(d)): recorta espacios en blanco ASCII en
+ // ambos extremos de una vista.
+ static std::string_view trim_ws(std::string_view v){while(!v.empty()&&(v.front()==' '||v.front()=='\t'||v.front()=='\n'||v.front()=='\r'))v.remove_prefix(1);while(!v.empty()&&(v.back()==' '||v.back()=='\t'||v.back()=='\n'||v.back()=='\r'))v.remove_suffix(1);return v;}
+ // Ciclo 20 (Cambios 2(c)/2(d)): true si `decls` (lista de declaraciones
+ // separadas por `;`) contiene una declaracion overflow/overflow-x/
+ // overflow-y cuyo valor contiene la palabra `clip`. Solo valores
+ // autorados en minuscula (el subset exige minusculas, como css()).
+ static bool overflow_clip_declared(std::string_view decls){
+  while(!decls.empty()){
+   const size_t semi=decls.find(';');
+   const std::string_view decl=trim_ws(semi==std::string_view::npos?decls:decls.substr(0,semi));
+   decls=semi==std::string_view::npos?std::string_view{}:decls.substr(semi+1);
+   const size_t colon=decl.find(':');
+   if(colon==std::string_view::npos)continue;
+   const std::string_view prop=trim_ws(decl.substr(0,colon));
+   if(prop!="overflow"&&prop!="overflow-x"&&prop!="overflow-y")continue;
+   std::string_view value=trim_ws(decl.substr(colon+1));
+   while(!value.empty()){
+    const size_t sp=value.find_first_of(" \t\n\r");
+    const std::string_view word=trim_ws(sp==std::string_view::npos?value:value.substr(0,sp));
+    if(word=="clip")return true;
+    if(sp==std::string_view::npos)break;
+    value=value.substr(sp+1);
+   }
+  }
+  return false;
+ }
  size_t scalars(std::string_view s,bool simple){size_t count=0;bool space=false;for(size_t i=0;i<s.size();){auto cp=decode_scalar_utf8(s,i);if(!repertoire_scalar(cp))fail();if(simple&&(cp==32&&(count==0||space||i==s.size())))fail();space=cp==32;++count;}return count;}
  void verify_dom(){
   auto* root=aether_doc_get_document_element(doc);if(!root||root->tag_name!="html"||!aether_doc_get_body(doc))fail();
@@ -185,7 +328,7 @@ struct B0SourceSession::State {
  void verify_style(aether_node_t node){
   auto record=map->current->backing()->find_owner(node);require(bool(record));
   const auto& measures=record->measures();
-  if(measures&&(!measures->contextual_lengths().empty()||!measures->intrinsic_keywords().empty()||measures->scalars().flex_order!=0||measures->scalars().direction_rtl||measures->scalars().writing_mode!=0||measures->scalars().word_break!=0||measures->scalars().overflow_wrap!=0||measures->scalars().text_overflow!=0||!measures->scalars().scrollbar.standard_default()||!measures->scalars().table_style.initial()||measures->scalars().box_flags!=0))fail();
+  if(measures&&(!measures->contextual_lengths().empty()||!measures->intrinsic_keywords().empty()||measures->scalars().flex_order!=0||measures->scalars().direction_rtl||measures->scalars().writing_mode!=0))fail();
   Flat flat;core(aether::style::export_owned_flat(record->style_view(),&flat.s));const auto& s=flat.s;
   // Ciclo 16 (M10, Rev 4): los valores planos son físicos (:2125/:991/M7) y los
   // topes de este gate son rangos CSS; sin escalarlos, un valor CSS válido
@@ -193,16 +336,49 @@ struct B0SourceSession::State {
   // factor 1 o 2, exacto: lo declarado es px entero (puerta 1, :588-708).
   const float factor=float(viewport.dpi);
   const auto supported=[&](bool v){if(!v)fail();};
-  supported(std::string_view(s.font_family)=="AetherB0"&&std::isfinite(s.font_size)&&s.font_size>=8*factor&&s.font_size<=48*factor&&std::floor(s.font_size)==s.font_size&&(s.font_weight==400||s.font_weight==700)&&std::isfinite(s.line_height)&&s.line_height>=s.font_size&&s.line_height<=96*factor&&std::floor(s.line_height)==s.line_height);
-  supported(s.display==(metadata(node)?AETHER_DISPLAY_NONE:br(node)?AETHER_DISPLAY_LINE_BREAK:inline_node(node)?AETHER_DISPLAY_INLINE:AETHER_DISPLAY_BLOCK)&&s.position==AETHER_POSITION_STATIC&&s.box_sizing==AETHER_BOX_SIZING_CONTENT_BOX&&(image(node)?(s.width.unit==AETHER_CSS_UNIT_PX&&s.height.unit==AETHER_CSS_UNIT_PX):(s.height.unit==AETHER_CSS_UNIT_AUTO||(!control(node)&&node->tag_name!="html"&&node->tag_name!="body"&&s.height.unit==AETHER_CSS_UNIT_PX&&s.height.value>=1*factor&&s.height.value<=2048*factor)))&&s.visible&&(s.white_space==AETHER_WHITE_SPACE_NOWRAP||(!control(node)&&s.white_space==AETHER_WHITE_SPACE_NORMAL))&&(s.text_align==AETHER_TEXT_ALIGN_START||(!control(node)&&s.text_align==AETHER_TEXT_ALIGN_CENTER))&&s.text_transform==AETHER_TEXT_TRANSFORM_NONE&&s.letter_spacing==0.f&&((node->tag_name=="html")?(s.overflow_x==AETHER_OVERFLOW_CLIP&&s.overflow_y==AETHER_OVERFLOW_CLIP):((s.overflow_x==AETHER_OVERFLOW_VISIBLE||s.overflow_x==AETHER_OVERFLOW_HIDDEN||s.overflow_x==AETHER_OVERFLOW_AUTO||s.overflow_x==AETHER_OVERFLOW_SCROLL||s.overflow_x==AETHER_OVERFLOW_CLIP)&&(s.overflow_y==AETHER_OVERFLOW_VISIBLE||s.overflow_y==AETHER_OVERFLOW_HIDDEN||s.overflow_y==AETHER_OVERFLOW_AUTO||s.overflow_y==AETHER_OVERFLOW_SCROLL||s.overflow_y==AETHER_OVERFLOW_CLIP))));
- // Ciclo 14 (Cambio 4, Q3): overflow no-visible en <body> se rechaza aqui
- // (el subset es tag-blind, como text-shadow en controles, ciclo 13
- // Cambio 4). Sin esta regla el observable seria create -14/7/7
+  supported(std::string_view(s.font_family)=="AetherB0"&&std::isfinite(s.font_size)&&s.font_size>=8*factor&&s.font_size<=48*factor&&std::floor(s.font_size)==s.font_size&&(s.font_weight==400||s.font_weight==700)&&(s.font_style==AETHER_FONT_STYLE_NORMAL||s.font_style==AETHER_FONT_STYLE_ITALIC||s.font_style==AETHER_FONT_STYLE_OBLIQUE)&&std::isfinite(s.line_height)&&s.line_height>=s.font_size&&s.line_height<=96*factor&&std::floor(s.line_height)==s.line_height);
+  supported(s.display==(metadata(node)?AETHER_DISPLAY_NONE:br(node)?AETHER_DISPLAY_LINE_BREAK:inline_node(node)?AETHER_DISPLAY_INLINE:AETHER_DISPLAY_BLOCK)&&s.position==AETHER_POSITION_STATIC&&s.box_sizing==AETHER_BOX_SIZING_CONTENT_BOX&&(image(node)?(s.width.unit==AETHER_CSS_UNIT_PX&&s.height.unit==AETHER_CSS_UNIT_PX):(s.height.unit==AETHER_CSS_UNIT_AUTO||(!control(node)&&s.height.unit==AETHER_CSS_UNIT_PX&&s.height.value>=1*factor&&s.height.value<=2048*factor)))&&s.visible&&(s.white_space==AETHER_WHITE_SPACE_NOWRAP||(!control(node)&&s.white_space==AETHER_WHITE_SPACE_NORMAL))&&(s.text_align==AETHER_TEXT_ALIGN_START||(!control(node)&&s.text_align==AETHER_TEXT_ALIGN_CENTER))&&(s.text_transform==AETHER_TEXT_TRANSFORM_NONE||s.text_transform==AETHER_TEXT_TRANSFORM_UPPERCASE||s.text_transform==AETHER_TEXT_TRANSFORM_LOWERCASE||s.text_transform==AETHER_TEXT_TRANSFORM_CAPITALIZE)&&((node->tag_name=="html")?((s.overflow_x==AETHER_OVERFLOW_VISIBLE||s.overflow_x==AETHER_OVERFLOW_HIDDEN||s.overflow_x==AETHER_OVERFLOW_AUTO||s.overflow_x==AETHER_OVERFLOW_SCROLL||s.overflow_x==AETHER_OVERFLOW_CLIP)&&(s.overflow_y==AETHER_OVERFLOW_VISIBLE||s.overflow_y==AETHER_OVERFLOW_HIDDEN||s.overflow_y==AETHER_OVERFLOW_AUTO||s.overflow_y==AETHER_OVERFLOW_SCROLL||s.overflow_y==AETHER_OVERFLOW_CLIP)):((s.overflow_x==AETHER_OVERFLOW_VISIBLE||s.overflow_x==AETHER_OVERFLOW_HIDDEN||s.overflow_x==AETHER_OVERFLOW_AUTO||s.overflow_x==AETHER_OVERFLOW_SCROLL||s.overflow_x==AETHER_OVERFLOW_CLIP)&&(s.overflow_y==AETHER_OVERFLOW_VISIBLE||s.overflow_y==AETHER_OVERFLOW_HIDDEN||s.overflow_y==AETHER_OVERFLOW_AUTO||s.overflow_y==AETHER_OVERFLOW_SCROLL||s.overflow_y==AETHER_OVERFLOW_CLIP))));
+ // Ciclo 21 (Cambio 4(c)): entero fisico condicionado para la altura
+ // (mismo chequeo que 4(b)): cuando s.height es PX y su procedencia es
+ // rem/em, el valor fisico debe ser entero. El rango 1..2048xfactor
+ // de la linea :223 sigue intacto. Para img el chequeo tambien corre,
+ // pero 4(d) rechaza igualmente por procedencia (mismo triple).
+ if(s.height.unit==AETHER_CSS_UNIT_PX&&measures&&(measures->dependency("height")&(MEASURE_SELF_FONT|MEASURE_ROOT_FONT|MEASURE_VIEWPORT)))supported(std::floor(s.height.value)==s.height.value);
+ // Ciclo 21 (Cambio 4(d)): `img` con width/height desde rem/em rechaza
+ // por procedencia (M6). El aplicador generico fija las flags desde el
+ // valor autorado (measure_source_dependencies, measure_state.h:242-251;
+ // builtin_properties.cpp:2051) para TODA propiedad con campo, incluido
+ // width/height en img, y verify_style ya tiene measures en scope
+ // (:213). Cubre ambos vehiculos (estilo en linea y reglas <style>)
+ // sin parsear ni cambiar firmas. El triple es (-10,4,3) (puerta 2),
+ // no (-10,3,4): el rechazo viene de verify_style, no de la puerta 1.
+ if(image(node)&&measures&&((measures->dependency("width")|measures->dependency("height"))&(MEASURE_SELF_FONT|MEASURE_ROOT_FONT|MEASURE_VIEWPORT)))fail();
+ // Ciclo 14 (Cambio 4, Q3): overflow `clip` computado en <body> se rechaza
+ // aqui (el subset es tag-blind, como text-shadow en controles, ciclo 13
+ // Cambio 4). Ciclo 20 (Cambio 2(b)): la regla pasa a ser "body admite
+ // visible/hidden/auto/scroll; `clip` computado rechaza; `clip` autorado
+ // mixto lo caza 2(c)". Los casos computados que conservan CLIP —
+ // (clip,clip), (clip,visible), (visible,clip) (C7) — se cazan aqui con
+ // el rechazo limpio STYLE/UNSUPPORTED (-10/4/3). Los casos mixtos
+ // normalizados a `hidden` ((scroll,clip) etc.) NO se cazan aqui: los
+ // caza 2(c). Sin esta regla el observable seria create -14/7/7
  // (TRANSPORT/INVARIANT): el chrome de la raiz lo rechaza build_scroll
  // (display_list_builder.cpp:1400-1413) y core() lo convierte en INTERNAL.
  // En verify_style el rechazo es limpio: STYLE/UNSUPPORTED (-10/4/3).
  // Espejo de if(node->tag_name=="body")supported(s.opacity==1); (:211).
- if(node->tag_name=="body")supported(s.overflow_x==AETHER_OVERFLOW_VISIBLE&&s.overflow_y==AETHER_OVERFLOW_VISIBLE);
+ if(node->tag_name=="body")supported(s.overflow_x!=AETHER_OVERFLOW_CLIP&&s.overflow_y!=AETHER_OVERFLOW_CLIP);
+ // Ciclo 20 (Cambio 2(c)): guarda autorado de `clip` en el atributo
+ // `style` en linea (html/body). verify_style ve valores COMPUTADOS,
+ // donde los pares mixtos (scroll,clip) ya normalizaron a `hidden`
+ // (C7); solo el valor autorado distingue `clip` de `hidden`. El fallo
+ // es el limpio de verify_style: STYLE/UNSUPPORTED (-10/4/3). Cubre el
+ // vehiculo en linea completo (shorthand, un eje, mixto). No toca
+ // ningun otro nodo: `clip` en un `div` sigue admitido (ciclo 14,
+ // S-V19).
+ if(node->tag_name=="html"||node->tag_name=="body"){
+  const std::string& style=attribute(node,"style");
+  if(!style.empty()&&overflow_clip_declared(style))fail();
+ }
   supported(!s.has_text_gradient&&!s.backdrop_filters.count&&!s.transition_properties&&!s.transition_duration&&!s.transition_delay&&s.z_index_kind==AETHER_Z_INDEX_AUTO&&(s.background_layers.count==0||(s.background_layers.count==1&&((s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_IMAGE_URL&&s.background_layers.items[0].image_source&&*s.background_layers.items[0].image_source)||s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_LINEAR_GRADIENT))));
   const auto color_ok=[](aether_color_rgba c,bool transparent){return std::isfinite(c.r)&&std::isfinite(c.g)&&std::isfinite(c.b)&&c.r>=0&&c.r<=1&&c.g>=0&&c.g<=1&&c.b>=0&&c.b<=1&&(c.a==1||(transparent&&c.a==0));};
   supported(color_ok(s.color,false)&&color_ok(s.background_color,true));
@@ -311,10 +487,27 @@ struct B0SourceSession::State {
   // transforms. En verify_style el rechazo es limpio:
   // STYLE/UNSUPPORTED (-10/4/3).
   if(node->tag_name=="html")supported(!s.transforms.count);
-  const auto length=[&](aether_css_length x,bool aut=false,float max=8192){supported((aut&&x.unit==AETHER_CSS_UNIT_AUTO)||(x.unit==AETHER_CSS_UNIT_PX&&std::isfinite(x.value)&&x.value>=0&&x.value<=max*factor));};
-  length(s.width,true);
-  for(auto x:{s.margin.top,s.margin.right,s.margin.bottom,s.margin.left,s.padding.top,s.padding.right,s.padding.bottom,s.padding.left})length(x);
-  for(auto x:{s.border_width.top,s.border_width.right,s.border_width.bottom,s.border_width.left})length(x,false,128);
+  // Ciclo 21 (Cambio 4(b)): entero fisico condicionado a la procedencia
+  // rem/em. La lambda gana el nombre de la propiedad y exige ademas
+  // floor(x.value)==x.value cuando measures->dependency(nombre)
+  // (FrozenMeasures::dependency, frozen_style.h:142) incluye
+  // MEASURE_SELF_FONT (1) o MEASURE_ROOT_FONT (2), es decir, cuando el
+  // valor se resolvio desde em/rem (measure_source_dependencies,
+  // measure_state.h:242-251). Sin la procedencia, el chequeo no se
+  // aplica: width:1.5px sigue OK en B0 (B9, P-B3) y width:1.6px
+  // seguiria OK.
+  const auto length=[&](const char* name,aether_css_length x,bool aut=false,float max=8192){
+   supported((aut&&x.unit==AETHER_CSS_UNIT_AUTO)||(x.unit==AETHER_CSS_UNIT_PX&&std::isfinite(x.value)&&x.value>=0&&x.value<=max*factor));
+   if(measures&&(measures->dependency(name)&(MEASURE_SELF_FONT|MEASURE_ROOT_FONT|MEASURE_VIEWPORT)))supported(std::floor(x.value)==x.value);
+  };
+  length("width",s.width,true);
+  length("margin-top",s.margin.top);length("margin-right",s.margin.right);length("margin-bottom",s.margin.bottom);length("margin-left",s.margin.left);
+  length("padding-top",s.padding.top);length("padding-right",s.padding.right);length("padding-bottom",s.padding.bottom);length("padding-left",s.padding.left);
+  // Ciclo 21 (Cambio 4(b), M5): el bucle de border-width consulta
+  // "border-top-width": border-width es un shorthand, nunca se almacena
+  // como clave; los cuatro lados son iguales por el supported() de
+  // igualdad ya existente abajo, asi que basta un longhand.
+  for(auto x:{s.border_width.top,s.border_width.right,s.border_width.bottom,s.border_width.left})length("border-top-width",x,false,128);
   supported(s.border_width.top.value==s.border_width.right.value&&s.border_width.top.value==s.border_width.bottom.value&&s.border_width.top.value==s.border_width.left.value);
   supported((s.border_styles.top==AETHER_BORDER_STYLE_NONE||s.border_styles.top==AETHER_BORDER_STYLE_SOLID)&&s.border_styles.top==s.border_styles.right&&s.border_styles.top==s.border_styles.bottom&&s.border_styles.top==s.border_styles.left);
   supported(color_ok(s.border_colors.top,false)&&same(s.border_colors.top,s.border_colors.right)&&same(s.border_colors.top,s.border_colors.bottom)&&same(s.border_colors.top,s.border_colors.left));
@@ -346,8 +539,59 @@ struct B0SourceSession::State {
   // Ciclo 16 (Cambio M2): el env lleva la escala del viewport (dpi 1 o 2,
   // M2b) y la raiz escalada (16*s) para que REM resuelva en fisico.
   const float scale = float(viewport.dpi);
-  aether_style_runtime_options_t options{};aether_style_environment_t env{float(viewport.width),float(viewport.height),scale,16.f*scale,0,0,0};core(aether_style_runtime_create(&options,&env,nullptr,nullptr,&runtime));aether_style_runtime_set_integral_font_projection(runtime,true);int64_t id{};
+  aether_style_runtime_options_t options{};aether_style_environment_t env{float(viewport.width),float(viewport.height),scale,16.f*scale,0,0,0};core(aether_style_runtime_create(&options,&env,nullptr,nullptr,&runtime));int64_t id{};
   core(aether_style_runtime_add_stylesheet(runtime,b0_ua,0,"private-b0-source-v1",&id,nullptr));
+  // Ciclo 20 (Cambio 2(d)): guarda autorado de `clip` en bloques
+  // `<style>` (etapa CSS). Antes de add_dom_stylesheet (:350), para cada
+  // nodo `<style>` del vector `styles`: tomar su texto (hijos de texto
+  // concatenados, como dom_style_source), quitar comentarios `/* */`,
+  // dividir en reglas por `}`, dividir cada regla en selector/
+  // declaraciones por el primer `{`, y rechazar con fail() (-10/3/3:
+  // stage CSS (3), reason UNSUPPORTED (3); ver §0.0 M1) si la lista de
+  // selectores — dividida por `,`, con trim — contiene exactamente
+  // `html` o `body`, Y el bloque de declaraciones contiene una
+  // declaracion `overflow`/`overflow-x`/`overflow-y` cuyo valor contiene
+  // la palabra `clip`. Selectores complejos (`html body`, `body > div`)
+  // NO los casa este escaneo: hueco residual documentado en §6 (el
+  // guarda computado 2(b) sigue cazando sus formas
+  // (clip,clip)/(clip,visible)/(visible,clip); solo las formas mixtas
+  // normalizadas a `hidden` via selector complejo quedan sin guarda).
+  // Mecanismo del triple: fail() usa el `stage` miembro actual; run()
+  // fija stage=CSS (3) en :344 y no lo cambia a STYLE (4) hasta :357.
+  // No fijar stage=STYLE antes del fail(): el rechazo es genuinamente CSS.
+  for(size_t si=0;si<styles.size();++si){
+   std::string source;
+   for(auto* child:styles[si]->children)if(child->type==AETHER_NODE_TEXT)source+=child->text;
+   std::string stripped;
+   for(size_t i=0;i<source.size();){
+    if(i+1<source.size()&&source[i]=='/'&&source[i+1]=='*'){
+     const size_t end=source.find("*/",i+2);
+     if(end==std::string::npos)break;
+     i=end+2;
+    }else{stripped+=source[i];++i;}
+   }
+   std::string_view rest(stripped);
+   while(!rest.empty()){
+    const size_t brace=rest.find('}');
+    const std::string_view rule=brace==std::string_view::npos?rest:rest.substr(0,brace);
+    rest=brace==std::string_view::npos?std::string_view{}:rest.substr(brace+1);
+    const size_t open=rule.find('{');
+    if(open==std::string_view::npos)continue;
+    const std::string_view selectors=rule.substr(0,open);
+    const std::string_view decls=rule.substr(open+1);
+    bool root_selector=false;
+    std::string_view srest=selectors;
+    while(!srest.empty()){
+     const size_t comma=srest.find(',');
+     const std::string_view sel=trim_ws(comma==std::string_view::npos?srest:srest.substr(0,comma));
+     if(sel=="html"||sel=="body")root_selector=true;
+     if(comma==std::string_view::npos)break;
+     srest=srest.substr(comma+1);
+    }
+    if(!root_selector)continue;
+    if(overflow_clip_declared(decls))fail();
+   }
+  }
   for(size_t i=0;i<styles.size();++i)core(aether::style::add_dom_stylesheet(runtime,doc,styles[i],i,&id));
   if(!aether::style::b0_source_stylesheets_accepted(runtime))fail(AETHER_B0_REASON_CSS_LOSS);
   aether_style_transaction_t tx{};core(aether_style_runtime_prepare_revision(runtime,nodes[0],&env,&tx));const auto committed=aether_style_runtime_commit_revision(runtime,tx,&revision);aether_style_transaction_destroy(tx);core(committed);core(aether_style_revision_create_map(revision,&map));
@@ -386,8 +630,8 @@ struct B0SourceSession::State {
     fonts.reserve_payload(sizeof(ControlPresentation)+sizeof(AtomicControlPlacement)*4+sizeof(NativeControlEntry)*4+4096);
     shown=aether_opaque_control_display_text(node,st.scalars());
     const bool placeholder=attribute(node,"value").empty();
-    if(placeholder)require(shown==attribute(node,"placeholder"));
-    else if(attribute(node,"type")=="text")require(shown==attribute(node,"value"));
+    if(placeholder)require(shown==aether_apply_text_transform(attribute(node,"placeholder"), st.text_transform));
+    else if(attribute(node,"type")=="text")require(shown==aether_apply_text_transform(attribute(node,"value"), st.text_transform));
     else {
      // Validate masking before any FontProduct or ShapedRun can own the text.
      size_t count=0;const auto& value=attribute(node,"value");
@@ -398,7 +642,7 @@ struct B0SourceSession::State {
     auto c=std::make_shared<ControlPresentation>();c->profile=2;c->ordinal=i;c->record=record;c->epoch=epoch;c->nonstate=nonstate;c->type=attribute(node,"type");c->kind=shown.empty()?ControlKind::empty:(placeholder?ControlKind::placeholder:ControlKind::value);c->text=shown;c->shows_placeholder=placeholder;c->color=placeholder?aether_color_rgba{0.42f,0.45f,0.5f,1.f}:st.color;presentation=std::move(c);
    }
    std::shared_ptr<const FontProduct> whole;
-   try {if(!b2_enabled||control(node))whole=std::make_shared<const FontProduct>(fonts.product(shown,int(st.font_size),st.font_weight,int(st.line_height)));}
+   try {if(!b2_enabled||control(node))whole=std::make_shared<const FontProduct>(fonts.product(shown,int(st.font_size),st.font_weight,int(st.line_height),st.font_style));}
    catch(const Error& e){if(e.status==AETHER_ERROR_UNSUPPORTED)fail(AETHER_B0_REASON_GLYPH_MISSING);throw;}
    owners.emplace(node,Owner{i,record,whole,presentation});
   }}
@@ -428,7 +672,16 @@ struct B0SourceSession::State {
    for(auto it=box->children.rbegin();it!=box->children.rend();++it)todo.push_back(*it);
   }
   for(size_t i=1;i<nodes.size();++i)if(!metadata(nodes[i])&&!inline_node(nodes[i])&&!br(nodes[i]))require(aether_layout_result_find_primary_box(layout,nodes[i]));
-  for(const auto& [node,owner]:owners){if(owner.control)require(controls.contains(node));if(!b2_enabled||control(node))require(collected[node]==(owner.control?owner.control->text:visible.at(node)));}
+  // Ciclo 25 (Cambio 6): el esperado se construye con el paseo de hilado
+  // (reglas B2 de D8). El camino B2 (con span) no se cubre aquí — el
+  // require se salta cuando b2 está activo; lo cubren la puerta
+  // (Cambio 7(a)) y el ledger (Cambio 7(b)).
+  const auto expected=cap_build_expected(map,nodes[0],[&](aether_node_t owner)->int32_t{
+    auto record=map->current->backing()->find_owner(owner);
+    if(!record)return AETHER_TEXT_TRANSFORM_NONE;
+    aether::layout::BoxStyleSnapshot st(record->style(),record->measures());
+    return static_cast<int32_t>(st.text_transform);});
+  for(const auto& [node,owner]:owners){if(owner.control)require(controls.contains(node));if(!b2_enabled||control(node)){aether::layout::BoxStyleSnapshot st(owner.record->style(),owner.record->measures());require(collected[node]==(owner.control?owner.control->text:expected.at(node)));}}
   // Validate used (normalized) geometry, including transparent/empty boxes which
   // might emit no paint command. Never test the declared radius against a border.
   for(size_t i=0;i<nodes.size();++i){

@@ -34,44 +34,20 @@ aether_rectf resolve_thumb(const aether_rectf& track, bool horizontal,
 
 }
 
-aether_scrollbar_geometry_t aether_resolve_scrollbar_geometry(
-    const aether_layout_box_s& box,
-    aether_scroll_offset_t offset) {
+/* Ciclo 19 (Cambio 3): la matematica exacta de tracks/thumbs,
+   factorizada fuera de aether_resolve_scrollbar_geometry para que los
+   dos sitios de llamada puedan resolver la geometria de la raiz sobre
+   el rect del viewport y el overflow propagado. Sin cambio de
+   comportamiento para ninguna caja no-raiz: el envoltorio pasa los
+   valores de la caja. */
+aether_scrollbar_geometry_t aether_resolve_scrollbar_geometry_for(
+    const aether_rectf& area, int32_t overflow_x, int32_t overflow_y,
+    aether_scroll_offset_t scrollable_overflow, aether_scroll_offset_t offset) {
     aether_scrollbar_geometry_t geometry{};
-    // SCROLL-GUTTER classic model: the tracks ARE the gutter the layout reserved (thickness = reserved width, no 4+2 overlay
-    // inset), on the left in RTL. Thumb length math is unchanged. The root box's tracks are the VIEWPORT's.
-    const bool classic_owner = box.owner && box.owner->scrollbar_classic;
-    const bool root = classic_owner && box.owner->root == &box;
-    if (box.scrollbar_bars != 0 || classic_owner) {
-        aether_rectf area = box.padding_box;
-        aether_thicknessf inset = box.scrollbar_inset;
-        uint8_t bars = box.scrollbar_bars;
-        if (root) {
-            area = {0.f, 0.f, box.owner->viewport.width, box.owner->viewport.height};
-            inset = box.owner->viewport_reserve;
-            bars = box.owner->viewport_bars;
-        }
-        const bool v = (bars & 1) != 0, h = (bars & 2) != 0, left = (bars & 4) != 0;
-        const float thick_v = left ? inset.left : inset.right;
-        const float thick_h = inset.bottom;
-        geometry.vertical_visible = v ? AETHER_TRUE : AETHER_FALSE;
-        geometry.horizontal_visible = h ? AETHER_TRUE : AETHER_FALSE;
-        geometry.vertical_track = {left ? area.x : area.x + area.width - thick_v, area.y, thick_v,
-            std::max(0.f, area.height - (h ? thick_h : 0.f))};
-        geometry.horizontal_track = {area.x + (v && left ? thick_v : 0.f), area.y + area.height - thick_h,
-            std::max(0.f, area.width - (v ? thick_v : 0.f)), thick_h};
-        if (v) geometry.vertical_thumb = resolve_thumb(geometry.vertical_track, false,
-            box.scroll.scrollable_overflow_y, offset.y);
-        if (h) geometry.horizontal_thumb = resolve_thumb(geometry.horizontal_track, true,
-            box.scroll.scrollable_overflow_x, offset.x);
-        if (v && h) geometry.corner = {geometry.vertical_track.x, geometry.horizontal_track.y, thick_v, thick_h};
-        return geometry;
-    }
-    const bool vertical = scrollbar_is_visible(box.style.overflow_y, box.scroll.scrollable_overflow_y);
-    const bool horizontal = scrollbar_is_visible(box.style.overflow_x, box.scroll.scrollable_overflow_x);
+    const bool vertical = scrollbar_is_visible(overflow_y, scrollable_overflow.y);
+    const bool horizontal = scrollbar_is_visible(overflow_x, scrollable_overflow.x);
     if (!vertical && !horizontal) return geometry;
 
-    const auto& area = box.padding_box;
     const float reserved_vertical = vertical ? scrollbar_thickness + scrollbar_margin : 0.f;
     const float reserved_horizontal = horizontal ? scrollbar_thickness + scrollbar_margin : 0.f;
     geometry.vertical_visible = vertical ? AETHER_TRUE : AETHER_FALSE;
@@ -86,17 +62,25 @@ aether_scrollbar_geometry_t aether_resolve_scrollbar_geometry(
     };
     if (vertical) {
         geometry.vertical_thumb = resolve_thumb(geometry.vertical_track, false,
-            box.scroll.scrollable_overflow_y, offset.y);
+            scrollable_overflow.y, offset.y);
     }
     if (horizontal) {
         geometry.horizontal_thumb = resolve_thumb(geometry.horizontal_track, true,
-            box.scroll.scrollable_overflow_x, offset.x);
+            scrollable_overflow.x, offset.x);
     }
     if (vertical && horizontal) {
         geometry.corner = {geometry.vertical_track.x, geometry.horizontal_track.y,
             scrollbar_thickness, scrollbar_thickness};
     }
     return geometry;
+}
+
+aether_scrollbar_geometry_t aether_resolve_scrollbar_geometry(
+    const aether_layout_box_s& box,
+    aether_scroll_offset_t offset) {
+    return aether_resolve_scrollbar_geometry_for(box.padding_box,
+        box.style.overflow_x, box.style.overflow_y,
+        {box.scroll.scrollable_overflow_x, box.scroll.scrollable_overflow_y}, offset);
 }
 
 aether_scrollbar_geometry_t aether_resolve_scrollbar_geometry(const aether_layout_box_s& box) {

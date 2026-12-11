@@ -8,7 +8,6 @@
 #include "css_single_identifier.h"
 #include "supports_condition.h"
 #include "paused_keyframes.h"
-#include "font_face_table.h"
 #include "style_property_registry_internal.h"
 #include "../css/linear_gradient.h"
 #include <string_view>
@@ -67,9 +66,6 @@ std::string text_splitter_remove_comments(const std::string& source) {
 
 struct declaration_compilation_result {
     bool typography_discarded = false;
-    // The family/style/size/weight/line-height outcome is unknown (font, all, rejected longhand).
-    // Implies typography_discarded. Benign discards (below) leave it false.
-    bool typography_family_lost = false;
     std::vector<compiled_property_declaration_s> properties;
     std::vector<custom_property_declaration_s> custom;
     std::vector<compiled_content_declaration_s> content;
@@ -654,6 +650,18 @@ static bool b0_declaration_supported(const std::string& name,const std::string& 
     if(name=="transform")return b0_transform_value(value);
     if(name=="overflow")return b0_overflow_value(value,true);
     if(name=="overflow-x"||name=="overflow-y")return b0_overflow_value(value,false);
+    // P0-01a (Cambio 5(c), D-CALC-B0): calc() en width/height. Va ANTES
+    // del bucle de un solo token (junto a box-shadow/transform): una rama
+    // junto a `opacity` seria inalcanzable para valores multi-token (el
+    // bucle ya devolvio `false`). SOLO width/height: para cualquier otro
+    // nombre, calc sigue al bucle -> false -> (-10,3,4). Se acepta solo
+    // si try_parse da longitud con linear_percent == 0 (el % rechaza en
+    // la puerta 1, no en la 2: el computado con % no pasaria length()).
+    if((name=="width"||name=="height")&&is_calc_expression(value)) {
+        aether_css_length l{};
+        if(aether_css_length_try_parse(value.c_str(),&l)==AETHER_FALSE)return false;
+        return l.linear_percent==0;
+    }
     css_component_lexer lexer(value.data(),value.size());
     css_variable_token first; bool found=false;
     for(;;){auto t=lexer.next();if(t.kind==css_variable_token_kind::end)break;
@@ -685,19 +693,74 @@ static bool b0_declaration_supported(const std::string& name,const std::string& 
     auto color=[&](){if(first.serialization!=css_variable_serialization::hash ||
         (token.size()!=4 && token.size()!=7))return false;
         return std::all_of(token.begin()+1,token.end(),[](unsigned char c){return std::isxdigit(c)!=0;});};
+    // Ciclo 21 (Cambio 3(a)): admitir la forma rem/em para las
+    // propiedades de la rebanada. Dimension unica cuya unidad (via
+    // css_single_identifier, insensible a mayusculas) sea "rem" o "em"
+    // y cuyo coeficiente (strtod sobre la parte numerica del token,
+    // igual que number()) sea finito y >= 0. Sin tope superior en el
+    // coeficiente (la puerta 2 impone los rangos sobre el resuelto) y
+    // sin exigencia de entero en el coeficiente (el entero se exige
+    // sobre el resuelto fisico, puerta 2). Paridad de exponentes (n11):
+    // el prefijo numerico debe casar con la gramatica del Cambio 1(a)
+    // (^\d*\.?\d+$); si contiene 'e'/'E' (p. ej. 1e1rem, coeficiente 10
+    // por strtod), rem_em() rechaza, igual que el helper de superficie
+    // — sin esta regla B0 admitiria 1e1rem y la superficie no. La forma
+    // que falla (negativo, NaN, no-dimension, otra unidad, exponente)
+    // -> puerta 1 rechaza -> (-10,3,4) CSS_LOSS.
+    auto rem_em=[&](){
+        using S=css_variable_serialization;
+        if(first.serialization!=S::dimension)return false;
+        const auto numeric=token.substr(0,first.numeric_end-first.begin);
+        bool digits=false,dot=false,dot_digits=false;
+        for(char c:numeric){
+            if(c>='0'&&c<='9'){digits=true;if(dot)dot_digits=true;continue;}
+            if(c=='.'&&!dot){dot=true;continue;}
+            return false;
+        }
+        if(!digits||(dot&&!dot_digits))return false;
+        char* end=nullptr;const double n=std::strtod(numeric.c_str(),&end);
+        if(!end || *end || !std::isfinite(n) || n<0)return false;
+        std::string unit;
+        return css_single_identifier(token.substr(first.numeric_end-first.begin),unit)&&(unit=="rem"||unit=="em");
+    };
+    // P0-01a (Cambio 5(a)): espejo de rem_em() para las unidades de
+    // viewport (vw/vh/dvh/svh/lvh). Dimension unica cuya unidad (via
+    // css_single_identifier, insensible a mayusculas) sea una de ellas,
+    // con coeficiente por la misma gramatica que rem_em()
+    // (^\d*\.?\d+$, sin exponente, finito y >= 0). Sin tope superior en
+    // el coeficiente (la puerta 2 impone los rangos sobre el resuelto);
+    // `1e1dvh` rechaza en la puerta 1, como `1e1rem`.
+    auto viewport_unit=[&](){
+        using S=css_variable_serialization;
+        if(first.serialization!=S::dimension)return false;
+        const auto numeric=token.substr(0,first.numeric_end-first.begin);
+        bool digits=false,dot=false,dot_digits=false;
+        for(char c:numeric){
+            if(c>='0'&&c<='9'){digits=true;if(dot)dot_digits=true;continue;}
+            if(c=='.'&&!dot){dot=true;continue;}
+            return false;
+        }
+        if(!digits||(dot&&!dot_digits))return false;
+        char* end=nullptr;const double n=std::strtod(numeric.c_str(),&end);
+        if(!end || *end || !std::isfinite(n) || n<0)return false;
+        std::string unit;
+        return css_single_identifier(token.substr(first.numeric_end-first.begin),unit)&&(unit=="vw"||unit=="vh"||unit=="dvh"||unit=="svh"||unit=="lvh");
+    };
     if(name=="display")return word("block")||word("inline");
     if(name=="position")return word("static");
     if(name=="box-sizing")return word("content-box");
     if(name=="font-family")return word("aetherb0");
-    if(name=="font-size")return number(8,48,true,true);
-    if(name=="line-height")return number(8,96,true,true);
+    if(name=="font-size")return number(8,48,true,true)||rem_em();
+    if(name=="line-height")return number(8,96,true,true)||rem_em();
     if(name=="font-weight")return number(400,400,false,true)||number(700,700,false,true);
+    if(name=="font-style")return word("normal")||word("italic")||word("oblique"); /* Ciclo 23 (Cambio 6(a)). */
+    if(name=="text-transform")return word("none")||word("uppercase")||word("lowercase")||word("capitalize"); /* Ciclo 25 (Cambio 2). */
     if(name=="white-space")return word("nowrap")||word("normal");
     if(name=="direction")return word("ltr");
     if(name=="text-align")return word("start")||word("center");
     if(name=="opacity")return number(-std::numeric_limits<double>::max(),std::numeric_limits<double>::max(),false,false)||percent(-std::numeric_limits<double>::max(),std::numeric_limits<double>::max(),false);
-    if(name=="height")return word("auto")||number(0,8192,true,false); // Ciclo 12: altura px solo para <img> (verify_style la exige por tag); la puerta 8 de B0 se mueve de -10/3/4 a -10/4/3 (documentado §1 Q2).
-    if(name=="width")return word("auto")||number(0,8192,true,false);
+    if(name=="height")return word("auto")||number(0,8192,true,false)||rem_em()||viewport_unit(); // Ciclo 12: altura px solo para <img> (verify_style la exige por tag); la puerta 8 de B0 se mueve de -10/3/4 a -10/4/3 (documentado §1 Q2).
+    if(name=="width")return word("auto")||number(0,8192,true,false)||rem_em()||viewport_unit();
     if(name=="color" || name=="border-color")return color();
     if(name=="background-color")return color()||word("transparent");
     if(name=="background-repeat")return word("repeat")||word("no-repeat")||word("repeat-x")||word("repeat-y")||word("space")||word("round");
@@ -708,7 +771,7 @@ static bool b0_declaration_supported(const std::string& name,const std::string& 
     if(name=="border-width" || name=="margin-top" || name=="margin-right" ||
        name=="margin-bottom" || name=="margin-left" || name=="padding-top" ||
        name=="padding-right" || name=="padding-bottom" || name=="padding-left")
-        return number(0,8192,true,false);
+        return number(0,8192,true,false)||rem_em();
     return false;
 }
 static bool b0_selector_supported(const compiled_selector_s& selector) {
@@ -765,11 +828,9 @@ static declaration_compilation_result compile_declarations(
 
         if (value.empty()) { accounting.loss(style_source_loss::rejected_declaration); continue; }
         name = str_to_lower(name);
-        if (name == "font" || name == "all") result.typography_discarded = result.typography_family_lost = true;
-        // Benign: unsupported, but they cannot change family, style, weight or size. Residual: a face
-        // declared with a font-stretch descriptor is not told apart by the engine (no stretch axis).
-        else if (name == "font-stretch" || name == "font-feature-settings" || name == "font-variation-settings" ||
-                 name == "word-spacing" || name == "unicode-bidi") result.typography_discarded = true;
+        if (name == "font" || name == "all" || name == "font-stretch" ||
+            name == "font-feature-settings" || name == "font-variation-settings" ||
+            name == "word-spacing" || name == "unicode-bidi") result.typography_discarded = true;
         if (name == "backdrop-filter" || name == "-webkit-backdrop-filter") {
             value = original.substr(segment.colon + 1, segment.end - segment.colon - 1);
             css_strip_important(value);
@@ -813,7 +874,7 @@ static declaration_compilation_result compile_declarations(
           else accounting.loss(style_source_loss::rejected_declaration);
           if (name == "font-family" || name == "font-style" || name == "letter-spacing" ||
         name == "font-size" || name == "font-weight" || name == "line-height")
-            result.typography_discarded = result.typography_family_lost = true;
+            result.typography_discarded = true;
         }
     }
 
@@ -869,7 +930,7 @@ struct supports_parser_s {
         css_component_lexer vl(value.data(),value.size());
         for(;;){auto t=vl.next();if(t.kind==css_variable_token_kind::end)break;if(t.delimiter=='!')return {true,false,false};}
         std::string id;const bool single=css_single_identifier(value,id);
-        bool covered=name=="display"&&single&&(id=="none"||id=="block"||id=="inline"||id=="inline-block"||id=="flex"||id=="table"||id=="table-row"||id=="table-cell"||id=="list-item"||id=="table-row-group"||id=="table-header-group"||id=="table-footer-group"||id=="table-caption"||id=="inline-flex"||id=="grid"||id=="initial"||id=="inherit"||id=="unset");
+        bool covered=name=="display"&&single&&(id=="none"||id=="block"||id=="inline"||id=="inline-block"||id=="flex"||id=="table"||id=="table-row"||id=="table-cell"||id=="initial"||id=="inherit"||id=="unset");
         if(!registry)return {true,false,false};
         compiled_property_declaration_s discarded;
         // No mutation, style application, diagnostic callbacks or external order.
@@ -1031,41 +1092,6 @@ static aether_status_t compile_range(
                     rule.sheet_handle=sheet_handle;rule.layer=layer;rule.condition=frame.condition;
                     rule.keyframes=std::move(keyframes);out_rules.push_back(std::move(rule));
                 }
-            } else if (str_iequals(name, "font-face")) {
-                // Faces under @media keep that condition (evaluated per environment at resolve time);
-                // @supports already decided frame.active. The block is data only, no font is read here.
-                if (frame.active) {
-                    auto face = aether::fontface::parse_font_face(
-                        source.substr(delimiter + 1, extent->body_end - delimiter - 1));
-                    if (!face) {
-                        if (diagnostics_callback)
-                            diagnostics_callback("AETHER-CSS-FONT-FACE", "@font-face", "",
-                                "@font-face rule ignored: it needs a valid font-family and src.", diagnostics_user_data);
-                    } else {
-                        // Engine-specific addition (Blink emits nothing here: font_face.cc:1042-1051 silently omits
-                        // entries IsSupportedFormat rejects, css_font_face_src_value.cc:88-103). The entry stays in the
-                        // table and the host skips it, trying the next src like CSSFontFace::GetFontData
-                        // (css_font_face.cc:157-201). Reported per entry, once per add_stylesheet. Not emitted when the
-                        // whole face ends without a usable src: that is host-side (css_font_face.cc:203-211, 270-272).
-                        if (diagnostics_callback) {
-                            for (const auto& src : face->srcs) {
-                                if (src.kind != 0 || src.supported) continue;
-                                std::string shown = src.value.size() > 200 ? src.value.substr(0, 200) + "..." : src.value;
-                                std::string message = "@font-face src \"" + shown + "\" ";
-                                message += src.format.empty()
-                                    ? "has no format() hint and is not a .ttf/.otf url or a font/ttf|otf data: url, so this engine does not load it"
-                                    : "has format(\"" + src.format + "\"), which this engine cannot decode (supported: truetype, opentype, truetype-variations, opentype-variations)";
-                                message += "; the next src entry is tried.";
-                                diagnostics_callback("AETHER-CSS-FONT-FORMAT", "src", shown.c_str(), message.c_str(), diagnostics_user_data);
-                            }
-                        }
-                        if(!style_rule_ids_fit(rule_id_counter,1))return source_limit_error(diagnostics_callback,diagnostics_user_data,"Font face rule ID exhausted.");
-                        charge_expansion({},1,true,budget,accounting);
-                        compiled_rule_s rule;rule.rule_id=rule_id_counter++;rule.source_order=rule.rule_id;
-                        rule.sheet_handle=sheet_handle;rule.layer=layer;rule.condition=frame.condition;
-                        rule.font_face=std::move(face);out_rules.push_back(std::move(rule));
-                    }
-                }
             } else if (name == "media") {
                 media_condition_s* media = media_condition_parse(
                     prelude.c_str(), nullptr, nullptr, at_offset, &media_scope);
@@ -1092,7 +1118,7 @@ static aether_status_t compile_range(
         std::vector<compiled_selector_s> selectors;
         if (!selector_text.empty()) {
             bool discarded = false;
-            const bool valid = selector_parse_rule_prelude(selector_text.c_str(), selectors, &discarded);
+            const bool valid = selector_parse_list(selector_text.c_str(), selectors, &discarded);
             if (!valid || discarded) accounting.loss(style_source_loss::selector);
         }
         if (selectors.empty()) accounting.loss(style_source_loss::selector);
@@ -1120,7 +1146,6 @@ static aether_status_t compile_range(
                 rule.selector = std::move(sel);
                 rule.condition = frame.condition;
                 rule.typography_discarded = declarations.typography_discarded;
-                rule.typography_family_lost = declarations.typography_family_lost;
                 rule.declarations = declarations.properties;
                 rule.custom_declarations = declarations.custom;
                 rule.content_declarations = declarations.content;
@@ -1238,7 +1263,7 @@ aether_status_t style_source_compile_inline(
     std::vector<compiled_shorthand_declaration_s>& out_shorthands,
     aether_style_diagnostic_fn diagnostics_callback,
     void* diagnostics_user_data, bool* typography_discarded, style_source_accounting_s* accounting,
-    style_source_budget_s* budget, style_source_work_s* work, bool* typography_family_lost)
+    style_source_budget_s* budget, style_source_work_s* work)
 try {
     if (!source) return AETHER_ERROR_NULL_ARG;
     style_source_budget_s staged_budget = budget ? *budget : style_source_budget_s{};
@@ -1258,7 +1283,6 @@ try {
 
     charge_expansion(result,1,false,staged_budget,staged_accounting);
     if (typography_discarded) *typography_discarded = result.typography_discarded;
-    if (typography_family_lost) *typography_family_lost = result.typography_family_lost;
     out_properties = std::move(result.properties);
     out_custom = std::move(result.custom);
     out_shorthands = std::move(result.shorthands);

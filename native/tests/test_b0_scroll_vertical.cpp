@@ -82,6 +82,17 @@ static void expect_pixel(const std::vector<uint8_t>& pixels, int x, int y, uint8
     const auto* p = pixels.data() + (std::size_t(y) * 200 + std::size_t(x)) * 4;
     assert(p[0] == b && p[1] == g && p[2] == r && p[3] == a);
 }
+// P0-01a (Cambio 10): conteo de no-transparentes del marco completo
+// (espejo de expect_count/expect_b0_pixels de test_b0_scale.cpp).
+static int count_nontransparent(const std::vector<uint8_t>& pixels, int width, int x0, int y0, int x1, int y1) {
+    int n = 0;
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) {
+            const auto* p = pixels.data() + (std::size_t(y) * std::size_t(width) + std::size_t(x)) * 4;
+            if (p[3] != 0) ++n;
+        }
+    return n;
+}
 struct RenderAttempt {
     std::vector<uint8_t> pixels;
     uint64_t sequence = 0;
@@ -101,6 +112,18 @@ static RenderAttempt render_session_attempt(B0SourceSession& session) {
         out.sequence = f->sequence;
     }
     return out;
+}
+// P0-01a (Cambio 10): exige el total de pixeles no transparentes del
+// marco completo (espejo de expect_b0_pixels de test_b0_scale.cpp).
+static void expect_b0_pixels(const std::string& html, const std::vector<unsigned char>& regular,
+                             const std::vector<unsigned char>& bold, int expected) {
+    B0SourceSession session(html, regular, bold, Viewport{200, 100, 1});
+    auto out = render_session_attempt(session);
+    assert(out.status == s::Status::ok);
+    assert(out.sequence == 1);
+    const int n = count_nontransparent(out.pixels, 200, 0, 0, 200, 100);
+    if (n != expected) std::fprintf(stderr, "count B-V: got %d expected %d\n", n, expected);
+    assert(n == expected);
 }
 static void expect_b0_error(const std::string& html, const std::vector<unsigned char>& regular,
                             const std::vector<unsigned char>& bold, aether_status_t status, uint32_t stage,
@@ -252,13 +275,31 @@ int main(int argc, char** argv) {
         expect_pixel(out.pixels, 96, 12, 70, 70, 185, 255);
         expect_pixel(out.pixels, 180, 13, 0, 0, 0, 0);
     }
-    // B-V12 (guardia): height:40px en body -> create -10/4/3 (Q3).
-    expect_b0_error(page_body_style("height:40px", kParasV), regular, bold,
-                    AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED);
-    // B-V13 (guardia): height:40px en html -> create -10/4/3
-    // (html exige CLIP; `height` PX rechazada).
-    expect_b0_error(page_html_style("height:40px", kParasV), regular, bold,
-                    AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED);
+    // B-V12 (P0-01a, Cambio 10): height:40px en body -> rc=0, pixels
+    // 14400 (Rev 4, D5: expect_b0_pixels cuenta no-transparentes, no
+    // rojos); anclas (5,5)/(5,50) azules, (5,95) transparente.
+    expect_b0_pixels(page_body_style("height:40px", kParasV), regular, bold, 14400);
+    {
+        B0SourceSession session(page_body_style("height:40px", kParasV), regular, bold,
+                                Viewport{200, 100, 1});
+        auto out = render_session_attempt(session);
+        assert(out.status == s::Status::ok);
+        expect_pixel(out.pixels, 5, 5, 0, 0, 255, 255);
+        expect_pixel(out.pixels, 5, 50, 0, 0, 255, 255);
+        expect_pixel(out.pixels, 5, 95, 0, 0, 0, 0);
+    }
+    // B-V13 (P0-01a, Cambio 10): height:40px en html -> rc=0, pixels
+    // 14400 (igual que B-V12); mismas anclas.
+    expect_b0_pixels(page_html_style("height:40px", kParasV), regular, bold, 14400);
+    {
+        B0SourceSession session(page_html_style("height:40px", kParasV), regular, bold,
+                                Viewport{200, 100, 1});
+        auto out = render_session_attempt(session);
+        assert(out.status == s::Status::ok);
+        expect_pixel(out.pixels, 5, 5, 0, 0, 255, 255);
+        expect_pixel(out.pixels, 5, 50, 0, 0, 255, 255);
+        expect_pixel(out.pixels, 5, 95, 0, 0, 0, 0);
+    }
     // B-V14 (guardia): input tipado con height:40px dentro del
     // contenedor -> create -10/4/3 (guardia puerta 8; el DOM pasa
     // con type="text", §4.0b C1/C2).

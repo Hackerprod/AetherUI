@@ -3,6 +3,7 @@
 #include "../text/real_font_metrics.h"
 #include <map>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 namespace aether::rendering::html_ltr {
@@ -23,7 +24,7 @@ struct FontProviderUsage {
 // Session-local physical resources. No DOM identities, paint authority or public hooks.
 class FontProvider final {
  std::shared_ptr<const text::FontSource> regular_, bold_;
- std::map<std::pair<int,int>,std::shared_ptr<const tt::RealFontBinding>> bindings_;
+ std::map<std::tuple<int,int,int>,std::shared_ptr<const tt::RealFontBinding>> bindings_; /* Ciclo 23 (Cambio 7(b)): clave {size,weight,style}. */
  std::map<std::pair<const text::FontSource*,std::uint32_t>,std::uint16_t> cmap_;
  std::map<std::pair<const text::FontSource*,std::uint32_t>,std::shared_ptr<const tt::Outline>> outlines_;
  FontProviderUsage usage_{};
@@ -34,7 +35,7 @@ class FontProvider final {
  void start_operation();
  void finish_operation()noexcept;
  void validate_source(const std::shared_ptr<const text::FontSource>&);
- std::shared_ptr<const tt::RealFontBinding> binding(int size, int weight);
+ std::shared_ptr<const tt::RealFontBinding> binding(int size, int weight, int style);
  static void reserve(std::size_t n,std::size_t& used,std::size_t limit);
 public:
  static constexpr std::size_t payload_limit=32u*1024u*1024u;
@@ -62,7 +63,7 @@ public:
  bool has_bold()const noexcept{return bool(bold_);}
  const std::shared_ptr<const text::FontSource>& regular_source()const noexcept{return regular_;}
  const std::shared_ptr<const text::FontSource>& bold_source()const noexcept{return bold_;}
- FontProduct product(std::string_view text,int size,int weight,int line_height);
+ FontProduct product(std::string_view text,int size,int weight,int line_height,int style);
  std::shared_ptr<const tt::Outline> outline(const std::shared_ptr<const tt::RealFontBinding>&,std::uint32_t glyph);
 };
 }

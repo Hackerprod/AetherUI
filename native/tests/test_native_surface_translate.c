@@ -91,7 +91,7 @@ int main(int argc,char** argv){
  size_t regular_size,bold_size;uint8_t* regular;uint8_t* bold;aether_surface_t s=NULL;aether_html_ltr_options o,v1;const char* prefix;Saved c;
  CHECK(argc==4);prefix=argv[3];regular=read_file(argv[1],&regular_size);bold=read_file(argv[2],&bold_size);
  memset(&o,0,sizeof(o));o.struct_size=sizeof(o);o.profile=AETHER_HTML_LTR_PROFILE_1;o.regular_font=regular;o.regular_font_size=regular_size;o.bold_font=bold;o.bold_font_size=bold_size;
- CHECK(aether_abi_version()==AETHER_ABI_VERSION_CURRENT&&AETHER_ABI_VERSION_GET_MINOR(aether_abi_version())==38);CHECK(aether_html_ltr_options_size()==sizeof(o));CHECK(sizeof(o)==72);CHECK(offsetof(aether_html_ltr_options,images)==56);
+ CHECK(aether_abi_version()==AETHER_ABI_VERSION_CURRENT&&AETHER_ABI_VERSION_GET_MINOR(aether_abi_version())==39);CHECK(aether_html_ltr_options_size()==sizeof(o));CHECK(sizeof(o)==72);CHECK(offsetof(aether_html_ltr_options,images)==56);
  v1=o;v1.struct_size=(uint32_t)offsetof(aether_html_ltr_options,images);
  OK(aether_surface_create(640,320,&s));
  /* G1 — translate(50px,30px). */
@@ -126,8 +126,13 @@ int main(int argc,char** argv){
  {char* style=div_with_transform("translate( 50px , 30px )");char* html=div_page(style);g8_admitted(s,&o,html,"G8 spaces inside parens",80,70,255,0,0);free(style);free(html);}
  {char* style=div_with_transform("TRANSLATE(50px,30px)");char* html=div_page(style);g8_admitted(s,&o,html,"G8 uppercase",80,70,255,0,0);free(style);free(html);}
  {char* style=div_with_transform("translate(+50px,+30px)");char* html=div_page(style);g8_admitted(s,&o,html,"G8 explicit plus",80,70,255,0,0);free(style);free(html);}
- {const char* bad_transforms[]={"scale(2)","scale(1.5,1.5)","rotate(45deg)","skewX(10deg)","skewY(10deg)","matrix(1,0,0,1,50,30)","translate(50%,30%)","translate(1em,0px)","translate(50px,30px) scale(2)","translate()","translate(50px,30px,10px)","translate(50px 30px)","translate(50,30)","translate(65537px,0px)","translate(40000px,0px) translate(40000px,0px)","translate(65033px,0px)","translateZ(50px)","translateZ(1em)","translate(50px,30px) foo(1)","translate(50px,30px","translate (50px,30px)"};
+ {const char* bad_transforms[]={"scale(2)","scale(1.5,1.5)","rotate(45deg)","skewX(10deg)","skewY(10deg)","matrix(1,0,0,1,50,30)","translate(50%,30%)","translate(1em,0px)","translate(50px,30px) scale(2)","translate()","translate(50px,30px,10px)","translate(50px 30px)","translate(50,30)","translate(65537px,0px)","translate(65033px,0px)","translateZ(50px)","translateZ(1em)","translate(50px,30px) foo(1)","translate(50px,30px","translate (50px,30px)"};
   for(size_t k=0;k<sizeof(bad_transforms)/sizeof(bad_transforms[0]);++k){char* style=div_with_transform(bad_transforms[k]);char* html=div_page(style);char label[64];snprintf(label,sizeof(label),"G8 bad transform %zu",k);g8_rejected(s,&o,html,label);free(style);free(html);}}
+ /* G8 bad transform 14 (ciclo 19, D3): translate(40000px,0px)
+  * translate(40000px,0px) sale del bucle: el rango de raíz ≈79900 >
+  * 65536 dispara el chequeo de rango de build_scroll antes que la
+  * validación de transform acumulado -> -14 (AETHER_ERROR_INTERNAL). */
+ {char* style=div_with_transform("translate(40000px,0px) translate(40000px,0px)");char* html=div_page(style);fails(s,html,&o,AETHER_ERROR_INTERNAL,"G8 bad transform 14");free(style);free(html);}
  {char* style=div_with_extra("transform-origin:0% 0%");char* html=div_page(style);g8_rejected(s,&o,html,"G8 transform-origin");free(style);free(html);}
  g8_rejected(s,&o,g8_html_page,"G8 transform on html");
  {char* style=div_with_extra("transform:");char* html=div_page(style);fails(s,html,&o,AETHER_ERROR_INVALID_ARGUMENT,"G8 empty value");free(style);free(html);}
@@ -169,9 +174,10 @@ int main(int argc,char** argv){
   /* S-T2: translate(50.25px,30px) -> 132 px MEDIDO. */
   const char* t2="<html><body><p style=\"transform:translate(50.25px,30px);\">ab</p></body></html>";
   succeeds(s,t2,&o,"S-T2 text 50.25,30");c=capture(s);expect_count(&c,40,28,90,60,132,"S-T2 D");expect_count(&c,0,0,40,28,0,"S-T2 O");pixel(&c,57,42,32,32,32,254);save(prefix,"t2",&c);release(&c);
-  /* S-T3: translate(0.5px,0px) solo-X -> 138 px MEDIDO. */
+  /* S-T3: translate(0.5px,0px) solo-X -> 138 px de texto + 2560 px de
+   * thumb horizontal de raíz (ciclo 19, D2: rango de raíz 0.5px) = 2698. */
   const char* t3="<html><body><p style=\"transform:translate(0.5px,0px);\">ab</p></body></html>";
-  succeeds(s,t3,&o,"S-T3 text 0.5,0");c=capture(s);expect_count(&c,0,0,640,320,138,"S-T3 T");pixel(&c,7,12,32,32,32,253);save(prefix,"t3",&c);release(&c);
+  succeeds(s,t3,&o,"S-T3 text 0.5,0");c=capture(s);expect_count(&c,0,0,640,320,2698,"S-T3 T");pixel(&c,7,12,32,32,32,253);pixel(&c,320,315,70,70,70,140);save(prefix,"t3",&c);release(&c);
   /* S-T4: translate(50px,30.5px) solo-Y -> 136 px MEDIDO. */
   const char* t4="<html><body><p style=\"transform:translate(50px,30.5px);\">ab</p></body></html>";
   succeeds(s,t4,&o,"S-T4 text 50,30.5");c=capture(s);expect_count(&c,40,28,90,60,136,"S-T4 D");expect_count(&c,0,0,40,28,0,"S-T4 O");pixel(&c,57,42,32,32,32,255);save(prefix,"t4",&c);release(&c);
@@ -202,9 +208,10 @@ int main(int argc,char** argv){
   {const char* t9="<html><body><p style=\"transform:translate(50.1px,30px);\">ab</p></body></html>";
    fails(s,t9,&o,AETHER_ERROR_UNSUPPORTED,"S-T9 non-1/64");}
   /* S-T10: dos <p> con 50.5 y 50.25 -> 270 = 138+132 MEDIDO, sin solape
-   * (p1 y 35..47, p2 y 59..71). */
+   * (p1 y 35..47, p2 y 59..71) + 2374 px de thumb horizontal de raíz
+   * (ciclo 19, D2: translate +50.5px, rango 50.5, thumb 593.2) = 2644. */
   const char* t10="<html><body><p style=\"transform:translate(50.5px,30px);\">ab</p><p style=\"transform:translate(50.25px,30px);\">ab</p></body></html>";
-  succeeds(s,t10,&o,"S-T10 two paragraphs");c=capture(s);expect_count(&c,0,0,640,320,270,"S-T10 T");expect_count(&c,0,0,40,52,0,"S-T10 origin");save(prefix,"t10",&c);release(&c);
+  succeeds(s,t10,&o,"S-T10 two paragraphs");c=capture(s);expect_count(&c,0,0,640,320,2644,"S-T10 T");expect_count(&c,0,0,40,52,0,"S-T10 origin");pixel(&c,300,315,70,70,70,140);save(prefix,"t10",&c);release(&c);
   /* S-T11: opacity .5 + translate(50.5px,30px) -> 138 px MEDIDO;
    * ancla (57,42) = (16,16,16,127) MEDIDO (alfa 253 x 0.5 = 126.5 -> 127). */
   const char* t11="<html><body><p style=\"opacity:.5;transform:translate(50.5px,30px);\">ab</p></body></html>";

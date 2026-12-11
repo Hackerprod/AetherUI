@@ -35,6 +35,9 @@ static int count_region(const Saved* s,int x0,int y0,int x1,int y1){int n=0;for(
 static void expect_count(const Saved* s,int x0,int y0,int x1,int y1,int expected,const char* label){int n=count_region(s,x0,y0,x1,y1);if(n!=expected)fprintf(stderr,"count %s: got %d expected %d\n",label,n,expected);++checks;CHECK(n==expected);}
 static void bbox(const Saved* s,int* x0,int* y0,int* x1,int* y1){int lo_x=s->i.width,lo_y=s->i.height,hi_x=-1,hi_y=-1;for(int y=0;y<s->i.height;++y)for(int x=0;x<s->i.width;++x){size_t at=(size_t)y*(size_t)s->i.stride+(size_t)x*4;if(s->pixels[at+3]!=0){if(x<lo_x)lo_x=x;if(x>hi_x)hi_x=x;if(y<lo_y)lo_y=y;if(y>hi_y)hi_y=y;}}*x0=lo_x;*y0=lo_y;*x1=hi_x;*y1=hi_y;}
 static void expect_bbox(const Saved* s,int x0,int y0,int x1,int y1,const char* label){int ax0,ay0,ax1,ay1;bbox(s,&ax0,&ay0,&ax1,&ay1);if(ax0!=x0||ay0!=y0||ax1!=x1||ay1!=y1)fprintf(stderr,"bbox %s: got (%d..%d,%d..%d) expected (%d..%d,%d..%d)\n",label,ax0,ax1,ay0,ay1,x0,x1,y0,y1);++checks;CHECK(ax0==x0&&ay0==y0&&ax1==x1&&ay1==y1);}
+/* Ciclo 21: bbox con tolerancia por borde (espejo de expect_bbox_tol de
+   test_native_surface_scale_frac.c); SC-26 la usa con tol 2 (plan §2.1). */
+static void expect_bbox_tol(const Saved* s,int x0,int y0,int x1,int y1,int tol,const char* label){int ax0,ay0,ax1,ay1;bbox(s,&ax0,&ay0,&ax1,&ay1);int dx0=ax0-x0;if(dx0<0)dx0=-dx0;int dy0=ay0-y0;if(dy0<0)dy0=-dy0;int dx1=ax1-x1;if(dx1<0)dx1=-dx1;int dy1=ay1-y1;if(dy1<0)dy1=-dy1;if(!(dx0<=tol&&dy0<=tol&&dx1<=tol&&dy1<=tol))fprintf(stderr,"bbox_tol %s: got (%d..%d,%d..%d) expected (%d..%d,%d..%d) tol %d\n",label,ax0,ax1,ay0,ay1,x0,x1,y0,y1,tol);++checks;CHECK(dx0<=tol&&dy0<=tol&&dx1<=tol&&dy1<=tol);}
 static long mismatch_upscale2(const Saved* a,const Saved* b){long bad=0;CHECK(b->i.width==2*a->i.width&&b->i.height==2*a->i.height);for(int y=0;y<b->i.height;++y)for(int x=0;x<b->i.width;++x){size_t ia=(size_t)(y/2)*(size_t)a->i.stride+(size_t)(x/2)*4;size_t ib=(size_t)y*(size_t)b->i.stride+(size_t)x*4;if(memcmp(&a->pixels[ia],&b->pixels[ib],4))++bad;}return bad;}
 static void expect_mismatch(const Saved* a,const Saved* b,long expected,const char* label){long n=mismatch_upscale2(a,b);if(n!=expected)fprintf(stderr,"mismatch %s: got %ld expected %ld\n",label,n,expected);++checks;CHECK(n==expected);}
 static aether_status_t render(aether_surface_t s,const char* html,const aether_html_ltr_options* o){return aether_surface_render_html_ltr(s,html,strlen(html),o);}
@@ -45,7 +48,7 @@ int main(int argc,char** argv){
  size_t regular_size,bold_size;uint8_t* regular;uint8_t* bold;aether_surface_t s=NULL;aether_html_ltr_options o;const char* prefix;Saved c,d;
  CHECK(argc==4);prefix=argv[3];regular=read_file(argv[1],&regular_size);bold=read_file(argv[2],&bold_size);
  memset(&o,0,sizeof(o));o.struct_size=sizeof(o);o.profile=AETHER_HTML_LTR_PROFILE_1;o.regular_font=regular;o.regular_font_size=regular_size;o.bold_font=bold;o.bold_font_size=bold_size;
- CHECK(aether_abi_version()==AETHER_ABI_VERSION_CURRENT&&AETHER_ABI_VERSION_GET_MINOR(aether_abi_version())==38);CHECK(aether_html_ltr_options_size()==sizeof(o));CHECK(sizeof(o)==72);CHECK(offsetof(aether_html_ltr_options,images)==56);
+ CHECK(aether_abi_version()==AETHER_ABI_VERSION_CURRENT&&AETHER_ABI_VERSION_GET_MINOR(aether_abi_version())==39);CHECK(aether_html_ltr_options_size()==sizeof(o));CHECK(sizeof(o)==72);CHECK(offsetof(aether_html_ltr_options,images)==56);
  static aether_html_ltr_image_v1 red1_image={"red1.png",kRed1Png,sizeof(kRed1Png)};
  aether_html_ltr_options with_red=o;with_red.images=&red1_image;with_red.image_count=1;
  /* SC-1 (solido gemelo): div rojo 100x50 @ escala 2 -> total 20000.
@@ -164,23 +167,259 @@ int main(int argc,char** argv){
   OK(aether_surface_create_scaled(2048,2048,8,&s));
   expected(render(s,p,&o),AETHER_ERROR_LIMIT_EXCEEDED,"SC-13 2048x2048");
   OK(aether_surface_destroy(s));s=NULL;}
- /* SC-14 (GUARDIA de rechazo honesto de rem, Rev 5): <p
-  * style="font-size:1rem;">Hi</p> -> rc=-10 a escala 2 Y a escala 1.
-  * rem queda fuera de la rebanada (decision (a), plan §1.5): la puerta
-  * de admision es px-only en ambas rutas (superficie admission.cpp:544,
-  * pixels(value,8,48); B0 style_source_compiler.cpp:688,
-  * number(8,48,true,true)). El 16px equivalente da rc=0 en ambas
-  * escalas (SC-1/SC-2 lo cubren). No se tocan admission.cpp ni
-  * style_source_compiler.cpp para esta fila. */
+ /* SC-14 (REESCRITA, ciclo 21: rem admitido): <p
+  * style="font-size:1rem;">Hi</p> -> rc=0; total 112 (1x), bbox
+  * (1..14,5..17); total 302 (2x), bbox (3..29,10..35). Gemelo de SC-2.
+  * Mantiene el patron setup+fails de la guardia, con `succeeds` en vez
+  * de `fails`. */
  {const char* p="<html><body><p style=\"font-size:1rem;\">Hi</p></body></html>";
-  const char* setup="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>";
   OK(aether_surface_create_scaled(200,100,8,&s));
-  succeeds(s,setup,&o,"SC-14 setup 2x");
-  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"SC-14 rem 2x");
+  succeeds(s,p,&o,"SC-14 rem 2x");c=capture(s);expect_count(&c,0,0,400,200,302,"SC-14 T2");expect_bbox(&c,3,10,29,35,"SC-14 bbox 2x");save(prefix,"sc14",&c);release(&c);
   OK(aether_surface_destroy(s));s=NULL;
   OK(aether_surface_create(200,100,&s));
-  succeeds(s,setup,&o,"SC-14 setup 1x");
-  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"SC-14 rem 1x");
+  succeeds(s,p,&o,"SC-14 rem 1x");d=capture(s);expect_count(&d,0,0,200,100,112,"SC-14 T1");expect_bbox(&d,1,5,14,17,"SC-14 bbox 1x");save(prefix,"sc14-1x",&d);release(&d);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-15 (ciclo 21): <p style="font-size:2em;line-height:2em;">Hi</p> -> fs 32,
+  * lh 64; total 302 (1x), bbox = gemelo fs:32px/lh:64px (R-TEXT). Solo 1x (M1):
+  * a 2x el fisico es 64 > 48 -> -14 (pineado por SC-35). */
+ {const char* p="<html><body><p style=\"font-size:2em;line-height:2em;\">Hi</p></body></html>";
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,p,&o,"SC-15 2em 1x");c=capture(s);expect_count(&c,0,0,200,100,302,"SC-15 T");expect_bbox(&c,3,18,29,43,"SC-15 bbox"); /* R-TEXT medido (probe-c2): gemelo fs:32px/lh:64px (3..29,18..43) */
+  save(prefix,"sc15",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-16 (ciclo 21): <html style="font-size:20px;"> + <p
+  * style="font-size:1rem;">Hi</p> -> total 148 (1x) / 496 (2x). Gemelo de S18. */
+ {const char* p="<html style=\"font-size:20px;\"><body><p style=\"font-size:1rem;\">Hi</p></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,p,&o,"SC-16 rem 2x");c=capture(s);expect_count(&c,0,0,400,200,496,"SC-16 T2");save(prefix,"sc16",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,p,&o,"SC-16 rem 1x");d=capture(s);expect_count(&d,0,0,200,100,148,"SC-16 T1");save(prefix,"sc16-1x",&d);release(&d);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-17 (ciclo 21): div rojo width:1rem;height:50px -> total 800 (1x) /
+  * 3200 (2x); px(8,25) rojo. */
+ {const char* p="<html><body><div style=\"background-color:#ff0000;width:1rem;height:50px;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,p,&o,"SC-17 w:1rem 2x");c=capture(s);expect_count(&c,0,0,400,200,3200,"SC-17 T2");pixel(&c,8,25,0,0,255,255);save(prefix,"sc17",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,p,&o,"SC-17 w:1rem 1x");d=capture(s);expect_count(&d,0,0,200,100,800,"SC-17 T1");pixel(&d,8,25,0,0,255,255);save(prefix,"sc17-1x",&d);release(&d);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-18 (ciclo 21): div rojo width:100px;height:2rem -> total 3200 (1x) /
+  * 12800 (2x). */
+ {const char* p="<html><body><div style=\"background-color:#ff0000;width:100px;height:2rem;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,p,&o,"SC-18 h:2rem 2x");c=capture(s);expect_count(&c,0,0,400,200,12800,"SC-18 T2");save(prefix,"sc18",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,p,&o,"SC-18 h:2rem 1x");d=capture(s);expect_count(&d,0,0,200,100,3200,"SC-18 T1");save(prefix,"sc18-1x",&d);release(&d);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-19 (ciclo 21): dos divs rojos — primero 100x20, segundo 100x50 con
+  * margin-top:1rem — -> total 7000, bbox (0..99,0..85) (1x); total 28000,
+  * bbox (0..199,0..171) (2x). (D2 Rev 4: el margin-top del primer hijo no
+  * desplaza la caja en la ruta de superficie — comportamiento preexistente,
+  * medido identico en px —; en el segundo hijo el hueco de 16px es
+  * observable: y1=85 = 20 + 16 + 50 - 1.) */
+ {const char* p="<html><body><div style=\"background-color:#ff0000;width:100px;height:20px;\"></div><div style=\"background-color:#ff0000;width:100px;height:50px;margin-top:1rem;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,p,&o,"SC-19 mt:1rem 2x");c=capture(s);expect_count(&c,0,0,400,200,28000,"SC-19 T2");expect_bbox(&c,0,0,199,171,"SC-19 bbox 2x");save(prefix,"sc19",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,p,&o,"SC-19 mt:1rem 1x");d=capture(s);expect_count(&d,0,0,200,100,7000,"SC-19 T1");expect_bbox(&d,0,0,99,85,"SC-19 bbox 1x");save(prefix,"sc19-1x",&d);release(&d);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-20 (ciclo 21): div rojo 100x50 padding-left:1em;font-size:20px ->
+  * total 6000 (1x) / 24000 (2x). */
+ {const char* p="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;padding-left:1em;font-size:20px;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,p,&o,"SC-20 pl:1em 2x");c=capture(s);expect_count(&c,0,0,400,200,24000,"SC-20 T2");save(prefix,"sc20",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,p,&o,"SC-20 pl:1em 1x");d=capture(s);expect_count(&d,0,0,200,100,6000,"SC-20 T1");save(prefix,"sc20-1x",&d);release(&d);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-21 (ciclo 21): <p style="font-size:16px;line-height:2em;">Hi</p> ->
+  * total 112 (1x) / 302 (2x); sub-caso line-height:2rem -> mismo total. */
+ {const char* p="<html><body><p style=\"font-size:16px;line-height:2em;\">Hi</p></body></html>";
+  const char* q="<html><body><p style=\"font-size:16px;line-height:2rem;\">Hi</p></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,p,&o,"SC-21 lh:2em 2x");c=capture(s);expect_count(&c,0,0,400,200,302,"SC-21 T2");release(&c);
+  succeeds(s,q,&o,"SC-21 lh:2rem 2x");c=capture(s);expect_count(&c,0,0,400,200,302,"SC-21 R2");release(&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,p,&o,"SC-21 lh:2em 1x");d=capture(s);expect_count(&d,0,0,200,100,112,"SC-21 T1");release(&d);
+  succeeds(s,q,&o,"SC-21 lh:2rem 1x");d=capture(s);expect_count(&d,0,0,200,100,112,"SC-21 R1");release(&d);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-22 (ciclo 21): div rojo 100x50 border-width:1rem solido negro ->
+  * total 10824 (1x) / 43296 (2x); px(0,0) negro, px(16,16) rojo (2x: px(32,32)). */
+ {const char* p="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;border-width:1rem;border-style:solid;border-color:#000000;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,p,&o,"SC-22 bw:1rem 2x");c=capture(s);expect_count(&c,0,0,400,200,43296,"SC-22 T2");pixel(&c,0,0,0,0,0,255);pixel(&c,32,32,0,0,255,255);save(prefix,"sc22",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,p,&o,"SC-22 bw:1rem 1x");d=capture(s);expect_count(&d,0,0,200,100,10824,"SC-22 T1");pixel(&d,0,0,0,0,0,255);pixel(&d,16,16,0,0,255,255);save(prefix,"sc22-1x",&d);release(&d);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-23 (ciclo 21): <p style="font-size:1REM;">Hi</p> -> total 112 (1x) /
+  * 302 (2x). D-CASE. */
+ {const char* p="<html><body><p style=\"font-size:1REM;\">Hi</p></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,p,&o,"SC-23 1REM 2x");c=capture(s);expect_count(&c,0,0,400,200,302,"SC-23 T2");save(prefix,"sc23",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,p,&o,"SC-23 1REM 1x");d=capture(s);expect_count(&d,0,0,200,100,112,"SC-23 T1");save(prefix,"sc23-1x",&d);release(&d);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-24 (ciclo 21): <html style="font-size:1.25rem;"> + div rojo
+  * width:1rem -> total 1000 (1x) / 4000 (2x). D-ROOT. */
+ {const char* p="<html style=\"font-size:1.25rem;\"><body><div style=\"background-color:#ff0000;width:1rem;height:50px;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,p,&o,"SC-24 root 2x");c=capture(s);expect_count(&c,0,0,400,200,4000,"SC-24 T2");save(prefix,"sc24",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,p,&o,"SC-24 root 1x");d=capture(s);expect_count(&d,0,0,200,100,1000,"SC-24 T1");save(prefix,"sc24-1x",&d);release(&d);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-25 (ciclo 21): body{font-size:1.5em;line-height:1.5em} +
+  * p{font-size:1.5em;line-height:1.5em} -> fs 36, lh 54; total 418 (1x),
+  * bbox = gemelo fs:36px/lh:54px (R-TEXT). Solo 1x (M1): a 2x el fisico
+  * es 72 > 48 -> -14 (mismo limite que SC-35). */
+ {const char* p="<html><body style=\"font-size:1.5em;line-height:1.5em;\"><p style=\"font-size:1.5em;line-height:1.5em;\">Hi</p></body></html>";
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,p,&o,"SC-25 1.5em 1x");c=capture(s);expect_count(&c,0,0,200,100,418,"SC-25 T");expect_bbox(&c,3,12,33,39,"SC-25 bbox"); /* R-TEXT medido (probe-c2): gemelo fs:36px/lh:54px (3..33,12..39) */
+  save(prefix,"sc25",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-26 (ciclo 21, orden, par; M1 Rev 3): (a)
+  * line-height:2em;font-size:20px y (b) font-size:20px;line-height:2em
+  * -> ambos rc=0, total 148 (1x) / 496 (2x) y bbox (1..18,11..26) @1x /
+  * (3..37,23..53) @2x, tol 2. El total solo NO discrimina el bug de orden:
+  * sin el pre-paso, (a) daria la bbox de lh:32px (1..18,7..22)/(3..37,15..45). */
+ {const char* pa="<html><body><p style=\"line-height:2em;font-size:20px;\">Hi</p></body></html>";
+  const char* pb="<html><body><p style=\"font-size:20px;line-height:2em;\">Hi</p></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,pa,&o,"SC-26 (a) 2x");c=capture(s);expect_count(&c,0,0,400,200,496,"SC-26 (a) T2");expect_bbox_tol(&c,3,23,37,53,2,"SC-26 (a) bbox 2x");release(&c);
+  succeeds(s,pb,&o,"SC-26 (b) 2x");c=capture(s);expect_count(&c,0,0,400,200,496,"SC-26 (b) T2");expect_bbox_tol(&c,3,23,37,53,2,"SC-26 (b) bbox 2x");release(&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,pa,&o,"SC-26 (a) 1x");d=capture(s);expect_count(&d,0,0,200,100,148,"SC-26 (a) T1");expect_bbox_tol(&d,1,11,18,26,2,"SC-26 (a) bbox 1x");release(&d);
+  succeeds(s,pb,&o,"SC-26 (b) 1x");d=capture(s);expect_count(&d,0,0,200,100,148,"SC-26 (b) T1");expect_bbox_tol(&d,1,11,18,26,2,"SC-26 (b) bbox 1x");release(&d);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-27 (guardia, ciclo 21): <p style="font-size:0.1rem;">Hi</p> -> -10
+  * (1x y 2x; CSS 1.6 no entero). */
+ {const char* p="<html><body><p style=\"font-size:0.1rem;\">Hi</p></body></html>";
+  const char* setup="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,setup,&o,"SC-27 setup 2x");
+  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"SC-27 0.1rem 2x");
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,setup,&o,"SC-27 setup 1x");
+  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"SC-27 0.1rem 1x");
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-28 (P0-01a, Cambio 10): div width:calc(1rem) -> rc=0, rojo 800
+  * a 1x (16x50) y 3200 a 2x (32x100); el Cambio 7 resuelve el calc a PX. */
+ {const char* p="<html><body><div style=\"background-color:#ff0000;width:calc(1rem);height:50px;\"></div></body></html>";
+  const char* setup="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,setup,&o,"SC-28 setup 2x");
+  succeeds(s,p,&o,"SC-28 calc 2x");c=capture(s);expect_count(&c,0,0,400,200,3200,"SC-28 T 2x");save(prefix,"sc28-2x",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,setup,&o,"SC-28 setup 1x");
+  succeeds(s,p,&o,"SC-28 calc 1x");c=capture(s);expect_count(&c,0,0,200,100,800,"SC-28 T 1x");save(prefix,"sc28-1x",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-29 (guardia, ciclo 21): <img src="red1.png"
+  * style="width:1rem;height:40px"> (con with_red) -> -10 (1x y 2x). D-IMG. */
+ {const char* p="<html><body><img src=\"red1.png\" style=\"width:1rem;height:40px\"></body></html>";
+  const char* setup="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,setup,&o,"SC-29 setup 2x");
+  fails(s,p,&with_red,AETHER_ERROR_UNSUPPORTED,"SC-29 img 2x");
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,setup,&o,"SC-29 setup 1x");
+  fails(s,p,&with_red,AETHER_ERROR_UNSUPPORTED,"SC-29 img 1x");
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-30 (guardia, ciclo 21): div border-radius:1rem -> -10 (1x y 2x).
+  * D-BORDERRADIUS. */
+ {const char* p="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;border-radius:1rem;\"></div></body></html>";
+  const char* setup="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,setup,&o,"SC-30 setup 2x");
+  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"SC-30 radius 2x");
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,setup,&o,"SC-30 setup 1x");
+  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"SC-30 radius 1x");
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-31 (guardia, ciclo 21): <p style="font-size:4rem;">Hi</p> -> -11
+  * (1x y 2x; 64 CSS > 48). */
+ {const char* p="<html><body><p style=\"font-size:4rem;\">Hi</p></body></html>";
+  const char* setup="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,setup,&o,"SC-31 setup 2x");
+  fails(s,p,&o,AETHER_ERROR_LIMIT_EXCEEDED,"SC-31 4rem 2x");
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,setup,&o,"SC-31 setup 1x");
+  fails(s,p,&o,AETHER_ERROR_LIMIT_EXCEEDED,"SC-31 4rem 1x");
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-32 (guardia, ciclo 21): div height:3000rem -> -11 (1x y 2x;
+  * 48000 CSS > 2048). */
+ {const char* p="<html><body><div style=\"background-color:#ff0000;width:100px;height:3000rem;\"></div></body></html>";
+  const char* setup="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,setup,&o,"SC-32 setup 2x");
+  fails(s,p,&o,AETHER_ERROR_LIMIT_EXCEEDED,"SC-32 3000rem 2x");
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,setup,&o,"SC-32 setup 1x");
+  fails(s,p,&o,AETHER_ERROR_LIMIT_EXCEEDED,"SC-32 3000rem 1x");
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-33 (guardia, ciclo 21): <p style="font-size:0rem;">Hi</p> -> -11
+  * (1x y 2x; 0 < 8). */
+ {const char* p="<html><body><p style=\"font-size:0rem;\">Hi</p></body></html>";
+  const char* setup="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,setup,&o,"SC-33 setup 2x");
+  fails(s,p,&o,AETHER_ERROR_LIMIT_EXCEEDED,"SC-33 0rem 2x");
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,setup,&o,"SC-33 setup 1x");
+  fails(s,p,&o,AETHER_ERROR_LIMIT_EXCEEDED,"SC-33 0rem 1x");
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-34 (guardia, ciclo 21): <p style="font-size:-1rem;">Hi</p> -> -10
+  * (1x y 2x; coeficiente negativo). */
+ {const char* p="<html><body><p style=\"font-size:-1rem;\">Hi</p></body></html>";
+  const char* setup="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,setup,&o,"SC-34 setup 2x");
+  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"SC-34 -1rem 2x");
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,setup,&o,"SC-34 setup 1x");
+  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"SC-34 -1rem 1x");
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-35 (guardia, M1): <p style="font-size:2rem;line-height:2rem;">Hi</p>
+  * -> total 302 (1x); -14 a 2x (fisico 64 > 48, limite preexistente del
+  * motor de texto — Q2-S1/Q2-S4 pinean el umbral: fisico 48 OK, 50 FAIL).
+  * Misma pagina que SC-15 en 1x, con `rem`. */
+ {const char* p="<html><body><p style=\"font-size:2rem;line-height:2rem;\">Hi</p></body></html>";
+  const char* setup="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>";
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,p,&o,"SC-35 2rem 1x");c=capture(s);expect_count(&c,0,0,200,100,302,"SC-35 T1");save(prefix,"sc35",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,setup,&o,"SC-35 setup 2x");
+  fails(s,p,&o,AETHER_ERROR_INTERNAL,"SC-35 2rem 2x");
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SC-36 (guardia, n11): <p style="font-size:1e1rem;">Hi</p> -> -10
+  * (1x y 2x; coeficiente con exponente, rechazado por la gramatica del
+  * Cambio 1(a)). Paridad con BC-30. */
+ {const char* p="<html><body><p style=\"font-size:1e1rem;\">Hi</p></body></html>";
+  const char* setup="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,8,&s));
+  succeeds(s,setup,&o,"SC-36 setup 2x");
+  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"SC-36 1e1rem 2x");
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,setup,&o,"SC-36 setup 1x");
+  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"SC-36 1e1rem 1x");
   OK(aether_surface_destroy(s));s=NULL;}
  OK(aether_surface_create(200,100,&s));
  succeeds(s,"<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>",&o,"final recovery");

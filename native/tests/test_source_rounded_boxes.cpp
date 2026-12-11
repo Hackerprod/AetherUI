@@ -46,12 +46,17 @@ static void color(const std::vector<unsigned char>& p,int x,int y,int r,int g,in
 static std::string box_css(double w,double h,int radius,double border,bool transparent=false,int left=16,int top=16){
  return "body{padding-top:"+std::to_string(top)+"px;}div{width:"+std::to_string(w)+"px;padding-top:"+std::to_string(h)+"px;margin-left:"+std::to_string(left)+"px;background-color:"+(transparent?"transparent":"#2244aa")+";border-radius:"+std::to_string(radius)+"px;border-width:"+std::to_string(border)+"px;border-style:solid;border-color:#cc2200;}";
 }
-static void geometry(double w,double h,int declared,double b,bool transparent=false,int left=16,int top=16){
+static void geometry(double w,double h,int declared,double b,bool transparent=false,int left=16,int top=16,bool skip_root_h_thumb=false){
  const auto pixels=render(document(box_css(w,h,declared,b,transparent,left,top),"<div></div>"));
  const double ow=w+2*b,oh=h+2*b,r=std::fmin(double(declared),std::fmin(ow,oh)/2),ir=std::fmax(r-b,0);
  unsigned checked=0;
  for(int y=0;y<height;++y)for(int x=0;x<width;++x){const auto outer=distance(x+.5,y+.5,left,top,ow,oh,r);
   const auto inner=distance(x+.5,y+.5,left+b,top+b,w,h,ir);
+  // Ciclo 19 (D4): la raíz desborda en horizontal (rango 54) y el thumb
+  // ocupa estas filas; son chrome de raíz, no geometría de la caja (la
+  // caja empieza en x=130); el chrome lo pinnean las filas SR/BR del
+  // ciclo 19.
+  if(skip_root_h_thumb&&y>=height-6&&y<height-2&&x<(int)std::ceil(width*width/(left+w+2*b)))continue;
   // Ignore a full pixel diagonal around edges, independently of AA convention.
   if(std::abs(outer)<1.5||(b>0&&std::abs(inner)<1.5))continue;
   if(outer>0)color(pixels,x,y,255,255,255);
@@ -71,7 +76,7 @@ int main(int argc,char**argv){
  geometry(80,60,8,8); // b == R: square interior, circular exterior.
  geometry(23.5,31.5,32,2); // used R=13.75, fractional normalization.
  geometry(4,5,32,1);geometry(80,60,12,0,true);geometry(80,60,12,2,true);
- geometry(80,60,32,2,false,130,100); // viewport clipping does not alter shape.
+ geometry(80,60,32,2,false,130,100,true); // viewport clipping does not alter shape; skip_root_h_thumb: ciclo 19 (D4).
  // Transparent canvas: independently verify premultiplication, including AA
  // corner samples, rather than only opaque composition over white.
  auto alpha=render(document("body{background-color:transparent;}"+box_css(80,60,12,0),"<div></div>"));

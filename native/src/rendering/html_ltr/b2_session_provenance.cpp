@@ -44,22 +44,37 @@ struct B2Provenance::State {
  }
  static bool inline_node(aether_node_s* n){return n->type==AETHER_NODE_TEXT||n->type==AETHER_NODE_COMMENT||(n->type==AETHER_NODE_ELEMENT&&(n->tag_name=="span"||n->tag_name=="strong"||n->tag_name=="a"||n->tag_name=="br"));}
  static bool control(aether_node_s* n){return n->tag_name=="input"||n->tag_name=="button";}
- void participant(aether_node_s* node,b2::Id context){
+ void participant(aether_node_s* node,b2::Id context,bool& starts_word){
   require(inline_node(node));auto* owner=node->type==AETHER_NODE_ELEMENT?node:node->parent;
   auto record=map->current->backing()->find_owner(owner);require(bool(record));aether::layout::BoxStyleSnapshot st(record->style(),record->measures());
   const auto kind=node->type==AETHER_NODE_TEXT?b2::Kind::text:node->type==AETHER_NODE_COMMENT?b2::Kind::comment:node->tag_name=="br"?b2::Kind::br:b2::Kind::inline_node;
   const auto* font=st.font_weight==700?bold.get():regular.get();
-  auto id=ledger.origin(reinterpret_cast<uintptr_t>(node),reinterpret_cast<uintptr_t>(owner),reinterpret_cast<uintptr_t>(record->style().get()),reinterpret_cast<uintptr_t>(font),ordinals.at(node),kind,context,node->type==AETHER_NODE_TEXT||node->type==AETHER_NODE_COMMENT?std::string_view(node->text):std::string_view());
+  /* Ciclo 24 (Cambio 10): el origen del ledger es el texto que el layout
+     coloca, no el texto fuente DOM: los placements llevan el texto ya
+     transformado (collect_text_items), y Ledger::validate() compara bytes.
+     Solo AETHER_NODE_TEXT se transforma; los comentarios conservan el
+     texto fuente. El temporal vive durante la llamada; Origin copia a
+     std::pmr::string. */
+  /* Ciclo 25 (Cambio 7(b)): el origen se registra con el texto transformado
+     hilado con starts_word (D-CAP-THREAD); los comentarios conservan el
+     texto fuente y no actualizan el estado; br resetea el estado. */
+  std::string transformed=node->type==AETHER_NODE_TEXT?aether_apply_text_transform(node->text,st.text_transform,starts_word):std::string();
+  if(node->type==AETHER_NODE_TEXT&&!transformed.empty())cap_note_byte(starts_word,static_cast<unsigned char>(transformed.back()));
+  if(kind==b2::Kind::br)starts_word=true;
+  auto id=ledger.origin(reinterpret_cast<uintptr_t>(node),reinterpret_cast<uintptr_t>(owner),reinterpret_cast<uintptr_t>(record->style().get()),reinterpret_cast<uintptr_t>(font),ordinals.at(node),kind,context,node->type==AETHER_NODE_TEXT?std::string_view(transformed):node->type==AETHER_NODE_COMMENT?std::string_view(node->text):std::string_view());
   require(sources.emplace(node,Source{node,node->identity,record,id,context}).second);
-  if(kind==b2::Kind::inline_node)for(auto* child:node->children)participant(child,context);
+  if(kind==b2::Kind::inline_node)for(auto* child:node->children)participant(child,context,starts_word);
  }
  void catalog(aether_node_s* block){
   require(block);if(control(block))return;
   auto record=map->current->backing()->find_owner(block);require(bool(record));aether::layout::BoxStyleSnapshot st(record->style(),record->measures());
   size_t sequence=0;b2::Id context=b2::none;
+  // Ciclo 25 (Cambio 7(b)): contexto fresco por catalog() (un IFC) y reset
+  // cada vez que se crea un contexto nuevo (tras un hijo bloque).
+  bool starts_word=true;
   for(auto* child:block->children){if(inline_node(child)){
-    if(context==b2::none){context=ledger.context(reinterpret_cast<uintptr_t>(block),sequence++,st.white_space,st.text_align);require(context==contexts.size());contexts.push_back({block,sequence-1});}
-    participant(child,context);
+    if(context==b2::none){context=ledger.context(reinterpret_cast<uintptr_t>(block),sequence++,st.white_space,st.text_align);require(context==contexts.size());contexts.push_back({block,sequence-1});starts_word=true;}
+    participant(child,context,starts_word);
    }else {context=b2::none;catalog(child);}
   }
  }

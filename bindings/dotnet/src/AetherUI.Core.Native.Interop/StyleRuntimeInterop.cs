@@ -37,14 +37,6 @@ public enum NativeStyleImpact : uint
     Inherited = 1 << 6,
 }
 
-/// <summary>One src entry of an @font-face face (aether_font_face_src_t). Kind 0 = url(), 1 = local().</summary>
-public sealed record NativeFontFaceSource(int Kind, string UrlOrName, string? Format, bool Supported);
-
-/// <summary>One face of the engine's @font-face table (aether_font_face_info_t). State: 0 unavailable, 1 loaded, 2 failed.</summary>
-public sealed record NativeFontFace(
-    uint FaceId, string Family, int WeightLo, int WeightHi, int Style, uint State, string? UnicodeRange,
-    IReadOnlyList<NativeFontFaceSource> Sources);
-
 public sealed record NativeComputedStyle(
     int Display, int FlexDirection, int JustifyContent, int AlignItems, int AlignSelf, float FlexGrow, float FlexShrink, NativeFlexBasis FlexBasis, bool FlexWrap, float Gap,
     int Position, NativeEdges Inset,
@@ -56,21 +48,11 @@ public sealed record NativeComputedStyle(
     IReadOnlyList<NativeTransformOperation> Transforms, NativeTransformOrigin TransformOrigin,
     IReadOnlyList<NativeShadow> TextShadows, NativeBorderRadii BorderRadii, float Opacity,
     IReadOnlyList<NativeShadow> BoxShadows,
-    string FontFamily, float FontSize, int FontWeight, float LineHeight, int TextAlign, int TextTransform, int WhiteSpace,
+    string FontFamily, float FontSize, int FontWeight, float LineHeight, int TextAlign, int TextTransform, int WhiteSpace, int FontStyle, /* Ciclo 23 (Cambio 10): font_style tras white_space. */
     int OverflowX, int OverflowY, int Cursor, int PointerEvents, bool Visible,
     int TransitionProperties, float TransitionDuration, float TransitionDelay, int TransitionTiming)
 {
     public int? ZIndex { get; init; }
-
-    /// <summary>
-    /// ABI 0.42 <c>font_used_family</c>: "@aether-face:&lt;id&gt;" or a family chosen from the font-family list.
-    /// Empty means <see cref="FontFamily"/> (the specified first family). Hosts must prefer it for measurement.
-    /// </summary>
-    public string FontUsedFamily { get; init; } = string.Empty;
-
-    /// <summary>ABI 0.46 <c>letter_spacing</c>: computed CSS px (<c>normal</c> = 0), inherited. The engine adds it to every
-    /// measured text width; hosts only apply it when painting and must never add it to their own measurements.</summary>
-    public float LetterSpacing { get; init; }
 }
 
 public sealed record NativeStyleResolution(
@@ -109,109 +91,24 @@ public sealed unsafe class StyleRuntimeInterop : IDisposable
     private readonly Dictionary<IntPtr, NativeComputedStyle> _styles = [];
     private readonly Dictionary<IntPtr, int> _elementIndex = [];
     private List<IntPtr> _elements = [];
-    private FontProbeCallback? _fontProbeThunk;
-    private Func<string, bool>? _fontProbe;
 
-    // Diagnostics sink (FONT-DIAG / DIAG-NET). The thunk is created BEFORE aether_style_runtime_create and stays rooted in this
-    // field until aether_style_runtime_destroy has returned: native stores the raw function pointer (runtime->diag_cb) and a
-    // staged add_stylesheet transaction may hold it by value, so it must outlive every native call that can report.
-    // Everything below runs on the thread that owns the runtime (the native owner-thread rule covers add/resolve; the host
-    // pump runs on the same thread); nothing here is synchronized and nothing is marshalled.
-    private StyleDiagnosticCallback? _diagnosticThunk;
-    private readonly Action<string, string, string, string>? _diagnosticSink;
-    private readonly HashSet<(string Code, string Property, string Value)> _diagnosticsSeen = [];
-    private bool _diagnosticLimitReported;
-    // Note: the native AETHER_EFFECT_CAPTURE build option (OFF) casts diag_user_data to its own struct whenever a callback is set
-    // (style_runtime_core.cpp effect_begin); this sink passes null user data and would not be compatible with that option.
-
-    /// <summary>Per-runtime cap on distinct (code, property, value) diagnostics forwarded to the sink between two loads (ours, not Blink's).</summary>
-    internal const int DiagnosticDedupeCap = 1024;
-    private const int DiagnosticKeyValueLimit = 256;
-
-    public StyleRuntimeInterop(float width, float height, float dpiScale) : this(width, height, dpiScale, null)
-    {
-    }
-
-    /// <summary>
-    /// Creates the runtime. <paramref name="diagnosticSink"/> (code, property, value, message) receives the native AETHER-* diagnostics
-    /// and the host diagnostics given to <see cref="ReportHostDiagnostic"/>, synchronously on the owner thread, de-duplicated per
-    /// (code, property, value) and reset by every <c>Load</c>. It must not call back into the runtime; exceptions it throws are swallowed.
-    /// The native engine does not call the sink after <see cref="Dispose"/>.
-    /// </summary>
-    public StyleRuntimeInterop(float width, float height, float dpiScale, Action<string, string, string, string>? diagnosticSink)
+    public StyleRuntimeInterop(float width, float height, float dpiScale)
     {
         NativeAbiContract.EnsureCompatible();
-        _diagnosticSink = diagnosticSink;
-        if (diagnosticSink is not null) _diagnosticThunk = OnNativeDiagnostic;
         var options = new RuntimeOptions { MaxVariableDepth = 32, MaxVariableExpansionLength = 65536 };
-        var environment = new RuntimeEnvironment(width, height, dpiScale, 16 * dpiScale, 0, 0, 0);
+        var environment = new RuntimeEnvironment(width, height, dpiScale, 16, 0, 0, 0);
         var optionsPtr = Marshal.AllocHGlobal(sizeof(RuntimeOptions));
         var environmentPtr = Marshal.AllocHGlobal(sizeof(RuntimeEnvironment));
         try
         {
             Marshal.StructureToPtr(options, optionsPtr, false);
             Marshal.StructureToPtr(environment, environmentPtr, false);
-            Throw(NativeMethods.StyleRuntimeCreate(optionsPtr, environmentPtr, _diagnosticThunk, IntPtr.Zero, out _runtime));
+            Throw(NativeMethods.StyleRuntimeCreate(optionsPtr, environmentPtr, null, IntPtr.Zero, out _runtime));
         }
         finally
         {
             Marshal.FreeHGlobal(optionsPtr);
             Marshal.FreeHGlobal(environmentPtr);
-        }
-    }
-
-    /// <summary>
-    /// Reports a diagnostic that originates in the host (AETHER-HOST-*) through the same sink and de-duplication as the native ones.
-    /// No-op without a sink or after dispose; never throws.
-    /// </summary>
-    public void ReportHostDiagnostic(string code, string property, string value, string message)
-    {
-        if (_disposed || _diagnosticSink is null) return;
-        Dispatch(code ?? string.Empty, property ?? string.Empty, value ?? string.Empty, message ?? string.Empty);
-    }
-
-    // aether_style_diagnostic_fn: strings are borrowed for the call (copied here); any of them may be null (staged replay).
-    // report() during resolve has no native try/catch, so nothing may escape this method.
-    private void OnNativeDiagnostic(IntPtr code, IntPtr property, IntPtr value, IntPtr message, IntPtr userData)
-    {
-        try
-        {
-            if (_disposed || _diagnosticSink is null) return;
-            Dispatch(
-                Marshal.PtrToStringUTF8(code) ?? string.Empty,
-                Marshal.PtrToStringUTF8(property) ?? string.Empty,
-                Marshal.PtrToStringUTF8(value) ?? string.Empty,
-                Marshal.PtrToStringUTF8(message) ?? string.Empty);
-        }
-        catch
-        {
-            // An exception must never unwind through native frames (undefined behaviour); OutOfMemory is dropped too.
-        }
-    }
-
-    private void Dispatch(string code, string property, string value, string message)
-    {
-        try
-        {
-            var sink = _diagnosticSink;
-            if (sink is null) return;
-            var key = (code, property, value.Length > DiagnosticKeyValueLimit ? value[..DiagnosticKeyValueLimit] : value);
-            if (_diagnosticsSeen.Contains(key)) return;
-            if (_diagnosticsSeen.Count >= DiagnosticDedupeCap)
-            {
-                if (_diagnosticLimitReported) return;
-                _diagnosticLimitReported = true;
-                sink("AETHER-HOST-DIAG-LIMIT", string.Empty, string.Empty,
-                    $"More than {DiagnosticDedupeCap} distinct diagnostics were reported since the last load; further ones are dropped.");
-                return;
-            }
-
-            _diagnosticsSeen.Add(key);
-            sink(code, property, value, message);
-        }
-        catch
-        {
-            // The sink is user code: swallow everything, never rethrow.
         }
     }
 
@@ -231,8 +128,6 @@ public sealed unsafe class StyleRuntimeInterop : IDisposable
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(document);
         _document = document.Handle;
-        _diagnosticsSeen.Clear();
-        _diagnosticLimitReported = false;
         NativeMethods.StyleRuntimeClearCache(_runtime);
         _styles.Clear();
         if (_defaults != 0 && NativeMethods.StyleRuntimeRemoveStyleSheet(_runtime, _defaults) == 0)
@@ -258,7 +153,7 @@ public sealed unsafe class StyleRuntimeInterop : IDisposable
         for (var i = 0; i < states.Count; i++)
             NativeMethods.ElementSetState(_elements[i], states[i]);
 
-        var environment = new RuntimeEnvironment(width, height, dpiScale, 16 * dpiScale, 0, 0, 0);
+        var environment = new RuntimeEnvironment(width, height, dpiScale, 16, 0, 0, 0);
         var envPtr = Marshal.AllocHGlobal(sizeof(RuntimeEnvironment));
         try
         {
@@ -298,92 +193,6 @@ public sealed unsafe class StyleRuntimeInterop : IDisposable
             return ResolveUpdates(NativeMethods.StyleRuntimeResolveStateChanges(
                 _runtime, _document, (IntPtr)changedPointer, changed.Length, out var updates), updates);
         }
-    }
-
-    // ── @font-face (ABI 0.42) ───────────────────────────────────────────────────────────────
-
-    /// <summary>Changes whenever the set of effective @font-face faces changes.</summary>
-    public uint FontFaceTableVersion
-    {
-        get { ThrowIfDisposed(); return NativeMethods.StyleRuntimeFontFaceTableVersion(_runtime); }
-    }
-
-    /// <summary>Snapshot of the face table in cascade order (strings are copied; safe after the table changes).</summary>
-    public IReadOnlyList<NativeFontFace> GetFontFaces()
-    {
-        ThrowIfDisposed();
-        var count = NativeMethods.StyleRuntimeFontFaceCount(_runtime);
-        var faces = new List<NativeFontFace>((int)count);
-        var infoSize = Marshal.SizeOf<FontFaceInfoRaw>();
-        var srcSize = Marshal.SizeOf<FontFaceSrcRaw>();
-        var infoBuffer = Marshal.AllocHGlobal(infoSize);
-        var srcBuffer = Marshal.AllocHGlobal(srcSize);
-        try
-        {
-            for (uint index = 0; index < count; index++)
-            {
-                Marshal.StructureToPtr(new FontFaceInfoRaw { StructSize = (uint)infoSize }, infoBuffer, false);
-                Throw(NativeMethods.StyleRuntimeFontFaceGet(_runtime, index, infoBuffer));
-                var info = Marshal.PtrToStructure<FontFaceInfoRaw>(infoBuffer);
-                var sources = new List<NativeFontFaceSource>((int)info.SrcCount);
-                for (uint src = 0; src < info.SrcCount; src++)
-                {
-                    Marshal.StructureToPtr(new FontFaceSrcRaw { StructSize = (uint)srcSize }, srcBuffer, false);
-                    Throw(NativeMethods.StyleRuntimeFontFaceGetSrc(_runtime, index, src, srcBuffer));
-                    var raw = Marshal.PtrToStructure<FontFaceSrcRaw>(srcBuffer);
-                    sources.Add(new NativeFontFaceSource(raw.Kind, Marshal.PtrToStringUTF8(raw.UrlOrName) ?? string.Empty,
-                        raw.Format == IntPtr.Zero ? null : Marshal.PtrToStringUTF8(raw.Format), raw.Supported != 0));
-                }
-                faces.Add(new NativeFontFace(info.FaceId, Marshal.PtrToStringUTF8(info.Family) ?? string.Empty,
-                    info.WeightLo, info.WeightHi, info.Style, info.State,
-                    info.UnicodeRange == IntPtr.Zero ? null : Marshal.PtrToStringUTF8(info.UnicodeRange), sources));
-            }
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(infoBuffer);
-            Marshal.FreeHGlobal(srcBuffer);
-        }
-        return faces;
-    }
-
-    /// <summary>Reports a face's host load state (1 loaded, 2 failed, 0 reset). Invalidates computed styles like add_stylesheet:
-    /// set every face first, then resolve once. Never call from inside a measure callback.</summary>
-    public void SetFontFaceState(uint faceId, uint state)
-    {
-        ThrowIfDisposed();
-        Throw(NativeMethods.StyleRuntimeFontFaceSetState(_runtime, faceId, state));
-    }
-
-    /// <summary>
-    /// Installs (or, with null, removes) the host font probe: "is this family usable by the host?". The probe is invoked
-    /// synchronously from resolve and must not call into the runtime. Installing it again (also after the installed-font set
-    /// changed) drops the engine's cached answers and invalidates computed styles.
-    /// </summary>
-    public void SetFontProbe(Func<string, bool>? probe)
-    {
-        ThrowIfDisposed();
-        _fontProbe = probe;
-        if (probe is null)
-        {
-            NativeMethods.StyleRuntimeSetFontProbe(_runtime, null, IntPtr.Zero);
-            _fontProbeThunk = null;
-            return;
-        }
-
-        _fontProbeThunk ??= (family, _) =>
-        {
-            try
-            {
-                var name = Marshal.PtrToStringUTF8(family);
-                return name is not null && _fontProbe?.Invoke(name) == true ? 1 : 0;
-            }
-            catch (Exception)
-            {
-                return 0;
-            }
-        };
-        NativeMethods.StyleRuntimeSetFontProbe(_runtime, _fontProbeThunk, IntPtr.Zero);
     }
 
     /// <summary>Creates the frame-local style-map used by native layout without another CSS pass.</summary>
@@ -497,16 +306,7 @@ public sealed unsafe class StyleRuntimeInterop : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        var diagnosticThunk = _diagnosticThunk;
-        if (_runtime != IntPtr.Zero)
-        {
-            // Redundant (destroy never calls back) but symmetric with SetFontProbe; then destroy, and only afterwards release the thunk.
-            if (diagnosticThunk is not null) NativeMethods.StyleRuntimeSetDiagnosticsCallback(_runtime, null, IntPtr.Zero);
-            NativeMethods.StyleRuntimeDestroy(_runtime);
-        }
-
-        _diagnosticThunk = null;
-        GC.KeepAlive(diagnosticThunk);
+        if (_runtime != IntPtr.Zero) NativeMethods.StyleRuntimeDestroy(_runtime);
         _ownedDocument?.Dispose();
         _ownedDocument = null;
         _runtime = _document = IntPtr.Zero;
@@ -523,27 +323,6 @@ internal struct RuntimeOptions
 internal readonly record struct RuntimeEnvironment(
         float Width, float Height, float DpiScale, float RootFontSize,
         int ColorScheme, int PointerAccuracy, int MotionPreference);
-
-    /// <summary>aether_font_face_info_t.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct FontFaceInfoRaw
-    {
-        public uint StructSize, FaceId;
-        public IntPtr Family;
-        public int WeightLo, WeightHi, Style;
-        public uint SrcCount, State;
-        public IntPtr UnicodeRange;
-    }
-
-    /// <summary>aether_font_face_src_t.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct FontFaceSrcRaw
-    {
-        public uint StructSize;
-        public int Kind;
-        public IntPtr UrlOrName, Format;
-        public int Supported;
-    }
 
     [StructLayout(LayoutKind.Sequential)]
     internal readonly record struct LengthRaw(float Value, int Unit, float Percent, float Em, float Rem, float Vw, float Vh)
@@ -663,23 +442,18 @@ internal readonly record struct FlexBasisRaw(int Kind, LengthRaw Length)
         public ShadowListRaw BoxShadows;
         public BorderRadiiRaw BorderRadii; public float Opacity;
         public fixed byte FontFamily[64];
-        public float FontSize; public int FontWeight; public float LineHeight; public int TextAlign, TextTransform, WhiteSpace;
+        public float FontSize; public int FontWeight; public float LineHeight; public int TextAlign, TextTransform, WhiteSpace, FontStyle; /* Ciclo 23 (Cambio 10). */
         public int OverflowX, OverflowY, Cursor, PointerEvents, Visible;
         public int ZIndex, ZIndexKind;
         public int TransitionProperties;
         public float TransitionDuration;
         public float TransitionDelay;
         public int TransitionTiming;
-        // ABI 0.42 (appended): "@aether-face:<id>" or a family name chosen from the font-family list; empty = FontFamily.
-        public fixed byte FontUsedFamily[64];
-        // ABI 0.46 (appended): letter-spacing in px; 4 bytes + 4 padding (size 1424).
-        public float LetterSpacing;
 
         public NativeComputedStyle ToPublic()
         {
-            string family, usedFamily;
+            string family;
             fixed (byte* p = FontFamily) family = Marshal.PtrToStringUTF8((IntPtr)p) ?? "Segoe UI";
-            fixed (byte* p = FontUsedFamily) usedFamily = Marshal.PtrToStringUTF8((IntPtr)p) ?? string.Empty;
             return new(Display, FlexDirection, JustifyContent, AlignItems, AlignSelf, FlexGrow, FlexShrink, FlexBasis.ToPublic(), FlexWrap != 0, Gap,
                 Position, Inset.ToPublic(),
                 Width.ToPublic(), Height.ToPublic(), MinWidth.ToPublic(), MinHeight.ToPublic(),
@@ -689,10 +463,10 @@ internal readonly record struct FlexBasisRaw(int Kind, LengthRaw Length)
                 ReadGradient(HasTextGradient, TextGradient), ReadTransforms(Transforms), TransformOrigin.ToPublic(),
                 ReadShadows(TextShadows), BorderRadii.ToPublic(), Opacity,
                 ReadShadows(BoxShadows),
-                family, FontSize, FontWeight, LineHeight, TextAlign, TextTransform, WhiteSpace,
+                family, FontSize, FontWeight, LineHeight, TextAlign, TextTransform, WhiteSpace, FontStyle, /* Ciclo 23 (Cambio 10). */
                 OverflowX, OverflowY, Cursor, PointerEvents, Visible != 0,
                 TransitionProperties, TransitionDuration, TransitionDelay, TransitionTiming)
-            { ZIndex = ZIndexKind == 1 ? ZIndex : null, FontUsedFamily = usedFamily, LetterSpacing = LetterSpacing };
+            { ZIndex = ZIndexKind == 1 ? ZIndex : null };
         }
     }
 

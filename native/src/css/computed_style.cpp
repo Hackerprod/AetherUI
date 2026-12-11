@@ -34,6 +34,7 @@ AETHER_API aether_computed_style_t aether_computed_style_default(void) {
                           aether_css_length{50.0f, AETHER_CSS_UNIT_PERCENT}};
     s.font_size = 16.0f;
     s.font_weight = AETHER_FONT_WEIGHT_NORMAL;
+    s.font_style = AETHER_FONT_STYLE_NORMAL; /* Ciclo 23 (Cambio 2.1): default explicito, como el resto de campos. */
     s.line_height = 1.25f;
     s.white_space = AETHER_WHITE_SPACE_NORMAL;
     s.overflow_x = AETHER_OVERFLOW_VISIBLE;
@@ -64,8 +65,8 @@ aether_status_t computed_style_inherit_checked(const aether_computed_style_t* pa
         s.line_height = parent->line_height;
         s.text_align = parent->text_align;
         s.text_transform = parent->text_transform;
-        s.letter_spacing = parent->letter_spacing;
         s.white_space = parent->white_space;
+        s.font_style = parent->font_style; /* Ciclo 23 (Cambio 2.2): font-style es heredado en CSS. */
         s.cursor = parent->cursor;
         s.pointer_events = parent->pointer_events;
         s.visible = parent->visible;
@@ -228,7 +229,8 @@ aether_status_t computed_style_inherit_checked(const aether::style::ComputedStyl
         const auto& p=parent->scalars(); auto& s=g.value;
         s.color=p.color; std::strncpy(s.font_family,p.font_family.data(),sizeof(s.font_family)-1);
         s.font_size=p.font_size; s.font_weight=p.font_weight; s.line_height=p.line_height;
-        s.text_align=p.text_align; s.text_transform=p.text_transform; s.letter_spacing=p.letter_spacing; s.white_space=p.white_space;
+        s.text_align=p.text_align; s.text_transform=p.text_transform; s.white_space=p.white_space;
+        s.font_style=p.font_style; /* Ciclo 23 (Cambio 2.2): segunda sobrecarga de herencia. */
         s.cursor=p.cursor; s.pointer_events=p.pointer_events; s.visible=p.visible;
         const auto status=aether::style::copy_builder_shadows(parent->text_shadows(),&s.text_shadows);
         if(status!=AETHER_OK)return status;

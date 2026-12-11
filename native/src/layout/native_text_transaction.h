@@ -19,7 +19,7 @@ inline bool scalars_equal(const StyleScalars& a,const StyleScalars& b) {
 #define T17_COMPARE(type,name) if(!eq(a.name,b.name)) return false;
  AETHER_STYLE_SCALAR_FIELDS(T17_COMPARE)
 #undef T17_COMPARE
- return a.font_family==b.font_family && a.font_used_family==b.font_used_family;
+ return a.font_family==b.font_family;
 }
 }
 // This object is never published. All raw DOM use stays on the issuing thread,
@@ -78,11 +78,11 @@ class NativeTextTransaction final {
    const auto& s=e.style;
    const MeasuresReadView measures(*record->measures());
    if(owner->type!=AETHER_NODE_ELEMENT || owner->pseudo_element!=aether_pseudo_element_t::none ||
-      owner->anonymous_flex_owner || s.display!=AETHER_DISPLAY_BLOCK || s.grid || s.white_space!=AETHER_WHITE_SPACE_NOWRAP ||
-      s.text_transform!=AETHER_TEXT_TRANSFORM_NONE || s.letter_spacing!=0.f || s.font_weight!=400 ||
+      owner->anonymous_flex_owner || s.display!=AETHER_DISPLAY_BLOCK || s.white_space!=AETHER_WHITE_SPACE_NOWRAP ||
+      s.text_transform!=AETHER_TEXT_TRANSFORM_NONE || s.font_style!=AETHER_FONT_STYLE_NORMAL || s.font_weight!=400 ||
       s.font_size!=float(policy_->seal_->font->size_26_6)/64.f ||
       std::string(s.font_family.data(),strnlen(s.font_family.data(),s.font_family.size()))!="SyntheticTest" ||
-      measures.direction_rtl() || measures.writing_mode()!=0 || measures.word_break()!=0 || measures.overflow_wrap()!=0 || measures.text_overflow()!=0 || measures.box_flags()!=0 || !measures.table_style().initial() || s.has_text_gradient ||
+      measures.direction_rtl() || measures.writing_mode()!=0 || s.has_text_gradient ||
       !s.view().text_shadows().empty() || !s.view().transforms().empty() ||
       (s.text_align!=AETHER_TEXT_ALIGN_START && s.text_align!=AETHER_TEXT_ALIGN_LEFT))
     throw std::invalid_argument("outside synthetic nowrap profile");

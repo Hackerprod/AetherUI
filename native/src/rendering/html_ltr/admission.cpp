@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <limits>
 #include <string>
@@ -43,6 +44,7 @@ unsigned pixels(std::string_view v,unsigned lo,unsigned hi) {
     if(number<lo||number>hi)limit();
     return number;
 }
+
 // Espejo de pixels() para porcentajes: dígitos + '%'. Fuera de rango llama
 // a limit() (LIMIT_EXCEEDED), igual que pixels().
 unsigned percent(std::string_view v,unsigned lo,unsigned hi) {
@@ -67,7 +69,7 @@ bool split_words(std::string_view v,std::string_view* words,std::size_t max,std:
     }
     return count>0;
 }
-bool inherited_property(std::string_view p) {return p=="font-family"||p=="font-size"||p=="font-weight"||p=="line-height"||p=="color"||p=="text-shadow";}
+bool inherited_property(std::string_view p) {return p=="font-family"||p=="font-size"||p=="font-weight"||p=="line-height"||p=="color"||p=="text-shadow"||p=="font-style"||p=="text-transform";}
 // Ciclo 03 (Cambio 1): ¿empieza el valor por "linear-gradient("?
 // Comparación insensible a mayúsculas; el parser decide el resto.
 bool starts_gradient(std::string_view v) {
@@ -82,6 +84,79 @@ bool iequals(std::string_view a,std::string_view b) {
     for(std::size_t i=0;i<a.size();++i)
         if(char(std::tolower(static_cast<unsigned char>(a[i])))!=char(std::tolower(static_cast<unsigned char>(b[i]))))return false;
     return true;
+}
+// Ciclo 21 (Cambio 1(a)): gramatica del coeficiente de rem/em:
+// ^\d*\.?\d+$ — al menos un digito, un solo '.', sin signo ni
+// exponente ("1e1" no casa: la 'e' lo rechaza). "1." tampoco casa
+// (tras el '.' hace falta al menos un digito). Espejo de la misma
+// gramatica en style_source_compiler.cpp (rem_em(), paridad n11).
+bool coeff_grammar(std::string_view num) {
+    std::size_t i=0;
+    while(i<num.size()&&num[i]>='0'&&num[i]<='9')++i;
+    if(i<num.size()&&num[i]=='.') {
+        ++i;
+        if(i==num.size())return false;
+        while(i<num.size()&&num[i]>='0'&&num[i]<='9')++i;
+    }
+    return i==num.size()&&i>0;
+}
+enum class ResolveMode { STRICT, PHYSICAL };
+// Ciclo 21 (Cambio 1(a)): resolver de longitudes con rem/em. Devuelve
+// el resuelto en CSS (double); `from_rem_em` indica si el valor vino
+// de rem/em (para la reescritura a px y el marcador, Cambio 1(c)).
+//  - Sufijo "px" (sensible a mayusculas, como pixels()): camino actual
+//    (fuera de rango -> limit(), -11).
+//  - Sufijo "rem"/"em" (insensible a mayusculas, D-CASE): coeficiente
+//    por strtod (gramatica de arriba); debe ser finito y >= 0
+//    (negativo -> unsupported(), -10); resuelto CSS = coeficiente x
+//    base (rem contra la raiz, em contra el propio font-size); debe
+//    caer en [lo,hi] (fuera de rango -> limit(), -11, igual que px).
+//    STRICT (font-size/line-height): el resuelto CSS debe ser entero
+//    (floor==resuelto), si no unsupported() — el inventario es
+//    `unsigned`. PHYSICAL (longitudes de caja): el CSS puede ser
+//    fraccionario; el entero fisico se comprueba en verify_style
+//    (Cambio 2(b)).
+//  - P0-01a (Cambio 3(b)): sufijos "vh"/"dvh"/"svh"/"lvh"/"vw"
+//    (insensibles a mayusculas, D-CASE), solo si allow_viewport (solo
+//    las ramas width/height lo pasan): coeficiente por la misma
+//    gramatica; resuelto = coeficiente x viewport_h (o viewport_w) /
+//    100; sin viewport (0,0 = ausente) o sin permiso -> unsupported()
+//    (-10), porque sin el chequeo la base 0 daria resuelto 0 ->
+//    limit() (-11), codigo falso para una forma no admitida. El
+//    sufijo de 3 letras se comprueba ANTES que el de 2 ("dvh" termina
+//    en "vh"; si "vh" se comprobara primero, "100dvh" daria num="100d"
+//    y rechazaria por gramatica).
+//  - Cualquier otra cosa -> unsupported() (-10).
+// Sin el resolver (img/controles, Cambio 1(d)) el llamador usa
+// pixels() directamente, como hoy.
+double resolve_length(std::string_view v,unsigned lo,unsigned hi,double root_base,double self_base,ResolveMode mode,bool& from_rem_em,double viewport_w=0,double viewport_h=0,bool allow_viewport=false) {
+    from_rem_em=false;
+    if(v.size()>=2&&v.substr(v.size()-2)=="px")return pixels(v,lo,hi);
+    std::string_view num;
+    double base=0;
+    double divisor=1;
+    if(v.size()>=3&&iequals(v.substr(v.size()-3),"rem")) {num=v.substr(0,v.size()-3);base=root_base;}
+    else if(v.size()>=2&&iequals(v.substr(v.size()-2),"em")) {num=v.substr(0,v.size()-2);base=self_base;}
+    else if(allow_viewport&&v.size()>=3&&(iequals(v.substr(v.size()-3),"dvh")||iequals(v.substr(v.size()-3),"svh")||iequals(v.substr(v.size()-3),"lvh"))) {if(viewport_h==0)unsupported();num=v.substr(0,v.size()-3);base=viewport_h;divisor=100;}
+    else if(allow_viewport&&v.size()>=2&&iequals(v.substr(v.size()-2),"vh")) {if(viewport_h==0)unsupported();num=v.substr(0,v.size()-2);base=viewport_h;divisor=100;}
+    else if(allow_viewport&&v.size()>=2&&iequals(v.substr(v.size()-2),"vw")) {if(viewport_w==0)unsupported();num=v.substr(0,v.size()-2);base=viewport_w;divisor=100;}
+    else unsupported();
+    if(!coeff_grammar(num))unsupported();
+    const double coef=std::strtod(std::string(num).c_str(),nullptr);
+    if(!std::isfinite(coef)||coef<0)unsupported();
+    const double resolved=coef*base/divisor;
+    if(mode==ResolveMode::STRICT&&std::floor(resolved)!=resolved)unsupported();
+    if(resolved<double(lo)||resolved>double(hi))limit();
+    from_rem_em=true;
+    return resolved;
+}
+// Ciclo 21 (Cambio 1(c)): reescritura a px del resuelto. "%.17g"
+// re-parsea con strtod al mismo double exacto ("1.6" -> "1.6px";
+// "16" -> "16px").
+std::string px_rewrite(double resolved) {
+    char buf[32];
+    std::snprintf(buf,sizeof(buf),"%.17g",resolved);
+    return std::string(buf)+"px";
 }
 // Ciclo 04 (Cambio 1): longitud con signo para box-shadow: decimal con
 // signo + sufijo "px" obligatorio, salvo el 0 sin unidad (el check del
@@ -344,7 +419,44 @@ bool transform_value(std::string_view v) {
         if(!alpha(v[i]))return false;
     }
 }
-void css(Node& node,std::string_view input) {
+void css(Node& node,std::string_view input,unsigned root_font_size,bool resolve_rem_em=true,float viewport_width=0,float viewport_height=0) {
+    // Ciclo 21 (Cambio 1(b), D-ORDER): dos pasadas, font-size primero.
+    // El pre-paso localiza la declaracion font-size (misma tokenizacion
+    // que el bucle principal, sin rechazar: lo que no parsea lo rechaza
+    // el bucle) y la resuelve PRIMERO con el split rem/em explicito
+    // (rem contra root_font_size, em contra el font-size heredado a la
+    // entrada), con la MISMA validacion que la rama font-size del bucle
+    // (STRICT entero + rango 8..48). Guarda el resultado en
+    // node.inherited.font_size y NO anade nada a node.declarations (el
+    // bucle sigue siendo el dueno de las declaraciones). Asi
+    // `line-height:2em;font-size:20px` y `font-size:20px;line-height:2em`
+    // dan 40 en ambos ordenes. Sin font-size, el pre-paso no hace nada.
+    // Si font-size aparece dos veces, el pre-paso resuelve la primera y
+    // el bucle rechaza la segunda por duplicado (:372) -> -10 como hoy.
+    // root_font_size es el font-size CSS resuelto de nodes[0] (16 si
+    // result.nodes esta vacio, es decir, para el propio html).
+    const unsigned parent_font_size=node.inherited.font_size;
+    if(resolve_rem_em) {
+        std::size_t j=0;
+        while(j<input.size()) {
+            while(j<input.size()&&css_ws(input[j]))++j;
+            if(j==input.size())break;
+            const std::size_t pstart=j;
+            while(j<input.size()&&input[j]!=':'&&input[j]!=';')++j;
+            if(j==input.size()||input[j]!=':')break;
+            auto pre_prop=trim(input.substr(pstart,j-pstart));++j;
+            const std::size_t vstart=j;
+            while(j<input.size()&&input[j]!=';')++j;
+            auto pre_value=trim(input.substr(vstart,j-vstart));
+            if(j<input.size())++j;
+            if(pre_prop=="font-size") {
+                bool from=false;
+                const double r=resolve_length(pre_value,8,48,double(root_font_size),double(parent_font_size),ResolveMode::STRICT,from);
+                node.inherited.font_size=static_cast<unsigned>(r);
+                break;
+            }
+        }
+    }
     bool gradient_layer=false; // Ciclo 03 (Cambio 3): background-image es un gradiente.
     std::size_t i=0;
     while(i<input.size()) {
@@ -365,12 +477,34 @@ void css(Node& node,std::string_view input) {
         const std::size_t vs=i;
         while(i<input.size()&&input[i]!=';') {
             const unsigned c=static_cast<unsigned char>(input[i]);
-            if(c>=128||input[i]=='\\'||input[i]=='/'||input[i]=='@'||input[i]=='!'||(prop!="background-image"&&prop!="transform"&&(input[i]=='('||input[i]==')')))unsupported();
+            if(c>=128||input[i]=='\\'||input[i]=='/'||input[i]=='@'||input[i]=='!'||(prop!="background-image"&&prop!="transform"&&prop!="width"&&prop!="height"&&(input[i]=='('||input[i]==')')))unsupported();
             ++i;
         }
         auto value=trim(input.substr(vs,i-vs));if(value.empty())invalid();if(i<input.size())++i;
+        // Ciclo 21 (Cambio 1(c)): si una rama de la rebanada resuelve
+        // rem/em, `value` pasa a ser la forma px reescrita y vive aqui
+        // hasta el emplace_back de la declaracion (que la copia).
+        std::string rewritten;
         if(std::any_of(node.declarations.begin(),node.declarations.end(),[&](const auto& d){return d.first==prop;}))unsupported();
-        if(node.tag=="html"&&!inherited_property(prop))unsupported();
+        // Ciclo 22 (Cambio 1(d), D-SPAN-STYLE/D-SPAN-BG/D-SPAN-SHADOW):
+        // el span solo admite estilo de texto. Los no-op transparent/1
+        // espejan las puertas B0 (bg a==0, opacidad 1, D6/D7); el resto
+        // (background-color no transparente, background-image, box-shadow,
+        // text-shadow, transform, opacity!=1, width, height, margin-*,
+        // padding-*, border-*, overflow, display, position, white-space)
+        // rechaza aqui con -10 limpio, antes
+        // de verify_style. display/position/white-space
+        // no tienen rama y caerian en el else unsupported()
+        // (:810) igualmente; el guarda las pinnea en un solo sitio.
+        // Ciclo 23 (Cambio 4(d)): font-style SALE de la lista sin rama
+        // (tiene rama propia en css(), Cambio 4(c)) y se admite en span.
+        // Ciclo 24 (Cambio 1): text-transform SALE de la lista sin rama
+        // (tiene rama propia en css(), Cambio 1) y se admite en span.
+        if(node.tag=="span"&&prop!="color"&&prop!="font-size"&&prop!="font-weight"&&prop!="line-height"&&prop!="font-family"&&prop!="font-style"&&prop!="text-transform"&&!(prop=="background-color"&&value=="transparent")&&!(prop=="opacity"&&value=="1"))unsupported();
+        if(node.tag=="html"&&!inherited_property(prop)&&prop!="overflow"&&prop!="overflow-x"&&prop!="overflow-y"&&prop!="height")unsupported();
+        // Ciclo 20 (Cambio 1(a)): `overflow`/`overflow-x`/`overflow-y` se
+        // eximen de esta guarda: html admite `overflow` declarado salvo
+        // `clip` (Cambio 1(c), en la rama de overflow).
         // Ciclo 07 (Cambio 1, Q2): opacity en <body> se rechaza aqui, no
         // en verify_style. El body ES la raiz del layout y el builder
         // lanza "root opacity unsupported" (display_list_builder.cpp:429);
@@ -482,8 +616,10 @@ void css(Node& node,std::string_view input) {
             // `inherit`/`initial`/`unset`/globales se rechazan: los gates (Cambios 2
             // y 4) pinnean valores COMPUTADOS y un global haria depender el
             // computado del padre. La rama va DESPUES de la guarda de html (:373):
-            // `overflow` no esta en inherited_property (:70), asi que html sigue
-            // rechazando ahi (S-13/B-13). El escaner (:368) ya rechaza `(`/`)`
+            // `overflow` no esta en inherited_property (:70), pero el Cambio 1(a)
+            // del ciclo 20 exime overflow/overflow-x/overflow-y de esa guarda,
+            // asi que html admite `overflow` salvo `clip` (Cambio 1(c), abajo).
+            // El escaner (:368) ya rechaza `(`/`)`
             // salvo background-image/transform; los valores de overflow no llevan
             // parentesis.
             std::string_view w[2];std::size_t n=0;
@@ -493,12 +629,13 @@ void css(Node& node,std::string_view input) {
                 const std::string_view word=w[k];
                 if(word!="visible"&&word!="hidden"&&word!="auto"&&word!="scroll"&&word!="clip")unsupported();
             }
-            // Ciclo 14 (Cambio 1, Q3): overflow no-visible en <body> se rechaza
+            // Ciclo 14 (Cambio 1, Q3): overflow `clip` en <body> se rechaza
             // AQUI, no en verify_style. El body ES la raiz del layout
-            // (layout_engine.cpp:2715, root_el = body) y build_scroll rechaza
-            // cualquier entrada de scroll cuya caja sea la raiz
-            // (display_list_builder.cpp:1400-1413: INVALID_STATE -> -2 -> core()
-            // -> INTERNAL -14). Un `overflow-x:scroll` en body emite chrome
+            // (layout_engine.cpp:2741, root_el = body). Ciclo 20 (Cambio 1(b)):
+            // la regla pasa a ser "solo `clip` rechaza en body": el `overflow`
+            // declarado en body/html se admite en este ciclo; el rechazo de
+            // raiz de `build_scroll` (display_list_builder.cpp:1404) se quito
+            // en el ciclo 19. Un `overflow-x:scroll` en body emite chrome
             // siempre (scrollbar_is_visible, scrollbar_geometry.cpp:11-16) aunque
             // no haya desborde, asi que el -14 es alcanzable sin desborde. En
             // css() el rechazo es limpio: UNSUPPORTED (-10) con el frame
@@ -507,7 +644,13 @@ void css(Node& node,std::string_view input) {
             // de la rama, tras split_words: `overflow:visible visible` debe
             // admitirse y su valor crudo ("visible visible") != "visible".
             // Espejo del guarda de opacity en body (:381).
-            if(node.tag=="body")for(std::size_t k=0;k<n;++k)if(w[k]!="visible")unsupported();
+            if(node.tag=="body")for(std::size_t k=0;k<n;++k)if(w[k]=="clip")unsupported();
+            // Ciclo 20 (Cambio 1(c)): guarda de `clip` en html. Tras la rama
+            // de validacion de palabras: `clip` en cualquier palabra autorada
+            // (shorthand completo, un eje, o mixto como `scroll clip`)
+            // rechaza en html igual que en body (C14). El rechazo es limpio:
+            // UNSUPPORTED (-10) con el frame preservado (mismo patron que Q3).
+            if(node.tag=="html")for(std::size_t k=0;k<n;++k)if(w[k]=="clip")unsupported();
             // Ciclo 15 (Cambio 4): la Edicion 1b del ciclo 14 se LEVANTA.
             // La 1b rechazaba y=scroll/hidden en css() porque el gate de
             // verify_style (Cambio 2 del ciclo 14) los rechazaba dentro de
@@ -519,8 +662,9 @@ void css(Node& node,std::string_view input) {
             // la 1b (`overflow:scroll clip` computa (scroll,hidden) y
             // rechazaba en verify_style con -14) se CIERRA: con el vertical
             // abierto, ese par computa admitido y rinde rc=0 (fila S-V19/
-            // B-V19). La regla de body (Q3, arriba, :496-510) sigue intacta:
-            // overflow no-visible en body sigue rechazando en css().
+            // B-V19). La regla de body (Q3, arriba, :496-510) pasa a ser "solo
+            // `clip` rechaza en body" (ciclo 20, Cambio 1(b)); html tiene su
+            // propio guarda de `clip` (Cambio 1(c), arriba).
         }
         else if(prop=="transform") {
             // Ciclo 05 (Cambio 1): parser propio px-only, espejo de la
@@ -541,10 +685,80 @@ void css(Node& node,std::string_view input) {
         }
         else if(prop=="border-color") (void)color(value);
         else if(prop=="font-family") {if(value!="AetherLTR")unsupported();}
-        else if(prop=="font-size")node.inherited.font_size=pixels(value,8,48);
-        else if(prop=="line-height")node.inherited.line_height=pixels(value,8,96);
+        else if(prop=="font-size") {
+            // Ciclo 21 (Cambio 1(b)/1(e)): la rama usa la MISMA
+            // resolucion que el pre-paso (base em = font-size del padre
+            // a la entrada, no el ya resuelto) y es idempotente con el.
+            if(resolve_rem_em) {
+                bool from=false;
+                const double r=resolve_length(value,8,48,double(root_font_size),double(parent_font_size),ResolveMode::STRICT,from);
+                node.inherited.font_size=static_cast<unsigned>(r);
+                if(from){rewritten=px_rewrite(r);value=rewritten;node.contextual_resolved.emplace_back(prop);}
+            } else node.inherited.font_size=pixels(value,8,48);
+        }
+        else if(prop=="line-height") {
+            // Ciclo 21 (Cambio 1(b)/1(e)): base em = font-size final
+            // tras el pre-paso, asi el orden de fuente no importa.
+            if(resolve_rem_em) {
+                bool from=false;
+                const double r=resolve_length(value,8,96,double(root_font_size),double(node.inherited.font_size),ResolveMode::STRICT,from);
+                node.inherited.line_height=static_cast<unsigned>(r);
+                if(from){rewritten=px_rewrite(r);value=rewritten;node.contextual_resolved.emplace_back(prop);}
+            } else node.inherited.line_height=pixels(value,8,96);
+        }
         else if(prop=="font-weight") {if(value!="400"&&value!="700")unsupported();node.inherited.font_weight=value=="400"?400:700;}
-        else if(prop=="width") {if(value!="auto") (void)pixels(value,1,2048);}
+        else if(prop=="font-style") {
+            // Ciclo 23 (Cambio 4(c)): solo keywords desnudas; sin resolucion
+            // rem/em (no es longitud); sin calc(). La forma con angulo va
+            // a unsupported() -> -10 (IT-G6).
+            if(value=="normal")node.inherited.font_style=AETHER_FONT_STYLE_NORMAL;
+            else if(value=="italic")node.inherited.font_style=AETHER_FONT_STYLE_ITALIC;
+            else if(value=="oblique")node.inherited.font_style=AETHER_FONT_STYLE_OBLIQUE;
+            else unsupported();
+        }
+        else if(prop=="text-transform") {
+            // Ciclo 24 (Cambio 1): solo keywords desnudas; sin resolucion
+            // rem/em (no es longitud); sin calc(). Ciclo 25 (Cambio 1):
+            // capitalize admitido (comparacion exacta: CAPITALIZE y
+            // Capitalize siguen a unsupported() -> -10, CP-G1/CP-G2).
+            if(value=="none")node.inherited.text_transform=AETHER_TEXT_TRANSFORM_NONE;
+            else if(value=="uppercase")node.inherited.text_transform=AETHER_TEXT_TRANSFORM_UPPERCASE;
+            else if(value=="lowercase")node.inherited.text_transform=AETHER_TEXT_TRANSFORM_LOWERCASE;
+            else if(value=="capitalize")node.inherited.text_transform=AETHER_TEXT_TRANSFORM_CAPITALIZE;
+            else unsupported();
+        }
+        else if(prop=="width") {
+            // Ciclo 21 (Cambio 1(e), PHYSICAL): el resuelto no se guarda
+            // en el inventario (solo se valida y se registra en
+            // declarations); la reescritura y el marcador son lo que
+            // usa verify_style (Cambio 2(b)).
+            // P0-01a (Cambio 3(c), D-CALC): calc() en width/height,
+            // evaluado con el parser del runtime (aether_css_length_
+            // try_parse + resolve_scaled, referencia 0, font=self,
+            // raiz, viewport, escala 4 -> CSS px). Solo DENTRO del
+            // if(resolve_rem_em): el camino de img no entra en este
+            // if, asi que un <img style="width:calc(...)"> nunca se
+            // reescribe a px (n4 de la validacion B). Se acepta solo
+            // si parsea a longitud, linear_percent == 0, es finito y
+            // cae en [lo,hi] (fuera -> limit(), -11); si no,
+            // unsupported() (-10). El resuelto se reescribe a px y
+            // se marca (Cambio 3(e)).
+            if(value!="auto") {
+                if(resolve_rem_em) {
+                    if(value.size()>=5&&iequals(value.substr(0,5),"calc(")) {
+                        aether_css_length cl{};
+                        if(aether_css_length_try_parse(std::string(value).c_str(),&cl)==AETHER_FALSE||cl.linear_percent!=0)unsupported();
+                        const double cr=double(aether_css_length_resolve_scaled(cl,0,float(node.inherited.font_size),float(root_font_size),viewport_width,viewport_height,4));
+                        if(!std::isfinite(cr)||cr<double(1)||cr>double(2048))limit();
+                        rewritten=px_rewrite(cr);value=rewritten;node.contextual_resolved.emplace_back(prop);
+                    } else {
+                        bool from=false;
+                        const double r=resolve_length(value,1,2048,double(root_font_size),double(node.inherited.font_size),ResolveMode::PHYSICAL,from,viewport_width,viewport_height,true);
+                        if(from){rewritten=px_rewrite(r);value=rewritten;node.contextual_resolved.emplace_back(prop);}
+                    }
+                } else (void)pixels(value,1,2048);
+            }
+        }
         else if(prop=="height") {
             // Ciclo 15 (Cambio 1): rama `height` para cajas de bloque
             // no-raiz. Espejo de la rama `width` (:564): `auto` se salta
@@ -553,22 +767,48 @@ void css(Node& node,std::string_view input) {
             // width:3000px en img). `height` en <input>/<button> se
             // rechaza aqui (puerta 8, controles: su camino atomico no
             // admite altura explicita; en B0 lo rechaza verify_style,
-            // Cambio 3). `height` en <body> (no-auto) se rechaza aqui
-            // (puerta 9, espejo de la regla Q3 de overflow en body del
-            // ciclo 14 y de opacity en body del ciclo 08: el body ES la
-            // raiz del layout y build_scroll rechaza la raiz con -14).
-            // `height` en <html> nunca llega aqui: la guarda de :373 la
-            // rechaza (no esta en inherited_property, :70). Para `img` se
-            // conserva el comportamiento exacto de la rama vieja (pixels
-            // sin salto de "auto": height:auto en img sigue rechazando,
-            // como hoy; no se toca).
+            // Cambio 3).
+            // P0-01a (Cambio 3(d), D-BODY-HEIGHT): la puerta 9
+            // (`height` no-auto en <body>) se ELIMINA: su motivo — el
+            // rechazo de raiz de `build_scroll` — lo quito el ciclo 19;
+            // la puerta es obsoleta. `height` en <body> se valida como
+            // las demas (auto/px 1..2048/rem/em/vh). `height` en <html>
+            // llega aqui desde la guarda de :488 (Cambio 3(d): exime
+            // `height` como exime `overflow`).
+            // Para `img` se conserva el comportamiento exacto de la rama
+            // vieja (pixels sin salto de "auto": height:auto en img
+            // sigue rechazando, como hoy; no se toca).
             if(node.tag=="input"||node.tag=="button")unsupported();
-            if(node.tag=="body"&&value!="auto")unsupported();
             if(node.tag=="img")pixels(value,1,2048);
-            else if(value!="auto") (void)pixels(value,1,2048);
+            else if(value!="auto") {
+                // Ciclo 21 (Cambio 1(e), PHYSICAL; la rama img de arriba
+                // sigue px-only por el Cambio 1(d)).
+                // P0-01a (Cambio 3(c)): calc() como en width (misma
+                // colocacion DENTRO del if(resolve_rem_em)).
+                if(resolve_rem_em) {
+                    if(value.size()>=5&&iequals(value.substr(0,5),"calc(")) {
+                        aether_css_length cl{};
+                        if(aether_css_length_try_parse(std::string(value).c_str(),&cl)==AETHER_FALSE||cl.linear_percent!=0)unsupported();
+                        const double cr=double(aether_css_length_resolve_scaled(cl,0,float(node.inherited.font_size),float(root_font_size),viewport_width,viewport_height,4));
+                        if(!std::isfinite(cr)||cr<double(1)||cr>double(2048))limit();
+                        rewritten=px_rewrite(cr);value=rewritten;node.contextual_resolved.emplace_back(prop);
+                    } else {
+                        bool from=false;
+                        const double r=resolve_length(value,1,2048,double(root_font_size),double(node.inherited.font_size),ResolveMode::PHYSICAL,from,viewport_width,viewport_height,true);
+                        if(from){rewritten=px_rewrite(r);value=rewritten;node.contextual_resolved.emplace_back(prop);}
+                    }
+                } else (void)pixels(value,1,2048);
+            }
         }
         else if(prop=="border-style") {if(value!="none"&&value!="solid")unsupported();}
-        else if(prop=="margin-top"||prop=="margin-right"||prop=="margin-bottom"||prop=="margin-left"||prop=="padding-top"||prop=="padding-right"||prop=="padding-bottom"||prop=="padding-left"||prop=="border-width") (void)pixels(value,0,128);
+        else if(prop=="margin-top"||prop=="margin-right"||prop=="margin-bottom"||prop=="margin-left"||prop=="padding-top"||prop=="padding-right"||prop=="padding-bottom"||prop=="padding-left"||prop=="border-width") {
+            // Ciclo 21 (Cambio 1(e), PHYSICAL).
+            if(resolve_rem_em) {
+                bool from=false;
+                const double r=resolve_length(value,0,128,double(root_font_size),double(node.inherited.font_size),ResolveMode::PHYSICAL,from);
+                if(from){rewritten=px_rewrite(r);value=rewritten;node.contextual_resolved.emplace_back(prop);}
+            } else (void)pixels(value,0,128);
+        }
         else unsupported();
         node.declarations.emplace_back(prop,value);
     }
@@ -596,6 +836,8 @@ void css(Node& node,std::string_view input) {
 }
 class Recognizer {
     std::string_view source;std::size_t at=0;Inventory result;std::uint32_t profile;
+    // P0-01a (Cambio 3(a), D-VIEWPORT): viewport en CSS px (0,0 = ausente).
+    float viewport_width=0,viewport_height=0;
     bool starts(std::string_view v) const {return source.substr(at,v.size())==v;}
     void expect(char c) {if(at>=source.size()||source[at]!=c)invalid();++at;}
     std::string_view name() {const auto begin=at;if(at>=source.size()||!alpha(source[at]))invalid();while(at<source.size()&&name_char(source[at]))++at;return source.substr(begin,at-begin);}
@@ -666,7 +908,7 @@ class Recognizer {
             if(attr=="src") {
                 if(val.empty())unsupported();
                 node.src.assign(val);
-            } else if(attr=="style")css(node,val);
+            } else if(attr=="style")css(node,val,16,false); // Ciclo 21 (Cambio 1(d)): img sin resolver.
             // alt: opcional, ignorado (no se guarda ni se valida su contenido).
         }
         if(!src||!style)unsupported();
@@ -700,7 +942,7 @@ class Recognizer {
             if(attr=="type") {
                 if(node.input() ? (val!="text"&&val!="password") : val!="button")unsupported();
                 node.type.assign(val);
-            } else if(attr=="style")css(node,val);
+            } else if(attr=="style")css(node,val,16,false); // Ciclo 21 (Cambio 1(d)): controles sin resolver.
             else if(attr=="value")attribute_text(node.value,val);
             else attribute_text(node.placeholder,val);
         }
@@ -710,7 +952,7 @@ class Recognizer {
     }
     void opening(Node& node) {
         expect('<');const auto tag=name();node.tag.assign(tag);
-        if(tag!="html"&&tag!="body"&&tag!="div"&&tag!="h1"&&tag!="p"&&tag!="img"&&!(profile==2&&(tag=="input"||tag=="button")))unsupported();
+        if(tag!="html"&&tag!="body"&&tag!="div"&&tag!="h1"&&tag!="p"&&tag!="img"&&tag!="span"&&!(profile==2&&(tag=="input"||tag=="button")))unsupported();
         if(tag=="img"){img_attributes(node);return;}
         if(node.control()){control_attributes(node);return;}
         const auto after_name=at;
@@ -728,7 +970,12 @@ class Recognizer {
         if(at>=source.size())invalid();
         if(source[at]!='>')unsupported();
         ++at;
-        css(node,value);
+        // Ciclo 21 (Cambio 1(b)): la raiz es el font-size CSS resuelto
+        // de nodes[0] (16 si result.nodes esta vacio, es decir, para el
+        // propio html: el nodo aun no se ha empujado).
+        // P0-01a (Cambio 3(a)): el viewport se hila a css() para que
+        // width/height puedan resolver vh/vw/dvh/svh/lvh y calc().
+        css(node,value,result.nodes.empty()?16:result.nodes[0].inherited.font_size,true,viewport_width,viewport_height);
     }
     void closing(const std::string& tag) {
         expect('<');expect('/');const auto close=name();
@@ -742,19 +989,37 @@ class Recognizer {
         Node node;node.parent=parent;if(parent!=Node::no_parent)node.inherited=result.nodes[parent].inherited;
         opening(node);
         if(parent==Node::no_parent) {if(node.tag!="html")unsupported();}
-        else {const auto& p=result.nodes[parent].tag;if(p=="html"){if(node.tag!="body"||!result.nodes[parent].children.empty())unsupported();}else if(node.tag!="div"&&node.tag!="h1"&&node.tag!="p"&&node.tag!="img"&&!(profile==2&&node.control()))unsupported();}
+        else {const auto& p=result.nodes[parent].tag;if(p=="html"){if(node.tag!="body"||!result.nodes[parent].children.empty())unsupported();}else if(node.tag!="div"&&node.tag!="h1"&&node.tag!="p"&&node.tag!="img"&&node.tag!="span"&&!(profile==2&&node.control()))unsupported();}
+        if(parent!=Node::no_parent&&(result.nodes[parent].tag=="p"||result.nodes[parent].tag=="h1"||result.nodes[parent].tag=="span")&&node.tag!="span")unsupported();
         if(node.inherited.line_height<node.inherited.font_size)unsupported();
         const auto index=result.nodes.size();result.nodes.push_back(std::move(node));
         if(parent!=Node::no_parent)result.nodes[parent].children.push_back(index);
         if(result.nodes[index].input())return index;
         if(result.nodes[index].tag=="img")return index;
-        if(result.nodes[index].leaf()) {
+        if((result.nodes[index].leaf()&&result.nodes[index].tag!="button")||result.nodes[index].tag=="span") {
+            // Ciclo 22 (Cambio 1(c)): contenido mixto (texto directo + spans).
+            // El texto directo se acumula en orden y se valida UNA vez al
+            // cerrar (text() asigna; la regla de espacios se aplica al
+            // concatenado, C8). Los hijos elemento solo pueden ser spans
+            // (regla de padre, Cambio 1(b)). leaf_count solo para hojas.
+            if(result.nodes[index].leaf()){if(result.leaf_count==64)limit();++result.leaf_count;}
+            std::string direct;
+            for(;;) {
+                const auto begin=at;while(at<source.size()&&source[at]!='<')++at;
+                append_collapsed(direct, source.substr(begin, at - begin));
+                if(starts("</"))break;
+                if(at>=source.size())invalid();
+                element(index,depth+1);
+            }
+            text(result.nodes[index],direct);
+        } else if(result.nodes[index].leaf()) {
+            // button: rama vieja sin cambios (solo texto, sin hijos elemento).
             if(result.leaf_count==64)limit();
             ++result.leaf_count;
             const auto begin=at;while(at<source.size()&&source[at]!='<')++at;
             text(result.nodes[index],source.substr(begin,at-begin));
             if(!starts("</")) {if(at==source.size())invalid();unsupported();}
-            if(result.nodes[index].tag=="button"&&result.nodes[index].text.empty())invalid();
+            if(result.nodes[index].text.empty())invalid();
         } else {
             for(;;) {
                 const auto begin=at;while(at<source.size()&&ws(source[at]))++at;
@@ -769,7 +1034,7 @@ class Recognizer {
         closing(result.nodes[index].tag);return index;
     }
 public:
-    explicit Recognizer(std::string_view s,std::uint32_t p):source(s),profile(p){}
+    explicit Recognizer(std::string_view s,std::uint32_t p,float vw=0,float vh=0):source(s),profile(p),viewport_width(vw),viewport_height(vh){}
     Inventory run() {
         if(source.empty())invalid();
         if(source.size()>65536)limit();
@@ -782,5 +1047,5 @@ public:
     }
 };
 }
-Inventory admit(std::string_view html,std::uint32_t profile) {if(profile!=1&&profile!=2)invalid();return Recognizer(html,profile).run();}
+Inventory admit(std::string_view html,std::uint32_t profile,float viewport_width,float viewport_height) {if(profile!=1&&profile!=2)invalid();return Recognizer(html,profile,viewport_width,viewport_height).run();}
 }

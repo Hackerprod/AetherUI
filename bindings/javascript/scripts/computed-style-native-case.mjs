@@ -21,11 +21,11 @@ const binding = scenario === "initialization-guard-case" ? null : createAether({
 const address = (node) => ffi.address(node.handle);
 const owners = [];
 const own = (owner) => (owners.push(owner), owner);
-const fields = ["whiteSpace", "overflowX", "overflowY", "cursor", "pointerEvents", "visible", "zIndex", "zIndexKind", "transitionProperties", "transitionDuration", "transitionDelay", "transitionTiming"];
+const fields = ["fontStyle", "whiteSpace", "overflowX", "overflowY", "cursor", "pointerEvents", "visible", "zIndex", "zIndexKind", "transitionProperties", "transitionDuration", "transitionDelay", "transitionTiming"];
 const values = (style) => Object.fromEntries(fields.map((key) => [key, style[key]]));
-const defaults = { whiteSpace: 0, overflowX: 0, overflowY: 0, cursor: 0, pointerEvents: 0, visible: true, zIndex: 0, zIndexKind: 0, transitionProperties: 0, transitionDuration: 0, transitionDelay: 0, transitionTiming: 0 };
-const distinct = { whiteSpace: 3, overflowX: 1, overflowY: 3, cursor: 2, pointerEvents: 1, visible: false, zIndex: -7, zIndexKind: 1, transitionProperties: 3, transitionDuration: 1.25, transitionDelay: 0.5, transitionTiming: 4 };
-const declarations = `white-space: pre-wrap; overflow-x: hidden; overflow-y: scroll; cursor: text; pointer-events: none; visibility: hidden; z-index: -7; transition-property: all; transition-duration: 1.25s; transition-delay: 0.5s; transition-timing-function: ease-in-out; text-shadow: 2px 3px 4px red, 5px 6px 7px blue; box-shadow: 8px 9px 10px 11px green; transform: translate(12px, 13px) rotate(30deg);`;
+const defaults = { fontStyle: 0, whiteSpace: 0, overflowX: 0, overflowY: 0, cursor: 0, pointerEvents: 0, visible: true, zIndex: 0, zIndexKind: 0, transitionProperties: 0, transitionDuration: 0, transitionDelay: 0, transitionTiming: 0 };
+const distinct = { fontStyle: 1, whiteSpace: 3, overflowX: 1, overflowY: 3, cursor: 2, pointerEvents: 1, visible: false, zIndex: -7, zIndexKind: 1, transitionProperties: 3, transitionDuration: 1.25, transitionDelay: 0.5, transitionTiming: 4 };
+const declarations = `font-style: italic; white-space: pre-wrap; overflow-x: hidden; overflow-y: scroll; cursor: text; pointer-events: none; visibility: hidden; z-index: -7; transition-property: all; transition-duration: 1.25s; transition-delay: 0.5s; transition-timing-function: ease-in-out; text-shadow: 2px 3px 4px red, 5px 6px 7px blue; box-shadow: 8px 9px 10px 11px green; transform: translate(12px, 13px) rotate(30deg);`; // Ciclo 23 (Cambio 10): font-style: italic (distinto=1) en el caso nativo.
 
 function binaryLayout() {
   const include = fileURLToPath(new URL("../../../native/include", import.meta.url));
@@ -34,7 +34,7 @@ function binaryLayout() {
   const section = header.slice(header.indexOf("/* ── ComputedStyle"));
   const body = section.slice(section.indexOf("typedef struct {") + "typedef struct {".length, section.indexOf("} aether_computed_style_t;"));
   const names = [...body.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/\b\w+\s+(\w+)\s*(?:\[\d+\])?\s*;/g)].map((match) => match[1]);
-  assert.equal(names.length, 55, "review the ABI contract if the header field count changes");
+  assert.equal(names.length, 56, "review the ABI contract if the header field count changes"); // Ciclo 23 (Cambio 10): +1 por font_style.
   const directory = mkdtempSync(path.join(tmpdir(), "aether-js-style-layout-"));
   try {
     const source = path.join(directory, "probe.cpp"), executable = path.join(directory, process.platform === "win32" ? "probe.exe" : "probe");

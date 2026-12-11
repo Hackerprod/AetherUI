@@ -1,4 +1,3 @@
-#include "../../style_runtime/integral_font_projection.h"
 #include "interaction_native.h"
 #include "../../style_runtime/transaction_preview.h"
 #include "session_validation.h"
@@ -45,12 +44,12 @@ struct InteractionNativeDocument::State {
  void init(std::string_view html,std::int32_t width,std::int32_t height){
   viewport_valid(width,height);
   if(html.size()>65536)throw Error{AETHER_ERROR_LIMIT_EXCEEDED};
-  inventory=admit(html,2);
+  inventory=admit(html,2,float(width),float(height));
   OwnedString input(html.begin(),html.end(),OwnedAllocator<char>(budget,OwnedCategory::temporary));
   core(aether_doc_create(&doc));core(aether_doc_parse_html(doc,input.c_str()));
   session_validation::verify_dom(doc,inventory,nodes);
   aether_style_runtime_options_t options{};aether_style_environment_t env{float(std::max(1,width)),float(std::max(1,height)),1,16,0,0,0};
-  core(aether_style_runtime_create(&options,&env,nullptr,nullptr,&runtime));aether_style_runtime_set_integral_font_projection(runtime,true);
+  core(aether_style_runtime_create(&options,&env,nullptr,nullptr,&runtime));
   OwnedString stylesheet(ua,OwnedAllocator<char>(budget,OwnedCategory::temporary));
   // Ciclo 12 (D2): el prefijo de la UA cambió con el Cambio 3 (ahora
   // "html,body,div,h1,p,img {"); el reemplazo debe cubrir el prefijo
@@ -111,9 +110,9 @@ struct InteractionNativeScene::State {
   valid();require(raw&&std::isfinite(width)&&width==0&&owners.contains(node));const auto& owner=owners.at(node);const auto& authored=inventory.nodes[owner.ordinal];
   require(node->identity==owner.record->node_lifetime()&&node->identity->alive&&node->identity->attached&&node->identity->owner==node&&st.style_owner()==owner.record->style());
   if(owner.control){check_control(owner.control,node,st);require(std::string_view(raw)==owner.control->text);}else require(authored.leaf());
-  const auto& exp=authored.inherited;require(st.font_size==exp.font_size&&st.font_weight==int(exp.font_weight)&&st.line_height==exp.line_height&&same(st.color,color(exp.color_rgb)));
+  const auto& exp=authored.inherited;require(st.font_size==exp.font_size&&st.font_weight==int(exp.font_weight)&&st.line_height==exp.line_height&&same(st.color,color(exp.color_rgb))&&st.font_style==int(exp.font_style)&&st.text_transform==exp.text_transform);
   HTML_LTR_STAGE(occurrence);
-  auto product=std::make_shared<const FontProduct>(fonts.product(raw,int(exp.font_size),int(exp.font_weight),int(exp.line_height)));
+  auto product=std::make_shared<const FontProduct>(fonts.product(raw,int(exp.font_size),int(exp.font_weight),int(exp.line_height),exp.font_style));
   if(!transport)return {product->metrics,{}};
   require(*raw);fonts.reserve_payload(sizeof(Occurrence)+sizeof(text::ShapedRun)+product->glyphs.size()*sizeof(text::Glyph)+std::strlen(raw));
   validate_run_transport(raw,product->glyphs,product->metrics.width,product->metrics.height,product->metrics.baseline);
@@ -124,7 +123,7 @@ struct InteractionNativeScene::State {
   valid();require(profile==2&&c&&c->profile==profile&&c->epoch==epoch&&c->nonstate==nonstate&&c->ordinal<nodes.size()&&nodes[c->ordinal]==node&&owners.contains(node));
   const auto& o=owners.at(node);require(o.control==c&&o.record==c->record&&c->record->style()==st.style_owner()&&node->identity==c->record->node_lifetime()&&node->identity->alive&&node->identity->attached&&node->identity->owner==node);
   require(o.whole&&c->text==o.whole->source);
-  const auto& a=inventory.nodes[c->ordinal];require(st.font_size==a.inherited.font_size&&st.font_weight==int(a.inherited.font_weight)&&st.line_height==a.inherited.line_height&&same(st.color,color(a.inherited.color_rgb)));require(a.tag=="input"&&a.type==c->type&&c->shows_placeholder==o.placeholder);
+  const auto& a=inventory.nodes[c->ordinal];require(st.font_size==a.inherited.font_size&&st.font_weight==int(a.inherited.font_weight)&&st.line_height==a.inherited.line_height&&same(st.color,color(a.inherited.color_rgb))&&st.font_style==int(a.inherited.font_style)&&st.text_transform==a.inherited.text_transform);require(a.tag=="input"&&a.type==c->type&&c->shows_placeholder==o.placeholder);
   const auto kind=c->text.empty()?ControlKind::empty:(c->shows_placeholder?ControlKind::placeholder:ControlKind::value);require(c->kind==kind);
   require(same(c->color,c->shows_placeholder?aether_color_rgba{0.42f,0.45f,0.5f,1.f}:color(a.inherited.color_rgb)));
  }
@@ -142,7 +141,7 @@ struct InteractionNativeScene::State {
     const bool placeholder=input.shows_placeholder;
     auto c=std::make_shared<ControlPresentation>();c->profile=profile;c->ordinal=i;c->record=record;c->epoch=epoch;c->nonstate=nonstate;c->type=e.type;c->kind=shown.empty()?ControlKind::empty:(placeholder?ControlKind::placeholder:ControlKind::value);c->text=shown;c->shows_placeholder=placeholder;c->color=placeholder?aether_color_rgba{0.42f,0.45f,0.5f,1.f}:color(e.inherited.color_rgb);presentation=std::move(c);
    }
-   auto whole=std::make_shared<const FontProduct>(fonts.product(shown,int(e.inherited.font_size),int(e.inherited.font_weight),int(e.inherited.line_height)));
+   auto whole=std::make_shared<const FontProduct>(fonts.product(shown,int(e.inherited.font_size),int(e.inherited.font_weight),int(e.inherited.line_height),e.inherited.font_style));
    owners.emplace(nodes[i],Owner{i,record,whole,presentation,presentation?presentation->shows_placeholder:false});
   }}
   core(aether_layout_create(nullptr,nullptr,&engine));InteractionNativeDocument::install(engine,std::allocate_shared<Bridge>(OwnedAllocator<Bridge>(document->budget,OwnedCategory::layout),this));
@@ -199,7 +198,7 @@ void InteractionNativeDocument::validate(const InteractionCandidateView& view){
  for(std::size_t i=0;i<s.inventory.nodes.size();++i){const auto& n=s.inventory.nodes[i];if(!n.leaf()&&!n.input())continue;
   std::string_view shown=n.text;
   if(n.input()){const auto id=s.control_index(i);require(view.presentations[id].kind==s.seed[id].kind);shown=view.presentations[id].text;}
-  (void)s.fonts.product(shown,int(n.inherited.font_size),int(n.inherited.font_weight),int(n.inherited.line_height));
+  (void)s.fonts.product(shown,int(n.inherited.font_size),int(n.inherited.font_weight),int(n.inherited.line_height),n.inherited.font_style);
  }
  if(s.styles->width!=view.metadata.width||s.styles->height!=view.metadata.height){
   auto next=std::allocate_shared<StyleBundle>(OwnedAllocator<StyleBundle>(s.budget,OwnedCategory::document_style));

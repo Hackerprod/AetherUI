@@ -63,8 +63,8 @@ template<> struct StyleFieldPolicy<StyleField::font_size> { static constexpr uin
 template<> struct StyleFieldPolicy<StyleField::font_family> { static constexpr uint32_t impact = 82; static constexpr bool inherited = true; };
 template<> struct StyleFieldPolicy<StyleField::font_weight> { static constexpr uint32_t impact = 82; static constexpr bool inherited = true; };
 template<> struct StyleFieldPolicy<StyleField::text_align> { static constexpr uint32_t impact = 82; static constexpr bool inherited = true; };
-template<> struct StyleFieldPolicy<StyleField::letter_spacing> { static constexpr uint32_t impact = 83; static constexpr bool inherited = true; };
 template<> struct StyleFieldPolicy<StyleField::text_transform> { static constexpr uint32_t impact = 82; static constexpr bool inherited = true; };
+template<> struct StyleFieldPolicy<StyleField::font_style> { static constexpr uint32_t impact = 82; static constexpr bool inherited = true; }; /* Ciclo 23 (Cambio 2.4): resto de campos tipograficos heredados. */
 template<> struct StyleFieldPolicy<StyleField::line_height> { static constexpr uint32_t impact = 81; static constexpr bool inherited = true; };
 template<> struct StyleFieldPolicy<StyleField::white_space> { static constexpr uint32_t impact = 81; static constexpr bool inherited = true; };
 template<> struct StyleFieldPolicy<StyleField::cursor> { static constexpr uint32_t impact = 96; static constexpr bool inherited = true; };
@@ -108,7 +108,6 @@ AETHER_STYLE_PAYLOAD_POLICIES(AETHER_PAYLOAD_POLICY)
     X(property_dependencies) \
     X(contextual_lengths) \
     X(intrinsic_keywords) \
-    X(grid) \
     X(combined_dependencies) \
     X(parent_font_size) \
     X(self_font_size) \
@@ -117,13 +116,6 @@ AETHER_STYLE_PAYLOAD_POLICIES(AETHER_PAYLOAD_POLICY)
     X(direction_rtl) \
     X(writing_mode) \
     X(background_gradient) \
-    X(word_break) \
-    X(overflow_wrap) \
-    X(text_overflow) \
-    X(scrollbar) \
-    X(box_flags) \
-    X(table_style) \
-    X(valign_style) \
     X(row_gap) \
     X(column_gap) \
     X(background_positions) \
@@ -148,7 +140,6 @@ template<StyleSidecar> struct StyleSidecarPolicy;
 AETHER_SIDECAR_POLICY(property_dependencies, percentage_consumers, 0, false)
 AETHER_SIDECAR_POLICY(contextual_lengths, value, 7, false)
 AETHER_SIDECAR_POLICY(intrinsic_keywords, value, 7, false)
-AETHER_SIDECAR_POLICY(grid, value, 7, false)
 AETHER_SIDECAR_POLICY(combined_dependencies, metadata, 0, false)
 AETHER_SIDECAR_POLICY(parent_font_size, metadata, 0, false)
 AETHER_SIDECAR_POLICY(self_font_size, metadata, 0, false)
@@ -157,13 +148,6 @@ AETHER_SIDECAR_POLICY(flex_order, value, 7, false)
 AETHER_SIDECAR_POLICY(direction_rtl, value, 7, true)
 AETHER_SIDECAR_POLICY(writing_mode, value, 7, true)
 AETHER_SIDECAR_POLICY(background_gradient, value, 2, false)
-AETHER_SIDECAR_POLICY(word_break, value, 81, true)
-AETHER_SIDECAR_POLICY(overflow_wrap, value, 81, true)
-AETHER_SIDECAR_POLICY(text_overflow, value, 7, false)
-AETHER_SIDECAR_POLICY(scrollbar, value, 7, false)
-AETHER_SIDECAR_POLICY(box_flags, value, 7, false)
-AETHER_SIDECAR_POLICY(table_style, value, 7, true)
-AETHER_SIDECAR_POLICY(valign_style, value, 7, false)
 AETHER_SIDECAR_POLICY(row_gap, value, 17, false)
 AETHER_SIDECAR_POLICY(column_gap, value, 17, false)
 AETHER_SIDECAR_POLICY(background_positions, metadata, 0, false)
@@ -189,11 +173,10 @@ struct StyleDependencyPolicy {
 // requires every definition, including aliases and no-ops: source scanning can
 // attach dependencies even to a property without a layout consumer.
 inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPolicy>({
-    {"-webkit-appearance", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"-webkit-backdrop-filter", DependencyPercentagePolicy::metadata, PropertyStatePolicy::alias},
     {"-webkit-background-clip", DependencyPercentagePolicy::metadata, PropertyStatePolicy::alias},
     {"-webkit-text-fill-color", DependencyPercentagePolicy::metadata, PropertyStatePolicy::alias},
-    {"align-content", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"align-content", DependencyPercentagePolicy::metadata, PropertyStatePolicy::no_op},
     {"align-items", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"align-self", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     // Parameters are resolved before layout; sampled target fields carry the visual diff.
@@ -205,7 +188,6 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"animation-name", DependencyPercentagePolicy::metadata, PropertyStatePolicy::no_op},
     {"animation-play-state", DependencyPercentagePolicy::metadata, PropertyStatePolicy::no_op},
     {"animation-timing-function", DependencyPercentagePolicy::metadata, PropertyStatePolicy::no_op},
-    {"appearance", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"backdrop-filter", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"background-clip", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"background-color", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
@@ -218,7 +200,6 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"border-bottom-right-radius", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-bottom-style", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-bottom-width", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"border-collapse", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-left-color", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-left-style", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-left-width", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
@@ -227,7 +208,6 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"border-right-style", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-right-width", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-top-color", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"border-spacing", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-top-left-radius", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-top-right-radius", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"border-top-style", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
@@ -247,23 +227,12 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"flex-wrap", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"font-family", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"font-size", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"font-style", DependencyPercentagePolicy::metadata, PropertyStatePolicy::no_op},
+    {"font-style", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored}, /* Ciclo 23 (Cambio 2.5): ya no es no-op. */
     {"font-weight", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"grid-auto-columns", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"grid-auto-flow", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"grid-auto-rows", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"grid-column-end", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"grid-column-start", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"grid-row-end", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"grid-row-start", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"grid-template-columns", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"grid-template-rows", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"height", DependencyPercentagePolicy::dimension, PropertyStatePolicy::stored},
     {"justify-content", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"justify-items", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"justify-self", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"left", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"letter-spacing", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
+    {"letter-spacing", DependencyPercentagePolicy::metadata, PropertyStatePolicy::no_op},
     {"line-height", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"margin-bottom", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"margin-left", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
@@ -275,7 +244,6 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"min-width", DependencyPercentagePolicy::dimension, PropertyStatePolicy::stored},
     {"opacity", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"order", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"overflow-wrap", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"overflow-x", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"overflow-y", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"padding-bottom", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
@@ -286,13 +254,8 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"position", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"right", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"row-gap", DependencyPercentagePolicy::gap, PropertyStatePolicy::stored},
-    {"scrollbar-color", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"scrollbar-gutter", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"scrollbar-width", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"table-layout", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"text-align", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"text-fill-color", DependencyPercentagePolicy::metadata, PropertyStatePolicy::alias},
-    {"text-overflow", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"text-shadow", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"text-transform", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"top", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
@@ -302,10 +265,8 @@ inline constexpr auto style_dependency_catalog = std::to_array<StyleDependencyPo
     {"transition-duration", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"transition-property", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"transition-timing-function", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"vertical-align", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"visibility", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"white-space", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
-    {"word-break", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"width", DependencyPercentagePolicy::dimension, PropertyStatePolicy::stored},
     {"writing-mode", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},
     {"z-index", DependencyPercentagePolicy::metadata, PropertyStatePolicy::stored},

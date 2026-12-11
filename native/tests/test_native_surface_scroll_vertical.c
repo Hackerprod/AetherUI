@@ -48,7 +48,7 @@ int main(int argc,char** argv){
  size_t regular_size,bold_size;uint8_t* regular;uint8_t* bold;aether_surface_t s=NULL;aether_html_ltr_options o;const char* prefix;Saved c;
  CHECK(argc==4);prefix=argv[3];regular=read_file(argv[1],&regular_size);bold=read_file(argv[2],&bold_size);
  memset(&o,0,sizeof(o));o.struct_size=sizeof(o);o.profile=AETHER_HTML_LTR_PROFILE_1;o.regular_font=regular;o.regular_font_size=regular_size;o.bold_font=bold;o.bold_font_size=bold_size;
- CHECK(aether_abi_version()==AETHER_ABI_VERSION_CURRENT&&AETHER_ABI_VERSION_GET_MINOR(aether_abi_version())==38);CHECK(aether_html_ltr_options_size()==sizeof(o));CHECK(sizeof(o)==72);CHECK(offsetof(aether_html_ltr_options,images)==56);
+ CHECK(aether_abi_version()==AETHER_ABI_VERSION_CURRENT&&AETHER_ABI_VERSION_GET_MINOR(aether_abi_version())==39);CHECK(aether_html_ltr_options_size()==sizeof(o));CHECK(sizeof(o)==72);CHECK(offsetof(aether_html_ltr_options,images)==56);
  OK(aether_surface_create(200,100,&s));
  /* S-V1: height:40px + overflow-y:scroll, 3 parrafos rojos -> total
   * 4000 MEDIDO (W2v + contenido recortado: thumb [W2v] en x=94..98,
@@ -112,14 +112,15 @@ int main(int argc,char** argv){
   * y px(180,13) son los de clip. */
  {const char* p="<html><body><div style=\"width:100px;height:40px;overflow-y:scroll;background-color:#ff0000;\"><p style=\"transform:translate(0px,0.5px);\">ab ab ab ab ab ab ab ab</p><div style=\"background-color:#ff0000;width:100px;padding-top:20px;padding-bottom:20px;\"></div></div></body></html>";
   succeeds(s,p,&o,"S-V11 scroll+text vertical");c=capture(s);expect_count(&c,0,0,200,100,4000,"S-V11 T");pixel(&c,6,13,21,21,105,255);pixel(&c,8,13,11,11,176,255);pixel(&c,96,12,70,70,185,255);pixel(&c,96,30,0,0,255,255);pixel(&c,180,13,0,0,0,0);pixel(&c,50,30,0,0,255,255);save(prefix,"sv11",&c);release(&c);}
- /* S-V12 (guardia): height:40px en body -> -10 (guardia Q3) + frame
-  * preservado (fails/unchanged). */
+ /* S-V12 (P0-01a, Cambio 10): height:40px en body -> rc=0, rojo 4000
+  * (la puerta 9 se levanto, D-BODY-HEIGHT); marco byte-identico al
+  * gemelo sin height (R-D4). */
  {const char* p="<html><body style=\"height:40px;\"><div style=\"background-color:#ff0000;width:100px;padding-top:20px;padding-bottom:20px;\"></div></body></html>";
-  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"S-V12 body height");}
- /* S-V13 (guardia): height:40px en html -> -10 (guardia :373) + frame
-  * preservado. */
+  succeeds(s,p,&o,"S-V12 body height");c=capture(s);expect_count(&c,0,0,200,100,4000,"S-V12 T");pixel(&c,50,20,0,0,255,255);pixel(&c,50,39,0,0,255,255);save(prefix,"sv12",&c);release(&c);}
+ /* S-V13 (P0-01a, Cambio 10): height:40px en html -> rc=0, rojo 4000
+  * (igual que S-V12); marco byte-identico al gemelo sin height (R-D4). */
  {const char* p="<html style=\"height:40px;\"><body><div style=\"background-color:#ff0000;width:100px;padding-top:20px;padding-bottom:20px;\"></div></body></html>";
-  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"S-V13 html height");}
+  succeeds(s,p,&o,"S-V13 html height");c=capture(s);expect_count(&c,0,0,200,100,4000,"S-V13 T");pixel(&c,50,20,0,0,255,255);pixel(&c,50,39,0,0,255,255);save(prefix,"sv13",&c);release(&c);}
  /* S-V14 (guardia): contenedor 100x40 height:40px + overflow-y:scroll
   * con <input type="text" value="ab" style="height:40px"> dentro;
   * perfil 2 -> -10 (guardia puerta 8, controles) + frame preservado. */

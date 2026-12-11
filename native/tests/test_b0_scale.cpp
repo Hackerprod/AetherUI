@@ -46,6 +46,19 @@ static std::string page(const std::string& body) {
            "</style></head><body>" +
            body + "</body></html>";
 }
+
+// Ciclo 21: variante con reglas extra tras las reglas UA (el plan §2.3 usa
+// reglas <style> para html{font-size:...}, body{...} e img{...}; a igualdad
+// de especificidad la regla posterior gana, como en P-B7).
+static std::string page_style(const std::string& body, const std::string& extra) {
+    return "<!doctype html><html lang=\"es\"><head><meta charset=\"utf-8\">"
+           "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+           "<title>b0 scale</title><style>"
+           "html{font-family:AetherB0;font-size:16px;font-weight:400;line-height:24px;"
+           "color:#202020;white-space:nowrap}"
+           "body{display:block}" + extra +
+           "</style></head><body>" + body + "</body></html>";
+}
 static const char* kRed200 =
     "<div style=\"background-color:#ff0000;width:200px;padding-top:20px;padding-bottom:20px;\"></div>";
 static std::string scroll60(const std::string& overflow) {
@@ -108,6 +121,34 @@ static RenderAttempt render_session_attempt_vp(B0SourceSession& session, Viewpor
         out.sequence = f->sequence;
     }
     return out;
+}
+// Ciclo 21: renderiza una pagina y exige el total de pixeles no transparentes
+// del marco completo (espejo de expect_count de la ruta superficie).
+static void expect_b0_pixels(const std::string& html, const std::vector<unsigned char>& regular,
+                             const std::vector<unsigned char>& bold, Viewport vp, int expected) {
+    B0SourceSession session(html, regular, bold, vp);
+    auto out = render_session_attempt_vp(session, vp);
+    assert(out.status == s::Status::ok);
+    assert(out.sequence == 1);
+    expect_count(out.pixels, vp.width, 0, 0, vp.width, vp.height, expected);
+}
+
+// Ciclo 21: como expect_b0_error pero con registro de imagen (BC-24: el
+// <img> con src="red1.png" debe fallar en verify_style, no por falta de imagen).
+// El registro es el mismo patron que BC-5 (registry_with + kRed1Png); la
+// excepcion es B0SourceError, como en expect_b0_error y test_b0_img.cpp.
+static void expect_b0_error_img(const std::string& html, const std::vector<unsigned char>& regular,
+                                const std::vector<unsigned char>& bold, aether_status_t status,
+                                uint32_t stage, uint32_t reason, Viewport vp) {
+    B0SourceSession session(html, regular, bold, vp);
+    session.set_image_registry(registry_with("red1.png", kRed1Png, sizeof(kRed1Png)));
+    try {
+        (void)session.prepare();
+    } catch (const B0SourceError& e) {
+        assert(e.status == status && e.stage == stage && e.reason == reason);
+        return;
+    }
+    assert(false && "expected B0SourceError");
 }
 static void expect_b0_error(const std::string& html, const std::vector<unsigned char>& regular,
                             const std::vector<unsigned char>& bold, aether_status_t status, uint32_t stage,
@@ -293,6 +334,84 @@ int main(int argc, char** argv) {
                          "transform:scale(2);\"></div>"),
                     regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_CSS,
                     AETHER_B0_REASON_CSS_LOSS, Viewport{400, 200, 2});
-    std::cout << "b0 scale BC-1-BC-8 PASS\n";
+
+    // BC-9 (ciclo 21): <p style="font-size:1rem;">Hi</p> -> OK pixels=112 (q4) / 302 (q8).
+    expect_b0_pixels(page("<p style=\"font-size:1rem;\">Hi</p>"), regular, bold, Viewport{200, 100, 1}, 112);
+    expect_b0_pixels(page("<p style=\"font-size:1rem;\">Hi</p>"), regular, bold, Viewport{400, 200, 2}, 302);
+    // BC-10 (ciclo 21): <p style="font-size:2em;line-height:2em;">Hi</p> -> OK pixels=302 (q4 solo).
+    expect_b0_pixels(page("<p style=\"font-size:2em;line-height:2em;\">Hi</p>"), regular, bold, Viewport{200, 100, 1}, 302);
+    // BC-11 (ciclo 21): html{font-size:20px} + <p style="font-size:1rem;">Hi</p> -> 148/496.
+    expect_b0_pixels(page_style("<p style=\"font-size:1rem;\">Hi</p>", "html{font-size:20px}"), regular, bold, Viewport{200, 100, 1}, 148);
+    expect_b0_pixels(page_style("<p style=\"font-size:1rem;\">Hi</p>", "html{font-size:20px}"), regular, bold, Viewport{400, 200, 2}, 496);
+    // BC-12 (ciclo 21): div rojo width:1rem;height:50px -> 800/3200.
+    expect_b0_pixels(page("<div style=\"background-color:#ff0000;width:1rem;height:50px;\"></div>"), regular, bold, Viewport{200, 100, 1}, 800);
+    expect_b0_pixels(page("<div style=\"background-color:#ff0000;width:1rem;height:50px;\"></div>"), regular, bold, Viewport{400, 200, 2}, 3200);
+    // BC-13 (ciclo 21): div rojo width:100px;height:2rem -> 3200/12800.
+    expect_b0_pixels(page("<div style=\"background-color:#ff0000;width:100px;height:2rem;\"></div>"), regular, bold, Viewport{200, 100, 1}, 3200);
+    expect_b0_pixels(page("<div style=\"background-color:#ff0000;width:100px;height:2rem;\"></div>"), regular, bold, Viewport{400, 200, 2}, 12800);
+    // BC-14 (ciclo 21): dos divs rojos — primero 100x20, segundo 100x50 margin-top:1rem -> 7000/28000.
+    // (D2 Rev 4: mismo fixture que SC-19; el hueco de 16px es observable tambien en B0.)
+    expect_b0_pixels(page("<div style=\"background-color:#ff0000;width:100px;height:20px;\"></div><div style=\"background-color:#ff0000;width:100px;height:50px;margin-top:1rem;\"></div>"), regular, bold, Viewport{200, 100, 1}, 7000);
+    expect_b0_pixels(page("<div style=\"background-color:#ff0000;width:100px;height:20px;\"></div><div style=\"background-color:#ff0000;width:100px;height:50px;margin-top:1rem;\"></div>"), regular, bold, Viewport{400, 200, 2}, 28000);
+    // BC-15 (ciclo 21): div rojo 100x50 padding-left:1em;font-size:20px -> 6000/24000.
+    expect_b0_pixels(page("<div style=\"background-color:#ff0000;width:100px;height:50px;padding-left:1em;font-size:20px;\"></div>"), regular, bold, Viewport{200, 100, 1}, 6000);
+    expect_b0_pixels(page("<div style=\"background-color:#ff0000;width:100px;height:50px;padding-left:1em;font-size:20px;\"></div>"), regular, bold, Viewport{400, 200, 2}, 24000);
+    // BC-16 (ciclo 21): <p style="font-size:16px;line-height:2em;">Hi</p> -> 112/302; sub-caso 2rem mismo total.
+    expect_b0_pixels(page("<p style=\"font-size:16px;line-height:2em;\">Hi</p>"), regular, bold, Viewport{200, 100, 1}, 112);
+    expect_b0_pixels(page("<p style=\"font-size:16px;line-height:2em;\">Hi</p>"), regular, bold, Viewport{400, 200, 2}, 302);
+    expect_b0_pixels(page("<p style=\"font-size:16px;line-height:2rem;\">Hi</p>"), regular, bold, Viewport{200, 100, 1}, 112);
+    expect_b0_pixels(page("<p style=\"font-size:16px;line-height:2rem;\">Hi</p>"), regular, bold, Viewport{400, 200, 2}, 302);
+    // BC-17 (ciclo 21): div rojo 100x50 border-width:1rem solido negro -> 10824/43296.
+    expect_b0_pixels(page("<div style=\"background-color:#ff0000;width:100px;height:50px;border-width:1rem;border-style:solid;border-color:#000000;\"></div>"), regular, bold, Viewport{200, 100, 1}, 10824);
+    expect_b0_pixels(page("<div style=\"background-color:#ff0000;width:100px;height:50px;border-width:1rem;border-style:solid;border-color:#000000;\"></div>"), regular, bold, Viewport{400, 200, 2}, 43296);
+    // BC-18 (ciclo 21): <p style="font-size:1REM;">Hi</p> -> 112/302. D-CASE.
+    expect_b0_pixels(page("<p style=\"font-size:1REM;\">Hi</p>"), regular, bold, Viewport{200, 100, 1}, 112);
+    expect_b0_pixels(page("<p style=\"font-size:1REM;\">Hi</p>"), regular, bold, Viewport{400, 200, 2}, 302);
+    // BC-19 (ciclo 21): html{font-size:1.25rem} + div rojo width:1rem -> 1000/4000. D-ROOT.
+    expect_b0_pixels(page_style("<div style=\"background-color:#ff0000;width:1rem;height:50px;\"></div>", "html{font-size:1.25rem}"), regular, bold, Viewport{200, 100, 1}, 1000);
+    expect_b0_pixels(page_style("<div style=\"background-color:#ff0000;width:1rem;height:50px;\"></div>", "html{font-size:1.25rem}"), regular, bold, Viewport{400, 200, 2}, 4000);
+    // BC-20 (ciclo 21): body{font-size:1.5em;line-height:1.5em} + p{font-size:1.5em;line-height:1.5em} -> 418 (q4 solo).
+    expect_b0_pixels(page_style("<p style=\"font-size:1.5em;line-height:1.5em;\">Hi</p>", "body{font-size:1.5em;line-height:1.5em}"), regular, bold, Viewport{200, 100, 1}, 418);
+    // BC-21 (ciclo 21, orden, par): (a) lh:2em;fs:20px y (b) fs:20px;lh:2em -> ambos OK 148/496.
+    // En B0 no hay bbox que pinnear: el runtime resuelve en el orden correcto aguas abajo (plan §2.3).
+    expect_b0_pixels(page("<p style=\"line-height:2em;font-size:20px;\">Hi</p>"), regular, bold, Viewport{200, 100, 1}, 148);
+    expect_b0_pixels(page("<p style=\"line-height:2em;font-size:20px;\">Hi</p>"), regular, bold, Viewport{400, 200, 2}, 496);
+    expect_b0_pixels(page("<p style=\"font-size:20px;line-height:2em;\">Hi</p>"), regular, bold, Viewport{200, 100, 1}, 148);
+    expect_b0_pixels(page("<p style=\"font-size:20px;line-height:2em;\">Hi</p>"), regular, bold, Viewport{400, 200, 2}, 496);
+    // BC-22 (guardia): <p style="font-size:0.1rem;">Hi</p> -> (-10,4,3) q4 y q8.
+    expect_b0_error(page("<p style=\"font-size:0.1rem;\">Hi</p>"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED, Viewport{200, 100, 1});
+    expect_b0_error(page("<p style=\"font-size:0.1rem;\">Hi</p>"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED, Viewport{400, 200, 2});
+    // BC-23 (P0-01a, Cambio 10): div width:calc(1rem) -> rc=0, pixels
+    // 800 q4 y 3200 q8; el Cambio 7 resuelve el calc a PX.
+    expect_b0_pixels(page("<div style=\"background-color:#ff0000;width:calc(1rem);height:50px;\"></div>"), regular, bold, Viewport{200, 100, 1}, 800);
+    expect_b0_pixels(page("<div style=\"background-color:#ff0000;width:calc(1rem);height:50px;\"></div>"), regular, bold, Viewport{400, 200, 2}, 3200);
+    // BC-24 (guardia, D-IMG): (a) <img src="red1.png" style="width:1rem;height:40px"> y (b) vehiculo
+    // <style> img{width:1rem;height:40px} -> (-10,4,3) q4 y q8 (Cambio 4(d)). src obligatorio:
+    // sin src la etapa 2 da (-10,2,3) antes de la puerta 1 (D3-6).
+    expect_b0_error_img(page("<img src=\"red1.png\" style=\"width:1rem;height:40px\">"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED, Viewport{200, 100, 1});
+    expect_b0_error_img(page("<img src=\"red1.png\" style=\"width:1rem;height:40px\">"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED, Viewport{400, 200, 2});
+    expect_b0_error_img(page_style("<img src=\"red1.png\">", "img{width:1rem;height:40px}"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED, Viewport{200, 100, 1});
+    expect_b0_error_img(page_style("<img src=\"red1.png\">", "img{width:1rem;height:40px}"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED, Viewport{400, 200, 2});
+    // BC-25 (guardia): div border-radius:1rem -> (-10,3,4) q4 y q8.
+    expect_b0_error(page("<div style=\"background-color:#ff0000;width:100px;height:50px;border-radius:1rem;\"></div>"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_CSS, AETHER_B0_REASON_CSS_LOSS, Viewport{200, 100, 1});
+    expect_b0_error(page("<div style=\"background-color:#ff0000;width:100px;height:50px;border-radius:1rem;\"></div>"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_CSS, AETHER_B0_REASON_CSS_LOSS, Viewport{400, 200, 2});
+    // BC-26 (guardia): <p style="font-size:4rem;">Hi</p> -> (-10,4,3) q4 y q8.
+    expect_b0_error(page("<p style=\"font-size:4rem;\">Hi</p>"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED, Viewport{200, 100, 1});
+    expect_b0_error(page("<p style=\"font-size:4rem;\">Hi</p>"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED, Viewport{400, 200, 2});
+    // BC-27 (guardia): div height:3000rem -> (-10,4,3) q4 y q8.
+    expect_b0_error(page("<div style=\"background-color:#ff0000;width:100px;height:3000rem;\"></div>"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED, Viewport{200, 100, 1});
+    expect_b0_error(page("<div style=\"background-color:#ff0000;width:100px;height:3000rem;\"></div>"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED, Viewport{400, 200, 2});
+    // BC-28 (guardia): <p style="font-size:0rem;">Hi</p> -> (-10,4,3); <p style="font-size:-1rem;">Hi</p> -> (-10,3,4).
+    expect_b0_error(page("<p style=\"font-size:0rem;\">Hi</p>"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED, Viewport{200, 100, 1});
+    expect_b0_error(page("<p style=\"font-size:0rem;\">Hi</p>"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED, Viewport{400, 200, 2});
+    expect_b0_error(page("<p style=\"font-size:-1rem;\">Hi</p>"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_CSS, AETHER_B0_REASON_CSS_LOSS, Viewport{200, 100, 1});
+    expect_b0_error(page("<p style=\"font-size:-1rem;\">Hi</p>"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_CSS, AETHER_B0_REASON_CSS_LOSS, Viewport{400, 200, 2});
+    // BC-29 (guardia, M1): <p style="font-size:2rem;line-height:2rem;">Hi</p> -> 302 (q4); (-14,5,7) a q8.
+    expect_b0_pixels(page("<p style=\"font-size:2rem;line-height:2rem;\">Hi</p>"), regular, bold, Viewport{200, 100, 1}, 302);
+    expect_b0_error(page("<p style=\"font-size:2rem;line-height:2rem;\">Hi</p>"), regular, bold, AETHER_ERROR_INTERNAL, AETHER_B0_STAGE_TEXT, AETHER_B0_REASON_INVARIANT, Viewport{400, 200, 2});
+    // BC-30 (guardia, n11): <p style="font-size:1e1rem;">Hi</p> -> (-10,3,4) q4 y q8.
+    expect_b0_error(page("<p style=\"font-size:1e1rem;\">Hi</p>"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_CSS, AETHER_B0_REASON_CSS_LOSS, Viewport{200, 100, 1});
+    expect_b0_error(page("<p style=\"font-size:1e1rem;\">Hi</p>"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_CSS, AETHER_B0_REASON_CSS_LOSS, Viewport{400, 200, 2});
+    std::cout << "b0 scale BC-1-BC-30 PASS\n";
     return 0;
 }

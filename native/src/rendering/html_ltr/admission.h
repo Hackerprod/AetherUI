@@ -8,11 +8,26 @@
 #include <vector>
 
 namespace aether::rendering::html_ltr {
+// Ciclo 26 (Cambios 1 y 2): colapso de junta — una racha de espacios
+// que cruza una frontera de segmento colapsa a un solo espacio. Misma
+// regla en la admision (Recognizer::element) y en verify_dom: el DOM
+// conserva el texto en crudo (el layout lo coloca verbatim) y el
+// inventario guarda el directo colapsado; la comparacion aplica la
+// misma regla a ambos lados. No toca el interior de un segmento ni
+// los espacios inicial/final (text() los sigue rechazando).
+inline void append_collapsed(std::string& direct, std::string_view segment) {
+    std::size_t i = 0; while (i < segment.size() && segment[i] == ' ') ++i;
+    if (!direct.empty() && direct.back() == ' ') direct.append(segment.substr(i));
+    else if (i > 0) { direct.push_back(' '); direct.append(segment.substr(i)); }
+    else direct.append(segment);
+}
 // Private typed failure. The C entry point maps this and catches allocation errors.
 // Contains no authored strings or dynamic diagnostic payload.
 struct Error { aether_status_t status; };
 struct InheritedStyle {
     unsigned font_size = 16, font_weight = 400, line_height = 24;
+    aether_font_style_t font_style = AETHER_FONT_STYLE_NORMAL; /* Ciclo 23 (Cambio 4(a)). */
+    aether_text_transform_t text_transform = AETHER_TEXT_TRANSFORM_NONE; /* Ciclo 24 (Cambio 2(a)). */
     std::uint32_t color_rgb = 0x202020;
 };
 struct Trivia { std::size_t before_child; std::string text; };
@@ -23,6 +38,15 @@ struct Node {
     std::string text;
     std::string type, value, placeholder, src; // Ciclo 12: src del <img>.
     std::vector<std::pair<std::string,std::string>> declarations;
+    // Ciclo 21 (Cambio 1(c)): propiedades cuyo valor declarado se
+    // resolvio desde rem/em y se reescribio a px. Es lo que permite a
+    // length() exigir el entero fisico solo para lo resuelto desde
+    // rem/em (session_validation.h, Cambio 2(b)); los px autorados no
+    // se marcan.
+    // P0-01a (Cambio 3(e), D-MARKER): renombrado a contextual_resolved:
+    // el vector marca tambien lo resuelto desde unidades de viewport
+    // (vh/vw/dvh/svh/lvh) y desde calc() (admission.cpp, Cambio 3(b)/3(c)).
+    std::vector<std::string> contextual_resolved;
     std::vector<std::size_t> children;
     std::vector<Trivia> trivia;
     InheritedStyle inherited;
@@ -40,5 +64,5 @@ constexpr bool repertoire_scalar(std::uint32_t cp) noexcept {
 }
 // Recognizes only the authored grammar; it never invokes the tolerant DOM parser.
 // Every string in the inventory is owned. All structural/text limits precede DOM.
-Inventory admit(std::string_view html, std::uint32_t profile = 1);
+Inventory admit(std::string_view html, std::uint32_t profile = 1, float viewport_width = 0, float viewport_height = 0);
 }

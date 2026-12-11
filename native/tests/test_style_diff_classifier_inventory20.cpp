@@ -87,8 +87,8 @@ uint32_t expected(StyleField f) {
     case StyleField::transition_properties:case StyleField::transition_duration:case StyleField::transition_delay:case StyleField::transition_timing:return 2;
     case StyleField::border_radii:case StyleField::z_index:case StyleField::z_index_kind:return 6;
     case StyleField::opacity:case StyleField::transform_origin:return 12;
-    case StyleField::font_size:case StyleField::letter_spacing:return 83;
-    case StyleField::font_family:case StyleField::font_weight:case StyleField::text_align:case StyleField::text_transform:return 82;
+    case StyleField::font_size:return 83;
+    case StyleField::font_family:case StyleField::font_weight:case StyleField::text_align:case StyleField::text_transform:case StyleField::font_style:return 82; /* Ciclo 23 (D5): font_style impacto 82 (Cambio 2.4, R-DIFF). */
     case StyleField::line_height:case StyleField::white_space:return 81;
     case StyleField::cursor:return 96;
     case StyleField::pointer_events:return 68;
@@ -100,7 +100,8 @@ bool inherited(StyleField f) {
     switch(f) {
     case StyleField::color:case StyleField::font_size:case StyleField::font_family:case StyleField::font_weight:
     case StyleField::text_align:case StyleField::text_transform:case StyleField::line_height:case StyleField::white_space:
-    case StyleField::letter_spacing:case StyleField::cursor:case StyleField::pointer_events:case StyleField::visible:return true;
+    case StyleField::font_style: /* Ciclo 23 (D5): font_style heredado (Cambio 2.4). */
+    case StyleField::cursor:case StyleField::pointer_events:case StyleField::visible:return true;
     default:return false;
     }
 }
@@ -132,17 +133,6 @@ void scalars() {
     for(auto& c:f.builder.flat.font_family)c='A'; f.freeze();
     f.builder.flat.font_family[63]='B';f.expect(82,82);f.builder.flat.font_family[63]='A';f.expect(0,0,true);
     f.builder.flat.opacity=0;f.freeze();f.builder.flat.opacity=-0.f;f.expect(0,0,true);
-    // P0-04b: a NaN-valued length is the private marker of a percentage-bearing math length; the identical marker is
-    // storage-equivalent (no layout impact, the tree is compared through its sidecar), a different slot is a change.
-    {
-        const auto nan=std::numeric_limits<float>::quiet_NaN();
-        const auto saved=f.builder.flat.width;
-        f.builder.flat.width.value=nan;f.builder.flat.width.unit=AETHER_CSS_UNIT_LINEAR;
-        f.builder.flat.width.linear_percent=1;f.builder.flat.width.linear_em=1;
-        f.freeze();f.expect(0,0,true);
-        f.builder.flat.width.linear_em=2;f.expect(7);
-        f.builder.flat.width=saved;f.freeze();f.expect(0,0,true);
-    }
     f.builder.flat.opacity=std::numeric_limits<float>::quiet_NaN();f.freeze();f.expect(12);
 }
 void payloads() {
@@ -188,16 +178,7 @@ void payloads() {
 }
 // Independent policy checks plus member mutations below cover the complete
 // sidecar inventory. A new inventory entry requires an explicit test decision.
-// P0-04: the grid sidecar (templates, placement, flow, justify-items/self, justify/align-content shadow) is the 21st entry.
-// P0-06: word_break and overflow_wrap (inherited, text-layout impact like white-space) are the 22nd and 23rd; the
-// count change 21 -> 23 is a legitimate new-entry decision, no existing row is weakened.
-// P0-07: text_overflow (NOT inherited, layout+paint+hit-test like flex_order) is the 24th (23 -> 24).
-// SCROLL-GUTTER: scrollbar (scrollbar-width / -gutter / -color + ::-webkit-scrollbar thickness, NOT inherited, layout+paint+hit-test) is the 25th (24 -> 25).
-// UA-CB: box_flags (BLOCKIFIED_FROM_INLINE | APPEARANCE_NONE, NOT inherited, layout+paint+hit-test) is the 26th (25 -> 26).
-// TABLES S0: table_style (border-collapse + border-spacing, both INHERITED, layout+paint+hit-test) is the 27th (26 -> 27).
-// TABLES T2 adds the non-inherited table-layout field to the SAME sidecar: the count stays 27.
-// V1a: valign_style (vertical-align, NOT inherited, layout+paint+hit-test like text_overflow) is the 28th (27 -> 28).
-static_assert(static_cast<size_t>(StyleSidecar::count) == 28);
+static_assert(static_cast<size_t>(StyleSidecar::count) == 20);
 static_assert(static_cast<size_t>(StylePayload::count) == 6);
 #define CHECK_SIDECAR(name, expected_kind, mask, inherit) \
     static_assert(StyleSidecarPolicy<StyleSidecar::name>::kind == SidecarPolicyKind::expected_kind); \
@@ -206,7 +187,6 @@ static_assert(static_cast<size_t>(StylePayload::count) == 6);
 CHECK_SIDECAR(property_dependencies, percentage_consumers, 0, false)
 CHECK_SIDECAR(contextual_lengths, value, 7, false)
 CHECK_SIDECAR(intrinsic_keywords, value, 7, false)
-CHECK_SIDECAR(grid, value, 7, false)
 CHECK_SIDECAR(combined_dependencies, metadata, 0, false)
 CHECK_SIDECAR(parent_font_size, metadata, 0, false)
 CHECK_SIDECAR(self_font_size, metadata, 0, false)
@@ -215,13 +195,6 @@ CHECK_SIDECAR(flex_order, value, 7, false)
 CHECK_SIDECAR(direction_rtl, value, 7, true)
 CHECK_SIDECAR(writing_mode, value, 7, true)
 CHECK_SIDECAR(background_gradient, value, 2, false)
-CHECK_SIDECAR(word_break, value, 81, true)
-CHECK_SIDECAR(overflow_wrap, value, 81, true)
-CHECK_SIDECAR(text_overflow, value, 7, false)
-CHECK_SIDECAR(scrollbar, value, 7, false)
-CHECK_SIDECAR(box_flags, value, 7, false)
-CHECK_SIDECAR(table_style, value, 7, true)
-CHECK_SIDECAR(valign_style, value, 7, false)
 CHECK_SIDECAR(row_gap, value, 17, false)
 CHECK_SIDECAR(column_gap, value, 17, false)
 CHECK_SIDECAR(background_positions, metadata, 0, false)
@@ -266,39 +239,10 @@ void sidecars() {
             f.freeze(); f.expect(0,0,true,false);
         }
     }
-    {   // P0-04: any change of the grid sidecar dirties layout, paint and hit testing; an identical value (even a distinct
-        // pointer, or the all-default value against a null sidecar) classifies as no change.
-        auto columns = std::make_shared<aether::css::grid_style_s>();
-        columns->columns.groups.push_back({aether::css::grid_repeat_kind::count, 2,
-            {aether::css::grid_track_size{{aether::css::grid_breadth_kind::auto_, 0.f}, {aether::css::grid_breadth_kind::fr, 1.f}}}});
-        f.measures.grid = columns; f.expect(7,0,true,true);
-        f.freeze(); f.expect(0,0,true,false);
-        f.measures.grid = std::make_shared<const aether::css::grid_style_s>(*columns); f.expect(0,0,true,false);
-        auto flow = std::make_shared<aether::css::grid_style_s>(*columns); flow->auto_flow = aether::css::grid_flow_dense;
-        f.measures.grid = flow; f.expect(7,0,true,true);
-        f.measures.grid = std::make_shared<const aether::css::grid_style_s>(*columns);
-        f.measures.grid = std::make_shared<const aether::css::grid_style_s>(); f.expect(7,0,true,true);   // default value vs the frozen non-null one
-        f.measures.grid = nullptr; f.expect(7,0,true,true);
-        f.freeze(); f.expect(0,0,true,false);
-        f.measures.grid = std::make_shared<const aether::css::grid_style_s>(); f.expect(0,0,true,false);   // all-default == null
-        f.measures.grid = nullptr;
-    }
     f.measures.writing_mode = 1; f.expect(7,7,true,true);
     f.measures.writing_mode = 2; f.expect(7,7,true,true); f.measures.writing_mode = 0;
     f.measures.direction_rtl = true; f.expect(7,7,true,true); f.measures.direction_rtl = false;
     f.measures.flex_order = -2; f.expect(7,0,true,true); f.measures.flex_order = 0;
-    f.measures.word_break = 1; f.expect(81,81,true,true); f.measures.word_break = 3; f.expect(81,81,true,true); f.measures.word_break = 0;
-    f.measures.overflow_wrap = 1; f.expect(81,81,true,true); f.measures.overflow_wrap = 2; f.expect(81,81,true,true); f.measures.overflow_wrap = 0;
-    f.measures.text_overflow = 1; f.expect(7,0,true,true); f.measures.text_overflow = 0;
-    f.measures.scrollbar.width_kind = 2; f.expect(7,0,true,true); f.measures.scrollbar.width_kind = 0;
-    f.measures.box_flags = BOX_FLAG_BLOCKIFIED_FROM_INLINE; f.expect(7,0,true,true); f.measures.box_flags = BOX_FLAG_APPEARANCE_NONE; f.expect(7,0,true,true); f.measures.box_flags = 0;
-    f.measures.table_style.border_collapse = 1; f.expect(7,7,true,true); f.measures.table_style.border_collapse = 0;
-    f.measures.table_style.border_spacing_x = 2.f; f.expect(7,7,true,true); f.measures.table_style.border_spacing_x = 0.f;
-    f.measures.table_style.border_spacing_y = 2.f; f.expect(7,7,true,true); f.measures.table_style.border_spacing_y = 0.f;
-    // TABLES T2: table-layout lives in the same sidecar (NOT inherited, but the row keeps the sidecar's inherited policy: conservative).
-    f.measures.table_style.table_layout = 1; f.expect(7,7,true,true); f.measures.table_style.table_layout = 0;
-    f.measures.valign_style.kind = VALIGN_MIDDLE; f.expect(7,0,true,true); f.measures.valign_style.kind = VALIGN_BASELINE;
-    f.measures.valign_style.value = 3.f; f.expect(7,0,true,true); f.measures.valign_style.value = 0.f;
     mutations(f,f.measures.row_gap,17,false,true,true);mutations(f,f.measures.column_gap,17,false,true,true);
     f.measures.line_height.kind=measure_line_height_kind_e::number;f.expect(81,81,true,true);
     f.measures.line_height.kind=measure_line_height_kind_e::normal;

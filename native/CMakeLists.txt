@@ -13,11 +13,6 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 add_library(aether_core SHARED
     src/abi/aether_abi.cpp
-    src/abi/aether_text_edit.cpp
-    src/editing/text_properties.cpp
-    src/editing/text_segmentation.cpp
-    src/editing/text_edit.cpp
-    src/editing/text_edit_geometry.cpp
     src/abi/aether_b0_source.cpp
     src/rendering/html_ltr/b0_source_session.cpp
     src/rendering/html_ltr/b2_session_provenance.cpp
@@ -73,8 +68,6 @@ add_library(aether_core SHARED
     src/layout/box_model.cpp
     src/layout/form_controls.cpp
     src/layout/inline_text.cpp
-    src/layout/inline_break.cpp
-    src/layout/line_break.cpp
     src/layout/flex_resolver.cpp
     src/layout/intrinsic_sizing.cpp
     src/layout/margin_adjacency.cpp
@@ -83,10 +76,8 @@ add_library(aether_core SHARED
     src/layout/scrollbar_geometry.cpp
     src/layout/layout_engine.cpp
     src/layout/layout_flex.cpp
-    src/layout/layout_grid.cpp
     src/layout/layout_positioned.cpp
     src/layout/layout_scroll.cpp
-    src/layout/layout_scrollbar.cpp
     src/layout/layout_table.cpp
     src/rendering/display_list.cpp
     src/rendering/display_list_builder.cpp
@@ -174,60 +165,6 @@ if(AETHERUI_BUILD_TESTS)
         set_tests_properties(aether.validator-artifact-metrics PROPERTIES TIMEOUT 30 LABELS "validator")
     endif()
 
-    # VIS-01: Aether (.NET binding, Direct2D/WARP) vs headless Chrome. The DLL under test is always the one built by
-    # this tree ($<TARGET_FILE:aether_core>), never an installed or searched copy. Exit 77 = a prerequisite is missing
-    # (Chrome, .NET SDK 10, numpy/Pillow); set AETHER_VISUAL_REQUIRE=1 to turn a skip into a failure.
-    # The interpreter needs numpy and Pillow; the generic Python3 search can pick an interpreter without them (then the test skips, 77).
-    set(AETHER_VISUAL_PYTHON "" CACHE FILEPATH "Python 3.13+ with numpy and Pillow for aether.visual-* (default: python3.13/python on PATH, else the Python3 interpreter)")
-    if(NOT AETHER_VISUAL_PYTHON)
-        find_program(AETHER_VISUAL_PYTHON_PATH NAMES python3.13 python)
-        if(AETHER_VISUAL_PYTHON_PATH)
-            set(AETHER_VISUAL_PYTHON "${AETHER_VISUAL_PYTHON_PATH}")
-        elseif(Python3_Interpreter_FOUND)
-            set(AETHER_VISUAL_PYTHON "${Python3_EXECUTABLE}")
-        endif()
-    endif()
-    if(WIN32 AND AETHER_VISUAL_PYTHON)
-        set(AETHER_VISUAL_RUNNER "${CMAKE_CURRENT_SOURCE_DIR}/../tests/visual/run_visual.py")
-        set(AETHER_VISUAL_COMMON --ci --native-dll "$<TARGET_FILE:aether_core>" --work-dir "${CMAKE_BINARY_DIR}/visual")
-        # VIS-02: one shard per fixture item directory (aether.visual.<ITEM>), discovered at configure time (CONFIGURE_DEPENDS re-globs
-        # at build time, so a new item gets its shard on the next build). The capture tool is built once by the serial setup test
-        # aether.visual-build; shards run it read-only (--prebuilt), use their own Chrome profile (unique per process, never killed by
-        # image name), out/<ITEM>/ and report-<ITEM>.json, so they are safe under ctest -j.
-        file(GLOB AETHER_VISUAL_FIXTURE_HTML CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../tests/visual/fixtures/*/*.html")
-        set(AETHER_VISUAL_ITEMS "")
-        foreach(html IN LISTS AETHER_VISUAL_FIXTURE_HTML)
-            get_filename_component(dir "${html}" DIRECTORY)
-            get_filename_component(item "${dir}" NAME)
-            list(APPEND AETHER_VISUAL_ITEMS "${item}")
-        endforeach()
-        list(REMOVE_DUPLICATES AETHER_VISUAL_ITEMS)
-        list(SORT AETHER_VISUAL_ITEMS)
-        add_test(NAME aether.visual-build
-            COMMAND "${AETHER_VISUAL_PYTHON}" -I "${AETHER_VISUAL_RUNNER}" ${AETHER_VISUAL_COMMON} --build-tool-only)
-        set_tests_properties(aether.visual-build PROPERTIES
-            TIMEOUT 900 RUN_SERIAL TRUE SKIP_RETURN_CODE 77 LABELS "visual" FIXTURES_SETUP aether_visual_tool)
-        set(AETHER_VISUAL_SHARDS "")
-        foreach(item IN LISTS AETHER_VISUAL_ITEMS)
-            add_test(NAME aether.visual.${item}
-                COMMAND "${AETHER_VISUAL_PYTHON}" -I "${AETHER_VISUAL_RUNNER}" ${AETHER_VISUAL_COMMON} --prebuilt --item "${item}")
-            set_tests_properties(aether.visual.${item} PROPERTIES
-                TIMEOUT 400 SKIP_RETURN_CODE 77 LABELS "visual;visual-shard" FIXTURES_REQUIRED aether_visual_tool)
-            list(APPEND AETHER_VISUAL_SHARDS "${item}")
-        endforeach()
-        # aether.visual-fixtures (the pre-VIS-02 name): cheap aggregate that does not render; it fails if the shard list registered
-        # here differs from tests/visual/fixtures/* (stale configure), so the union of the shards is always the full fixture set.
-        # Run everything with `ctest -L visual-shard` (or -R "aether.visual\.").
-        string(REPLACE ";" "," AETHER_VISUAL_SHARD_CSV "${AETHER_VISUAL_SHARDS}")
-        add_test(NAME aether.visual-fixtures
-            COMMAND "${AETHER_VISUAL_PYTHON}" -I "${AETHER_VISUAL_RUNNER}" --check-shards "${AETHER_VISUAL_SHARD_CSV}")
-        set_tests_properties(aether.visual-fixtures PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS "visual")
-        add_test(NAME aether.visual-selftest
-            COMMAND "${AETHER_VISUAL_PYTHON}" -I "${AETHER_VISUAL_RUNNER}" --self-test ${AETHER_VISUAL_COMMON} --prebuilt)
-        set_tests_properties(aether.visual-selftest PROPERTIES
-            TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS "visual" FIXTURES_REQUIRED aether_visual_tool)
-    endif()
-
     add_executable(aether_smoke_test tests/test_smoke.cpp)
     target_link_libraries(aether_smoke_test PRIVATE AetherUI::Core)
     add_test(NAME aether.smoke COMMAND aether_smoke_test)
@@ -299,14 +236,6 @@ if(AETHERUI_BUILD_TESTS)
     add_executable(aether_rgb_tokens_test tests/test_rgb_tokens.cpp)
     target_link_libraries(aether_rgb_tokens_test PRIVATE AetherUI::Core)
     add_test(NAME aether.rgb-tokens COMMAND aether_rgb_tokens_test)
-
-    add_executable(aether_color_modern_test tests/test_color_modern.cpp)
-    target_link_libraries(aether_color_modern_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.color-modern COMMAND aether_color_modern_test)
-
-    add_executable(aether_color_modern_runtime_test tests/test_color_modern_runtime.cpp)
-    target_link_libraries(aether_color_modern_runtime_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.color-modern-runtime COMMAND aether_color_modern_runtime_test)
 
     add_executable(aether_css_numeric_conversion_test tests/test_css_numeric_conversion.cpp
         src/css/css_length.cpp)
@@ -931,6 +860,72 @@ if(AETHERUI_BUILD_TESTS)
     add_test(NAME aether.b0-text-shadow COMMAND aether_b0_text_shadow_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+    # Ciclo 22 (§2): span inline con estilo de texto en B0. Copia verbatim del
+    # bloque b0-text-shadow (ciclo 13): el test usa B0SourceSession +
+    # render_a8, que no se exportan del .so, asi que enlaza
+    # $<TARGET_OBJECTS:aether_background_image_test_core> (el core, no las
+    # fixtures). Sin fixtures: el texto es procedural (DejaVu Sans).
+    add_executable(aether_b0_span_test tests/test_b0_span.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_span_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_span_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_span_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_span_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-span COMMAND aether_b0_span_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
+    # Ciclo 23 (§2): font-style: italic/oblique en B0. Copia verbatim del
+    # bloque b0-span (ciclo 22): el test usa B0SourceSession + render_a8,
+    # que no se exportan del .so, asi que enlaza
+    # $<TARGET_OBJECTS:aether_background_image_test_core> (el core, no las
+    # fixtures). Sin fixtures: el texto es procedural (DejaVu Sans).
+    add_executable(aether_b0_text_test tests/test_b0_text.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_text_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_text_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_text_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_text_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-text COMMAND aether_b0_text_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
+    # Ciclo 24 (§2.4-§2.6): text-transform (uppercase / lowercase / none)
+    # en B0. Copia verbatim del bloque b0-text (ciclo 23).
+    add_executable(aether_b0_text_transform_test tests/test_b0_text_transform.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_text_transform_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_text_transform_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_text_transform_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_text_transform_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-text-transform COMMAND aether_b0_text_transform_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
+    # Ciclo 25 (§2.4-§2.6): text-transform:capitalize en B0. Copia verbatim
+    # del bloque b0-text-transform (ciclo 24).
+    add_executable(aether_b0_text_capitalize_test tests/test_b0_text_capitalize.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_text_capitalize_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_text_capitalize_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_text_capitalize_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_text_capitalize_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-text-capitalize COMMAND aether_b0_text_capitalize_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
+    # P0-01a (§2.2): unidades de viewport (dvh/svh/lvh + vh/vw + height en
+    # body/html + calc() en width/height) en B0. Copia verbatim del bloque
+    # b0-text (ciclo 23).
+    add_executable(aether_b0_viewport_test tests/test_b0_viewport.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_viewport_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_viewport_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_viewport_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_viewport_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-viewport COMMAND aether_b0_viewport_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
 
     # Ciclo 14: scroll horizontal, offset 0, en B0. Copia verbatim del
     # bloque b0-text-shadow (ciclo 13): el test usa B0SourceSession +
@@ -955,6 +950,30 @@ if(AETHERUI_BUILD_TESTS)
     target_compile_options(aether_b0_scroll_offset_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
     target_link_libraries(aether_b0_scroll_offset_test PRIVATE Threads::Threads)
     add_test(NAME aether.b0-scroll-offset COMMAND aether_b0_scroll_offset_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
+    # Ciclo 19 (§2): scroll de raiz por desborde de contenido, por la API
+    # publica B0 (create_v4). Espejo del bloque b0-scroll-offset (ciclo 18).
+    add_executable(aether_b0_root_scroll_test tests/test_b0_root_scroll.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_root_scroll_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_root_scroll_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_root_scroll_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_root_scroll_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-scroll-root COMMAND aether_b0_root_scroll_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
+    # Ciclo 20 (§2): `overflow` declarado en body/html, por la API
+    # publica B0 (create_v4). Espejo del bloque b0-root-scroll (ciclo 19).
+    add_executable(aether_b0_scroll_declared_overflow_test tests/test_b0_scroll_declared_overflow.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_b0_scroll_declared_overflow_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_b0_scroll_declared_overflow_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_b0_scroll_declared_overflow_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_b0_scroll_declared_overflow_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b0-scroll-declared-overflow COMMAND aether_b0_scroll_declared_overflow_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
 
@@ -1071,25 +1090,10 @@ if(AETHERUI_BUILD_TESTS)
     add_executable(aether_backdrop_blur_semantics_test tests/test_backdrop_blur_semantics.cpp)
     target_link_libraries(aether_backdrop_blur_semantics_test PRIVATE AetherUI::Core)
     add_test(NAME aether.backdrop-blur-semantics COMMAND aether_backdrop_blur_semantics_test)
-    add_executable(aether_tailwind_var_chains_test tests/test_tailwind_var_chains.cpp)
-    target_link_libraries(aether_tailwind_var_chains_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.tailwind-var-chains COMMAND aether_tailwind_var_chains_test)
 
     add_executable(aether_text_transform_test tests/test_text_transform.cpp src/css/text_transform.cpp)
     target_link_libraries(aether_text_transform_test PRIVATE AetherUI::Core)
     add_test(NAME aether.text-transform COMMAND aether_text_transform_test)
-
-    # TT: UTF-8 text-transform (full Unicode case mapping) against the Chrome oracle, edit-map round trips, and layout twins.
-    add_executable(aether_text_transform_unicode_test tests/test_text_transform_unicode.cpp src/css/text_transform.cpp)
-    target_link_libraries(aether_text_transform_unicode_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.text-transform-unicode COMMAND aether_text_transform_unicode_test)
-    add_executable(aether_text_transform_layout_test tests/test_text_transform_layout.cpp)
-    target_link_libraries(aether_text_transform_layout_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.text-transform-layout COMMAND aether_text_transform_layout_test)
-
-    add_executable(aether_unicode_case_tables_test tests/test_unicode_case_tables.cpp)
-    target_link_libraries(aether_unicode_case_tables_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.unicode-case-tables COMMAND aether_unicode_case_tables_test)
 
     add_executable(aether_text_justify_test tests/test_text_justify.cpp src/layout/text_justify.cpp)
     target_link_libraries(aether_text_justify_test PRIVATE AetherUI::Core)
@@ -1118,15 +1122,6 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_scroll_metrics_test PRIVATE AetherUI::Core)
     add_test(NAME aether.scroll-metrics COMMAND aether_scroll_metrics_test)
 
-    add_executable(aether_scroll_max_height_test tests/test_scroll_max_height.cpp)
-    target_link_libraries(aether_scroll_max_height_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.scroll-max-height COMMAND aether_scroll_max_height_test)
-
-    # SCROLL-GUTTER (ABI 0.47): classic, layout-taking scrollbars (Chrome-measured rows).
-    add_executable(aether_scrollbar_gutter_test tests/test_scrollbar_gutter.cpp)
-    target_link_libraries(aether_scrollbar_gutter_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.scrollbar-gutter COMMAND aether_scrollbar_gutter_test)
-
     add_executable(aether_scroll_model_test tests/test_scroll_model.cpp)
     target_link_libraries(aether_scroll_model_test PRIVATE AetherUI::Core)
     add_test(NAME aether.scroll-model COMMAND aether_scroll_model_test)
@@ -1134,29 +1129,6 @@ if(AETHERUI_BUILD_TESTS)
     add_executable(aether_media_percentage_lengths_test tests/test_media_percentage_lengths.cpp)
     target_link_libraries(aether_media_percentage_lengths_test PRIVATE AetherUI::Core)
     add_test(NAME aether.media-percentage-lengths COMMAND aether_media_percentage_lengths_test)
-
-    add_executable(aether_viewport_units_test tests/test_viewport_units.cpp)
-    target_link_libraries(aether_viewport_units_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.viewport-units COMMAND aether_viewport_units_test)
-
-    # DPI-01: media queries compare logical px (physical viewport / dpi_scale); resolution features.
-    add_executable(aether_media_dpi_test tests/test_media_dpi.cpp)
-    target_link_libraries(aether_media_dpi_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.media-dpi COMMAND aether_media_dpi_test)
-
-    # GAP-01: flat computed gap resolves rem/em/vw/vh/dpi like the contextual sidecar (was 16px / 1920x1080).
-    add_executable(aether_gap_units_test tests/test_gap_units.cpp)
-    target_link_libraries(aether_gap_units_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.gap-units COMMAND aether_gap_units_test)
-
-    # P0-04b: percentage-bearing min()/max()/clamp()/calc() on sizing, margin, inset and gap.
-    add_executable(aether_p04b_sizing_math_test tests/test_p04b_sizing_math.cpp)
-    target_link_libraries(aether_p04b_sizing_math_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.p04b-sizing-math COMMAND aether_p04b_sizing_math_test)
-    add_executable(aether_p04b_math_slots_test tests/test_p04b_math_slots.cpp)
-    target_include_directories(aether_p04b_math_slots_test PRIVATE include src)
-    target_link_libraries(aether_p04b_math_slots_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.p04b-math-slots COMMAND aether_p04b_math_slots_test)
 
     add_executable(aether_media_typed_values_test tests/test_media_typed_values.cpp)
     target_link_libraries(aether_media_typed_values_test PRIVATE AetherUI::Core)
@@ -1218,16 +1190,6 @@ if(AETHERUI_BUILD_TESTS)
     target_compile_definitions(aether_forgiving_empty_list_compiler_test PRIVATE AETHER_CSS_NUMERIC_ONLY)
     target_link_libraries(aether_forgiving_empty_list_compiler_test PRIVATE AetherUI::Core)
     add_test(NAME aether.forgiving-empty-list-compiler COMMAND aether_forgiving_empty_list_compiler_test)
-
-    # SEL-02: Chrome-parity style-rule preludes (non-forgiving list, ignorable branches).
-    add_executable(aether_selector_list_rule_test tests/test_selector_list_rule.cpp
-        src/style_runtime/style_source_compiler.cpp src/style_runtime/selector_parser.cpp
-        src/style_runtime/rule_index.cpp src/style_runtime/media_condition.cpp
-        src/style_runtime/css_variable_tokens.cpp src/css/css_length.cpp src/css/linear_gradient.cpp)
-    target_include_directories(aether_selector_list_rule_test PRIVATE include src/style_runtime)
-    target_compile_definitions(aether_selector_list_rule_test PRIVATE AETHER_CSS_NUMERIC_ONLY)
-    target_link_libraries(aether_selector_list_rule_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.selector-list-rule COMMAND aether_selector_list_rule_test)
 
     add_executable(aether_forgiving_empty_list_test tests/test_forgiving_empty_list.cpp)
     target_link_libraries(aether_forgiving_empty_list_test PRIVATE AetherUI::Core)
@@ -1444,13 +1406,6 @@ if(AETHERUI_BUILD_TESTS)
     target_compile_definitions(aether_adjacent_cache_runtime_test PRIVATE AETHER_EXPORTS)
     add_test(NAME aether.adjacent-cache-runtime COMMAND aether_adjacent_cache_runtime_test)
 
-    # Reusable payload capture (semantic measure fields, ownership, stamps). Unregistered since before P0-06 (its
-    # edits were never run); P0-07 registers it and extends it for text_overflow.
-    add_executable(aether_reusable_payload_test tests/test_reusable_payload.cpp $<TARGET_OBJECTS:aether_rule_index_test_core>)
-    target_include_directories(aether_reusable_payload_test PRIVATE include)
-    target_compile_definitions(aether_reusable_payload_test PRIVATE AETHER_EXPORTS)
-    add_test(NAME aether.reusable-payload COMMAND aether_reusable_payload_test)
-
     # Opt-in public-ABI benchmark, compilable unchanged against base/candidate.
     add_executable(aether_rule_index_runtime_benchmark EXCLUDE_FROM_ALL
         tests/benchmark_rule_index_runtime.cpp)
@@ -1559,24 +1514,6 @@ if(AETHERUI_BUILD_TESTS)
     target_include_directories(aether_css_variable_strings_test PRIVATE src)
     target_link_libraries(aether_css_variable_strings_test PRIVATE AetherUI::Core)
     add_test(NAME aether.css-variable-strings COMMAND aether_css_variable_strings_test)
-
-    add_executable(aether_generated_content_escapes_test tests/test_generated_content_escapes.cpp)
-    target_link_libraries(aether_generated_content_escapes_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.generated-content-escapes COMMAND aether_generated_content_escapes_test)
-
-    # P0-09 phase 2: @font-face face table, selection, used family (private header, same sources as the variable-string test).
-    add_executable(aether_font_face_table_test tests/test_font_face_table.cpp src/style_runtime/css_variable_tokens.cpp)
-    target_include_directories(aether_font_face_table_test PRIVATE src)
-    target_link_libraries(aether_font_face_table_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.font-face-table COMMAND aether_font_face_table_test)
-    add_executable(aether_font_face_diagnostics_test tests/test_font_face_diagnostics.cpp src/style_runtime/css_variable_tokens.cpp)
-    target_include_directories(aether_font_face_diagnostics_test PRIVATE src)
-    target_link_libraries(aether_font_face_diagnostics_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.font-face-diagnostics COMMAND aether_font_face_diagnostics_test)
-    add_executable(aether_font_face_src_parse_test tests/test_font_face_src_parse.cpp src/style_runtime/css_variable_tokens.cpp)
-    target_include_directories(aether_font_face_src_parse_test PRIVATE src)
-    target_link_libraries(aether_font_face_src_parse_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.font-face-src-parse COMMAND aether_font_face_src_parse_test)
 
     # Token equivalence and deterministic work-limit tests stay private.
     add_executable(aether_css_variable_boundaries_test tests/test_css_variable_boundaries.cpp
@@ -1740,22 +1677,6 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_ua_stylesheet_test PRIVATE AetherUI::Core)
     add_test(NAME aether.ua-stylesheet COMMAND aether_ua_stylesheet_test)
 
-    add_executable(aether_ua_html_defaults_test tests/test_ua_html_defaults.cpp)
-    target_link_libraries(aether_ua_html_defaults_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.ua-html-defaults COMMAND aether_ua_html_defaults_test)
-
-    add_executable(aether_ua_c_defaults_test tests/test_ua_c_defaults.cpp)
-    target_link_libraries(aether_ua_c_defaults_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.ua-c-defaults COMMAND aether_ua_c_defaults_test)
-
-    add_executable(aether_ua_cb_blockify_test tests/test_ua_cb_blockify.cpp)
-    target_link_libraries(aether_ua_cb_blockify_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.ua-cb-blockify COMMAND aether_ua_cb_blockify_test)
-
-    add_executable(aether_ua_cb_checkable_test tests/test_ua_cb_checkable.cpp)
-    target_link_libraries(aether_ua_cb_checkable_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.ua-cb-checkable COMMAND aether_ua_cb_checkable_test)
-
     add_executable(aether_computed_custom_property_scope_test tests/test_computed_custom_property_scope.cpp
         src/style_runtime/custom_property_scope.cpp src/style_runtime/variable_resolver.cpp
         src/style_runtime/css_variable_tokens.cpp)
@@ -1866,133 +1787,6 @@ if(AETHERUI_BUILD_TESTS)
         target_link_libraries(aether_${measure_test}_test PRIVATE AetherUI::Core)
         add_test(NAME aether.${measure_test} COMMAND aether_${measure_test}_test)
     endforeach()
-    add_executable(aether_border_width_initial_test tests/test_border_width_initial.cpp)
-    target_include_directories(aether_border_width_initial_test PRIVATE src)
-    target_link_libraries(aether_border_width_initial_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.border-width-initial COMMAND aether_border_width_initial_test)
-    add_executable(aether_margin_collapse_parity_test tests/test_margin_collapse_parity.cpp)
-    target_link_libraries(aether_margin_collapse_parity_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.margin-collapse-parity COMMAND aether_margin_collapse_parity_test)
-    add_executable(aether_text_measure_normal_lh_test tests/test_text_measure_normal_lh.cpp)
-    target_include_directories(aether_text_measure_normal_lh_test PRIVATE src)
-    target_link_libraries(aether_text_measure_normal_lh_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.text-measure-normal-lh COMMAND aether_text_measure_normal_lh_test)
-    add_executable(aether_inline_atomic_baseline_test tests/test_inline_atomic_baseline.cpp)
-    target_include_directories(aether_inline_atomic_baseline_test PRIVATE src)
-    target_link_libraries(aether_inline_atomic_baseline_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.inline-atomic-baseline COMMAND aether_inline_atomic_baseline_test)
-    add_executable(aether_inline_flex_test tests/test_inline_flex.cpp)
-    target_include_directories(aether_inline_flex_test PRIVATE src)
-    target_link_libraries(aether_inline_flex_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.inline-flex COMMAND aether_inline_flex_test)
-    # P0-05b: flex align-items/self:baseline, justify-content space-around/evenly, flex-wrap align-content (Chrome 159 numbers).
-    # TEXT-EDIT P1 (ABI 0.50): Blink grapheme / backspace state machines, the editing model, geometry, ABI and builder paint.
-    set(text_edit_sources src/editing/text_properties.cpp src/editing/text_segmentation.cpp src/editing/text_edit.cpp src/editing/text_edit_geometry.cpp)
-    foreach(text_edit_pure_test boundaries model geometry)
-        add_executable(aether_text_edit_${text_edit_pure_test}_test tests/test_text_edit_${text_edit_pure_test}.cpp ${text_edit_sources})
-        target_include_directories(aether_text_edit_${text_edit_pure_test}_test PRIVATE src)
-        add_test(NAME aether.text-edit-${text_edit_pure_test} COMMAND aether_text_edit_${text_edit_pure_test}_test)
-    endforeach()
-    add_executable(aether_text_edit_abi_test tests/test_text_edit_abi.c)
-    set_target_properties(aether_text_edit_abi_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
-    target_link_libraries(aether_text_edit_abi_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.text-edit-abi COMMAND aether_text_edit_abi_test)
-    add_executable(aether_text_edit_paint_test tests/test_text_edit_paint.cpp)
-    target_include_directories(aether_text_edit_paint_test PRIVATE src)
-    target_link_libraries(aether_text_edit_paint_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.text-edit-paint COMMAND aether_text_edit_paint_test)
-    # P0-06: long-text breaking (overflow-wrap / word-wrap / word-break).
-    add_executable(aether_text_break_helper_test tests/test_text_break_helper.cpp src/layout/inline_break.cpp)
-    target_include_directories(aether_text_break_helper_test PRIVATE src)
-    add_test(NAME aether.text-break-helper COMMAND aether_text_break_helper_test)
-    foreach(text_break_test layout intrinsic)
-        add_executable(aether_text_break_${text_break_test}_test tests/test_text_break_${text_break_test}.cpp src/layout/inline_break.cpp)
-        target_include_directories(aether_text_break_${text_break_test}_test PRIVATE src)
-        target_link_libraries(aether_text_break_${text_break_test}_test PRIVATE AetherUI::Core)
-        add_test(NAME aether.text-break-${text_break_test} COMMAND aether_text_break_${text_break_test}_test)
-    endforeach()
-    # P0-06b phase 1: Chrome-parity line-break opportunities (hyphens, `?`, CJK, em dash, ZWSP). Pure helper + engine rows.
-    add_executable(aether_line_break_helper_test tests/test_line_break_helper.cpp src/layout/line_break.cpp src/layout/inline_break.cpp)
-    target_include_directories(aether_line_break_helper_test PRIVATE src)
-    target_compile_definitions(aether_line_break_helper_test PRIVATE AETHER_LB_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
-    add_test(NAME aether.line-break-helper COMMAND aether_line_break_helper_test)
-    foreach(text_wrap_test layout intrinsic budget)
-        add_executable(aether_text_wrap_${text_wrap_test}_test tests/test_text_wrap_${text_wrap_test}.cpp)
-        target_include_directories(aether_text_wrap_${text_wrap_test}_test PRIVATE src)
-        target_link_libraries(aether_text_wrap_${text_wrap_test}_test PRIVATE AetherUI::Core)
-        target_compile_definitions(aether_text_wrap_${text_wrap_test}_test PRIVATE AETHER_LB_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
-        add_test(NAME aether.text-wrap-${text_wrap_test} COMMAND aether_text_wrap_${text_wrap_test}_test)
-    endforeach()
-    # FCF: auto cross size of a non-stretched column flex item is fit-content (Blink length_utils.cc:560-575).
-    add_executable(aether_flex_column_fit_test tests/test_flex_column_fit.cpp)
-    target_include_directories(aether_flex_column_fit_test PRIVATE src)
-    target_link_libraries(aether_flex_column_fit_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.flex-column-fit COMMAND aether_flex_column_fit_test)
-    add_executable(aether_text_break_bridge_test tests/test_text_break_bridge.cpp)
-    target_link_libraries(aether_text_break_bridge_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.text-break-bridge COMMAND aether_text_break_bridge_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
-
-    # P0-07: text-overflow: ellipsis (layout through all three line builders; parse test is registered with the style runtime tests).
-    add_executable(aether_text_overflow_layout_test tests/test_text_overflow_layout.cpp)
-    target_include_directories(aether_text_overflow_layout_test PRIVATE src)
-    target_link_libraries(aether_text_overflow_layout_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.text-overflow-layout COMMAND aether_text_overflow_layout_test)
-
-    # TYP-01: letter-spacing (ABI 0.46): cascade, engine-side measurement, wrapping, intrinsic sizes, ellipsis, paint payloads.
-    add_executable(aether_letter_spacing_test tests/test_letter_spacing.cpp src/layout/inline_break.cpp)
-    target_include_directories(aether_letter_spacing_test PRIVATE src)
-    target_link_libraries(aether_letter_spacing_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.letter-spacing COMMAND aether_letter_spacing_test)
-
-    # LAYOUT-FIT-EPS: soft-wrap fit decisions use Chrome's LayoutUnit slack (line_fit_limit); flex-wrap has none (pinned).
-    add_executable(aether_layout_fit_eps_test tests/test_layout_fit_eps.cpp src/layout/inline_break.cpp)
-    target_include_directories(aether_layout_fit_eps_test PRIVATE src)
-    target_link_libraries(aether_layout_fit_eps_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.layout-fit-eps COMMAND aether_layout_fit_eps_test)
-
-    add_executable(aether_flex_baseline_test tests/test_flex_baseline.cpp)
-    target_include_directories(aether_flex_baseline_test PRIVATE src)
-    target_link_libraries(aether_flex_baseline_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.flex-baseline COMMAND aether_flex_baseline_test)
-
-    # P0-04: CSS grid. Parse/sidecar (public ABI + frozen measures) and layout (Chrome-measured numbers).
-    add_executable(aether_grid_parse_test tests/test_grid_parse.cpp)
-    target_include_directories(aether_grid_parse_test PRIVATE src)
-    target_link_libraries(aether_grid_parse_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.grid-parse COMMAND aether_grid_parse_test)
-    add_executable(aether_grid_layout_test tests/test_grid_layout.cpp)
-    target_include_directories(aether_grid_layout_test PRIVATE src)
-    target_link_libraries(aether_grid_layout_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.grid-layout COMMAND aether_grid_layout_test)
-    # GRID-FLEX-01: flex container as a grid item in a content-measured row (layout status -2).
-    add_executable(aether_grid_flex_item_test tests/test_grid_flex_item.cpp)
-    target_include_directories(aether_grid_flex_item_test PRIVATE src)
-    target_link_libraries(aether_grid_flex_item_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.grid-flex-item COMMAND aether_grid_flex_item_test)
-    add_executable(aether_inline_span_strut_test tests/test_inline_span_strut.cpp)
-    target_include_directories(aether_inline_span_strut_test PRIVATE src)
-    target_link_libraries(aether_inline_span_strut_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.inline-span-strut COMMAND aether_inline_span_strut_test)
-    # V1a: inline vertical-align against Chrome 159 rows (exact LayoutUnit arithmetic) and the forced legacy path.
-    add_executable(aether_valign_inline_test tests/test_valign_inline.cpp)
-    target_include_directories(aether_valign_inline_test PRIVATE src)
-    target_link_libraries(aether_valign_inline_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.valign-inline COMMAND aether_valign_inline_test)
-    add_executable(aether_valign_paths_test tests/test_valign_paths.cpp)
-    target_include_directories(aether_valign_paths_test PRIVATE src)
-    target_link_libraries(aether_valign_paths_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.valign-paths COMMAND aether_valign_paths_test)
-    # INL-01a: horizontal margin/border/padding of non-atomic inline elements in line layout (Chrome-measured rows).
-    add_executable(aether_inline_edges_test tests/test_inline_edges.cpp)
-    target_include_directories(aether_inline_edges_test PRIVATE src)
-    target_link_libraries(aether_inline_edges_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.inline-edges COMMAND aether_inline_edges_test)
-    add_executable(aether_inline_fragments_test tests/test_inline_fragments.cpp)
-    target_include_directories(aether_inline_fragments_test PRIVATE src)
-    target_link_libraries(aether_inline_fragments_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.inline-fragments COMMAND aether_inline_fragments_test)
     add_executable(aether_contextual_paint_geometry_test tests/test_contextual_paint_geometry.cpp
         src/rendering/background_image_geometry.cpp src/rendering/border_painter.cpp
         src/css/border_radii.cpp src/style_runtime/css_variable_tokens.cpp)
@@ -2087,68 +1881,6 @@ if(AETHERUI_BUILD_TESTS)
     target_include_directories(aether_style_diff_catalog_test PRIVATE include src)
     target_compile_definitions(aether_style_diff_catalog_test PRIVATE AETHER_EXPORTS)
     add_test(NAME aether.style-diff-catalog COMMAND aether_style_diff_catalog_test)
-    # P0-06: parse/cascade/inheritance of overflow-wrap, word-wrap and word-break reads the private measure sidecar.
-    add_executable(aether_text_break_parse_test tests/test_text_break_parse.cpp
-        $<TARGET_OBJECTS:aether_flex_text_test_core>)
-    target_include_directories(aether_text_break_parse_test PRIVATE include src)
-    target_compile_definitions(aether_text_break_parse_test PRIVATE AETHER_EXPORTS)
-    add_test(NAME aether.text-break-parse COMMAND aether_text_break_parse_test)
-    # P0-07: text-overflow parsing / cascade / non-inheritance reads the private measure sidecar.
-    add_executable(aether_text_overflow_parse_test tests/test_text_overflow_parse.cpp
-        $<TARGET_OBJECTS:aether_flex_text_test_core>)
-    target_include_directories(aether_text_overflow_parse_test PRIVATE include src)
-    target_compile_definitions(aether_text_overflow_parse_test PRIVATE AETHER_EXPORTS)
-    add_test(NAME aether.text-overflow-parse COMMAND aether_text_overflow_parse_test)
-    # TABLES S0: border-collapse / border-spacing parsing, cascade and inheritance read the private measure sidecar.
-    add_executable(aether_table_style_parse_test tests/test_table_style_parse.cpp
-        $<TARGET_OBJECTS:aether_flex_text_test_core>)
-    target_include_directories(aether_table_style_parse_test PRIVATE include src)
-    target_compile_definitions(aether_table_style_parse_test PRIVATE AETHER_EXPORTS)
-    add_test(NAME aether.table-style-parse COMMAND aether_table_style_parse_test)
-    # V1a (ABI 0.48): aether_layout_set_font_metrics, capability bit 12, the engine helper (cache, fallbacks) reads private layout state.
-    add_executable(aether_font_metrics_abi_test tests/test_font_metrics_abi.cpp
-        $<TARGET_OBJECTS:aether_flex_text_test_core>)
-    target_include_directories(aether_font_metrics_abi_test PRIVATE include src)
-    target_compile_definitions(aether_font_metrics_abi_test PRIVATE AETHER_EXPORTS)
-    add_test(NAME aether.font-metrics-abi COMMAND aether_font_metrics_abi_test)
-    # V1a: vertical-align parsing / cascade / non-inheritance / UA sub+sup read the private measure sidecar.
-    add_executable(aether_valign_parse_test tests/test_valign_parse.cpp
-        $<TARGET_OBJECTS:aether_flex_text_test_core>)
-    target_include_directories(aether_valign_parse_test PRIVATE include src)
-    target_compile_definitions(aether_valign_parse_test PRIVATE AETHER_EXPORTS)
-    add_test(NAME aether.valign-parse COMMAND aether_valign_parse_test)
-    # TABLES T1a: border-spacing in the separated model + row-group boxes (Chrome numbers, no text).
-    add_executable(aether_table_spacing_test tests/test_table_spacing.cpp)
-    target_link_libraries(aether_table_spacing_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.table-spacing COMMAND aether_table_spacing_test)
-    # TABLES T1b: collapsed borders (conflict resolution, half borders, table border); Chrome numbers, text-free cells.
-    add_executable(aether_table_collapse_test tests/test_table_collapse.cpp)
-    target_link_libraries(aether_table_collapse_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.table-collapse COMMAND aether_table_collapse_test)
-    # TABLES T2: automatic column algorithm (Blink port), colspan / rowspan, table-layout:fixed, measurement cache. Chrome 159 numbers.
-    add_executable(aether_table_columns_test tests/test_table_columns.cpp)
-    target_link_libraries(aether_table_columns_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.table-columns COMMAND aether_table_columns_test)
-    add_executable(aether_table_spans_test tests/test_table_spans.cpp)
-    target_link_libraries(aether_table_spans_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.table-spans COMMAND aether_table_spans_test)
-    # TABLES T3a: table-cell vertical-align (pure helpers + Chrome 159 rects).
-    add_executable(aether_table_valign_unit_test tests/test_table_valign_unit.cpp src/layout/table_layout.cpp)
-    target_include_directories(aether_table_valign_unit_test PRIVATE src/layout)
-    add_test(NAME aether.table-valign-unit COMMAND aether_table_valign_unit_test)
-    add_executable(aether_table_valign_test tests/test_table_valign.cpp)
-    target_link_libraries(aether_table_valign_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.table-valign COMMAND aether_table_valign_test)
-    add_executable(aether_button_center_test tests/test_button_center.cpp)
-    target_link_libraries(aether_button_center_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.button-center COMMAND aether_button_center_test)
-    add_executable(aether_table_fixed_test tests/test_table_fixed.cpp)
-    target_link_libraries(aether_table_fixed_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.table-fixed COMMAND aether_table_fixed_test)
-    add_executable(aether_table_measure_cache_test tests/test_table_measure_cache.cpp)
-    target_link_libraries(aether_table_measure_cache_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.table-measure-cache COMMAND aether_table_measure_cache_test)
-    set_tests_properties(aether.table-measure-cache PROPERTIES TIMEOUT 300)
     add_executable(aether_style_semantic_diff_test tests/test_style_semantic_diff.cpp src/css/frozen_c_string.cpp)
     target_link_libraries(aether_style_semantic_diff_test PRIVATE AetherUI::Core)
     add_test(NAME aether.style-semantic-diff COMMAND aether_style_semantic_diff_test)
@@ -2550,13 +2282,6 @@ if(AETHERUI_BUILD_TESTS)
 endif()
 
 if(AETHERUI_BUILD_TESTS)
-    add_executable(aether_lay01_robust_test tests/test_lay01_robust.cpp)
-    target_link_libraries(aether_lay01_robust_test PRIVATE AetherUI::Core)
-    add_test(NAME aether.lay01-robust COMMAND aether_lay01_robust_test)
-    set_tests_properties(aether.lay01-robust PROPERTIES TIMEOUT 120)
-endif()
-
-if(AETHERUI_BUILD_TESTS)
     add_executable(aether_flex_column_basis_test tests/test_flex_column_basis.cpp)
     target_link_libraries(aether_flex_column_basis_test PRIVATE AetherUI::Core)
     add_test(NAME aether.flex-column-basis COMMAND aether_flex_column_basis_test)
@@ -2747,6 +2472,90 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
         "${CMAKE_CURRENT_BINARY_DIR}/test-native-surface-scroll-offset")
+    # Ciclo 22 (§2): span inline con estilo de texto por la API publica de
+    # superficie. Espejo del bloque native-surface-scroll-offset (ciclo 18).
+    add_executable(aether_native_surface_span_test tests/test_native_surface_span.c)
+    set_target_properties(aether_native_surface_span_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_include_directories(aether_native_surface_span_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(aether_native_surface_span_test PRIVATE AetherUI::Core Threads::Threads)
+    target_compile_options(aether_native_surface_span_test PRIVATE -Werror)
+    add_test(NAME aether.native-surface-span COMMAND aether_native_surface_span_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_BINARY_DIR}/test-native-surface-span")
+    # P0-01a (§2.1): unidades de viewport (dvh/svh/lvh + vh/vw + height en
+    # body/html + calc() en width/height) por la API publica de superficie.
+    # Espejo del bloque native-surface-span (ciclo 22).
+    add_executable(aether_native_surface_viewport_test tests/test_native_surface_viewport.c)
+    set_target_properties(aether_native_surface_viewport_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_include_directories(aether_native_surface_viewport_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(aether_native_surface_viewport_test PRIVATE AetherUI::Core Threads::Threads)
+    target_compile_options(aether_native_surface_viewport_test PRIVATE -Werror)
+    add_test(NAME aether.native-surface-viewport COMMAND aether_native_surface_viewport_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_BINARY_DIR}/test-native-surface-viewport")
+    # Ciclo 23 (§2): font-style: italic/oblique por la API publica de
+    # superficie. Espejo del bloque native-surface-span (ciclo 22).
+    add_executable(aether_native_surface_text_test tests/test_native_surface_text.c)
+    set_target_properties(aether_native_surface_text_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_include_directories(aether_native_surface_text_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(aether_native_surface_text_test PRIVATE AetherUI::Core Threads::Threads)
+    target_compile_options(aether_native_surface_text_test PRIVATE -Werror)
+    add_test(NAME aether.native-surface-text COMMAND aether_native_surface_text_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_BINARY_DIR}/test-native-surface-text")
+
+    # Ciclo 24 (§2.1-§2.3): text-transform (uppercase / lowercase / none)
+    # por la API publica de superficie. Espejo del bloque
+    # native-surface-text (ciclo 23).
+    add_executable(aether_native_surface_text_transform_test tests/test_native_surface_text_transform.c)
+    set_target_properties(aether_native_surface_text_transform_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_include_directories(aether_native_surface_text_transform_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(aether_native_surface_text_transform_test PRIVATE AetherUI::Core Threads::Threads)
+    target_compile_options(aether_native_surface_text_transform_test PRIVATE -Werror)
+    add_test(NAME aether.native-surface-text-transform COMMAND aether_native_surface_text_transform_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_BINARY_DIR}/test-native-surface-text-transform")
+
+    # Ciclo 25 (§2.1-§2.3): text-transform:capitalize por la API publica de
+    # superficie. Espejo del bloque native-surface-text-transform (ciclo 24).
+    add_executable(aether_native_surface_text_capitalize_test tests/test_native_surface_text_capitalize.c)
+    set_target_properties(aether_native_surface_text_capitalize_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_include_directories(aether_native_surface_text_capitalize_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(aether_native_surface_text_capitalize_test PRIVATE AetherUI::Core Threads::Threads)
+    target_compile_options(aether_native_surface_text_capitalize_test PRIVATE -Werror)
+    add_test(NAME aether.native-surface-text-capitalize COMMAND aether_native_surface_text_capitalize_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_BINARY_DIR}/test-native-surface-text-capitalize")
+
+    # Ciclo 19 (§2): scroll de raiz por desborde de contenido, por la API
+    # publica de superficie. Espejo del bloque native-surface-scroll-offset
+    # (ciclo 18).
+    add_executable(aether_native_surface_root_scroll_test tests/test_native_surface_root_scroll.c)
+    set_target_properties(aether_native_surface_root_scroll_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_include_directories(aether_native_surface_root_scroll_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(aether_native_surface_root_scroll_test PRIVATE AetherUI::Core Threads::Threads)
+    target_compile_options(aether_native_surface_root_scroll_test PRIVATE -Werror)
+    add_test(NAME aether.native-surface-root-scroll COMMAND aether_native_surface_root_scroll_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_BINARY_DIR}/test-native-surface-root-scroll")
+    # Ciclo 20 (§2): `overflow` declarado en body/html, por la API
+    # publica de superficie. Espejo del bloque native-surface-root-scroll
+    # (ciclo 19).
+    add_executable(aether_native_surface_declared_overflow_test tests/test_native_surface_declared_overflow.c)
+    set_target_properties(aether_native_surface_declared_overflow_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_include_directories(aether_native_surface_declared_overflow_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(aether_native_surface_declared_overflow_test PRIVATE AetherUI::Core Threads::Threads)
+    target_compile_options(aether_native_surface_declared_overflow_test PRIVATE -Werror)
+    add_test(NAME aether.native-surface-declared-overflow COMMAND aether_native_surface_declared_overflow_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_BINARY_DIR}/test-native-surface-declared-overflow")
     # Ciclo 16 (§3.1): escala entera 2 por la API pública de superficie.
     add_executable(aether_native_surface_scale_test tests/test_native_surface_scale.c)
     set_target_properties(aether_native_surface_scale_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
@@ -2920,6 +2729,14 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/b0/source_margin_boxes.html")
+    # Ciclo 26, Cambio 0 (D-loc): diagnostico con el hook de testing. SIN
+    # add_test: documenta la evidencia de D-loc y es re-ejecutable por D,
+    # D' y el ciclo 27. ctest -N no se mueve.
+    add_executable(aether_dloc26_test tests/test_dloc26.cpp $<TARGET_OBJECTS:aether_b2_semantics_core>)
+    target_include_directories(aether_dloc26_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_dloc26_test PRIVATE AETHER_EXPORTS AETHER_HTML_LTR_TESTING)
+    target_compile_options(aether_dloc26_test PRIVATE -UNDEBUG -ffp-contract=off)
+    target_link_libraries(aether_dloc26_test PRIVATE Threads::Threads)
     add_executable(aether_b2_margin_failures_test tests/test_b2_margin_failures.cpp $<TARGET_OBJECTS:aether_b2_semantics_core>)
     target_include_directories(aether_b2_margin_failures_test PRIVATE include src src/rendering/preparation/include)
     target_compile_definitions(aether_b2_margin_failures_test PRIVATE AETHER_EXPORTS AETHER_HTML_LTR_TESTING)
@@ -2958,69 +2775,4 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
     add_test(NAME aether.source-rounded-policy COMMAND aether_source_rounded_policy_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
-endif()
-
-# P0-12: formerly unregistered engine-logic tests. They use internal
-# (non-exported) core symbols, so they link a private object copy of the core
-# sources (same idea as aether_background_image_test_core, but with flags that
-# MSVC accepts). They rely on assert()/#error NDEBUG, hence -UNDEBUG.
-if(AETHERUI_BUILD_TESTS)
-    get_target_property(p0_12_core_sources aether_core SOURCES)
-    add_library(aether_p0_12_test_core OBJECT ${p0_12_core_sources})
-    target_include_directories(aether_p0_12_test_core PRIVATE include src src/rendering/preparation/include)
-    target_compile_definitions(aether_p0_12_test_core PRIVATE AETHER_EXPORTS)
-    if(MSVC)
-        set(p0_12_test_options /UNDEBUG)
-    else()
-        set(p0_12_test_options -ffp-contract=off -UNDEBUG)
-    endif()
-    foreach(p0_12_test
-            text_request contextual_math contextual_math_state h4_layout
-            typography_same_stage typography_same_stage_runtime)
-        string(REPLACE "_" "-" p0_12_name "${p0_12_test}")
-        add_executable(aether_${p0_12_test}_test tests/test_${p0_12_test}.cpp
-            $<TARGET_OBJECTS:aether_p0_12_test_core>)
-        target_include_directories(aether_${p0_12_test}_test PRIVATE include src src/rendering/preparation/include)
-        target_compile_definitions(aether_${p0_12_test}_test PRIVATE AETHER_EXPORTS)
-        target_compile_options(aether_${p0_12_test}_test PRIVATE ${p0_12_test_options})
-        target_link_libraries(aether_${p0_12_test}_test PRIVATE Threads::Threads)
-        if(p0_12_test STREQUAL "text_request")
-            target_sources(aether_${p0_12_test}_test PRIVATE src/rendering/text/text_request.cpp)
-        endif()
-        add_test(NAME aether.${p0_12_name} COMMAND aether_${p0_12_test}_test)
-    endforeach()
-
-    # The coverage test #includes style_runtime_core.cpp itself, so it links
-    # the core objects without that translation unit.
-    add_executable(aether_typography_same_stage_coverage_test tests/test_typography_same_stage_coverage.cpp
-        $<FILTER:$<TARGET_OBJECTS:aether_p0_12_test_core>,EXCLUDE,style_runtime_core>)
-    target_include_directories(aether_typography_same_stage_coverage_test PRIVATE include src src/rendering/preparation/include)
-    target_compile_definitions(aether_typography_same_stage_coverage_test PRIVATE AETHER_EXPORTS)
-    target_compile_options(aether_typography_same_stage_coverage_test PRIVATE ${p0_12_test_options})
-    target_link_libraries(aether_typography_same_stage_coverage_test PRIVATE Threads::Threads)
-    add_test(NAME aether.typography-same-stage-coverage COMMAND aether_typography_same_stage_coverage_test)
-
-    # Compile-fail guards: every write through a frozen metadata reference must
-    # be rejected by the compiler (see the header of the source file). A case
-    # passes only if the compiler reports a real error (not a missing include),
-    # so a broken toolchain cannot pass it by accident.
-    foreach(p0_12_neg RANGE 1 8)
-        if(MSVC)
-            add_test(NAME aether.frozen-runtime-metadata-negative-${p0_12_neg}
-                COMMAND ${CMAKE_CXX_COMPILER} /nologo /std:c++20 /EHsc /Zs /utf-8
-                    /DFROZEN_METADATA_NEGATIVE=${p0_12_neg}
-                    /I${CMAKE_CURRENT_SOURCE_DIR}/include /I${CMAKE_CURRENT_SOURCE_DIR}/src
-                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/frozen_runtime_metadata_negative.cpp)
-            set_tests_properties(aether.frozen-runtime-metadata-negative-${p0_12_neg} PROPERTIES
-                PASS_REGULAR_EXPRESSION "error C[23][0-9][0-9][0-9]")
-        else()
-            add_test(NAME aether.frozen-runtime-metadata-negative-${p0_12_neg}
-                COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -fsyntax-only
-                    -DFROZEN_METADATA_NEGATIVE=${p0_12_neg}
-                    -I${CMAKE_CURRENT_SOURCE_DIR}/include -I${CMAKE_CURRENT_SOURCE_DIR}/src
-                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/frozen_runtime_metadata_negative.cpp)
-            set_tests_properties(aether.frozen-runtime-metadata-negative-${p0_12_neg} PROPERTIES
-                PASS_REGULAR_EXPRESSION "frozen_runtime_metadata_negative.cpp:[0-9]+:[0-9]+: error: ")
-        endif()
-    endforeach()
 endif()

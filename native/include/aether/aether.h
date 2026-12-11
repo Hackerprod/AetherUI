@@ -27,7 +27,7 @@ extern "C" {
  * ABI 1.0, a major-version change denotes an incompatible ABI.
  */
 #define AETHER_ABI_VERSION_MAJOR 0u
-#define AETHER_ABI_VERSION_MINOR 50u
+#define AETHER_ABI_VERSION_MINOR 39u
 #define AETHER_ABI_VERSION_PATCH 0u
 
 #define AETHER_ABI_VERSION_MAKE(major, minor, patch) \
@@ -47,21 +47,6 @@ typedef uint64_t aether_capabilities_t;
    cascade API; it does not advertise legacy or experimental CSS entrypoints. */
 #define AETHER_CAPABILITY_NATIVE_SURFACE (UINT64_C(1) << 7)
 #define AETHER_CAPABILITY_NATIVE_HTML_LTR (UINT64_C(1) << 8)
-/* aether_layout_set_text_measure_options (aether_contextual_layout.h), ABI 0.41. */
-#define AETHER_CAPABILITY_TEXT_MEASURE_OPTIONS (UINT64_C(1) << 9)
-/* @font-face face table, host load state and the used font family
-   (aether_style_runtime_font_face_*, aether_computed_style_t.font_used_family), ABI 0.42. */
-#define AETHER_CAPABILITY_FONT_FACES (UINT64_C(1) << 10)
-/* aether_layout_set_scrollbar_model (aether_contextual_layout.h): classic, layout-taking scrollbars, ABI 0.47. */
-#define AETHER_CAPABILITY_SCROLLBAR_MODEL (UINT64_C(1) << 11)
-/* aether_layout_set_font_metrics (aether_contextual_layout.h): host font ascent / descent / x-height for `vertical-align`, ABI 0.48. */
-#define AETHER_CAPABILITY_FONT_METRICS (UINT64_C(1) << 12)
-/* aether_layout_result_get_inline_fragment_count / aether_layout_result_get_inline_fragment: the per-line rectangles of non-atomic inline
-   elements (INL-01b), ABI 0.49. */
-#define AETHER_CAPABILITY_INLINE_FRAGMENTS (UINT64_C(1) << 13)
-/* aether_text_edit.h: single-line text editing, a document-independent state transformer (aether_text_edit_apply) plus caret paint and
-   geometry on the display-list builder (aether_display_list_builder_set_text_edit_view / _text_edit_*), TEXT-EDIT P1, ABI 0.50. */
-#define AETHER_CAPABILITY_TEXT_EDIT (UINT64_C(1) << 14)
 #define AETHER_CAPABILITY_DOM           (UINT64_C(1) << 0)
 #define AETHER_CAPABILITY_STYLE_RUNTIME (UINT64_C(1) << 1)
 #define AETHER_CAPABILITY_LAYOUT        (UINT64_C(1) << 2)
@@ -174,15 +159,10 @@ typedef enum {
     AETHER_CSS_UNIT_REM,
     AETHER_CSS_UNIT_VW,
     AETHER_CSS_UNIT_VH,
-    AETHER_CSS_UNIT_LINEAR,
-    /* Appended in ABI 0.39: min(vw, vh) / max(vw, vh) percentages of the
-       viewport (CSS "vmin"/"vmax"). The dynamic/small/large viewport units
-       dvh/svh/lvh (and dvw/svw/lvw) are accepted by the parsers and map to
-       VH/VW because the engine has a single static viewport. VMIN/VMAX cannot
-       be folded into the LINEAR form, so calc() with them is not representable
-       by aether_css_length_try_parse. */
-    AETHER_CSS_UNIT_VMIN,
-    AETHER_CSS_UNIT_VMAX
+    AETHER_CSS_UNIT_DVH,
+    AETHER_CSS_UNIT_SVH,
+    AETHER_CSS_UNIT_LVH,
+    AETHER_CSS_UNIT_LINEAR
 } aether_css_unit_t;
 
 typedef struct {
@@ -393,23 +373,7 @@ typedef enum {
     AETHER_DISPLAY_TABLE_ROW,
     AETHER_DISPLAY_TABLE_CELL,
     // Appended for ABI stability. Bounded HTML flex-wrapper profile.
-    AETHER_DISPLAY_CONTENTS,
-    // Appended in ABI 0.40: computed values only. Layout treats all five as block
-    // (row groups are transparent to table layout; markers/captions are not laid out yet).
-    AETHER_DISPLAY_LIST_ITEM,           // 10
-    AETHER_DISPLAY_TABLE_ROW_GROUP,     // 11
-    AETHER_DISPLAY_TABLE_HEADER_GROUP,  // 12
-    AETHER_DISPLAY_TABLE_FOOTER_GROUP,  // 13
-    AETHER_DISPLAY_TABLE_CAPTION,       // 14
-    // Appended in ABI 0.43 (P0-05): the inline-level flex container. Computed value `inline-flex`; layout
-    // lays it out as a flex container that takes part in an inline formatting context as an atomic inline
-    // box, and blockifies it to `flex` when it is absolutely positioned.
-    AETHER_DISPLAY_INLINE_FLEX,         // 15
-    // Appended in ABI 0.44 (P0-04): the block-level grid container. Computed value `grid`; layout runs the CSS Grid
-    // Layout 1 track sizing and placement algorithms (explicit and implicit tracks, spans, gaps, alignment). The
-    // track lists and placement live in a private style sidecar, not in this struct. `inline-grid` is not supported
-    // (the declaration is dropped like any unsupported value).
-    AETHER_DISPLAY_GRID                 // 16
+    AETHER_DISPLAY_CONTENTS
 } aether_display_kind_t;
 
 typedef enum {
@@ -435,19 +399,14 @@ typedef enum {
     AETHER_JUSTIFY_FLEX_START = AETHER_JUSTIFY_START,
     AETHER_JUSTIFY_FLEX_END = AETHER_JUSTIFY_END,
     AETHER_JUSTIFY_LOGICAL_START = 4,
-    AETHER_JUSTIFY_LOGICAL_END = 5,
-    /* Appended in ABI 0.45 (P0-05b): flex space-around / space-evenly (the grid keyword still travels in the sidecar). */
-    AETHER_JUSTIFY_SPACE_AROUND = 6,
-    AETHER_JUSTIFY_SPACE_EVENLY = 7
+    AETHER_JUSTIFY_LOGICAL_END = 5
 } aether_justify_content_t;
 
 typedef enum {
     AETHER_ALIGN_STRETCH = 0,
     AETHER_ALIGN_START,
     AETHER_ALIGN_CENTER,
-    AETHER_ALIGN_END,
-    /* Appended in ABI 0.45 (P0-05b): first-baseline alignment (flex rows only; elsewhere it behaves as start). */
-    AETHER_ALIGN_BASELINE
+    AETHER_ALIGN_END
 } aether_align_items_t;
 
 /* align-self has the same resolved values as align-items, plus auto to inherit the
@@ -458,8 +417,7 @@ typedef enum {
     AETHER_ALIGN_SELF_STRETCH = AETHER_ALIGN_STRETCH,
     AETHER_ALIGN_SELF_START = AETHER_ALIGN_START,
     AETHER_ALIGN_SELF_CENTER = AETHER_ALIGN_CENTER,
-    AETHER_ALIGN_SELF_END = AETHER_ALIGN_END,
-    AETHER_ALIGN_SELF_BASELINE = AETHER_ALIGN_BASELINE /* appended in ABI 0.45 (P0-05b) */
+    AETHER_ALIGN_SELF_END = AETHER_ALIGN_END
 } aether_align_self_t;
 
 typedef enum {
@@ -479,6 +437,15 @@ typedef enum {
     AETHER_TEXT_TRANSFORM_UPPERCASE,
     AETHER_TEXT_TRANSFORM_LOWERCASE
 } aether_text_transform_t;
+
+/* Ciclo 23 (Cambio 1(a)): estilo de la fuente (CSS Fonts 4 font-style).
+   Valores: normal / italic / oblique (oblique es sintetica en el
+   rasterizador, igual que italic). */
+typedef enum {
+    AETHER_FONT_STYLE_NORMAL = 0,
+    AETHER_FONT_STYLE_ITALIC,
+    AETHER_FONT_STYLE_OBLIQUE
+} aether_font_style_t;
 
 /* CSS Text Level 3 white-space processing.  This remains a computed-style
    value because inline layout, intrinsic sizing, and display-list text runs
@@ -616,6 +583,7 @@ typedef struct {
     int32_t           text_align;
     int32_t           text_transform;
     int32_t           white_space;
+    int32_t           font_style; /* Ciclo 23 (Cambio 1(b)): despues de white_space para no desplazar los campos anteriores. */
 
     /* Misc */
     int32_t           overflow_x;
@@ -643,21 +611,6 @@ typedef struct {
     float             transition_duration;
     float             transition_delay;
     int32_t           transition_timing;
-
-    /* Appended in ABI 0.42 (computed values only, never inherited): the family that text of this
-       element is measured and painted with. Empty = use font_family. Otherwise either
-       "@aether-face:<id>" (an @font-face face whose host state is loaded; <id> is
-       aether_font_face_info_t.face_id) or a family name chosen from the font-family list (the first
-       name the host font probe accepts). With no @font-face rule and no probe it is always empty. */
-    char              font_used_family[64];
-
-    /* Appended in ABI 0.46 (inherited, computed value): letter-spacing in CSS px, `normal` = 0.
-       em/rem are resolved against the element's own final font-size and children inherit the px
-       value. The engine already adds `letter_spacing x grapheme clusters` (trailing cluster
-       included) to every text width it gets back from the host measurer; a host measurer
-       MUST NOT add it again (it may read this field, e.g. to disable ligatures). Percentages
-       and calc() containing them are rejected by the parser. */
-    float             letter_spacing;
 } aether_computed_style_t;
 
 typedef enum {
@@ -764,9 +717,6 @@ AETHER_API aether_status_t aether_css_resolve(
 AETHER_API void aether_style_map_destroy(aether_style_map_t map);
 AETHER_API aether_computed_style_handle_t aether_style_map_get(aether_style_map_t map, aether_node_t element);
 
-/* Flat host projection of a computed style. It never fails because a value lives in private layout state
-   (intrinsic-size keywords, contextual math, order, direction, writing-mode): those lengths are reported at their
-   CSS initial value (auto / 0) and layout keeps reading the exact value from the style map (LAY-01). */
 AETHER_API aether_status_t aether_computed_style_copy(aether_computed_style_handle_t handle, aether_computed_style_t* out);
 AETHER_API void            aether_computed_style_handle_destroy(aether_computed_style_handle_t handle);
 
@@ -864,34 +814,6 @@ AETHER_API void aether_layout_result_destroy(aether_layout_result_t result);
 AETHER_API aether_layout_box_t aether_layout_result_get_root(aether_layout_result_t result);
 // Returns null for an element without a generated box (including admitted display:contents).
 AETHER_API aether_layout_box_t aether_layout_result_find_primary_box(aether_layout_result_t result, aether_node_t element);
-/* Inline box fragments (ABI 0.49, AETHER_CAPABILITY_INLINE_FRAGMENTS). A non-atomic inline element (span, a, code, ..., and <br>) has no layout box:
-   the engine flattens its text into text boxes of the block. For hosts that opted in (aether_layout_set_text_measure_options with
-   NORMAL_LINE_HEIGHT_NEGATIVE | INLINE_FRAGMENTS) the result also keeps what Blink keeps for such an element: one rectangle per line, the quads of
-   Element::getClientRects() (core/layout/layout_inline.cc:404-475). A boxed inline (decoration, padding, margin, an atomic child, a child with another
-   font / vertical-align / margin) is the font content box of ITS font (rounded ascent + descent, never the line-height) widened by its vertical border +
-   padding (core/layout/inline/inline_box_state.cc:527-583), horizontally the span of its first and last leaf widened by its own and the nested boxes'
-   margin / border / padding (:905-985); a culled inline is the union of its children; the collapsible space at the end of a line takes no room
-   (inline/line_breaker.cc:2650-2700); a <br> is a zero-width rectangle of the enclosing font. getBoundingClientRect() is the fold of the rectangles with
-   gfx::RectF::Union (an empty rectangle is replaced by the next one and ignored otherwise: ui/gfx/geometry/rect_f.cc:135-144,
-   core/dom/element.cc:3642-3668). Rectangles are in the coordinate space of the layout boxes and are resolved when read, so they follow every later shift of the
-   block's children (centring, table cells, flex / grid items). Nothing is published for an element that contains a block, for an empty box without any
-   content on a line, for an atomic inline / replaced element (use its layout box), or by a host that did not opt in: the count is then 0.
-   `size` of the out struct must be at least sizeof(aether_inline_fragment_t). border / padding are sliced like `box-decoration-break: slice`: the
-   start side only in the first fragment, the end side only in the last. `flags`: AETHER_INLINE_FRAGMENT_*. `line` is the line index inside the inline run. */
-#define AETHER_INLINE_FRAGMENT_FIRST 1u    /* first fragment of the element: it carries the start edge */
-#define AETHER_INLINE_FRAGMENT_LAST 2u     /* last fragment of the element: it carries the end edge */
-#define AETHER_INLINE_FRAGMENT_BOXED 4u    /* Blink creates a box fragment for the element; otherwise the rectangle is the union of its children */
-#define AETHER_INLINE_FRAGMENT_BR 8u       /* the control item of a <br> */
-typedef struct aether_inline_fragment_s {
-    uint32_t size;
-    aether_rectf border_box;
-    aether_thicknessf border;
-    aether_thicknessf padding;
-    uint32_t flags;
-    uint32_t line;
-} aether_inline_fragment_t;
-AETHER_API int32_t aether_layout_result_get_inline_fragment_count(aether_layout_result_t result, aether_node_t element);
-AETHER_API aether_status_t aether_layout_result_get_inline_fragment(aether_layout_result_t result, aether_node_t element, int32_t index, aether_inline_fragment_t* out);
 /* DOM hit queries use each eligible owner's BorderBox (border, padding and
    content), excluding margins. Rect edges remain inclusive. Descendants may
    extend beyond an overflow-visible ancestor. Points are logical input
@@ -1001,9 +923,9 @@ typedef struct {
            They differ for clipped/repeated CSS gradient tiles. */
         struct { aether_rectf rect; aether_corner_radii radii; aether_rectf gradient_rect; aether_linear_gradient gradient; float opacity; } fill_rounded_rect_gradient;
         struct { aether_rectf rect; aether_corner_radii radii; float stroke_width; aether_color_rgba color; } stroke_rounded_rect;
-        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_color_rgba color; aether_bool_t wrap; float letter_spacing; /* ABI 0.46, px, added after every cluster */ } draw_text;
-        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_linear_gradient gradient; float opacity; float letter_spacing; /* ABI 0.46 */ } draw_text_gradient;
-        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_shadow shadow; aether_bool_t wrap; float letter_spacing; /* ABI 0.46 */ } draw_text_shadow;
+        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_color_rgba color; aether_bool_t wrap; } draw_text;
+        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_linear_gradient gradient; float opacity; } draw_text_gradient;
+        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_shadow shadow; aether_bool_t wrap; } draw_text_shadow;
         struct { aether_rectf rect; aether_corner_radii radii; } push_clip;
         struct { aether_rectf outer_rect; aether_corner_radii outer_radii;
                  aether_rectf inner_rect; aether_corner_radii inner_radii;
@@ -1338,70 +1260,6 @@ AETHER_API aether_status_t aether_style_runtime_update_resolved_style_map(
     int32_t node_count);
 
 AETHER_API void aether_style_runtime_clear_cache(aether_style_runtime_t runtime);
-
-/* ── @font-face (ABI 0.42, AETHER_CAPABILITY_FONT_FACES) ──────────────
- * The engine parses @font-face rules into a face table and selects the face for a computed
- * font-family/weight/style (CSS Fonts 4). It never reads font bytes: the host enumerates the table,
- * loads the first supported src of each face, registers it under the token "@aether-face:<face_id>"
- * and reports the result with aether_style_runtime_font_face_set_state. Text of an element uses
- * aether_computed_style_t.font_used_family.
- *
- * Face ids are allocated from a monotonic per-runtime counter and are never reused, so they stay
- * valid across stylesheet additions and removals. The table lists the faces currently in effect in
- * cascade order (@media conditions are evaluated against the runtime environment; later faces win
- * ties). aether_style_runtime_font_face_table_version changes whenever the set of effective faces
- * changes. Strings returned by get/get_src stay valid while the stylesheet that declared the face
- * lives. Owner thread only; none of these calls re-enters the runtime or calls back, except the
- * probe, which is invoked synchronously from resolve and must not call into the runtime.
- *
- * set_state invalidates computed styles exactly like add_stylesheet (cached node states are
- * dropped, the next resolve is a full resolve): set the state of every face, then resolve once. */
-#define AETHER_FONT_FACE_STATE_UNAVAILABLE 0u  /* not loaded yet (initial) */
-#define AETHER_FONT_FACE_STATE_LOADED      1u
-#define AETHER_FONT_FACE_STATE_FAILED      2u
-#define AETHER_FONT_FACE_STYLE_NORMAL      0
-#define AETHER_FONT_FACE_STYLE_ITALIC      1
-#define AETHER_FONT_FACE_STYLE_OBLIQUE     2
-#define AETHER_FONT_FACE_SRC_URL           0   /* url(...), as written; the host resolves it */
-#define AETHER_FONT_FACE_SRC_LOCAL         1   /* local(name): recorded, never loaded by the engine */
-
-typedef struct {
-    uint32_t    struct_size;     /* in: sizeof(aether_font_face_info_t) */
-    uint32_t    face_id;
-    const char* family;          /* as declared */
-    int32_t     weight_lo, weight_hi; /* font-weight descriptor, 1..1000 (a single value has lo == hi) */
-    int32_t     style;           /* AETHER_FONT_FACE_STYLE_* */
-    uint32_t    src_count;
-    uint32_t    state;           /* AETHER_FONT_FACE_STATE_* */
-    const char* unicode_range;   /* canonical text, or NULL when none (stored, not applied by layout) */
-} aether_font_face_info_t;
-
-typedef struct {
-    uint32_t    struct_size;     /* in: sizeof(aether_font_face_src_t) */
-    int32_t     kind;            /* AETHER_FONT_FACE_SRC_* */
-    const char* url_or_name;
-    const char* format;          /* lowercase format() hint, or NULL */
-    int32_t     supported;       /* 1 = ttf/otf the host may load; woff/woff2/svg/eot and local() are 0 */
-} aether_font_face_src_t;
-
-AETHER_API uint32_t        aether_style_runtime_font_face_table_version(aether_style_runtime_t runtime);
-AETHER_API uint32_t        aether_style_runtime_font_face_count(aether_style_runtime_t runtime);
-AETHER_API aether_status_t aether_style_runtime_font_face_get(
-    aether_style_runtime_t runtime, uint32_t index, aether_font_face_info_t* out_info);
-AETHER_API aether_status_t aether_style_runtime_font_face_get_src(
-    aether_style_runtime_t runtime, uint32_t index, uint32_t src_index, aether_font_face_src_t* out_src);
-/* state: AETHER_FONT_FACE_STATE_LOADED or _FAILED (or _UNAVAILABLE to reset). An unchanged state is a no-op. */
-AETHER_API aether_status_t aether_style_runtime_font_face_set_state(
-    aether_style_runtime_t runtime, uint32_t face_id, uint32_t state);
-
-/* Host font probe: is this family usable by the host? Asked, in font-family order, about every name
-   that is not an @font-face family, including generic keywords (system-ui, monospace ...); the host
-   answers false for names it cannot resolve (ui-* on Windows). Without a probe the first name that is
-   not an @font-face family ends the walk. Installing or replacing the probe invalidates computed
-   styles like set_state (answers are cached per probe installation). */
-typedef aether_bool_t (*aether_font_probe_fn)(const char* family_utf8, void* user_data);
-AETHER_API void aether_style_runtime_set_font_probe(
-    aether_style_runtime_t runtime, aether_font_probe_fn probe, void* user_data);
 
 /* Native bounded interaction v1. Independent of surfaces and one-shot profiles.
  * Owner-thread only; no callbacks/reentry. Values are private (no getter).

@@ -3,7 +3,6 @@
 #include "contextual_math.h"
 #include "intrinsic_size_keyword.h"
 #include "gradient_evidence.h"
-#include "grid_style.h"
 #include <memory>
 #include <unordered_map>
 #include <string>
@@ -16,14 +15,10 @@
 #include <span>
 #include <utility>
 
-#include "scrollbar_style.h"
-#include "table_style.h"
-#include "valign_style.h"
 struct document_measure_context_s {
     float viewport_width = 0, viewport_height = 0;
     float initial_font_size = 16, root_font_size = 16;
     float dpi_scale = 1;
-    bool integral_font_projection = false;   // DPI-01: B0 profile only (see style_runtime/integral_font_projection.h)
     uint64_t generation = 0, identity = 0;
 };
 enum class measure_line_height_kind_e { normal, number, absolute_css_px };
@@ -44,28 +39,11 @@ struct measure_background_size_s {
     aether_css_length x = aether_css_length_auto();
     aether_css_length y = aether_css_length_auto();
 };
-// UA-CB: bits of measure_state_s::box_flags (internal sidecar, no public ABI).
-constexpr int32_t BOX_FLAG_BLOCKIFIED_FROM_INLINE = 1;  // Blink IsOriginalDisplayInlineType (style_resolver.cc:2113)
-constexpr int32_t BOX_FLAG_APPEARANCE_NONE = 2;         // computed appearance:none (layout_theme.cc AdjustAppearanceWithAuthorStyle)
 struct measure_state_s {
     int32_t flex_order = 0;
     bool direction_rtl = false;
     aether::css::GradientEvidence background_gradient = aether::css::GradientEvidence::unproven;
     int32_t writing_mode = 0; // 0 horizontal-tb, 1 vertical-rl, 2 vertical-lr
-    // P0-06: inherited long-text breaking policy. word_break 0 normal, 1 break-all, 2 keep-all, 3 break-word;
-    // overflow_wrap 0 normal, 1 break-word, 2 anywhere.
-    int32_t word_break = 0;
-    int32_t overflow_wrap = 0;
-    // P0-07: text-overflow (0 clip, 1 ellipsis). NOT inherited: a child state starts at 0.
-    int32_t text_overflow = 0;
-    // SCROLL-GUTTER: scrollbar-width / scrollbar-gutter / scrollbar-color and the ::-webkit-scrollbar thickness. Not inherited.
-    scrollbar_style_s scrollbar;
-    // UA-CB: bit0 BLOCKIFIED_FROM_INLINE (Blink IsOriginalDisplayInlineType, style_resolver.cc:2113), bit1 APPEARANCE_NONE. Not inherited.
-    int32_t box_flags = 0;
-    // TABLES S0: border-collapse + border-spacing (both INHERITED: a child state starts with the parent's value).
-    table_style_s table_style;
-    // V1a: vertical-align. NOT inherited: a child state starts at baseline.
-    valign_style_s valign_style;
     std::shared_ptr<const document_measure_context_s> document;
     float parent_font_size = 16, self_font_size = 16;
     measure_line_height_s line_height;
@@ -78,8 +56,6 @@ struct measure_state_s {
     std::unordered_map<std::string, uint32_t> property_dependencies;
     std::unordered_map<std::string, aether::css::math_tree> contextual_lengths;
     std::unordered_map<std::string, aether::css::intrinsic_size_keyword> intrinsic_keywords;
-    // P0-04: all grid properties in one immutable value; null == every grid property at its initial value.
-    aether::css::grid_style_ref grid;
 };
 // A unit conversion observes only these numeric inputs. It never owns or
 // copies a node's lists/dependency table, and cannot mutate the document.
@@ -88,11 +64,18 @@ struct measure_inputs_s {
     float viewport_width, viewport_height;
     float initial_font_size, root_font_size;
     float dpi_scale = 1;
-    bool integral_font_projection = false;
 };
 inline measure_inputs_s measure_make_inputs(const measure_state_s& state, float self_font_size) {
     const auto& d = *state.document;
-    return {self_font_size, d.viewport_width, d.viewport_height, d.initial_font_size, d.root_font_size, d.dpi_scale, d.integral_font_projection};
+    // P0-01a (Cambio 21, D9): el viewport del documento es FISICO
+    // (el layout lo valida asi, layout_engine.cpp:2723-2724); las
+    // ramas de viewport de measure_compute_length resuelven contra
+    // CSS, asi que la escision vive aqui, en las entradas de medida,
+    // no en el env. dpi_scale fluye sin cambio: la rama PX sigue
+    // escalando y la division es identidad a dpi 1.
+    const float scale = d.dpi_scale != 0 ? d.dpi_scale : 1;
+    return {self_font_size, d.viewport_width / scale, d.viewport_height / scale,
+            d.initial_font_size, d.root_font_size, d.dpi_scale};
 }
 inline uint32_t measure_property_dependencies(const measure_state_s& state, const std::string& property) {
     const auto found = state.property_dependencies.find(property);
@@ -115,13 +98,6 @@ struct measure_property_delta_s {
     std::optional<int32_t> flex_order;
     std::optional<bool> direction_rtl;
     std::optional<int32_t> writing_mode;
-    std::optional<int32_t> word_break;
-    std::optional<int32_t> overflow_wrap;
-    std::optional<int32_t> text_overflow;
-    std::optional<scrollbar_style_s> scrollbar;
-    std::optional<int32_t> box_flags;
-    std::optional<table_style_s> table_style;
-    std::optional<valign_style_s> valign_style;
     std::optional<aether::css::GradientEvidence> background_gradient;
     std::optional<float> self_font_size;
     std::optional<measure_line_height_s> line_height;
@@ -132,8 +108,6 @@ struct measure_property_delta_s {
     // Absent key = unchanged; null tree = erase; non-null = replacement.
     std::unordered_map<std::string, aether::css::math_tree> contextual_lengths;
     std::unordered_map<std::string, aether::css::intrinsic_size_keyword> intrinsic_keywords;
-    // Engaged == the property replaced the grid sidecar (a null pointer is a valid replacement).
-    std::optional<aether::css::grid_style_ref> grid;
 };
 
 // Ephemeral, deeply const reads. A view never escapes the operation retaining
@@ -162,35 +136,11 @@ public:
         const auto i = base_->intrinsic_keywords.find(name);
         return i == base_->intrinsic_keywords.end() ? aether::css::intrinsic_size_keyword::none : i->second;
     }
-    aether::css::grid_style_ref grid() const {
-        return delta_ && delta_->grid ? *delta_->grid : base_->grid;
-    }
     aether::css::GradientEvidence background_gradient() const noexcept {
         return delta_ && delta_->background_gradient ? *delta_->background_gradient : base_->background_gradient;
     }
     int32_t writing_mode() const noexcept {
         return delta_ && delta_->writing_mode ? *delta_->writing_mode : base_->writing_mode;
-    }
-    int32_t word_break() const noexcept {
-        return delta_ && delta_->word_break ? *delta_->word_break : base_->word_break;
-    }
-    int32_t overflow_wrap() const noexcept {
-        return delta_ && delta_->overflow_wrap ? *delta_->overflow_wrap : base_->overflow_wrap;
-    }
-    int32_t text_overflow() const noexcept {
-        return delta_ && delta_->text_overflow ? *delta_->text_overflow : base_->text_overflow;
-    }
-    scrollbar_style_s scrollbar() const noexcept {
-        return delta_ && delta_->scrollbar ? *delta_->scrollbar : base_->scrollbar;
-    }
-    int32_t box_flags() const noexcept {
-        return delta_ && delta_->box_flags ? *delta_->box_flags : base_->box_flags;
-    }
-    table_style_s table_style() const noexcept {
-        return delta_ && delta_->table_style ? *delta_->table_style : base_->table_style;
-    }
-    valign_style_s valign_style() const noexcept {
-        return delta_ && delta_->valign_style ? *delta_->valign_style : base_->valign_style;
     }
     bool direction_rtl() const noexcept {
         return delta_ && delta_->direction_rtl ? *delta_->direction_rtl : base_->direction_rtl;
@@ -257,9 +207,6 @@ public:
             else target_->intrinsic_keywords.insert_or_assign(name, value);
         } else delta_->intrinsic_keywords.insert_or_assign(name, value);
     }
-    void set_grid(aether::css::grid_style_ref value) {
-        if (target_) target_->grid = std::move(value); else delta_->grid = std::move(value);
-    }
     uint32_t property_dependencies() const { return read().property_dependencies(*property_); }
     void set_property_dependencies(uint32_t flags) {
         if (target_) measure_set_property_dependencies(*target_, *property_, flags);
@@ -276,27 +223,6 @@ public:
     }
     void set_writing_mode(int32_t value) noexcept {
         if (target_) target_->writing_mode = value; else delta_->writing_mode = value;
-    }
-    void set_word_break(int32_t value) noexcept {
-        if (target_) target_->word_break = value; else delta_->word_break = value;
-    }
-    void set_overflow_wrap(int32_t value) noexcept {
-        if (target_) target_->overflow_wrap = value; else delta_->overflow_wrap = value;
-    }
-    void set_text_overflow(int32_t value) noexcept {
-        if (target_) target_->text_overflow = value; else delta_->text_overflow = value;
-    }
-    void set_scrollbar(const scrollbar_style_s& value) noexcept {
-        if (target_) target_->scrollbar = value; else delta_->scrollbar = value;
-    }
-    void set_box_flags(int32_t value) noexcept {
-        if (target_) target_->box_flags = value; else delta_->box_flags = value;
-    }
-    void set_table_style(const table_style_s& value) noexcept {
-        if (target_) target_->table_style = value; else delta_->table_style = value;
-    }
-    void set_valign_style(const valign_style_s& value) noexcept {
-        if (target_) target_->valign_style = value; else delta_->valign_style = value;
     }
     void set_direction_rtl(bool value) noexcept {
         if (target_) target_->direction_rtl = value; else delta_->direction_rtl = value;
@@ -327,8 +253,12 @@ inline uint32_t measure_source_dependencies(std::string source) {
     // Scan unit tokens so rem does not accidentally imply self font.
     for (size_t p = 0; (p = source.find("em", p)) != std::string::npos; p += 2)
         if (!p || source[p - 1] != 'r') flags |= MEASURE_SELF_FONT;
-    if (source.find("vw") != std::string::npos || source.find("vh") != std::string::npos ||
-        source.find("vmin") != std::string::npos || source.find("vmax") != std::string::npos) flags |= MEASURE_VIEWPORT;
+    if (source.find("vw") != std::string::npos || source.find("vh") != std::string::npos) flags |= MEASURE_VIEWPORT;
+    // P0-01a (Cambio 2(a)): manejo explicito por token de dvh/svh/lvh.
+    // El substring "vh" ya las cubre por accidente (C6 del plan), pero el
+    // mecanismo es este: un futuro "vha" no debe marcar VIEWPORT.
+    if (source.find("dvh") != std::string::npos || source.find("svh") != std::string::npos ||
+        source.find("lvh") != std::string::npos) flags |= MEASURE_VIEWPORT;
     return flags;
 }
 inline aether_css_length measure_compute_length(aether_css_length v, const measure_inputs_s& state) {
@@ -339,14 +269,21 @@ inline aether_css_length measure_compute_length(aether_css_length v, const measu
     case AETHER_CSS_UNIT_PX: px *= state.dpi_scale; break;
     case AETHER_CSS_UNIT_EM: px *= state.self_font_size; break;
     case AETHER_CSS_UNIT_REM: px *= state.root_font_size; break;
-    case AETHER_CSS_UNIT_VW: px *= state.viewport_width / 100.; break;
-    case AETHER_CSS_UNIT_VH: px *= state.viewport_height / 100.; break;
-    case AETHER_CSS_UNIT_VMIN: px *= std::min<double>(state.viewport_width, state.viewport_height) / 100.; break;
-    case AETHER_CSS_UNIT_VMAX: px *= std::max<double>(state.viewport_width, state.viewport_height) / 100.; break;
+    case AETHER_CSS_UNIT_VW: px *= state.viewport_width / 100. * state.dpi_scale; break;
+    case AETHER_CSS_UNIT_VH: px *= state.viewport_height / 100. * state.dpi_scale; break;
+    // P0-01a (Cambio 2(b)): dvh/svh/lvh comparten la rama VH (viewport
+    // estatico, L4). Sin estos casos, un DVH caeria en default: break y
+    // pasaria como px sin resolver (valor del coeficiente).
+    // P0-01a (Cambio 8, D2): las ramas de viewport escalan por dpi_scale,
+    // como la rama PX; sin ello, a escala fraccionaria el computado queda
+    // en px CSS y verify_style lo rechaza con -14.
+    case AETHER_CSS_UNIT_DVH: px *= state.viewport_height / 100. * state.dpi_scale; break;
+    case AETHER_CSS_UNIT_SVH: px *= state.viewport_height / 100. * state.dpi_scale; break;
+    case AETHER_CSS_UNIT_LVH: px *= state.viewport_height / 100. * state.dpi_scale; break;
     case AETHER_CSS_UNIT_LINEAR:
         px = double(v.value) * state.dpi_scale +
              double(v.linear_em) * state.self_font_size + double(v.linear_rem) * state.root_font_size +
-             double(v.linear_vw) * state.viewport_width / 100. + double(v.linear_vh) * state.viewport_height / 100.;
+             double(v.linear_vw) * state.viewport_width / 100. * state.dpi_scale + double(v.linear_vh) * state.viewport_height / 100. * state.dpi_scale;
         percent = v.linear_percent; break;
     default: break;
     }
@@ -435,9 +372,8 @@ inline void measure_compute_paint_lengths(aether_computed_style_t& style, const 
     };
     for (int32_t i = 0; i < style.background_layers.count; ++i) {
         auto& layer = style.background_layers.items[i];
-        // DPI-01: position/size come from the measure longhands via
-        // measure_apply_background_longhands above and are ALREADY computed
-        // (physical px) when the longhand is applied; converting again scaled px by dpi twice.
+        convert(layer.position_x); convert(layer.position_y);
+        convert(layer.size_x); convert(layer.size_y);
         gradient(layer.gradient);
     }
     gradient(style.text_gradient);

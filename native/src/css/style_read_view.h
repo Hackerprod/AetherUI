@@ -46,6 +46,7 @@
     X(int32_t, text_align) \
     X(int32_t, text_transform) \
     X(int32_t, white_space) \
+    X(int32_t, font_style) \
     X(int32_t, overflow_x) \
     X(int32_t, overflow_y) \
     X(int32_t, cursor) \
@@ -56,8 +57,7 @@
     X(int32_t, transition_properties) \
     X(float, transition_duration) \
     X(float, transition_delay) \
-    X(int32_t, transition_timing) \
-    X(float, letter_spacing)
+    X(int32_t, transition_timing)
 
 namespace aether::style {
 
@@ -66,18 +66,12 @@ struct StyleScalars {
     AETHER_STYLE_SCALAR_FIELDS(AETHER_DECLARE_SCALAR)
 #undef AETHER_DECLARE_SCALAR
     std::array<char, 64> font_family{};
-    // ABI 0.42: family used for measuring/painting text; empty = font_family. Not inherited.
-    std::array<char, 64> font_used_family{};
-    const char* text_family() const noexcept {
-        return font_used_family[0] ? font_used_family.data() : font_family.data();
-    }
     static StyleScalars copy_from(const aether_computed_style_t& source) noexcept {
         StyleScalars result;
 #define AETHER_COPY_SCALAR(type, name) result.name = source.name;
         AETHER_STYLE_SCALAR_FIELDS(AETHER_COPY_SCALAR)
 #undef AETHER_COPY_SCALAR
         std::memcpy(result.font_family.data(), source.font_family, result.font_family.size());
-        std::memcpy(result.font_used_family.data(), source.font_used_family, result.font_used_family.size());
         return result;
     }
     void copy_to(aether_computed_style_t& destination) const noexcept {
@@ -85,7 +79,6 @@ struct StyleScalars {
         AETHER_STYLE_SCALAR_FIELDS(AETHER_EXPORT_SCALAR)
 #undef AETHER_EXPORT_SCALAR
         std::memcpy(destination.font_family, font_family.data(), font_family.size());
-        std::memcpy(destination.font_used_family, font_used_family.data(), font_used_family.size());
     }
 };
 

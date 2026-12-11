@@ -2,7 +2,9 @@
 #include "session.h"
 #include "admission.h"
 #include "../../layout/layout_internal.h"
-#include "../../css/computed_style_handle.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <map>
 #include <string_view>
 namespace aether::rendering::html_ltr::session_validation {
@@ -10,19 +12,26 @@ inline void require(bool v){if(!v)throw Error{AETHER_ERROR_INTERNAL};}
 inline void core(aether_status_t s){if(s!=AETHER_OK)throw Error{s==AETHER_ERROR_OUT_OF_MEMORY?s:AETHER_ERROR_INTERNAL};}
 inline constexpr const char* ua=
  "html,body,div,h1,p,img {display:block;position:static;box-sizing:content-box;width:auto;height:auto;margin-top:0px;margin-right:0px;margin-bottom:0px;margin-left:0px;padding-top:0px;padding-right:0px;padding-bottom:0px;padding-left:0px;border-width:0px;border-style:none;overflow:visible;opacity:1;background-color:transparent;}"
- "html {overflow-x:clip;overflow-y:clip;font-family:AetherLTR;font-size:16px;font-weight:400;line-height:24px;color:#202020;white-space:nowrap;text-align:start;direction:ltr;writing-mode:horizontal-tb;}";
+ "span{display:inline;position:static;box-sizing:content-box;width:auto;height:auto;margin-top:0px;margin-right:0px;margin-bottom:0px;margin-left:0px;padding-top:0px;padding-right:0px;padding-bottom:0px;padding-left:0px;border-width:0px;border-style:none;overflow:visible;opacity:1;background-color:transparent;}"
+ "html {overflow-x:visible;overflow-y:visible;font-family:AetherLTR;font-size:16px;font-weight:400;line-height:24px;color:#202020;white-space:nowrap;text-align:start;direction:ltr;writing-mode:horizontal-tb;}";
 inline aether_color_rgba color(unsigned rgb){return {float((rgb>>16)&255)/255,float((rgb>>8)&255)/255,float(rgb&255)/255,1};}
 inline bool same(aether_color_rgba a,aether_color_rgba b){return a.r==b.r&&a.g==b.g&&a.b==b.b&&a.a==b.a;}
 inline unsigned number(const std::string& s){unsigned n=0;for(char c:s){if(c<'0'||c>'9')break;n=n*10+unsigned(c-'0');}return n;}
+// Ciclo 21 (Cambio 2(a)): espejo float de number(): parsea el numero
+// declarado inicial con strtod ("1.6px" -> 1.6; "16px" -> 16.0 exacto).
+// Para px autorados enteros el valor es identico a number().
+inline double float_number(const std::string& s){return std::strtod(s.c_str(),nullptr);}
 inline unsigned rgb(const std::string& s){unsigned n=0;for(size_t i=1;i<s.size();++i){char c=s[i];n=n*16+unsigned(c<='9'?c-'0':(c|32)-'a'+10);}return n;}
-inline Inventory admit_startup(std::string_view html,size_t font_bytes,uint32_t profile,uint32_t scale_quarters){
+inline Inventory admit_startup(std::string_view html,size_t font_bytes,uint32_t profile,uint32_t scale_quarters,float viewport_width=0,float viewport_height=0){
  if(font_bytes>16u*1024u*1024u||html.size()>65536)throw Error{AETHER_ERROR_LIMIT_EXCEEDED};
  // Reserve a conservative 1 MiB inventory/session allowance before recognition.
  // Together with copied inputs this is below the 32 MiB logical session quota;
  // FontProvider receives the same reservation before any subsequent H work.
  if(font_bytes+html.size()+1024u*1024u>32u*1024u*1024u)throw Error{AETHER_ERROR_LIMIT_EXCEEDED};
  HTML_LTR_STAGE(inventory);
- auto inventory=admit(html,profile);
+ // P0-01a (Cambio 3(a), D-VIEWPORT): el viewport se hila a admit() para
+ // que width/height puedan resolver vh/vw/dvh/svh/lvh y calc().
+ auto inventory=admit(html,profile,viewport_width,viewport_height);
  // Ciclo 16 (Cambio M3): admit() valida CSS puro (font-size 8..48,
  // line-height 8..96, lh>=fs); aqui se escala el inventario a fisico
  // para que verify_style y measure() comparen escalado contra escalado.
@@ -49,22 +58,34 @@ inline bool trivia_same(std::string_view authored,std::string_view parsed) {
 }
 struct Flat {aether_computed_style_t s{};~Flat(){aether_computed_style_free(&s);}};
 inline void verify_style(aether_style_map_t map,aether_node_t node,const Node& authored,uint32_t scale_quarters){
- auto handle=aether_style_map_get(map,node);require(handle);
- // LAY-01: aether_computed_style_copy now projects private measure state neutrally instead of refusing it. This profile
- // keeps its own refusal (same condition as b0_source_session.cpp), in addition to the admission.cpp whitelist.
- if(handle->measures&&(!handle->measures->contextual_lengths().empty()||!handle->measures->intrinsic_keywords().empty()||handle->measures->scalars().flex_order!=0||handle->measures->scalars().direction_rtl||handle->measures->scalars().writing_mode!=0||handle->measures->scalars().word_break!=0||handle->measures->scalars().overflow_wrap!=0||handle->measures->scalars().text_overflow!=0||!handle->measures->scalars().scrollbar.standard_default()||!handle->measures->scalars().table_style.initial()||handle->measures->scalars().box_flags!=0)){aether_computed_style_handle_destroy(handle);throw Error{AETHER_ERROR_INTERNAL};}
- Flat flat;auto code=aether_computed_style_copy(handle,&flat.s);aether_computed_style_handle_destroy(handle);core(code);const auto& s=flat.s;
+ auto handle=aether_style_map_get(map,node);require(handle);Flat flat;auto code=aether_computed_style_copy(handle,&flat.s);aether_computed_style_handle_destroy(handle);core(code);const auto& s=flat.s;
  const auto& e=authored.inherited;
- require(s.font_size==e.font_size&&s.font_weight==int(e.font_weight)&&s.line_height==e.line_height&&same(s.color,color(e.color_rgb))&&std::string_view(s.font_family)=="AetherLTR");
- require(s.display==AETHER_DISPLAY_BLOCK&&s.position==AETHER_POSITION_STATIC&&s.box_sizing==AETHER_BOX_SIZING_CONTENT_BOX&&((authored.tag=="img")?s.height.unit==AETHER_CSS_UNIT_PX:(s.height.unit==AETHER_CSS_UNIT_AUTO||(authored.tag!="html"&&authored.tag!="body"&&authored.tag!="input"&&authored.tag!="button"&&s.height.unit==AETHER_CSS_UNIT_PX)))&&s.visible&&s.white_space==AETHER_WHITE_SPACE_NOWRAP&&s.text_align==AETHER_TEXT_ALIGN_START&&s.text_transform==AETHER_TEXT_TRANSFORM_NONE&&s.letter_spacing==0.f&&((authored.tag=="html")?(s.overflow_x==AETHER_OVERFLOW_CLIP&&s.overflow_y==AETHER_OVERFLOW_CLIP):((s.overflow_x==AETHER_OVERFLOW_VISIBLE||s.overflow_x==AETHER_OVERFLOW_HIDDEN||s.overflow_x==AETHER_OVERFLOW_AUTO||s.overflow_x==AETHER_OVERFLOW_SCROLL||s.overflow_x==AETHER_OVERFLOW_CLIP)&&(s.overflow_y==AETHER_OVERFLOW_VISIBLE||s.overflow_y==AETHER_OVERFLOW_HIDDEN||s.overflow_y==AETHER_OVERFLOW_AUTO||s.overflow_y==AETHER_OVERFLOW_SCROLL||s.overflow_y==AETHER_OVERFLOW_CLIP))));
+ require(s.font_size==e.font_size&&s.font_weight==int(e.font_weight)&&s.font_style==int(e.font_style)&&s.text_transform==e.text_transform&&s.line_height==e.line_height&&same(s.color,color(e.color_rgb))&&std::string_view(s.font_family)=="AetherLTR");
+ if(authored.tag=="span"){
+    // Ciclo 22 (Cambio 2(b), D3): el span es inline; el resto de la
+    // rebanada (sombras, transform, opacity) ya se rechaza en css()
+    // (Cambio 1(d)), asi que aqui solo se pinnea el computado que la
+    // hoja UA + herencia deben producir.
+    require(s.display==AETHER_DISPLAY_INLINE&&s.position==AETHER_POSITION_STATIC&&s.box_sizing==AETHER_BOX_SIZING_CONTENT_BOX&&s.width.unit==AETHER_CSS_UNIT_AUTO&&s.height.unit==AETHER_CSS_UNIT_AUTO&&s.visible&&s.white_space==AETHER_WHITE_SPACE_NOWRAP&&s.text_align==AETHER_TEXT_ALIGN_START&&s.text_transform==e.text_transform&&s.overflow_x==AETHER_OVERFLOW_VISIBLE&&s.overflow_y==AETHER_OVERFLOW_VISIBLE);
+ } else {
+ require(s.display==AETHER_DISPLAY_BLOCK&&s.position==AETHER_POSITION_STATIC&&s.box_sizing==AETHER_BOX_SIZING_CONTENT_BOX&&((authored.tag=="img")?s.height.unit==AETHER_CSS_UNIT_PX:(s.height.unit==AETHER_CSS_UNIT_AUTO||(authored.tag!="input"&&authored.tag!="button"&&s.height.unit==AETHER_CSS_UNIT_PX)))&&s.visible&&s.white_space==AETHER_WHITE_SPACE_NOWRAP&&s.text_align==AETHER_TEXT_ALIGN_START&&s.text_transform==e.text_transform&&((authored.tag=="html")?((s.overflow_x==AETHER_OVERFLOW_VISIBLE||s.overflow_x==AETHER_OVERFLOW_HIDDEN||s.overflow_x==AETHER_OVERFLOW_AUTO||s.overflow_x==AETHER_OVERFLOW_SCROLL||s.overflow_x==AETHER_OVERFLOW_CLIP)&&(s.overflow_y==AETHER_OVERFLOW_VISIBLE||s.overflow_y==AETHER_OVERFLOW_HIDDEN||s.overflow_y==AETHER_OVERFLOW_AUTO||s.overflow_y==AETHER_OVERFLOW_SCROLL||s.overflow_y==AETHER_OVERFLOW_CLIP)):((s.overflow_x==AETHER_OVERFLOW_VISIBLE||s.overflow_x==AETHER_OVERFLOW_HIDDEN||s.overflow_x==AETHER_OVERFLOW_AUTO||s.overflow_x==AETHER_OVERFLOW_SCROLL||s.overflow_x==AETHER_OVERFLOW_CLIP)&&(s.overflow_y==AETHER_OVERFLOW_VISIBLE||s.overflow_y==AETHER_OVERFLOW_HIDDEN||s.overflow_y==AETHER_OVERFLOW_AUTO||s.overflow_y==AETHER_OVERFLOW_SCROLL||s.overflow_y==AETHER_OVERFLOW_CLIP))));
+ }
  // Ciclo 15 (Cambio 2): overflow admitido por valores COMPUTADOS (tras
  // normalize_overflow_axes, style_runtime_core.cpp:445-463): horizontal y
  // vertical en {visible,hidden,auto,scroll,clip}. `height` px admitida
  // en cajas de bloque no-raiz (el rango 1..2048 lo garantiza css(),
  // Cambio 1); `img` sigue exigiendo PX; html/body/input/button siguen
- // exigiendo AUTO. html sigue exigiendo CLIP en ambos ejes. `body` con
- // cualquier eje != VISIBLE se rechaza en css() (Cambio 1 del ciclo 14,
- // Q3), no aqui.
+ // exigiendo AUTO. Ciclo 20 (Cambio 2(a)): html ya NO exige VISIBLE en
+ // ambos ejes — admite los 5 valores computados, como las cajas no-raiz
+ // (la hoja UA pone visible en html y la propagacion deja el viewport en
+ // AUTO, asi que la raiz es dinamica cuando el contenido desborda). El
+ // rechazo de `clip` declarado vive en `css()` (Cambio 1 del ciclo 20),
+ // no aqui: el conjunto incluye CLIP por simetria con la rama no-raiz y
+ // el computado nunca ES clip en los casos mixtos (C7); los casos
+ // (clip,clip)/(clip,visible)/(visible,clip) que SI conservan clip los
+ // caza el guarda autorado antes de llegar aqui.
+ // `body` con `clip` se rechaza en css() (Cambio 1 del ciclo 20, Q3),
+ // no aqui.
  require(!s.has_text_gradient&&(s.background_layers.count==0||(s.background_layers.count==1&&((s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_IMAGE_URL&&s.background_layers.items[0].image_source&&*s.background_layers.items[0].image_source)||s.background_layers.items[0].kind==AETHER_BACKGROUND_LAYER_LINEAR_GRADIENT)))&&!s.backdrop_filters.count&&!s.transition_properties&&!s.transition_duration&&!s.transition_delay&&s.z_index_kind==AETHER_Z_INDEX_AUTO);
  // Ciclo 04 (Cambio 2): box_shadows admitidas exigiendo inset == FALSE por
  // sombra (sin re-chequeo de topes: los garantiza css(), §2.5). `inset` es
@@ -98,8 +119,28 @@ inline void verify_style(aether_style_map_t map,aether_node_t node,const Node& a
  // Ciclo 16 (M9, Rev 4): el plano es físico (:2125/:991/M7) y lo declarado es CSS;
  // comparar sin escalar da -14 a escala 2 (Defecto 1: 200 != 100). El factor es
  // exacto en enteros (lo declarado es px entero o auto; pixels(), admission.cpp:38-45).
+ // Ciclo 21 (Cambio 2(a)): lo declarado puede ser un decimal CSS reescrito
+ // desde rem/em (admission.cpp, Cambio 1(c): "1.6px"); length() parsea
+ // float (float_number) en vez de digitos enteros. Para px autorados
+ // enteros el valor es identico: ninguna fila existente cambia.
  const float factor=float(scale_quarters)/4.f;
- const auto length=[&](const std::string& key,aether_css_length actual,bool aut=false){auto it=ds.find(key);if((it==ds.end()&&aut)||(it!=ds.end()&&it->second=="auto")){require(actual.unit==AETHER_CSS_UNIT_AUTO);return;}require(actual.unit==AETHER_CSS_UNIT_PX&&actual.value==(it==ds.end()?0:float(number(it->second)))*factor);};
+ const auto length=[&](const std::string& key,aether_css_length actual,bool aut=false){
+  auto it=ds.find(key);
+  if((it==ds.end()&&aut)||(it!=ds.end()&&it->second=="auto")){require(actual.unit==AETHER_CSS_UNIT_AUTO);return;}
+  require(actual.unit==AETHER_CSS_UNIT_PX&&actual.value==(it==ds.end()?0.f:float(float_number(it->second)))*factor);
+  // Ciclo 21 (Cambio 2(b)): entero fisico solo para lo resuelto desde
+  // rem/em (authored.contextual_resolved, Cambio 1(c)). w:0.1rem a 1.25 ->
+  // 1.6x1.25 = 2.0 == actual 2.0, entero -> rc=0; a 1.5 -> 2.4 == actual
+  // 2.4 pero no entero -> require() falla -> -14 (INTERNAL). Un px
+  // decimal autorado (width:1.6px) NO se marca y sigue rechazando como
+  // hoy, pero el backstop es pixels() en admision, no la igualdad:
+  // pixels() es digitos-only, asi que "1.6px" nunca llega aqui.
+  // P0-01a (Cambio 3(e), D-MARKER): el marcador se renombro a
+  // contextual_resolved; marca tambien lo resuelto desde unidades de
+  // viewport y calc() (D-DECIMAL-VIEWPORT).
+  if(std::find(authored.contextual_resolved.begin(),authored.contextual_resolved.end(),key)!=authored.contextual_resolved.end())
+   require(std::floor(actual.value)==actual.value);
+ };
  length("width",s.width,true);
  length("height",s.height,true);
  const auto edges=[&](const char* prefix,aether_css_edges x){length(std::string(prefix)+"-top",x.top);length(std::string(prefix)+"-right",x.right);length(std::string(prefix)+"-bottom",x.bottom);length(std::string(prefix)+"-left",x.left);};
@@ -126,7 +167,20 @@ inline void verify_dom(aether_doc_t doc,const Inventory& inventory,std::vector<a
     require(attribute("src")==authored.src);
     require(node->children.empty());
    }
-   if(authored.leaf()){require(node->children.size()==(authored.text.empty()?0u:1u));if(!authored.text.empty())require(node->children[0]->type==AETHER_NODE_TEXT&&node->children[0]->text==authored.text);continue;}
+   if(authored.leaf()||authored.tag=="span"){
+    // Ciclo 22 (Cambio 2(d), D2): contenido mixto. Los hijos texto se
+    // concatenan en orden y deben igualar authored.text; los hijos
+    // elemento deben ser spans y coincidir en orden con
+    // authored.children (la admision ya lo garantiza; aqui es defensa
+    // en profundidad).
+    std::string direct;size_t child=0;
+    for(auto* n:node->children){
+        if(n->type==AETHER_NODE_TEXT){append_collapsed(direct,n->text);}
+        else{require(n->type==AETHER_NODE_ELEMENT&&child<authored.children.size()&&inventory.nodes[authored.children[child]].tag=="span");pending.push_back({n,authored.children[child++]});}
+    }
+    require(child==authored.children.size()&&direct==authored.text);
+    continue;
+   }
    size_t child=0,trivia=0;
    for(auto* n:node->children){if(n->type==AETHER_NODE_TEXT){require(trivia<authored.trivia.size()&&authored.trivia[trivia].before_child==child&&trivia_same(authored.trivia[trivia].text,n->text));++trivia;}else{require(n->type==AETHER_NODE_ELEMENT&&child<authored.children.size());pending.push_back({n,authored.children[child++]});}}
    require(child==authored.children.size()&&trivia==authored.trivia.size());

@@ -354,6 +354,7 @@ function createTypes(ffi) {
     text_align: "int32_t",
     text_transform: "int32_t",
     white_space: "int32_t",
+    font_style: "int32_t", // Ciclo 23 (Cambio 10): tras white_space, como en aether.h.
     overflow_x: "int32_t",
     overflow_y: "int32_t",
     cursor: "int32_t",

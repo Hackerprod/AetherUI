@@ -7,6 +7,9 @@
 // Conteos y anclas MEDIDOS con el metodo del gemelo (§0.4 del plan).
 // Ciclo 15 (Cambio 10): B-2/B-5/B-6/B-7/B-8/B-9/B-15 pasan de
 // guardias a exitos (los Cambios 1-4 admiten lo que rechazaban).
+// Ciclo 20 (Cambio 7): B-12/B-13 pasan de guardias a exitos en
+// test_b0_scroll_declared_overflow.cpp (B-12 -> BO-DH1; B-13 -> BO-DVS);
+// las guardias de clip nuevas (BO-DG0..DG3) viven en el archivo nuevo.
 // Ninguna fila debe dar -10/3/4 ni -14 post-cambio (§3.2).
 #ifdef NDEBUG
 #error Assertions required
@@ -192,13 +195,10 @@ int main(int argc, char** argv) {
         expect_pixel(out.pixels, 70, 36, 70, 70, 70, 140);
         expect_pixel(out.pixels, 95, 10, 0, 0, 0, 0);
     }
-    // B-12 (guardia): overflow-x:scroll en body -> create -10/4/3 (Q3).
-    expect_b0_error(page_body_style("overflow-x:scroll", kRed200), regular, bold,
-                    AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED);
-    // B-13 (guardia): overflow-x:scroll en html -> create -10/4/3
-    // (html exige CLIP).
-    expect_b0_error(page_html_style("overflow-x:scroll", kRed200), regular, bold,
-                    AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED);
+    // Ciclo 20 (Cambio 7): las guardias B-12/B-13 se CONVIERTEN en exito
+    // en test_b0_scroll_declared_overflow.cpp (B-12 -> BO-DH1; B-13 ->
+    // BO-DVS); las guardias de clip nuevas (BO-DG0..DG3) viven en el
+    // archivo nuevo.
     // B-14: scroll + texto + translate(0.5px,0px) (igual que S-14) ->
     // rc=0; px(6,13)=(5,5,5,36); px(30,36)=(70,70,185,255);
     // px(50,36)=(0,0,255,255) rojo (sin track) [Rev 3]; region texto (0,0)-(100,24) = 553.

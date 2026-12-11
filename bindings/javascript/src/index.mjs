@@ -293,6 +293,7 @@ function cloneComputedStyle(api, style) {
     textAlign: Number(style.text_align),
     textTransform: Number(style.text_transform),
     whiteSpace: Number(style.white_space),
+    fontStyle: Number(style.font_style), // Ciclo 23 (Cambio 10).
     overflowX: Number(style.overflow_x),
     overflowY: Number(style.overflow_y),
     cursor: Number(style.cursor),

@@ -55,7 +55,7 @@ int main(int argc,char** argv){
  size_t regular_size,bold_size;uint8_t* regular;uint8_t* bold;aether_surface_t s=NULL;aether_html_ltr_options o;const char* prefix;Saved c,d;
  CHECK(argc==4);prefix=argv[3];regular=read_file(argv[1],&regular_size);bold=read_file(argv[2],&bold_size);
  memset(&o,0,sizeof(o));o.struct_size=sizeof(o);o.profile=AETHER_HTML_LTR_PROFILE_1;o.regular_font=regular;o.regular_font_size=regular_size;o.bold_font=bold;o.bold_font_size=bold_size;
- CHECK(aether_abi_version()==AETHER_ABI_VERSION_CURRENT&&AETHER_ABI_VERSION_GET_MINOR(aether_abi_version())==38);CHECK(aether_html_ltr_options_size()==sizeof(o));CHECK(sizeof(o)==72);CHECK(offsetof(aether_html_ltr_options,images)==56);
+ CHECK(aether_abi_version()==AETHER_ABI_VERSION_CURRENT&&AETHER_ABI_VERSION_GET_MINOR(aether_abi_version())==39);CHECK(aether_html_ltr_options_size()==sizeof(o));CHECK(sizeof(o)==72);CHECK(offsetof(aether_html_ltr_options,images)==56);
  static aether_html_ltr_image_v1 red1_image={"red1.png",kRed1Png,sizeof(kRed1Png)};
  aether_html_ltr_options with_red=o;with_red.images=&red1_image;with_red.image_count=1;
  /* SF-1 (solido gemelo por cobertura): div rojo 100x50 CSS ->
@@ -87,7 +87,8 @@ int main(int argc,char** argv){
   OK(aether_surface_create_scaled(200,100,5,&s));
   succeeds(s,p,&o,"SF-3 text 1.25");c=capture(s);save(prefix,"sf3-125",&c);
   OK(aether_surface_destroy(s));s=NULL;
-  OK(aether_surface_create(200,100,&s));
+ 
+ OK(aether_surface_create(200,100,&s));
   succeeds(s,o125,&o,"SF-3 oracle 20px");d=capture(s);report_bbox(&d,"SF-3 oracle 20px");expect_bbox_near(&c,&d,2,"SF-3 1.25");release(&c);release(&d);
   OK(aether_surface_destroy(s));s=NULL;
   OK(aether_surface_create_scaled(200,100,6,&s));
@@ -284,6 +285,102 @@ int main(int argc,char** argv){
   const char* p61="<html><body><div style=\"width:61px;overflow-x:scroll;\"><div style=\"background-color:#ff0000;width:200px;padding-top:20px;padding-bottom:20px;\"></div></div></body></html>";
   OK(aether_surface_create_scaled(200,100,6,&s));
   succeeds(s,p61,&o,"SF-16 scroll 61px 1.5");c=capture(s);report_bbox(&c,"SF-16 61px 1.5 (dato)");pixel_tol(&c,27,55,58,58,198,255,2);save(prefix,"sf16-61-15",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SF-17 (ciclo 21): div rojo width:1rem;height:1rem -> alpha_sum 400.0
+  * (1.25; 20x20 fisicos), bbox (0..19,0..19) tol 1; alpha_sum 576.0
+  * (1.5; 24x24), bbox (0..23,0..23) tol 1. */
+ {const char* p="<html><body><div style=\"background-color:#ff0000;width:1rem;height:1rem;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,5,&s));
+  succeeds(s,p,&o,"SF-17 1rem 1.25");c=capture(s);expect_alpha_sum(&c,0,0,250,125,400.0,1.0,"SF-17 A125");expect_bbox_tol(&c,0,0,19,19,1,"SF-17 bbox 1.25");save(prefix,"sf17-125",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create_scaled(200,100,6,&s));
+  succeeds(s,p,&o,"SF-17 1rem 1.5");c=capture(s);expect_alpha_sum(&c,0,0,300,150,576.0,1.0,"SF-17 A15");expect_bbox_tol(&c,0,0,23,23,1,"SF-17 bbox 1.5");save(prefix,"sf17-15",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SF-18 (ciclo 21): div rojo width:0.1rem;height:0.1rem -> alpha_sum 4.0
+  * (1.25; 2x2 fisicos), bbox (0..1,0..1) tol 1. D-DECIMAL(b) admitido. */
+ {const char* p="<html><body><div style=\"background-color:#ff0000;width:0.1rem;height:0.1rem;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,5,&s));
+  succeeds(s,p,&o,"SF-18 0.1rem 1.25");c=capture(s);expect_alpha_sum(&c,0,0,250,125,4.0,1.0,"SF-18 A125");expect_bbox_tol(&c,0,0,1,1,1,"SF-18 bbox 1.25");save(prefix,"sf18-125",&c);release(&c);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SF-19 (guardia, ciclo 21): mismo fixture que SF-18 -> -14 a 1.5
+  * (2.4 fisico no entero; el rechazo es de verify_style, Cambio 2(b) —
+  * NO -10). */
+ {const char* p="<html><body><div style=\"background-color:#ff0000;width:0.1rem;height:0.1rem;\"></div></body></html>";
+  const char* setup="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,6,&s));
+  succeeds(s,setup,&o,"SF-19 setup 1.5");
+  fails(s,p,&o,AETHER_ERROR_INTERNAL,"SF-19 0.1rem 1.5");
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SF-20 (guardia/divergencia, ciclo 21): <p
+  * style="font-size:0.6rem;">Hi</p> -> -10 a 1.25 y a 1.5 (CSS 9.6 no
+  * cabe en el inventario). La B0 lo admite (BF-14): divergencia
+  * documentada del plan §0.2 (C4). */
+ {const char* p="<html><body><p style=\"font-size:0.6rem;\">Hi</p></body></html>";
+  const char* setup="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,5,&s));
+  succeeds(s,setup,&o,"SF-20 setup 1.25");
+  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"SF-20 0.6rem 1.25");
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create_scaled(200,100,6,&s));
+  succeeds(s,setup,&o,"SF-20 setup 1.5");
+  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"SF-20 0.6rem 1.5");
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SF-21 (ciclo 21): <p style="font-size:1rem;">Hi</p> -> oraculo
+  * fs:20px/lh:30px a 1.25, fs:24px/lh:36px a 1.5; expect_bbox_near tol 2
+  * en ambos. (M7: el lh del oraculo es el escalado.) */
+ {const char* p="<html><body><p style=\"font-size:1rem;\">Hi</p></body></html>";
+  const char* o125="<html><body><p style=\"font-size:20px;line-height:30px;\">Hi</p></body></html>";
+  const char* o15="<html><body><p style=\"font-size:24px;line-height:36px;\">Hi</p></body></html>";
+  OK(aether_surface_create_scaled(200,100,5,&s));
+  succeeds(s,p,&o,"SF-21 text 1.25");c=capture(s);save(prefix,"sf21-125",&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,o125,&o,"SF-21 oracle 20px");d=capture(s);expect_bbox_near(&c,&d,2,"SF-21 1.25");release(&c);release(&d);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create_scaled(200,100,6,&s));
+  succeeds(s,p,&o,"SF-21 text 1.5");c=capture(s);save(prefix,"sf21-15",&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,o15,&o,"SF-21 oracle 24px");d=capture(s);expect_bbox_near(&c,&d,2,"SF-21 1.5");release(&c);release(&d);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SF-22 (ciclo 21): <p style="font-size:0.5rem;">Hi</p> -> oraculo
+  * fs:10px/lh:30px a 1.25, fs:12px/lh:36px a 1.5; expect_bbox_near tol 2. */
+ {const char* p="<html><body><p style=\"font-size:0.5rem;\">Hi</p></body></html>";
+  const char* o125="<html><body><p style=\"font-size:10px;line-height:30px;\">Hi</p></body></html>";
+  const char* o15="<html><body><p style=\"font-size:12px;line-height:36px;\">Hi</p></body></html>";
+  OK(aether_surface_create_scaled(200,100,5,&s));
+  succeeds(s,p,&o,"SF-22 text 1.25");c=capture(s);save(prefix,"sf22-125",&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,o125,&o,"SF-22 oracle 10px");d=capture(s);expect_bbox_near(&c,&d,2,"SF-22 1.25");release(&c);release(&d);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create_scaled(200,100,6,&s));
+  succeeds(s,p,&o,"SF-22 text 1.5");c=capture(s);save(prefix,"sf22-15",&c);
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create(200,100,&s));
+  succeeds(s,o15,&o,"SF-22 oracle 12px");d=capture(s);expect_bbox_near(&c,&d,2,"SF-22 1.5");release(&c);release(&d);
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SF-23 (guardia, M5): div rojo 100x50 border-width:0.1rem solido negro
+  * -> -14 a 1.5 (fisico 2.4 no entero; Cambio 2(b)). Prueba que el
+  * chequeo entero de border-width dispara. */
+ {const char* p="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;border-width:0.1rem;border-style:solid;border-color:#000000;\"></div></body></html>";
+  const char* setup="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,6,&s));
+  succeeds(s,setup,&o,"SF-23 setup 1.5");
+  fails(s,p,&o,AETHER_ERROR_INTERNAL,"SF-23 0.1rem 1.5");
+  OK(aether_surface_destroy(s));s=NULL;}
+ /* SF-24 (guardia, n12): <p style="font-size:8px;line-height:0.6rem;">Hi</p>
+  * -> -10 a 1.25 y a 1.5 (CSS 9.6; misma regla que SF-20 para el
+  * line-height). La B0 lo admite (BF-18): divergencia documentada. */
+ {const char* p="<html><body><p style=\"font-size:8px;line-height:0.6rem;\">Hi</p></body></html>";
+  const char* setup="<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>";
+  OK(aether_surface_create_scaled(200,100,5,&s));
+  succeeds(s,setup,&o,"SF-24 setup 1.25");
+  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"SF-24 0.6rem 1.25");
+  OK(aether_surface_destroy(s));s=NULL;
+  OK(aether_surface_create_scaled(200,100,6,&s));
+  succeeds(s,setup,&o,"SF-24 setup 1.5");
+  fails(s,p,&o,AETHER_ERROR_UNSUPPORTED,"SF-24 0.6rem 1.5");
   OK(aether_surface_destroy(s));s=NULL;}
  OK(aether_surface_create(200,100,&s));
  succeeds(s,"<html><body><div style=\"background-color:#ff0000;width:100px;height:50px;\"></div></body></html>",&o,"final recovery");

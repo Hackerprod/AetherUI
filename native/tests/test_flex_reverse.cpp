@@ -185,7 +185,7 @@ int main(){
  static_assert(AETHER_JUSTIFY_START==0&&AETHER_JUSTIFY_CENTER==1&&AETHER_JUSTIFY_END==2&&AETHER_JUSTIFY_SPACE_BETWEEN==3&&AETHER_JUSTIFY_LOGICAL_START==4&&AETHER_JUSTIFY_LOGICAL_END==5);
  static_assert(AETHER_JUSTIFY_FLEX_START==AETHER_JUSTIFY_START&&AETHER_JUSTIFY_FLEX_END==AETHER_JUSTIFY_END);
 #if defined(__linux__) && defined(__x86_64__)
- static_assert(sizeof(aether_computed_style_t)==1352&&alignof(aether_computed_style_t)==8);
+ static_assert(sizeof(aether_computed_style_t)==1360&&alignof(aether_computed_style_t)==8); /* Ciclo 23 (Cambio 9): +4 por font_style (R-ABI medido). */
  static_assert(offsetof(aether_computed_style_t,flex_direction)==4&&offsetof(aether_computed_style_t,justify_content)==8&&offsetof(aether_computed_style_t,flex_wrap)==60);
 #endif
  label="ABI";check(aether_abi_capabilities()==127,"capabilities unchanged");check(aether_computed_style_size()==sizeof(aether_computed_style_t),"runtime struct ABI");

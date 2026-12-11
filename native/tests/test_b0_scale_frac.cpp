@@ -147,6 +147,26 @@ static void expect_text_bbox_band(const std::vector<uint8_t>& pixels, int width,
                      ax1, ay0, ay1, ex0, ex1, ey0, ey1, tol);
     assert(dx0 <= tol && dy0 <= tol && dx1 <= tol && dy1 <= tol);
 }
+
+// Ciclo 21: bbox del marco completo a partir de text_bbox_band (la altura
+// se deriva del vector de pixeles), y comparacion cerca entre dos marcos
+// de distinto tamano (gemelos BF-14/15/16/18).
+static void bbox_full(const std::vector<uint8_t>& pixels, int width, int& x0, int& y0, int& x1, int& y1) {
+    const int height = static_cast<int>(pixels.size() / (static_cast<size_t>(width) * 4));
+    text_bbox_band(pixels, width, 0, height, x0, y0, x1, y1);
+}
+static void expect_bbox_near_full(const std::vector<uint8_t>& a, int aw, const std::vector<uint8_t>& b, int bw,
+                                  int tol, const char* label) {
+    int ax0, ay0, ax1, ay1, bx0, by0, bx1, by1;
+    bbox_full(a, aw, ax0, ay0, ax1, ay1);
+    bbox_full(b, bw, bx0, by0, bx1, by1);
+    const int dx0 = std::abs(ax0 - bx0), dy0 = std::abs(ay0 - by0), dx1 = std::abs(ax1 - bx1),
+              dy1 = std::abs(ay1 - by1);
+    if (!(dx0 <= tol && dy0 <= tol && dx1 <= tol && dy1 <= tol))
+        std::fprintf(stderr, "bbox_near %s: got (%d..%d,%d..%d) twin (%d..%d,%d..%d) tol %d\n", label, ax0, ax1,
+                     ay0, ay1, bx0, bx1, by0, by1, tol);
+    assert(dx0 <= tol && dy0 <= tol && dx1 <= tol && dy1 <= tol);
+}
 struct RenderAttempt {
     std::vector<uint8_t> pixels;
     uint64_t sequence = 0;
@@ -168,6 +188,25 @@ static RenderAttempt render_session_attempt_vp(B0SourceSession& session, Viewpor
         out.sequence = f->sequence;
     }
     return out;
+}
+// Ciclo 21: renderiza una pagina y devuelve sus pixeles (filas gemelas BF-14/15/16/18).
+static std::vector<uint8_t> render_b0_pixels(const std::string& html, const std::vector<unsigned char>& regular,
+                                             const std::vector<unsigned char>& bold, Viewport vp) {
+    B0SourceSession session(html, regular, bold, vp);
+    auto out = render_session_attempt_vp(session, vp);
+    assert(out.status == s::Status::ok);
+    assert(out.sequence == 1);
+    return out.pixels;
+}
+
+// Ciclo 21: renderiza una pagina y exige la suma de alfa del marco completo.
+static void expect_b0_alpha(const std::string& html, const std::vector<unsigned char>& regular,
+                            const std::vector<unsigned char>& bold, Viewport vp, double expected) {
+    B0SourceSession session(html, regular, bold, vp);
+    auto out = render_session_attempt_vp(session, vp);
+    assert(out.status == s::Status::ok);
+    assert(out.sequence == 1);
+    expect_alpha_sum(out.pixels, vp.width, 0, 0, vp.width, vp.height, expected, 1.0, "BF alpha");
 }
 static void expect_b0_error(const std::string& html, const std::vector<unsigned char>& regular,
                             const std::vector<unsigned char>& bold, aether_status_t status, uint32_t stage,
@@ -429,6 +468,68 @@ int main(int argc, char** argv) {
         assert(out.status == s::Status::ok);
         assert(out.pixels.size() == std::size_t(250) * 125 * 4);
     }
-    std::cout << "b0 scale frac BF-1-BF-10 PASS\n";
+
+    // BF-11 (ciclo 21): div rojo width:1rem;height:1rem -> alpha_sum 400.0 (1.25) / 576.0 (1.5).
+    expect_b0_alpha(page("<div style=\"background-color:#ff0000;width:1rem;height:1rem;\"></div>"), regular, bold, Viewport{250, 125, 1.25}, 400.0);
+    expect_b0_alpha(page("<div style=\"background-color:#ff0000;width:1rem;height:1rem;\"></div>"), regular, bold, Viewport{300, 150, 1.5}, 576.0);
+    // BF-12 (ciclo 21): div rojo width:0.1rem;height:0.1rem -> alpha_sum 4.0 (1.25). D-DECIMAL(b) admitido.
+    expect_b0_alpha(page("<div style=\"background-color:#ff0000;width:0.1rem;height:0.1rem;\"></div>"), regular, bold, Viewport{250, 125, 1.25}, 4.0);
+    // BF-13 (guardia): mismo fixture que BF-12 -> (-10,4,3) a 1.5 (2.4 fisico no entero).
+    expect_b0_error(page("<div style=\"background-color:#ff0000;width:0.1rem;height:0.1rem;\"></div>"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED, Viewport{300, 150, 1.5});
+    // BF-14 (divergencia, B0 ADMITE): <p style="font-size:0.6rem;">Hi</p> -> OK a 1.25 (gemelo
+    // fs:12px/lh:30px) y a 1.5 (gemelo fs:14px/lh:36px), banda de texto tol 2.
+    // La superficie lo rechaza (SF-20): divergencia documentada del plan §0.2 (C4).
+    {
+        const auto test = render_b0_pixels(page("<p style=\"font-size:0.6rem;\">Hi</p>"), regular, bold, Viewport{250, 125, 1.25});
+        const auto twin = render_b0_pixels(page("<p style=\"font-size:12px;line-height:30px;\">Hi</p>"), regular, bold, Viewport{200, 100, 1});
+        expect_bbox_near_full(test, 250, twin, 200, 2, "BF-14 1.25");
+    }
+    {
+        const auto test = render_b0_pixels(page("<p style=\"font-size:0.6rem;\">Hi</p>"), regular, bold, Viewport{300, 150, 1.5});
+        const auto twin = render_b0_pixels(page("<p style=\"font-size:14px;line-height:36px;\">Hi</p>"), regular, bold, Viewport{200, 100, 1});
+        expect_bbox_near_full(test, 300, twin, 200, 2, "BF-14 1.5");
+    }
+    // BF-15 (ciclo 21): <p style="font-size:1rem;">Hi</p> -> gemelo fs:20px/lh:30px (1.25)
+    // y fs:24px/lh:36px (1.5), banda de texto tol 2.
+    {
+        const auto test = render_b0_pixels(page("<p style=\"font-size:1rem;\">Hi</p>"), regular, bold, Viewport{250, 125, 1.25});
+        const auto twin = render_b0_pixels(page("<p style=\"font-size:20px;line-height:30px;\">Hi</p>"), regular, bold, Viewport{200, 100, 1});
+        expect_bbox_near_full(test, 250, twin, 200, 2, "BF-15 1.25");
+    }
+    {
+        const auto test = render_b0_pixels(page("<p style=\"font-size:1rem;\">Hi</p>"), regular, bold, Viewport{300, 150, 1.5});
+        const auto twin = render_b0_pixels(page("<p style=\"font-size:24px;line-height:36px;\">Hi</p>"), regular, bold, Viewport{200, 100, 1});
+        expect_bbox_near_full(test, 300, twin, 200, 2, "BF-15 1.5");
+    }
+    // BF-16 (ciclo 21): <p style="font-size:0.5rem;">Hi</p> -> gemelo fs:10px/lh:30px (1.25)
+    // y fs:12px/lh:36px (1.5), banda de texto tol 2.
+    {
+        const auto test = render_b0_pixels(page("<p style=\"font-size:0.5rem;\">Hi</p>"), regular, bold, Viewport{250, 125, 1.25});
+        const auto twin = render_b0_pixels(page("<p style=\"font-size:10px;line-height:30px;\">Hi</p>"), regular, bold, Viewport{200, 100, 1});
+        expect_bbox_near_full(test, 250, twin, 200, 2, "BF-16 1.25");
+    }
+    {
+        const auto test = render_b0_pixels(page("<p style=\"font-size:0.5rem;\">Hi</p>"), regular, bold, Viewport{300, 150, 1.5});
+        const auto twin = render_b0_pixels(page("<p style=\"font-size:12px;line-height:36px;\">Hi</p>"), regular, bold, Viewport{200, 100, 1});
+        expect_bbox_near_full(test, 300, twin, 200, 2, "BF-16 1.5");
+    }
+    // BF-17 (guardia, M5): div rojo 100x50 border-width:0.1rem solido negro -> (-10,4,3) a 1.5.
+    expect_b0_error(page("<div style=\"background-color:#ff0000;width:100px;height:50px;border-width:0.1rem;border-style:solid;border-color:#000000;\"></div>"), regular, bold, AETHER_ERROR_UNSUPPORTED, AETHER_B0_STAGE_STYLE, AETHER_B0_REASON_UNSUPPORTED, Viewport{300, 150, 1.5});
+    // BF-18 (divergencia, B0 ADMITE): <p style="font-size:8px;line-height:0.6rem;">Hi</p> -> OK
+    // a 1.25 (gemelo fs:10px/lh:12px) y a 1.5 (gemelo fs:12px/lh:14px), banda de texto tol 2.
+    // La superficie lo rechaza (SF-24): divergencia documentada.
+    // (D1 Rev 4: el gemelo lleva el font-size FISICO (10/12), no el CSS (8);
+    // con fs:8px el gemelo difiere dx1=4 > tol 2 a 1.5.)
+    {
+        const auto test = render_b0_pixels(page("<p style=\"font-size:8px;line-height:0.6rem;\">Hi</p>"), regular, bold, Viewport{250, 125, 1.25});
+        const auto twin = render_b0_pixels(page("<p style=\"font-size:10px;line-height:12px;\">Hi</p>"), regular, bold, Viewport{200, 100, 1});
+        expect_bbox_near_full(test, 250, twin, 200, 2, "BF-18 1.25");
+    }
+    {
+        const auto test = render_b0_pixels(page("<p style=\"font-size:8px;line-height:0.6rem;\">Hi</p>"), regular, bold, Viewport{300, 150, 1.5});
+        const auto twin = render_b0_pixels(page("<p style=\"font-size:12px;line-height:14px;\">Hi</p>"), regular, bold, Viewport{200, 100, 1});
+        expect_bbox_near_full(test, 300, twin, 200, 2, "BF-18 1.5");
+    }
+    std::cout << "b0 scale frac BF-1-BF-18 PASS\n";
     return 0;
 }
