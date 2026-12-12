@@ -1,0 +1,70 @@
+#pragma once
+// Host de texto propio de la ruta general (render propio).
+// Construido sobre la API TrueType de bajo nivel (text::truetype), no sobre
+// html_ltr::FontProvider: ese proveedor esta acotado a los perfiles HTML
+// (tamanos 8-48, pesos 400/700, Latin-1) y este no tiene esos limites.
+#include <aether/aether.h>
+#include <aether/aether_contextual_layout.h>
+#include "../text/truetype_cmap.h"
+#include "../text/truetype_raster.h"
+#include "../text/real_font_metrics.h"
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace aether::rendering::general {
+namespace tt = aether::rendering::text::truetype;
+
+class TextHost final {
+public:
+ enum class AddStatus { ok, invalid, unsupported, limit };
+ struct GlyphInfo { std::shared_ptr<const tt::Outline> outline; std::uint16_t advance{}; bool drawable{}; bool ok{}; };
+ struct Face {
+  std::string family; // en minusculas
+  int weight{400};
+  std::shared_ptr<const text::FontSource> source;
+  std::shared_ptr<const tt::ValidatedFace> face;
+  std::shared_ptr<const tt::UnicodeMap> map;
+  tt::FontVerticalMetrics vertical{};
+  std::unordered_map<std::uint32_t,std::uint32_t> codepoints; // cp -> glifo+1; 0 = sin glifo
+  std::unordered_map<std::uint16_t,GlyphInfo> glyphs;
+  std::unordered_map<std::int32_t,std::shared_ptr<const text::FontInstance>> instances; // por size_26_6
+  std::unordered_map<std::uint64_t,std::shared_ptr<const text::GlyphMaskA8>> masks;
+  double x_height_units{-1};
+ };
+ struct LineMetrics { double ascent{}, descent{}, gap{}; double natural()const noexcept{return ascent+descent+gap;} };
+ struct ShapedGlyph { Face* face{}; std::uint16_t glyph{}; std::uint32_t cluster{}; double advance{}; bool drawable{}; };
+ struct Line { std::vector<ShapedGlyph> glyphs; double width{}; std::uint32_t missing{}; };
+
+ AddStatus add_font(std::string_view family,int weight,std::vector<std::uint8_t> bytes);
+ bool add_alias(std::string_view alias,std::string_view family);
+ bool empty()const noexcept{return faces_.empty();}
+ // Primera familia registrada de la lista CSS (o alias); si ninguna, la familia
+ // por defecto. Dentro de la familia, la cara de peso mas cercano.
+ Face* select(std::string_view family_list,int weight) noexcept;
+ static LineMetrics line_metrics(const Face&,double size_px) noexcept;
+ // Avances sin redondear, en px. `spacing` (letter-spacing) NO se incluye.
+ Line shape(std::string_view utf8,Face& primary,double size_px);
+ std::shared_ptr<const text::FontInstance> instance(Face&,std::int32_t size_26_6);
+ // Mascara A8 del glifo en la fase horizontal dada (0..63); nullptr si el
+ // rasterizador la rechaza. phase_y es siempre 0 (linea base en pixel entero).
+ std::shared_ptr<const text::GlyphMaskA8> mask(Face&,const std::shared_ptr<const text::FontInstance>&,std::uint16_t glyph,unsigned phase_x);
+ // Acota las caches de mascaras e instancias. Llamar solo entre frames.
+ void trim_caches() noexcept;
+ aether_text_metrics_t measure(const char* text,const aether_computed_style_t* style,float used_line_height,float max_width) noexcept;
+ bool font_metrics(const aether_computed_style_t* style,aether_font_metrics_t* out) noexcept;
+ // Paso y linea base de una linea de alto `pitch` (regla de Chrome); pitch<0 = normal.
+ static double baseline_for(const LineMetrics&,double pitch) noexcept;
+private:
+ const GlyphInfo& glyph(Face&,std::uint16_t id);
+ std::uint32_t lookup(Face&,std::uint32_t cp);
+ std::vector<std::unique_ptr<Face>> faces_;
+ std::unordered_map<std::string,std::string> aliases_;
+ std::size_t mask_bytes_{};
+};
+// Decodificador UTF-8 tolerante: byte invalido -> U+FFFD y avanza un byte.
+std::uint32_t decode_utf8(std::string_view s,std::size_t& i) noexcept;
+}

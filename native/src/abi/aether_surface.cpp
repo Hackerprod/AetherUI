@@ -8,6 +8,8 @@
 #include "../rendering/html_ltr/admission.h"
 #include "../rendering/html_ltr/image_registry.h"
 #include "../rendering/html_ltr/raster_coordinate.h"
+#include "../rendering/general/general_render.h"
+#include "../rendering/general/text_host_handle.h"
 #include <memory>
 #include <new>
 #ifdef AETHER_SURFACE_TESTING
@@ -222,6 +224,37 @@ AETHER_API aether_status_t aether_surface_render(aether_surface_t surface, aethe
         if (auto* error = std::get_if<p::Error>(&prepared)) return preparation_status(error->code);
         SURFACE_STAGE(candidate);
         return rendering_status(r::software::render(surface->store, std::get<p::PreparedFrame>(prepared), nullptr));
+    } SURFACE_CATCH
+}
+// Ruta general del render propio: lista publica del motor con texto.
+// La implementacion vive en rendering/general; aqui solo esta el borde ABI
+// porque aether_surface_s es privado de este archivo.
+AETHER_API aether_status_t aether_surface_render_with_text(aether_surface_t surface,
+        aether_display_list_t list, aether_text_host_t text_host, uint32_t flags,
+        aether_surface_render_report_t* report) {
+    try {
+        if (!surface) return AETHER_ERROR_NULL_ARG;
+        r::Viewport viewport;
+        auto status = frame_status(surface->store.current_viewport(viewport));
+        if (status != AETHER_OK) return status;
+        if (!list) return AETHER_ERROR_NULL_ARG;
+        if (report && report->size != sizeof(*report)) return AETHER_ERROR_INVALID_ARGUMENT;
+        if (flags & ~AETHER_SURFACE_RENDER_LENIENT) return AETHER_ERROR_INVALID_ARGUMENT;
+        if (!viewport.width || !viewport.height) return AETHER_ERROR_SUSPENDED;
+        namespace g = aether::rendering::general;
+        g::Report inner;
+        const auto outcome = g::render_display_list(surface->store, list,
+            text_host ? &text_host->host : nullptr, flags, viewport.dpi, inner);
+        if (report) {
+            report->commands = inner.commands; report->text_commands = inner.text_commands;
+            report->glyphs = inner.glyphs; report->missing_glyphs = inner.missing_glyphs;
+            report->degraded = inner.degraded; report->dropped = inner.dropped;
+            report->retries = inner.retries;
+            report->first_issue_index = inner.first_issue_index;
+            report->first_issue_tag = inner.first_issue_tag;
+        }
+        if (outcome.preparation) return preparation_status(outcome.preparation->code);
+        return rendering_status(outcome.render);
     } SURFACE_CATCH
 }
 AETHER_API aether_status_t aether_surface_copy_frame(aether_surface_t surface,

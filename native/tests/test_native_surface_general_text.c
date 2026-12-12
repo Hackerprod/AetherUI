@@ -1,0 +1,193 @@
+/* Consumidor C11 externo: solo cabeceras publicas instaladas y el DSO.
+ * Render propio, ruta general con texto: host de texto propio +
+ * aether_surface_render_with_text() sobre la lista publica del motor
+ * (flex/grid/bloque), sin DirectWrite, Pango ni FreeType.
+ * argv[1] = DejaVuSans.ttf, argv[2] = DejaVuSans-Bold.ttf (fixtures del repo). */
+#include <aether/aether.h>
+#include <aether/aether_contextual_layout.h>
+#include <aether/aether_text_host.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x); exit(1); } } while(0)
+#define OK(x) CHECK((x)==AETHER_OK)
+typedef struct { aether_doc_t doc; aether_style_runtime_t runtime; aether_style_map_t styles; aether_layout_engine_t engine; aether_layout_result_t layout; aether_display_list_builder_t builder; aether_display_list_t list; } Scene;
+static unsigned char* slurp(const char* path,size_t* size) {
+    FILE* f=fopen(path,"rb");CHECK(f!=NULL);CHECK(fseek(f,0,SEEK_END)==0);long n=ftell(f);CHECK(n>0);CHECK(fseek(f,0,SEEK_SET)==0);
+    unsigned char* bytes=malloc((size_t)n);CHECK(bytes!=NULL);CHECK(fread(bytes,1,(size_t)n,f)==(size_t)n);fclose(f);*size=(size_t)n;return bytes;
+}
+/* Mismo recorrido que cualquier host: el motor mide con el host de texto y el
+ * render pinta con el mismo host, asi que medida y pintura no pueden divergir. */
+static Scene scene(aether_text_host_t host,const char* html,const char* css,int w,int h) {
+    Scene s={0}; OK(aether_doc_create(&s.doc));OK(aether_doc_parse_html(s.doc,html));
+    aether_style_runtime_options_t options={0};aether_style_environment_t env={(float)w,(float)h,1,16,0,0,0};int64_t sheet=0;aether_style_update_t* updates=NULL;
+    OK(aether_style_runtime_create(&options,&env,NULL,NULL,&s.runtime));
+    OK(aether_style_runtime_add_stylesheet(s.runtime,"*{margin:0;padding:0;border:0;}html,body,div,p{display:block;}",0,"reset",&sheet,NULL));
+    OK(aether_style_runtime_add_stylesheet(s.runtime,css,2,"consumer",&sheet,NULL));
+    int32_t count=aether_style_runtime_resolve_subtree(s.runtime,aether_doc_get_document_element(s.doc),&updates);CHECK(count>=0);aether_style_updates_free(updates,count);
+    OK(aether_style_runtime_create_resolved_style_map(s.runtime,s.doc,&s.styles));
+    OK(aether_layout_create(aether_text_host_measure,host,&s.engine));
+    aether_layout_set_contextual_text_measurer(s.engine,aether_text_host_measure_contextual,host);
+    aether_layout_set_text_measure_options(s.engine,AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE);
+    OK(aether_layout_set_font_metrics(s.engine,aether_text_host_font_metrics,host));
+    OK(aether_layout_layout(s.engine,s.doc,s.styles,(float)w,(float)h,NULL,NULL,&s.layout));
+    OK(aether_display_list_builder_create(aether_text_host_measure,host,&s.builder));
+    aether_display_list_builder_set_contextual_text_measurer(s.builder,aether_text_host_measure_contextual,host);
+    OK(aether_display_list_build(s.builder,s.layout,NULL,&s.list));return s;
+}
+static void release(Scene* s) {aether_display_list_destroy(s->list);aether_display_list_builder_destroy(s->builder);aether_layout_result_destroy(s->layout);aether_layout_destroy(s->engine);aether_style_map_destroy(s->styles);aether_style_runtime_destroy(s->runtime);aether_doc_destroy(s->doc);}
+static int count_tag(aether_display_list_t list,aether_paint_command_tag_t tag) {
+    int n=aether_display_list_get_count(list),found=0;
+    for(int i=0;i<n;++i){aether_paint_command_t c;memset(&c,0,sizeof(c));OK(aether_display_list_get_command(list,i,&c));if(c.tag==tag)++found;aether_paint_command_free(&c);}
+    return found;
+}
+/* Rectangulo de la primera linea de texto de la lista. */
+static aether_rectf first_text_rect(aether_display_list_t list) {
+    int n=aether_display_list_get_count(list);aether_rectf r={0,0,0,0};
+    for(int i=0;i<n;++i){aether_paint_command_t c;memset(&c,0,sizeof(c));OK(aether_display_list_get_command(list,i,&c));
+        if(c.tag==AETHER_PAINT_DRAW_TEXT){r=c.data.draw_text.rect;aether_paint_command_free(&c);return r;}aether_paint_command_free(&c);}
+    CHECK(!"la lista no tiene DRAW_TEXT");return r;
+}
+static unsigned char* frame(aether_surface_t s,int* w,int* h) {
+    aether_surface_frame_info i;memset(&i,0,sizeof(i));i.struct_size=sizeof(i);OK(aether_surface_copy_frame(s,&i,NULL,0));
+    unsigned char* px=malloc((size_t)i.byte_count);CHECK(px!=NULL);OK(aether_surface_copy_frame(s,&i,px,(size_t)i.byte_count));*w=i.width;*h=i.height;return px;
+}
+/* Pixeles oscuros (tinta) dentro de un rectangulo, sobre fondo claro. BGRA premultiplicado. */
+static int ink(const unsigned char* px,int w,int h,float x,float y,float rw,float rh) {
+    int x0=(int)floorf(x),y0=(int)floorf(y),x1=(int)ceilf(x+rw),y1=(int)ceilf(y+rh),n=0;
+    if(x0<0)x0=0;if(y0<0)y0=0;if(x1>w)x1=w;if(y1>h)y1=h;
+    for(int yy=y0;yy<y1;++yy)for(int xx=x0;xx<x1;++xx){const unsigned char* p=px+4*(yy*w+xx);if(p[0]<96&&p[1]<96&&p[2]<96)++n;}
+    return n;
+}
+static int is_color(const unsigned char* px,int w,int x,int y,int b,int g,int r) {const unsigned char* p=px+4*(y*w+x);return p[0]==b&&p[1]==g&&p[2]==r&&p[3]==255;}
+static aether_surface_render_report_t report(void) {aether_surface_render_report_t r;memset(&r,0xa5,sizeof(r));r.size=sizeof(r);return r;}
+static aether_computed_style_t style(float size,int weight) {
+    aether_computed_style_t s;memset(&s,0,sizeof(s));s.font_size=size;s.font_weight=weight;strcpy(s.font_family,"sans-serif");return s;
+}
+int main(int argc,char** argv) {
+    CHECK(argc>=3);
+    size_t regular_size=0,bold_size=0;unsigned char* regular=slurp(argv[1],&regular_size);unsigned char* bold=slurp(argv[2],&bold_size);
+    aether_text_host_t host=NULL;
+    /* --- Contrato del host ------------------------------------------------- */
+    CHECK(aether_text_host_create(NULL)==AETHER_ERROR_NULL_ARG);OK(aether_text_host_create(&host));CHECK(host!=NULL);
+    CHECK(aether_text_host_add_font(NULL,"DejaVu Sans",400,regular,regular_size)==AETHER_ERROR_NULL_ARG);
+    CHECK(aether_text_host_add_font(host,NULL,400,regular,regular_size)==AETHER_ERROR_NULL_ARG);
+    CHECK(aether_text_host_add_font(host,"DejaVu Sans",400,NULL,regular_size)==AETHER_ERROR_NULL_ARG);
+    CHECK(aether_text_host_add_font(host,"DejaVu Sans",0,regular,regular_size)==AETHER_ERROR_INVALID_ARGUMENT);
+    {unsigned char junk[64];memset(junk,0x5a,sizeof(junk));CHECK(aether_text_host_add_font(host,"Basura",400,junk,sizeof(junk))==AETHER_ERROR_UNSUPPORTED);}
+    CHECK(aether_text_host_add_alias(host,"sans-serif","DejaVu Sans")==AETHER_ERROR_INVALID_ARGUMENT); /* aun no registrada */
+    OK(aether_text_host_add_font(host,"DejaVu Sans",400,regular,regular_size));
+    OK(aether_text_host_add_font(host,"DejaVu Sans",700,bold,bold_size));
+    OK(aether_text_host_add_alias(host,"sans-serif","DejaVu Sans"));
+    /* Los bytes se copian: el llamador puede liberar los suyos. */
+    memset(regular,0,regular_size);memset(bold,0,bold_size);free(regular);free(bold);
+    /* --- Medida: regla de linea de Chrome y anchos aditivos ------------------ */
+    {
+        aether_computed_style_t s16=style(16,400),b16=style(16,700);
+        aether_text_metrics_t a=aether_text_host_measure_contextual("Hola",&s16,-1,0,host);
+        /* DejaVu Sans a 16px: A=round(14.85)=15, D=round(3.77)=4, G=0. */
+        CHECK(a.width>20&&a.width<60);CHECK(a.height==19);CHECK(a.baseline==15);
+        aether_text_metrics_t tall=aether_text_host_measure_contextual("Hola",&s16,30,0,host);
+        CHECK(tall.width==a.width);CHECK(tall.height==30);CHECK(tall.baseline==15+5); /* 15 + floor((30-19)/2) */
+        aether_text_metrics_t h=aether_text_host_measure_contextual("H",&s16,-1,0,host),o=aether_text_host_measure_contextual("ola",&s16,-1,0,host);
+        CHECK(fabsf(h.width+o.width-a.width)<0.01f); /* sin kerning: el motor puede partir por palabras */
+        aether_text_metrics_t heavy=aether_text_host_measure_contextual("Hola",&b16,-1,0,host);CHECK(heavy.width>a.width); /* la negrita es otra cara */
+        aether_text_metrics_t accents=aether_text_host_measure_contextual("ni\xc3\xb1o",&s16,-1,0,host),plain=aether_text_host_measure_contextual("nino",&s16,-1,0,host);
+        CHECK(fabsf(accents.width-plain.width)<0.01f); /* UTF-8: cuatro glifos, no cinco bytes */
+        aether_text_metrics_t empty=aether_text_host_measure_contextual("",&s16,-1,0,host);CHECK(empty.width==0&&empty.height==19);
+        aether_text_metrics_t legacy=aether_text_host_measure("Hola",&s16,0,host);CHECK(legacy.width==a.width&&legacy.height==19);
+        aether_font_metrics_t fm;memset(&fm,0,sizeof(fm));fm.size=sizeof(fm);OK(aether_text_host_font_metrics(&s16,&fm,host));
+        CHECK(fm.ascent>14&&fm.ascent<16&&fm.descent>3&&fm.descent<5&&fm.x_height>7&&fm.x_height<10);
+    }
+    /* --- Texto de la lista general ------------------------------------------ */
+    const char* html="<body><div class='card'><p>Hola mundo</p><p class='b'>AetherUI \xc3\xb1</p></div></body>";
+    const char* css="body{background:#fff;color:#000;font-family:sans-serif;font-size:16px}.card{width:200px;padding:10px}.b{font-weight:700}";
+    Scene a=scene(host,html,css,240,80);
+    const int texts=count_tag(a.list,AETHER_PAINT_DRAW_TEXT);CHECK(texts>=2);
+    const aether_rectf first=first_text_rect(a.list);CHECK(first.width>0&&first.height==19);
+    aether_surface_t s=NULL;OK(aether_surface_create(240,80,&s));
+    /* La entrada vieja no cambia: sigue rechazando el texto. */
+    CHECK(aether_surface_render(s,a.list)==AETHER_ERROR_UNSUPPORTED);
+    aether_surface_render_report_t r=report();
+    /* Argumentos. */
+    CHECK(aether_surface_render_with_text(NULL,a.list,host,0,&r)==AETHER_ERROR_NULL_ARG);
+    CHECK(aether_surface_render_with_text(s,NULL,host,0,&r)==AETHER_ERROR_NULL_ARG);
+    CHECK(aether_surface_render_with_text(s,a.list,host,2,&r)==AETHER_ERROR_INVALID_ARGUMENT);
+    r.size=4;CHECK(aether_surface_render_with_text(s,a.list,host,0,&r)==AETHER_ERROR_INVALID_ARGUMENT);
+    /* Sin host: estricto rechaza, tolerante pinta el resto y cuenta lo omitido. */
+    r=report();CHECK(aether_surface_render_with_text(s,a.list,NULL,0,&r)==AETHER_ERROR_UNSUPPORTED);
+    r=report();OK(aether_surface_render_with_text(s,a.list,NULL,AETHER_SURFACE_RENDER_LENIENT,&r));
+    CHECK(r.dropped==(uint32_t)texts&&r.text_commands==0&&r.glyphs==0&&r.first_issue_tag==AETHER_PAINT_DRAW_TEXT);
+    int w=0,h=0;unsigned char* blank=frame(s,&w,&h);CHECK(w==240&&h==80);
+    CHECK(is_color(blank,w,5,5,255,255,255));CHECK(ink(blank,w,h,0,0,240,80)==0);
+    /* Con host, estricto: todo el texto, sin degradar nada. */
+    r=report();OK(aether_surface_render_with_text(s,a.list,host,0,&r));
+    CHECK(r.commands==(uint32_t)aether_display_list_get_count(a.list));CHECK(r.text_commands==(uint32_t)texts);
+    CHECK(r.glyphs==9+8+1);CHECK(r.missing_glyphs==0&&r.degraded==0&&r.dropped==0&&r.retries==0);CHECK(r.first_issue_index==-1&&r.first_issue_tag==-1);
+    unsigned char* text=frame(s,&w,&h);
+    const int inside=ink(text,w,h,first.x,first.y,first.width,first.height);CHECK(inside>40); /* "Hola" tiene tinta dentro de su caja */
+    CHECK(ink(text,w,h,first.x,0,first.width,first.y)==0);                                     /* y nada por encima de ella */
+    CHECK(is_color(text,w,230,70,255,255,255));
+    /* Determinista: mismo frame al repetir, con y sin informe. */
+    OK(aether_surface_render_with_text(s,a.list,host,0,NULL));
+    {int w2=0,h2=0;unsigned char* again=frame(s,&w2,&h2);CHECK(memcmp(text,again,(size_t)w*(size_t)h*4)==0);free(again);}
+    /* Glifo ausente: se pinta .notdef y se cuenta, el frame no se rechaza. */
+    {
+        Scene m=scene(host,"<body><p>a\xe4\xb8\xad</p></body>",css,240,80);r=report();
+        OK(aether_surface_render_with_text(s,m.list,host,0,&r));CHECK(r.missing_glyphs==1);release(&m);
+    }
+    /* Alineacion centrada y espaciado entre letras siguen dentro de su caja. */
+    {
+        Scene c=scene(host,"<body><p class='c'>centro</p></body>","body{background:#fff;color:#000;font-family:sans-serif;font-size:16px}.c{width:200px;text-align:center;letter-spacing:2px}",240,80);
+        r=report();OK(aether_surface_render_with_text(s,c.list,host,0,&r));CHECK(r.glyphs==6&&r.degraded==0);
+        int cw=0,ch=0;unsigned char* px=frame(s,&cw,&ch);
+        CHECK(ink(px,cw,ch,0,0,60,80)==0);CHECK(ink(px,cw,ch,140,0,100,80)==0);CHECK(ink(px,cw,ch,60,0,80,80)>40);free(px);release(&c);
+    }
+    /* Texto bajo un recorte redondeado (overflow:hidden + border-radius): exacto. */
+    {
+        Scene c=scene(host,"<body><div class='r'><p>Recorte</p></div></body>","body{background:#fff;color:#000;font-family:sans-serif;font-size:16px}.r{width:160px;height:40px;overflow:hidden;border-radius:10px;background:#0f0}",240,80);
+        CHECK(count_tag(c.list,AETHER_PAINT_PUSH_CLIP)>=1);
+        r=report();OK(aether_surface_render_with_text(s,c.list,host,0,&r));CHECK(r.glyphs==7&&r.degraded==0&&r.dropped==0);
+        int cw=0,ch=0;unsigned char* px=frame(s,&cw,&ch);
+        CHECK(is_color(px,cw,0,0,255,255,255));CHECK(is_color(px,cw,80,30,0,255,0));CHECK(ink(px,cw,ch,0,0,160,40)>40);free(px);release(&c);
+    }
+    /* --- Escala uniforme: exacta, tambien en estricto ------------------------- */
+    {
+        Scene z=scene(host,"<body><div class='z'><p>M</p></div></body>",
+            "body{background:#fff;color:#000;font-family:sans-serif;font-size:16px}.z{margin-left:100px;margin-top:40px;width:100px;height:40px;background:#00f;transform:scale(2)}",360,140);
+        aether_surface_t big=NULL;OK(aether_surface_create(360,140,&big));
+        CHECK(aether_surface_render(big,z.list)==AETHER_ERROR_UNSUPPORTED);
+        r=report();OK(aether_surface_render_with_text(big,z.list,host,0,&r));CHECK(r.degraded==0&&r.dropped==0&&r.glyphs==1);
+        int zw=0,zh=0;unsigned char* px=frame(big,&zw,&zh);
+        /* Caja (100,40)-(200,80) escalada x2 sobre su centro: (50,20)-(250,100). */
+        CHECK(is_color(px,zw,52,22,255,0,0));CHECK(is_color(px,zw,248,98,255,0,0));CHECK(is_color(px,zw,46,60,255,255,255));CHECK(is_color(px,zw,254,60,255,255,255));
+        free(px);OK(aether_surface_destroy(big));release(&z);
+    }
+    /* --- Escala de dispositivo: misma lista CSS sobre superficie x2 ----------- */
+    {
+        aether_surface_t hi=NULL;OK(aether_surface_create_scaled(240,80,8,&hi));
+        r=report();OK(aether_surface_render_with_text(hi,a.list,host,0,&r));CHECK(r.degraded==0&&r.glyphs==9+8+1);
+        int hw=0,hh=0;unsigned char* px=frame(hi,&hw,&hh);CHECK(hw==480&&hh==160);
+        const int doubled=ink(px,hw,hh,first.x*2,first.y*2,first.width*2,first.height*2);
+        CHECK(doubled>3*inside&&doubled<5*inside); /* el texto se rasteriza al doble, no se estira */
+        free(px);OK(aether_surface_destroy(hi));
+    }
+    /* --- Estricto falla entero y conserva el frame; tolerante aproxima -------- */
+    {
+        Scene k=scene(host,"<body><div class='k'><p>Sombra</p></div></body>",
+            "body{background:#fff;color:#000;font-family:sans-serif;font-size:16px}.k{margin:20px;width:120px;height:30px;background:#eee;border-radius:12px;box-shadow:0 4px 12px rgba(0,0,0,.4)}",240,80);
+        OK(aether_surface_render_with_text(s,a.list,host,0,NULL));
+        r=report();CHECK(aether_surface_render_with_text(s,k.list,host,0,&r)==AETHER_ERROR_UNSUPPORTED);CHECK(r.first_issue_tag==AETHER_PAINT_DRAW_BOX_SHADOW);
+        {int kw=0,kh=0;unsigned char* kept=frame(s,&kw,&kh);CHECK(memcmp(text,kept,(size_t)w*(size_t)h*4)==0);free(kept);}
+        r=report();OK(aether_surface_render_with_text(s,k.list,host,AETHER_SURFACE_RENDER_LENIENT,&r));
+        CHECK(r.degraded==1&&r.dropped==0&&r.glyphs==6&&r.first_issue_tag==AETHER_PAINT_DRAW_BOX_SHADOW);
+        {int kw=0,kh=0;unsigned char* px=frame(s,&kw,&kh);CHECK(memcmp(text,px,(size_t)w*(size_t)h*4)!=0);CHECK(ink(px,kw,kh,20,20,120,30)>40);free(px);}
+        release(&k);
+    }
+    free(blank);free(text);
+    OK(aether_surface_destroy(s));release(&a);
+    CHECK(aether_text_host_destroy(NULL)==AETHER_OK);OK(aether_text_host_destroy(host));
+    puts("native surface general text: ok");
+    return 0;
+}

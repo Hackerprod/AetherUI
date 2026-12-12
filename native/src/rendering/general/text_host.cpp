@@ -1,0 +1,247 @@
+#include "text_host.h"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <new>
+
+namespace aether::rendering::general {
+namespace {
+constexpr std::size_t max_faces = 64;
+constexpr std::size_t max_cached_mask_bytes = 48u * 1024u * 1024u;
+constexpr std::size_t max_cached_instances = 256;
+std::string lower(std::string_view s) {
+ std::string out;out.reserve(s.size());
+ for(unsigned char c:s)out.push_back(char(c>='A'&&c<='Z'?c+32:c));
+ return out;
+}
+std::string_view trim(std::string_view s) noexcept {
+ const auto strip=[](unsigned char c){return c==' '||c=='\t'||c=='"'||c=='\'';};
+ while(!s.empty()&&strip(static_cast<unsigned char>(s.front())))s.remove_prefix(1);
+ while(!s.empty()&&strip(static_cast<unsigned char>(s.back())))s.remove_suffix(1);
+ return s;
+}
+// Redondeo "mitad hacia arriba", el mismo que usa ChromeLineMetrics en el host Direct2D.
+double round_half_up(double v) noexcept {return std::floor(v+0.5);}
+bool zero_width(std::uint32_t cp) noexcept {
+ return cp==0x200B||cp==0x200C||cp==0x200D||cp==0xFEFF||cp==0x00AD||cp==0x2060||(cp<0x20&&cp!='\t'&&cp!='\n'&&cp!='\r')||cp==0x7F;
+}
+}
+std::uint32_t decode_utf8(std::string_view s,std::size_t& i) noexcept {
+ const auto b=[&](std::size_t k){return static_cast<unsigned char>(s[k]);};
+ const unsigned char c=b(i);
+ if(c<0x80){++i;return c;}
+ int n=c>=0xF0&&c<0xF8?3:c>=0xE0?2:c>=0xC2&&c<0xE0?1:0;
+ if(!n){++i;return 0xFFFD;}
+ std::uint32_t cp=n==3?c&7u:n==2?c&15u:c&31u;
+ for(int k=1;k<=n;++k){
+  if(i+std::size_t(k)>=s.size()||(b(i+std::size_t(k))&0xC0)!=0x80){++i;return 0xFFFD;}
+  cp=(cp<<6)|(b(i+std::size_t(k))&0x3Fu);
+ }
+ i+=std::size_t(n)+1;
+ if(cp>0x10FFFF||(cp>=0xD800&&cp<=0xDFFF))return 0xFFFD;
+ return cp;
+}
+TextHost::AddStatus TextHost::add_font(std::string_view family,int weight,std::vector<std::uint8_t> bytes) {
+ family=trim(family);
+ if(family.empty()||family.size()>=64||weight<1||weight>1000||bytes.empty())return AddStatus::invalid;
+ if(faces_.size()>=max_faces||bytes.size()>text::max_font_bytes)return AddStatus::limit;
+ auto source=std::make_shared<const text::FontSource>(std::move(bytes),std::string(family));
+ auto face=tt::ValidatedFace::create(source);
+ if(!std::holds_alternative<std::shared_ptr<const tt::ValidatedFace>>(face))
+  return std::get<tt::Error>(face)==tt::Error::out_of_memory?AddStatus::limit:AddStatus::unsupported;
+ auto validated=std::get<std::shared_ptr<const tt::ValidatedFace>>(face);
+ auto map=tt::UnicodeMap::create(validated);
+ if(!std::holds_alternative<std::shared_ptr<const tt::UnicodeMap>>(map))return AddStatus::unsupported;
+ auto vertical=tt::read_vertical_metrics(source->byte_view(),validated->units_per_em());
+ if(!std::holds_alternative<tt::FontVerticalMetrics>(vertical))return AddStatus::unsupported;
+ auto entry=std::make_unique<Face>();
+ entry->family=lower(family);entry->weight=weight;entry->source=std::move(source);
+ entry->face=std::move(validated);entry->map=std::get<std::shared_ptr<const tt::UnicodeMap>>(map);
+ entry->vertical=std::get<tt::FontVerticalMetrics>(vertical);
+ if(!entry->vertical.units_per_em)return AddStatus::unsupported;
+ faces_.push_back(std::move(entry));
+ return AddStatus::ok;
+}
+bool TextHost::add_alias(std::string_view alias,std::string_view family) {
+ alias=trim(alias);family=trim(family);
+ if(alias.empty()||family.empty()||alias.size()>=64||aliases_.size()>=256)return false;
+ const auto target=lower(family);
+ if(std::none_of(faces_.begin(),faces_.end(),[&](const auto& f){return f->family==target;}))return false;
+ aliases_[lower(alias)]=target;
+ return true;
+}
+TextHost::Face* TextHost::select(std::string_view list,int weight) noexcept {
+ if(faces_.empty())return nullptr;
+ try {
+  const std::string* family=nullptr;std::string key;
+  while(!list.empty()&&!family) {
+   const auto comma=list.find(',');
+   key=lower(trim(list.substr(0,comma)));
+   list=comma==std::string_view::npos?std::string_view{}:list.substr(comma+1);
+   if(key.empty())continue;
+   if(const auto alias=aliases_.find(key);alias!=aliases_.end())family=&alias->second;
+   else if(std::any_of(faces_.begin(),faces_.end(),[&](const auto& f){return f->family==key;}))family=&key;
+  }
+  const std::string& chosen=family?*family:faces_.front()->family;
+  Face* best=nullptr;int best_distance=0;
+  for(const auto& f:faces_) if(f->family==chosen) {
+   // Distancia de peso con sesgo CSS: >=600 prefiere caras mas pesadas, <600 mas ligeras.
+   int d=std::abs(f->weight-weight)*2;
+   if((weight>=600&&f->weight<weight)||(weight<600&&f->weight>weight))++d;
+   if(!best||d<best_distance){best=f.get();best_distance=d;}
+  }
+  return best?best:faces_.front().get();
+ } catch(...) {return faces_.front().get();}
+}
+TextHost::LineMetrics TextHost::line_metrics(const Face& f,double size_px) noexcept {
+ const double scale=size_px/double(f.vertical.units_per_em);
+ return {round_half_up(f.vertical.ascent*scale),round_half_up(f.vertical.descent*scale),
+         std::max(0.0,round_half_up(f.vertical.line_gap*scale))};
+}
+double TextHost::baseline_for(const LineMetrics& m,double pitch) noexcept {
+ if(pitch<0)pitch=m.natural();
+ return m.ascent+std::floor((pitch-(m.ascent+m.descent))/2);
+}
+std::uint32_t TextHost::lookup(Face& f,std::uint32_t cp) {
+ if(const auto it=f.codepoints.find(cp);it!=f.codepoints.end())return it->second;
+ std::uint32_t value=0;
+ const auto found=f.map->lookup(cp);
+ if(const auto* mapped=std::get_if<tt::Mapped>(&found)) if(mapped->glyph_id!=0)value=std::uint32_t(mapped->glyph_id)+1;
+ if(f.codepoints.size()<200000)f.codepoints.emplace(cp,value);
+ return value;
+}
+const TextHost::GlyphInfo& TextHost::glyph(Face& f,std::uint16_t id) {
+ if(const auto it=f.glyphs.find(id);it!=f.glyphs.end())return it->second;
+ GlyphInfo info;
+ auto result=f.face->outline(id);
+ if(auto* outline=std::get_if<std::shared_ptr<const tt::Outline>>(&result)) {
+  info.outline=*outline;info.advance=(*outline)->metrics.advance;
+  info.drawable=!(*outline)->segments.empty();info.ok=true;
+ }
+ return f.glyphs.emplace(id,std::move(info)).first->second;
+}
+TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_px) {
+ Line line;line.glyphs.reserve(utf8.size());
+ for(std::size_t i=0;i<utf8.size();) {
+  const auto cluster=std::uint32_t(i);
+  std::uint32_t cp=decode_utf8(utf8,i);
+  if(zero_width(cp))continue;
+  if(cp=='\t'||cp=='\n'||cp=='\r')cp=' ';
+  Face* face=&primary;std::uint32_t id=lookup(primary,cp);
+  if(!id) for(const auto& candidate:faces_) {
+   if(candidate.get()==&primary)continue;
+   if(const auto other=lookup(*candidate,cp)){face=candidate.get();id=other;break;}
+  }
+  if(!id&&cp==0x00A0){id=lookup(primary,' ');}
+  bool missing=false;
+  if(!id){missing=true;id=1;} // .notdef de la cara primaria
+  const auto* info=&glyph(*face,std::uint16_t(id-1));
+  if(!info->ok&&!missing){missing=true;face=&primary;info=&glyph(primary,0);}
+  if(missing)++line.missing;
+  if(!info->ok)continue;
+  const double advance=double(info->advance)*size_px/double(face->vertical.units_per_em);
+  line.glyphs.push_back({face,std::uint16_t(missing?0:id-1),cluster,advance,info->drawable});
+  line.width+=advance;
+ }
+ return line;
+}
+std::shared_ptr<const text::FontInstance> TextHost::instance(Face& f,std::int32_t size_26_6) {
+ if(const auto it=f.instances.find(size_26_6);it!=f.instances.end())return it->second;
+ if(f.instances.size()>=1024){f.instances.clear();f.masks.clear();}
+ auto font=std::make_shared<const text::FontInstance>(f.source,0u,size_26_6,tt::q1_unhinted);
+ f.instances.emplace(size_26_6,font);
+ return font;
+}
+std::shared_ptr<const text::GlyphMaskA8> TextHost::mask(Face& f,const std::shared_ptr<const text::FontInstance>& font,std::uint16_t id,unsigned phase_x) {
+ const std::uint64_t key=(std::uint64_t(std::uint32_t(font->size_26_6))<<24)|(std::uint64_t(id)<<8)|(phase_x&63u);
+ if(const auto it=f.masks.find(key);it!=f.masks.end())return it->second;
+ const auto& info=glyph(f,id);
+ std::shared_ptr<const text::GlyphMaskA8> result;
+ if(info.ok&&info.outline) {
+  auto raster=tt::rasterize(info.outline,font,phase_x&63u,0);
+  if(auto* output=std::get_if<tt::RasterOutput>(&raster))result=output->mask;
+ }
+ if(result)mask_bytes_+=result->bytes.size()+128;
+ f.masks.emplace(key,result);
+ return result;
+}
+void TextHost::trim_caches() noexcept {
+ // Solo entre frames: dentro de un frame cada clave de mascara debe resolver
+ // siempre al mismo objeto, porque el rasterizador rechaza claves duplicadas.
+ // Mascaras e instancias se vacian juntas: la clave incluye la instancia.
+ std::size_t instances=0;
+ for(const auto& face:faces_)instances+=face->instances.size();
+ if(mask_bytes_<=max_cached_mask_bytes&&instances<=max_cached_instances)return;
+ for(auto& face:faces_){face->masks.clear();face->instances.clear();}
+ mask_bytes_=0;
+}
+aether_text_metrics_t TextHost::measure(const char* text,const aether_computed_style_t* style,float used_line_height,float max_width) noexcept {
+ aether_text_metrics_t out{0,0,0};
+ if(!style)return out;
+ try {
+  const char* used=style->font_used_family;
+  const auto family=used[0]?std::string_view(used,strnlen(used,sizeof(style->font_used_family)))
+                           :std::string_view(style->font_family,strnlen(style->font_family,sizeof(style->font_family)));
+  const double size=std::isfinite(style->font_size)&&style->font_size>0?double(style->font_size):16.0;
+  auto* face=select(family,style->font_weight);
+  if(!face) {
+   // Sin fuentes: metrica sintetica estable para que el layout no colapse.
+   const double pitch=used_line_height>=0?double(used_line_height):std::round(size*1.2);
+   out.width=float(text?double(std::strlen(text))*size*0.5:0.0);out.height=float(pitch);out.baseline=float(std::round(size*0.8)+std::floor((pitch-std::round(size))/2));
+   return out;
+  }
+  const auto metrics=line_metrics(*face,size);
+  const double pitch=used_line_height>=0&&std::isfinite(used_line_height)?double(used_line_height):metrics.natural();
+  double width=0;std::size_t lines=1;
+  if(text&&*text) {
+   const std::string_view view(text);
+   auto line=shape(view,*face,size);
+   width=line.width;
+   if(max_width>0&&std::isfinite(max_width)&&width>double(max_width)) {
+    // Ajuste codicioso por espacios, solo para el contrato heredado con ancho
+    // maximo. La ruta general del motor mide tokens con max_width 0.
+    double current=0,widest=0,word=0,space=0;
+    for(const auto& g:line.glyphs) {
+     const bool is_space=view[g.cluster]==' '||view[g.cluster]=='\t'||view[g.cluster]=='\n';
+     if(is_space) {
+      if(current>0&&current+space+word>double(max_width)){widest=std::max(widest,current);current=word;++lines;}
+      else current+=(current>0?space:0)+word;
+      word=0;space=g.advance;
+     } else word+=g.advance;
+    }
+    if(word>0) {
+     if(current>0&&current+space+word>double(max_width)){widest=std::max(widest,current);current=word;++lines;}
+     else current+=(current>0?space:0)+word;
+    }
+    width=std::max(widest,current);
+   }
+  }
+  out.width=float(std::min(width,65536.0));
+  out.height=float(double(lines)*pitch);
+  out.baseline=float(baseline_for(metrics,pitch));
+  return out;
+ } catch(...) {return out;}
+}
+bool TextHost::font_metrics(const aether_computed_style_t* style,aether_font_metrics_t* out) noexcept {
+ if(!style||!out)return false;
+ try {
+  const char* used=style->font_used_family;
+  const auto family=used[0]?std::string_view(used,strnlen(used,sizeof(style->font_used_family)))
+                           :std::string_view(style->font_family,strnlen(style->font_family,sizeof(style->font_family)));
+  auto* face=select(family,style->font_weight);
+  if(!face||!(style->font_size>0))return false;
+  const double size=double(style->font_size);
+  const auto metrics=line_metrics(*face,size);
+  if(face->x_height_units<0) {
+   face->x_height_units=0;
+   if(const auto id=lookup(*face,'x')) {
+    const auto& info=glyph(*face,std::uint16_t(id-1));
+    if(info.ok&&info.outline)face->x_height_units=std::max(0.0,double(info.outline->bounds.y_max));
+   }
+  }
+  out->ascent=float(metrics.ascent);out->descent=float(metrics.descent);
+  out->x_height=float(face->x_height_units*size/double(face->vertical.units_per_em));
+  return true;
+ } catch(...) {return false;}
+}
+}

@@ -176,6 +176,14 @@ template<class Store> struct Guard {
 };
 struct IntegerA8Clip {};
 struct FractionalRectA8Clip {};
+// Ruta general de display list (render propio): capacidad opt-in.
+// Un Storage que declara `general_text` acepta lo que el contrato estricto
+// rechaza: posiciones de texto fuera de la rejilla 1/64 (se redondean a la
+// rejilla), texto bajo un recorte redondeado (la mascara se multiplica por la
+// cobertura del recorte) y recortes redondeados con mascaras presentes.
+// LegacyRenderStorage y el almacenamiento de interaccion no la declaran, asi
+// que sus rutas quedan byte a byte como estaban.
+template<class S> concept GeneralTextStorage = requires { typename S::general_text; };
 inline bool integral_rect(Rect r) noexcept {return std::floor(r.l)==r.l&&std::floor(r.t)==r.t&&std::floor(r.r)==r.r&&std::floor(r.b)==r.b;}
 // R3.1 opt-in: filter already aggregated A8, not a vector-contour intersection.
 inline unsigned filtered_a8(unsigned mask,Rect pixel_intersection) noexcept {
@@ -406,13 +414,15 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
     }
    } else if(const auto* t=std::get_if<Text>(&command)) {
     if(!masks || !t->native || !t->native->run) return {Status::unsupported,FrameStatus::ok,index,work};
-    if(curve.radius!=0 || (!std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(current)))
+    if((curve.radius!=0 && !GeneralTextStorage<Storage>) || (!std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(current)))
      return {Status::unsupported,FrameStatus::ok,index,work};
     const auto& run=*t->native->run;
     // Reject off-grid inputs instead of silently quantizing. This also bounds
     // the conversion before any integer cast. 26.6 pen uses checked int64.
     const auto grid=[](double n,std::int64_t& out){
-     if(!std::isfinite(n)||std::abs(n)>65536||std::floor(n*64)!=n*64)return false;
+     if(!std::isfinite(n)||std::abs(n)>65536)return false;
+     if constexpr(GeneralTextStorage<Storage>){out=static_cast<std::int64_t>(std::llround(n*64));return true;}
+     if(std::floor(n*64)!=n*64)return false;
      out=static_cast<std::int64_t>(n*64);return true;
     };
     std::int64_t bx,by;
@@ -443,7 +453,7 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
      if(count>text::max_mask_operations-mask_pixels || !charge(work,count,cost))
       return {Status::limit_exceeded,FrameStatus::ok,index,work};
      mask_pixels+=count;
-     if(!empty(r)){Draw d{r,{},t->color,index};d.original=original;d.mask=m;draws.push_back(std::move(d));}
+     if(!empty(r)){Draw d{r,{},t->color,index};d.original=original;d.mask=m;if constexpr(GeneralTextStorage<Storage>)d.clip=curve;draws.push_back(std::move(d));}
      pen_x+=g.advance_x;pen_y+=g.advance_y;
      if(std::abs(pen_x)>(std::int64_t(1)<<40)||std::abs(pen_y)>(std::int64_t(1)<<40))
       return {Status::limit_exceeded,FrameStatus::ok,index,work};
@@ -463,7 +473,7 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
     } else {
     const auto& s=sh->shadow;
     if(!masks || !sh->native || !sh->native->run) return {Status::unsupported,FrameStatus::ok,index,work};
-    if(curve.radius!=0 || (!std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(current)))
+    if((curve.radius!=0 && !GeneralTextStorage<Storage>) || (!std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(current)))
      return {Status::unsupported,FrameStatus::ok,index,work};
     if(s.inset || s.spread_radius!=0 || s.blur_radius!=0 ||
        std::abs(s.offset_x)>8192 || std::abs(s.offset_y)>8192)
@@ -473,7 +483,9 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
     // de rejilla 1/64 y fuera de ±65536); alli es local de la rama, asi
     // que esta rama espejo lleva su propia copia identica.
     const auto grid=[](double n,std::int64_t& out){
-     if(!std::isfinite(n)||std::abs(n)>65536||std::floor(n*64)!=n*64)return false;
+     if(!std::isfinite(n)||std::abs(n)>65536)return false;
+     if constexpr(GeneralTextStorage<Storage>){out=static_cast<std::int64_t>(std::llround(n*64));return true;}
+     if(std::floor(n*64)!=n*64)return false;
      out=static_cast<std::int64_t>(n*64);return true;
     };
     std::int64_t bx,by;
@@ -502,7 +514,7 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
      if(count>text::max_mask_operations-mask_pixels || !charge(work,count,cost))
       return {Status::limit_exceeded,FrameStatus::ok,index,work};
      mask_pixels+=count;
-     if(!empty(r)){Draw d{r,{},s.color,index};d.original=original;d.mask=m;draws.push_back(std::move(d));}
+     if(!empty(r)){Draw d{r,{},s.color,index};d.original=original;d.mask=m;if constexpr(GeneralTextStorage<Storage>)d.clip=curve;draws.push_back(std::move(d));}
      pen_x+=g.advance_x;pen_y+=g.advance_y;
      if(std::abs(pen_x)>(std::int64_t(1)<<40)||std::abs(pen_y)>(std::int64_t(1)<<40))
       return {Status::limit_exceeded,FrameStatus::ok,index,work};
@@ -522,7 +534,7 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
     const double radius=clip->radii.top_left_x;
     if(masks) {
      const auto r=translated(clip->rect);
-     if(radius!=0 || !uniform(clip->radii) ||
+     if((radius!=0 && !GeneralTextStorage<Storage>) || !uniform(clip->radii) ||
         (!std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(r)))
       return {Status::unsupported,FrameStatus::ok,index,work};
     }
@@ -655,6 +667,15 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
        unsigned mask=m.bytes[my*m.stride+mx];
        if constexpr(std::is_same_v<ClipPolicy,FractionalRectA8Clip>) {
         if(fractional_mask)mask=filtered_a8(mask,b);
+       }
+       if constexpr(GeneralTextStorage<Storage>) {
+        // Texto bajo recorte redondeado: misma rejilla 16x16 que joint_area.
+        if(draw.clip.radius>0 && !central(b,draw.clip)) {
+         ++joint_sampled_pixels;unsigned inside=0;
+         for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx)
+          if(contains(draw.clip.original,draw.clip.radius,b.l+(sx+.5)*(b.r-b.l)/16,b.t+(sy+.5)*(b.b-b.t)/16))++inside;
+         mask=(mask*inside+128)/256;
+        }
        }
        const unsigned sa=mul(alpha,mask),inv=255-sa;
        auto* p=pixels.data()+std::size_t(y)*stride+std::size_t(x)*4;

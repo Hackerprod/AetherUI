@@ -29,4 +29,10 @@ Result render(FrameStore&, const prep::PreparedFrame&, prep::Cancellation* = nul
 // No provider registration, HTML gate, or public ABI change.
 Result render_a8(FrameStore&, const prep::PreparedFrame&,
  std::span<const std::shared_ptr<const text::GlyphMaskA8>>, prep::Cancellation* = nullptr) noexcept;
+// Ruta general de display list. Mismo kernel y mismo contrato de frame
+// que render_a8, con la capacidad opt-in GeneralTextStorage: el texto fuera de
+// la rejilla 1/64 se ajusta a ella y el texto bajo un recorte redondeado se pinta
+// multiplicado por la cobertura del recorte. render() y render_a8() no cambian.
+Result render_general(FrameStore&, const prep::PreparedFrame&,
+ std::span<const std::shared_ptr<const text::GlyphMaskA8>>, prep::Cancellation* = nullptr) noexcept;
 }

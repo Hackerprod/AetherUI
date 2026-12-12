@@ -41,6 +41,9 @@ add_library(aether_core SHARED
     src/rendering/preparation/aether_command_source.cpp
     src/rendering/preparation/native_command_source.cpp
     src/rendering/software/software_renderer.cpp
+    src/rendering/general/text_host.cpp
+    src/rendering/general/general_render.cpp
+    src/abi/aether_text_host.cpp
     src/dom/node.cpp
     src/dom/element_node.cpp
     src/dom/document_node.cpp
@@ -2617,6 +2620,17 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         target_compile_options(aether_native_surface_test PRIVATE -Werror)
     endif()
     add_test(NAME aether.native-surface COMMAND aether_native_surface_test)
+    # Render propio, ruta general con texto: host de texto propio +
+    # aether_surface_render_with_text sobre la lista publica del motor.
+    add_executable(aether_native_surface_general_text_test tests/test_native_surface_general_text.c)
+    set_target_properties(aether_native_surface_general_text_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_link_libraries(aether_native_surface_general_text_test PRIVATE AetherUI::Core Threads::Threads)
+    if(NOT MSVC)
+        target_compile_options(aether_native_surface_general_text_test PRIVATE -Werror)
+    endif()
+    add_test(NAME aether.native-surface-general-text COMMAND aether_native_surface_general_text_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
 endif()
 # $<TARGET_OBJECTS:...> does not propagate object-library link requirements.
 get_property(surface_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)

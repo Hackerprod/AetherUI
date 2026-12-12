@@ -1,0 +1,586 @@
+#include "general_render.h"
+#include "../display_list_types.h"
+#include "../text/shaped_run.h"
+#include "../text/glyph_mask_a8.h"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <new>
+#include <unordered_set>
+
+namespace aether::rendering::general {
+namespace {
+namespace p = aether::rendering::preparation;
+using p::Command;using p::ErrorCode;
+
+// Estado de trabajo: comandos del snapshot con su origen en la lista publica.
+struct Work {
+ std::vector<Command> commands;
+ std::vector<std::int32_t> origin;        // indice en la lista publica
+ std::vector<std::int32_t> tag;           // aether_paint_command_tag_t de origen
+ std::vector<float> spacing;              // letter-spacing (solo texto)
+ Report* report{};
+ bool lenient{};
+ void push(Command c,std::int32_t index,std::int32_t t,float ls=0) {
+  commands.push_back(std::move(c));origin.push_back(index);tag.push_back(t);spacing.push_back(ls);
+ }
+ void erase(std::size_t i) {
+  commands.erase(commands.begin()+std::ptrdiff_t(i));origin.erase(origin.begin()+std::ptrdiff_t(i));
+  tag.erase(tag.begin()+std::ptrdiff_t(i));spacing.erase(spacing.begin()+std::ptrdiff_t(i));
+ }
+ void issue(std::int32_t index,std::int32_t t) noexcept {
+  if(report->first_issue_index<0){report->first_issue_index=index;report->first_issue_tag=t;}
+ }
+ void degraded(std::size_t i) noexcept {++report->degraded;issue(origin[i],tag[i]);}
+ void dropped(std::int32_t index,std::int32_t t) noexcept {++report->dropped;issue(index,t);}
+};
+// Devuelve true si cambio algo: cada byte que no forma UTF-8 valido (incluidas
+// formas largas, sustitutos y valores fuera de rango) se sustituye por U+FFFD.
+bool sanitize_utf8(std::string& text) {
+ std::string out;out.reserve(text.size());bool changed=false;
+ const auto at=[&](std::size_t k){return static_cast<unsigned char>(text[k]);};
+ for(std::size_t i=0;i<text.size();) {
+  const unsigned char c=at(i);
+  if(c<0x80){out.push_back(char(c));++i;continue;}
+  const std::size_t n=c>=0xC2&&c<=0xDF?1:c>=0xE0&&c<=0xEF?2:c>=0xF0&&c<=0xF4?3:0;
+  bool ok=n!=0&&n<text.size()-i;
+  if(ok)for(std::size_t k=1;k<=n;++k)if(i+k>=text.size()||(at(i+k)&0xC0)!=0x80){ok=false;break;}
+  if(ok) {
+   const unsigned char second=at(i+1);
+   if((c==0xE0&&second<0xA0)||(c==0xED&&second>0x9F)||(c==0xF0&&second<0x90)||(c==0xF4&&second>0x8F))ok=false;
+  }
+  if(ok){out.append(text,i,n+1);i+=n+1;}
+  else {out.append("\xEF\xBF\xBD");++i;changed=true;}
+ }
+ if(changed)text=std::move(out);
+ return changed;
+}
+std::size_t bounded_length(const char* s,std::size_t cap) noexcept {
+ std::size_t n=0;while(n<cap&&s[n])++n;return n;
+}
+bool same_rect(p::Rect a,p::Rect b) noexcept {return a.x==b.x&&a.y==b.y&&a.width==b.width&&a.height==b.height;}
+bool same_radii(p::Radii a,p::Radii b) noexcept {return std::memcmp(&a,&b,sizeof(a))==0;}
+float min_radius(p::Radii r) noexcept {
+ return std::min({r.top_left_x,r.top_left_y,r.top_right_x,r.top_right_y,r.bottom_left_x,r.bottom_left_y,r.bottom_right_x,r.bottom_right_y});
+}
+bool uniform(p::Radii r) noexcept {
+ return r.top_left_x==r.top_left_y&&r.top_left_x==r.top_right_x&&r.top_left_x==r.top_right_y&&r.top_left_x==r.bottom_left_x&&
+        r.top_left_x==r.bottom_left_y&&r.top_left_x==r.bottom_right_x&&r.top_left_x==r.bottom_right_y;
+}
+p::Radii all(float r) noexcept {return {r,r,r,r,r,r,r,r};}
+// El kernel exige radio uniforme y 2r <= min(ancho, alto). Devuelve true si cambio algo.
+bool fit_radii(p::Radii& radii,p::Rect rect,bool lenient) noexcept {
+ if(!lenient&&!uniform(radii))return false; // estricto: el kernel lo rechazara
+ const float limit=std::max(0.f,std::min(rect.width,rect.height)/2);
+ float r=uniform(radii)?radii.top_left_x:min_radius(radii);
+ if(!(r>=0))r=0;
+ bool changed=!uniform(radii);
+ // Radio mayor que el permitido: CSS lo reduce de forma proporcional; con radio
+ // uniforme eso equivale a recortar, asi que no cuenta como degradacion.
+ if(r>limit)r=limit;
+ const auto fitted=all(r);
+ const bool differs=!same_radii(fitted,radii);
+ radii=fitted;
+ return changed&&differs;
+}
+
+// ---- 1. Lista publica -> comandos del snapshot ------------------------------
+std::optional<p::Error> capture(aether_display_list_t list,Work& w) {
+ const auto& source=list->commands;
+ if(source.size()>p::max_commands)return p::Error{ErrorCode::COMMAND_COUNT};
+ w.report->commands=std::uint32_t(source.size());
+ w.commands.reserve(source.size());
+ std::vector<bool> scroll_emitted;
+ std::size_t bytes=0;
+ const auto fail=[&](ErrorCode code,std::size_t i){return p::Error{code,i,int(source[i].tag)};};
+ for(std::size_t i=0;i<source.size();++i) {
+  const auto& c=source[i];const auto index=std::int32_t(i),tag=std::int32_t(c.tag);
+  std::optional<Command> made;float spacing=0;bool approximated=false;
+  switch(c.tag) {
+  case AETHER_PAINT_FILL_ROUNDED_RECT: {const auto& d=c.data.fill_rounded_rect;made=p::Fill{d.rect,d.radii,d.color};break;}
+  case AETHER_PAINT_STROKE_ROUNDED_RECT: {const auto& d=c.data.stroke_rounded_rect;made=p::Stroke{d.rect,d.radii,d.stroke_width,d.color};break;}
+  case AETHER_PAINT_DRAW_BOX_SHADOW: {const auto& d=c.data.draw_box_shadow;made=p::BoxShadow{d.rect,d.radii,d.shadow};break;}
+  case AETHER_PAINT_PUSH_CLIP: {const auto& d=c.data.push_clip;made=p::PushClip{d.rect,d.radii};break;}
+  case AETHER_PAINT_POP_CLIP: made=p::PopClip{};break;
+  case AETHER_PAINT_PUSH_TRANSFORM: made=p::PushTransform{c.data.push_transform.matrix};break;
+  case AETHER_PAINT_POP_TRANSFORM: made=p::PopTransform{};break;
+  case AETHER_PAINT_BEGIN_PAINT_CHUNK: made=p::BeginChunk{c.data.paint_chunk.style_node_id};break;
+  case AETHER_PAINT_END_PAINT_CHUNK: made=p::EndChunk{c.data.paint_chunk.style_node_id};break;
+  case AETHER_PAINT_DRAW_TEXT:
+  case AETHER_PAINT_DRAW_TEXT_SHADOW:
+  case AETHER_PAINT_DRAW_TEXT_GRADIENT: {
+   // Los tres comparten el prefijo text/rect/font_family/font_size/font_weight/text_align.
+   const auto& d=c.data.draw_text;
+   if(!d.text){if(!w.lenient)return fail(ErrorCode::INVALID_PAYLOAD,i);w.dropped(index,tag);continue;}
+   const auto length=bounded_length(d.text,p::max_text_bytes+1);
+   if(length>p::max_text_bytes)return fail(ErrorCode::LIMIT_EXCEEDED,i);
+   if(!length)continue; // nada que pintar
+   std::string family(d.font_family,bounded_length(d.font_family,sizeof(d.font_family)-1));
+   if(family.empty())family="sans-serif";
+   std::string text(d.text,length);
+   // Tolerante: bytes sueltos se pintan como U+FFFD en vez de perder la linea.
+   if(w.lenient&&sanitize_utf8(text))approximated=true;
+   if(c.tag==AETHER_PAINT_DRAW_TEXT) {
+    spacing=d.letter_spacing;
+    made=p::Text{std::move(text),d.rect,std::move(family),d.font_size,d.font_weight,d.text_align,d.color,d.wrap?AETHER_TRUE:AETHER_FALSE,std::nullopt};
+   } else if(c.tag==AETHER_PAINT_DRAW_TEXT_SHADOW) {
+    const auto& s=c.data.draw_text_shadow;spacing=s.letter_spacing;
+    made=p::TextShadow{std::move(text),s.rect,std::move(family),s.font_size,s.font_weight,s.text_align,s.shadow,s.wrap?AETHER_TRUE:AETHER_FALSE,std::nullopt};
+   } else {
+    if(!w.lenient)return fail(ErrorCode::UNSUPPORTED_TAG,i);
+    // Texto con gradiente -> color medio de las paradas (aproximacion declarada).
+    const auto& g=c.data.draw_text_gradient;spacing=g.letter_spacing;
+    p::Color mean{0,0,0,0};
+    const int n=g.gradient.stops?std::max(0,g.gradient.stop_count):0;
+    for(int k=0;k<n;++k){const auto& col=g.gradient.stops[k].color;mean.r+=col.r*col.a;mean.g+=col.g*col.a;mean.b+=col.b*col.a;mean.a+=col.a;}
+    if(n&&mean.a>0){mean.r/=mean.a;mean.g/=mean.a;mean.b/=mean.a;mean.a=mean.a/float(n)*std::clamp(g.opacity,0.f,1.f);}
+    else {w.dropped(index,tag);continue;}
+    const auto unit=[](float v){return std::isfinite(v)?std::clamp(v,0.f,1.f):0.f;};
+    mean={unit(mean.r),unit(mean.g),unit(mean.b),unit(mean.a)};
+    made=p::Text{std::move(text),g.rect,std::move(family),g.font_size,g.font_weight,g.text_align,mean,AETHER_FALSE,std::nullopt};
+    approximated=true;
+   }
+   break;
+  }
+  case AETHER_PAINT_FILL_ROUNDED_RECT_GRADIENT: {
+   const auto& d=c.data.fill_rounded_rect_gradient;const auto& g=d.gradient;
+   if(g.stop_count<2||std::size_t(g.stop_count)>p::max_gradient_stops||!g.stops) {
+    if(!w.lenient)return fail(ErrorCode::LIMIT_EXCEEDED,i);
+    w.dropped(index,tag);continue;
+   }
+   p::LinearGradientFill fill;fill.rect=d.rect;fill.gradient_rect=d.gradient_rect;fill.radii=d.radii;fill.opacity=d.opacity;
+   const double norm=std::hypot(double(g.direction_x),double(g.direction_y));
+   if(norm>0&&std::isfinite(norm)){fill.direction_x=float(g.direction_x/norm);fill.direction_y=float(g.direction_y/norm);}
+   else {fill.direction_x=0;fill.direction_y=1;}
+   bool positioned=false;
+   for(int k=0;k<g.stop_count;++k)if(g.stops[k].has_position||g.stops[k].offset!=0)positioned=true;
+   float previous=0;
+   for(int k=0;k<g.stop_count;++k) {
+    float offset=positioned?g.stops[k].offset:float(k)/float(g.stop_count-1);
+    if(!std::isfinite(offset))offset=previous;
+    offset=std::clamp(offset,previous,1.f);previous=offset;
+    fill.stops.push_back({offset,g.stops[k].color});
+   }
+   made=std::move(fill);break;
+  }
+  case AETHER_PAINT_FILL_BORDER_SIDE: {
+   // Lados consecutivos del mismo borde forman un grupo (un comando del kernel).
+   p::BorderGroup group;const auto& first=c.data.fill_border_side;
+   group.outer=first.outer_rect;group.inner=first.inner_rect;group.outer_radii=first.outer_radii;group.inner_radii=first.inner_radii;
+   std::size_t j=i;bool invalid=false;
+   for(;j<source.size()&&j<i+4&&source[j].tag==AETHER_PAINT_FILL_BORDER_SIDE;++j) {
+    const auto& s=source[j].data.fill_border_side;
+    if(!same_rect(s.outer_rect,group.outer)||!same_rect(s.inner_rect,group.inner)||
+       !same_radii(s.outer_radii,group.outer_radii)||!same_radii(s.inner_radii,group.inner_radii))break;
+    if(s.side<0||s.side>3){invalid=true;++j;break;}
+    if(group.sides[std::size_t(s.side)].present)break;
+    group.sides[std::size_t(s.side)]={true,s.style,s.color};
+   }
+   if(invalid||j==i){if(!w.lenient)return fail(ErrorCode::INVALID_PAYLOAD,i);w.dropped(index,tag);i=std::max(j,i+1)-1;continue;}
+   i=j-1;made=group;break;
+  }
+  case AETHER_PAINT_PUSH_SCROLL_OFFSET: {
+   // La lista publica no lleva el desplazamiento vivo: se pinta en (0,0).
+   const auto id=c.data.push_scroll_offset.scroll_container_id;
+   const bool ok=id>0;scroll_emitted.push_back(ok);
+   if(!ok)continue;
+   made=p::PushScroll{id,0,0};break;
+  }
+  case AETHER_PAINT_POP_SCROLL_OFFSET: {
+   if(scroll_emitted.empty())return fail(ErrorCode::STACK_UNDERFLOW,i);
+   const bool ok=scroll_emitted.back();scroll_emitted.pop_back();
+   if(!ok)continue;
+   made=p::PopScroll{};break;
+  }
+  case AETHER_PAINT_DRAW_BACKGROUND_IMAGE:
+  case AETHER_PAINT_APPLY_BACKDROP_FILTER:
+  case AETHER_PAINT_DRAW_SCROLLBAR_CHROME:
+   if(!w.lenient)return fail(ErrorCode::UNSUPPORTED_TAG,i);
+   w.dropped(index,tag);continue;
+  default: return fail(ErrorCode::UNKNOWN_TAG,i);
+  }
+  if(w.lenient) {
+   // Saneado minimo para que un payload raro no tumbe el frame entero.
+   if(auto* t=std::get_if<p::Text>(&*made))t->font_weight=std::clamp(t->font_weight,1,1000);
+   if(auto* t=std::get_if<p::TextShadow>(&*made))t->font_weight=std::clamp(t->font_weight,1,1000);
+   if(auto* clip=std::get_if<p::PushClip>(&*made)){clip->rect.width=std::max(0.f,clip->rect.width);clip->rect.height=std::max(0.f,clip->rect.height);}
+  }
+  if(const auto error=p::validate_command(*made,bytes)) {
+   const bool scope=std::holds_alternative<p::PushClip>(*made)||std::holds_alternative<p::PushTransform>(*made)||
+                    std::holds_alternative<p::PushScroll>(*made)||std::holds_alternative<p::BeginChunk>(*made);
+   if(!w.lenient||scope||*error==ErrorCode::LIMIT_EXCEEDED)return fail(*error,i);
+   w.dropped(index,tag);continue;
+  }
+  w.push(std::move(*made),index,tag,spacing);
+  if(approximated)w.degraded(w.commands.size()-1);
+ }
+ if(!scroll_emitted.empty())return p::Error{ErrorCode::UNCLOSED_SCOPE};
+ return {};
+}
+
+// ---- 2. Reescrituras: las exactas siempre, las aproximadas solo en tolerante --
+bool translation(const p::Matrix& m) noexcept {return m.m11==1&&m.m12==0&&m.m21==0&&m.m22==1;}
+// Borde uniforme (mismo color y grosor, estilo solido) -> trazo redondeado exacto.
+std::optional<p::Stroke> as_stroke(const p::BorderGroup& g) noexcept {
+ const double t[4]{double(g.inner.y)-g.outer.y,double(g.outer.x)+g.outer.width-g.inner.x-g.inner.width,
+                   double(g.outer.y)+g.outer.height-g.inner.y-g.inner.height,double(g.inner.x)-g.outer.x};
+ for(int s=0;s<4;++s) {
+  if(!g.sides[std::size_t(s)].present||g.sides[std::size_t(s)].style!=AETHER_BORDER_STYLE_SOLID)return {};
+  if(std::abs(t[s]-t[0])>1e-4||!(t[s]>0))return {};
+  const auto& a=g.sides[std::size_t(s)].color;const auto& b=g.sides[0].color;
+  if(a.r!=b.r||a.g!=b.g||a.b!=b.b||a.a!=b.a)return {};
+ }
+ const float half=float(t[0]/2);
+ p::Stroke stroke;stroke.rect={g.outer.x+half,g.outer.y+half,g.outer.width-2*half,g.outer.height-2*half};
+ if(!(stroke.rect.width>0)||!(stroke.rect.height>0))return {};
+ const float outer=uniform(g.outer_radii)?g.outer_radii.top_left_x:min_radius(g.outer_radii);
+ float r=std::max(0.f,outer-half);
+ r=std::min(r,std::min(stroke.rect.width,stroke.rect.height)/2);
+ stroke.radii=all(r);stroke.stroke_width=float(t[0]);stroke.color=g.sides[0].color;
+ return stroke;
+}
+// Borde general -> un relleno recto por lado (pierde ingletes y discontinuo).
+void as_fills(const p::BorderGroup& g,std::vector<Command>& out) {
+ const float ol=g.outer.x,ot=g.outer.y,orr=g.outer.x+g.outer.width,ob=g.outer.y+g.outer.height;
+ const float il=g.inner.x,it=g.inner.y,ir=g.inner.x+g.inner.width,ib=g.inner.y+g.inner.height;
+ const p::Rect rects[4]{{ol,ot,orr-ol,it-ot},{ir,it,orr-ir,ib-it},{ol,ib,orr-ol,ob-ib},{ol,it,il-ol,ib-it}};
+ for(int s=0;s<4;++s) if(g.sides[std::size_t(s)].present&&rects[s].width>0&&rects[s].height>0&&g.sides[std::size_t(s)].color.a>0)
+  out.push_back(p::Fill{rects[s],all(0),g.sides[std::size_t(s)].color});
+}
+// ---- 1b. Aplanado de escalas ---------------------------------------------------
+// El kernel solo acepta traslaciones. Una escala uniforme (transform: scale(1.02),
+// zoom de un hover) se puede pintar de forma exacta sin tocar el kernel: se
+// aplica aqui a la geometria de cada comando del ambito (rectangulos, radios,
+// grosores, sombras y tamano de fuente) y el PUSH_TRANSFORM queda como identidad.
+// Las traslaciones sueltas se dejan al kernel, igual que antes.
+// En modo tolerante, una matriz que no es escala uniforme (rotacion, sesgo,
+// escala distinta por eje) se aproxima por la escala uniforme de igual area
+// alrededor de su punto fijo, de modo que el contenido se queda en su sitio en
+// vez de desplazarse con la parte de traslacion de la matriz.
+struct Similarity { double s{1},tx{},ty{}; bool active{}; };
+bool uniform_scale(const p::Matrix& m) noexcept {
+ return std::isfinite(m.m11)&&std::isfinite(m.dx)&&std::isfinite(m.dy)&&m.m12==0&&m.m21==0&&m.m11==m.m22&&m.m11>0;
+}
+std::optional<Similarity> approximate(const p::Matrix& m) noexcept {
+ for(const float v:{m.m11,m.m12,m.m21,m.m22,m.dx,m.dy})if(!std::isfinite(v))return {};
+ const double a=m.m11,b=m.m21,c=m.m12,d=m.m22; // x'=a*x+b*y+dx, y'=c*x+d*y+dy
+ const double area=std::abs(a*d-b*c);
+ const double s=area>1e-12?std::sqrt(area):1;
+ if(!(s>1.0/1024&&s<1024))return {};
+ // Punto fijo f: (I-L) f = t.
+ const double ia=1-a,ib=-b,ic=-c,id=1-d,det=ia*id-ib*ic;
+ if(std::abs(det)<1e-9)return Similarity{s,double(m.dx),double(m.dy),true};
+ const double fx=(id*double(m.dx)-ib*double(m.dy))/det,fy=(ia*double(m.dy)-ic*double(m.dx))/det;
+ return Similarity{s,(1-s)*fx,(1-s)*fy,true};
+}
+p::Rect scaled(p::Rect r,const Similarity& k) noexcept {
+ return {float(double(r.x)*k.s+k.tx),float(double(r.y)*k.s+k.ty),float(double(r.width)*k.s),float(double(r.height)*k.s)};
+}
+p::Radii scaled(p::Radii r,const Similarity& k) noexcept {
+ const auto f=[&](float v){return float(double(v)*k.s);};
+ return {f(r.top_left_x),f(r.top_left_y),f(r.top_right_x),f(r.top_right_y),f(r.bottom_right_x),f(r.bottom_right_y),f(r.bottom_left_x),f(r.bottom_left_y)};
+}
+void scale_shadow(aether_shadow& s,const Similarity& k) noexcept {
+ s.offset_x=float(s.offset_x*k.s);s.offset_y=float(s.offset_y*k.s);s.blur_radius=float(s.blur_radius*k.s);s.spread_radius=float(s.spread_radius*k.s);
+}
+// La escala de dispositivo de la superficie (1.25, 1.5, 2...) entra por el mismo
+// camino: es una escala uniforme que envuelve la lista entera.
+void flatten(Work& w,float device_scale) {
+ std::vector<Similarity> stack;Similarity current;
+ if(device_scale!=1)current={double(device_scale),0,0,true};
+ for(std::size_t i=0;i<w.commands.size();++i) {
+  auto& command=w.commands[i];
+  if(auto* push=std::get_if<p::PushTransform>(&command)) {
+   stack.push_back(current);
+   const auto& m=push->matrix;
+   std::optional<Similarity> inner;
+   if(uniform_scale(m)){if(current.active||m.m11!=1)inner=Similarity{double(m.m11),double(m.dx),double(m.dy),true};}
+   else if(w.lenient&&!translation(m)){inner=approximate(m);if(inner)w.degraded(i);}
+   if(!inner)continue; // traslacion fuera de un ambito escalado, o matriz que rechazara el kernel
+   current={current.s*inner->s,current.s*inner->tx+current.tx,current.s*inner->ty+current.ty,true};
+   push->matrix=p::identity;
+   continue;
+  }
+  if(std::holds_alternative<p::PopTransform>(command)){if(!stack.empty()){current=stack.back();stack.pop_back();}continue;}
+  if(!current.active||(current.s==1&&current.tx==0&&current.ty==0))continue;
+  const auto& k=current;
+  if(auto* fill=std::get_if<p::Fill>(&command)){fill->rect=scaled(fill->rect,k);fill->radii=scaled(fill->radii,k);}
+  else if(auto* stroke=std::get_if<p::Stroke>(&command)){stroke->rect=scaled(stroke->rect,k);stroke->radii=scaled(stroke->radii,k);stroke->stroke_width=float(stroke->stroke_width*k.s);}
+  else if(auto* gradient=std::get_if<p::LinearGradientFill>(&command)){gradient->rect=scaled(gradient->rect,k);gradient->gradient_rect=scaled(gradient->gradient_rect,k);gradient->radii=scaled(gradient->radii,k);}
+  else if(auto* clip=std::get_if<p::PushClip>(&command)){clip->rect=scaled(clip->rect,k);clip->radii=scaled(clip->radii,k);}
+  else if(auto* shadow=std::get_if<p::BoxShadow>(&command)){shadow->rect=scaled(shadow->rect,k);shadow->radii=scaled(shadow->radii,k);scale_shadow(shadow->shadow,k);}
+  else if(auto* border=std::get_if<p::BorderGroup>(&command)){border->outer=scaled(border->outer,k);border->inner=scaled(border->inner,k);border->outer_radii=scaled(border->outer_radii,k);border->inner_radii=scaled(border->inner_radii,k);}
+  else if(auto* text=std::get_if<p::Text>(&command)){text->rect=scaled(text->rect,k);text->font_size=float(text->font_size*k.s);w.spacing[i]=float(w.spacing[i]*k.s);}
+  else if(auto* text_shadow=std::get_if<p::TextShadow>(&command)){text_shadow->rect=scaled(text_shadow->rect,k);text_shadow->font_size=float(text_shadow->font_size*k.s);scale_shadow(text_shadow->shadow,k);w.spacing[i]=float(w.spacing[i]*k.s);}
+  else if(auto* image=std::get_if<p::Image>(&command)){image->destination=scaled(image->destination,k);}
+ }
+}
+
+// ---- 2. Normalizacion -----------------------------------------------------------
+// El kernel rechaza geometria fuera de +-65536 px. Un rectangulo sin radios se
+// puede recortar a una caja mucho mayor que cualquier superficie (8192 px) sin
+// cambiar un solo pixel visible.
+constexpr float far_limit=30000;
+bool far(p::Rect r) noexcept {
+ return !(std::abs(r.x)<=far_limit&&std::abs(r.y)<=far_limit&&std::abs(r.x+r.width)<=far_limit&&std::abs(r.y+r.height)<=far_limit);
+}
+p::Rect near(p::Rect r) noexcept {
+ const float l=std::clamp(r.x,-far_limit,far_limit),t=std::clamp(r.y,-far_limit,far_limit);
+ const float right=std::clamp(r.x+r.width,-far_limit,far_limit),bottom=std::clamp(r.y+r.height,-far_limit,far_limit);
+ return {l,t,std::max(0.f,right-l),std::max(0.f,bottom-t)};
+}
+void normalize(Work& w) {
+ for(std::size_t i=0;i<w.commands.size();++i) {
+  auto& command=w.commands[i];
+  if(w.lenient) {
+   if(auto* fill=std::get_if<p::Fill>(&command);fill&&far(fill->rect)){fill->rect=near(fill->rect);if(min_radius(fill->radii)!=0||!uniform(fill->radii)){fill->radii=all(0);w.degraded(i);}}
+   else if(auto* clip=std::get_if<p::PushClip>(&command);clip&&far(clip->rect)){clip->rect=near(clip->rect);if(min_radius(clip->radii)!=0||!uniform(clip->radii)){clip->radii=all(0);w.degraded(i);}}
+   else if(auto* gradient=std::get_if<p::LinearGradientFill>(&command);gradient&&far(gradient->rect)&&!far(gradient->gradient_rect)){gradient->rect=near(gradient->rect);if(min_radius(gradient->radii)!=0||!uniform(gradient->radii)){gradient->radii=all(0);w.degraded(i);}}
+  }
+  if(auto* fill=std::get_if<p::Fill>(&command)) {if(fit_radii(fill->radii,fill->rect,w.lenient))w.degraded(i);}
+  else if(auto* gradient=std::get_if<p::LinearGradientFill>(&command)) {if(fit_radii(gradient->radii,gradient->rect,w.lenient))w.degraded(i);}
+  else if(auto* stroke=std::get_if<p::Stroke>(&command)) {
+   if(w.lenient&&stroke->stroke_width>0&&(stroke->rect.width==0||stroke->rect.height==0)) {
+    // Linea central degenerada: el kernel la rechaza. Se pinta como relleno del grosor.
+    const float half=stroke->stroke_width/2;
+    command=p::Fill{{stroke->rect.x-half,stroke->rect.y-half,stroke->rect.width+2*half,stroke->rect.height+2*half},all(0),stroke->color};
+    w.degraded(i);
+   } else if(fit_radii(stroke->radii,stroke->rect,w.lenient))w.degraded(i);
+  } else if(auto* clip=std::get_if<p::PushClip>(&command)) {if(fit_radii(clip->radii,clip->rect,w.lenient))w.degraded(i);}
+  else if(auto* transform=std::get_if<p::PushTransform>(&command)) {
+   if(w.lenient&&!translation(transform->matrix)) {
+    const auto& m=transform->matrix;
+    transform->matrix={1,0,0,1,std::isfinite(m.dx)?m.dx:0,std::isfinite(m.dy)?m.dy:0};w.degraded(i);
+   }
+  } else if(auto* shadow=std::get_if<p::BoxShadow>(&command)) {
+   auto& s=shadow->shadow;
+   if(!w.lenient)continue;
+   if(s.inset||shadow->rect.width>8192||shadow->rect.height>8192||std::abs(s.offset_x)>8192||std::abs(s.offset_y)>8192||std::abs(s.spread_radius)>8192) {
+    w.dropped(w.origin[i],w.tag[i]);w.erase(i--);continue;
+   }
+   bool changed=false;
+   if(min_radius(shadow->radii)!=0||!uniform(shadow->radii)){shadow->radii=all(0);changed=true;}
+   if(s.blur_radius>64){s.blur_radius=64;changed=true;}
+   if(s.blur_radius>0&&s.blur_radius<1){s.blur_radius=0;changed=true;}
+   if(changed)w.degraded(i);
+  } else if(auto* text_shadow=std::get_if<p::TextShadow>(&command)) {
+   const auto& s=text_shadow->shadow;
+   if(w.lenient&&(s.inset||s.spread_radius!=0||s.blur_radius!=0||std::abs(s.offset_x)>8192||std::abs(s.offset_y)>8192)) {
+    w.dropped(w.origin[i],w.tag[i]);w.erase(i--);continue;
+   }
+  } else if(auto* border=std::get_if<p::BorderGroup>(&command)) {
+   const bool rounded=min_radius(border->outer_radii)!=0||!uniform(border->outer_radii)||min_radius(border->inner_radii)!=0||!uniform(border->inner_radii);
+   if(!rounded)continue;
+   if(const auto stroke=as_stroke(*border)) {
+    // Exacto si los radios eran uniformes; aproximado si no.
+    const bool exact=uniform(border->outer_radii);
+    if(exact)command=*stroke;
+    else if(w.lenient){command=*stroke;w.degraded(i);}
+   } else if(w.lenient){border->outer_radii=all(0);border->inner_radii=all(0);w.degraded(i);}
+  }
+ }
+}
+
+// ---- 3. Resolucion de texto ---------------------------------------------------
+struct Displacement {
+ std::vector<std::pair<double,double>> transforms;double tx{},ty{};
+ std::vector<std::pair<double,double>> scrolls;double sx{},sy{};
+ // Espejo exacto de la acumulacion del kernel (transform) y de prepare (scroll).
+ void apply(const Command& c) {
+  if(const auto* push=std::get_if<p::PushTransform>(&c)){transforms.emplace_back(tx,ty);tx+=double(push->matrix.dx);ty+=double(push->matrix.dy);}
+  else if(std::holds_alternative<p::PopTransform>(c)){if(!transforms.empty()){tx=transforms.back().first;ty=transforms.back().second;transforms.pop_back();}}
+  else if(const auto* scroll=std::get_if<p::PushScroll>(&c)){scrolls.emplace_back(sx,sy);sx-=scroll->x;sy-=scroll->y;}
+  else if(std::holds_alternative<p::PopScroll>(c)){if(!scrolls.empty()){sx=scrolls.back().first;sy=scrolls.back().second;scrolls.pop_back();}}
+ }
+ double x()const noexcept{return tx+sx;}
+ double y()const noexcept{return ty+sy;}
+};
+struct Placed { std::shared_ptr<const text::ShapedRun> run; float baseline{}; };
+struct TextInput { const std::string* text; p::Rect rect; const std::string* family; float font_size; std::int32_t weight,align; float spacing; double extra_x,extra_y; };
+// Convierte una linea en uno o mas runs (uno por cara) ya colocados en la
+// rejilla de dispositivo: linea base en pixel entero, pluma en cuartos de pixel.
+bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& size_26_6,
+           std::vector<Placed>& out,std::unordered_set<const text::GlyphMaskA8*>& seen,
+           std::vector<std::shared_ptr<const text::GlyphMaskA8>>& masks,Report& report) {
+ if(!std::isfinite(in.font_size)||in.font_size<=0||in.font_size>4096)return false;
+ size_26_6=std::int32_t(std::clamp<long>(std::lround(double(in.font_size)*64),1,4096L*64));
+ const double size=double(size_26_6)/64;
+ auto* primary=host.select(*in.family,in.weight);
+ if(!primary)return false;
+ auto line=host.shape(*in.text,*primary,size);
+ report.missing_glyphs+=line.missing;
+ const double spacing=std::isfinite(in.spacing)?double(in.spacing):0;
+ const double width=line.width+spacing*double(line.glyphs.size());
+ const auto metrics=TextHost::line_metrics(*primary,size);
+ // Regla del host Direct2D: la linea ocupa rect.height; si el rect es mucho mas
+ // alto que la linea natural (o vacio) se alinea arriba.
+ const double pitch=double(in.rect.height);
+ const double relative=(pitch<=0||pitch>4*metrics.natural())?metrics.ascent:TextHost::baseline_for(metrics,pitch);
+ double start=double(in.rect.x);
+ if(in.align==AETHER_TEXT_ALIGN_CENTER)start+=(double(in.rect.width)-width)/2;
+ else if(in.align==AETHER_TEXT_ALIGN_END||in.align==AETHER_TEXT_ALIGN_RIGHT)start+=double(in.rect.width)-width;
+ // Destino en 26.6: X en cuartos de pixel, linea base en pixel entero.
+ const std::int64_t origin_x=std::llround((start+dx+in.extra_x)*4)*16;
+ const std::int64_t baseline_y=std::llround(double(in.rect.y)+dy+in.extra_y+relative)*64;
+ // Lo que el kernel calculara como origen del run (rejilla 1/64 mas cercana).
+ const float run_baseline=float(std::clamp(relative,0.0,65536.0));
+ const float absolute=in.rect.y+run_baseline;
+ const std::int64_t kernel_x=std::llround((double(in.rect.x)+dx+in.extra_x)*64);
+ const std::int64_t kernel_y=std::llround((double(absolute)+dy+in.extra_y)*64);
+ const aether_text_metrics_t run_metrics{float(std::clamp(width,0.0,65536.0)),
+  float(std::clamp(std::max(metrics.natural(),double(run_baseline)),0.0,65536.0)),run_baseline};
+ struct Pending { TextHost::Face* face; std::vector<text::Glyph> glyphs; std::vector<std::int64_t> at; };
+ std::vector<Pending> runs;
+ double pen=0;
+ for(const auto& g:line.glyphs) {
+  const std::int64_t at=origin_x+std::llround(pen*4)*16;
+  pen+=g.advance+spacing;
+  if(!g.drawable)continue;
+  if(runs.empty()||runs.back().face!=g.face)runs.push_back({g.face,{},{}});
+  runs.back().glyphs.push_back({g.glyph,g.cluster,0,0,0,0});runs.back().at.push_back(at);
+ }
+ for(auto& pending:runs) {
+  auto font=host.instance(*pending.face,size_26_6);
+  std::vector<text::Glyph> kept;std::vector<std::int64_t> at;
+  for(std::size_t k=0;k<pending.glyphs.size();++k) {
+   const auto phase=unsigned(((pending.at[k]%64)+64)%64);
+   auto mask=host.mask(*pending.face,font,std::uint16_t(pending.glyphs[k].id),phase);
+   if(!mask){++report.missing_glyphs;continue;}
+   if(seen.insert(mask.get()).second)masks.push_back(std::move(mask));
+   kept.push_back(pending.glyphs[k]);at.push_back(pending.at[k]);
+  }
+  if(kept.empty())continue;
+  const std::int64_t first=at.front();
+  for(std::size_t k=0;k<kept.size();++k) {
+   const auto offset_x=first-kernel_x,offset_y=kernel_y-baseline_y;
+   const auto advance=k+1<kept.size()?at[k+1]-at[k]:0;
+   if(std::abs(offset_x)>65536LL*64||std::abs(offset_y)>65536LL*64||std::abs(advance)>65536LL*64)return false;
+   kept[k].offset_x=std::int32_t(offset_x);kept[k].offset_y=std::int32_t(offset_y);kept[k].advance_x=std::int32_t(advance);
+  }
+  report.glyphs+=std::uint32_t(kept.size());
+  out.push_back({std::make_shared<const text::ShapedRun>(std::move(font),*in.text,std::move(kept),run_metrics),absolute});
+ }
+ return true;
+}
+// Sustituye cada Text / TextShadow por sus runs resueltos. Devuelve las mascaras.
+std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextHost* host) {
+ std::vector<std::shared_ptr<const text::GlyphMaskA8>> masks;
+ std::unordered_set<const text::GlyphMaskA8*> seen;
+ Work next;next.report=w.report;next.lenient=w.lenient;
+ next.commands.reserve(w.commands.size());
+ if(host)host->trim_caches();
+ Displacement displacement;
+ for(std::size_t i=0;i<w.commands.size();++i) {
+  auto& command=w.commands[i];
+  displacement.apply(command);
+  const auto* t=std::get_if<p::Text>(&command);
+  const auto* sh=std::get_if<p::TextShadow>(&command);
+  if(!t&&!sh){next.push(std::move(command),w.origin[i],w.tag[i]);continue;}
+  std::vector<Placed> placed;std::int32_t size_26_6=0;bool ok=false;
+  if(host&&!host->empty()) {
+   const TextInput input=t?TextInput{&t->text,t->rect,&t->font_family,t->font_size,t->font_weight,t->text_align,w.spacing[i],0,0}
+                          :TextInput{&sh->text,sh->rect,&sh->font_family,sh->font_size,sh->font_weight,sh->text_align,w.spacing[i],0,0};
+   // La sombra desplaza el origen dentro del kernel; el destino ya lo incluye.
+   TextInput shifted=input;
+   if(sh){shifted.extra_x=double(sh->shadow.offset_x);shifted.extra_y=double(sh->shadow.offset_y);}
+   ok=place(*host,shifted,displacement.x(),displacement.y(),size_26_6,placed,seen,masks,*w.report);
+  }
+  if(!ok) {
+   // Sin host o sin fuentes: en estricto el kernel rechazara el comando sin nativa.
+   if(w.lenient)w.dropped(w.origin[i],w.tag[i]);
+   else next.push(std::move(command),w.origin[i],w.tag[i]);
+   continue;
+  }
+  ++w.report->text_commands;
+  for(auto& run:placed) {
+   if(t){auto copy=*t;copy.font_size=float(size_26_6)/64.f;copy.wrap=AETHER_FALSE;copy.native=p::NativeText{std::move(run.run),run.baseline};next.push(std::move(copy),w.origin[i],w.tag[i]);}
+   else {auto copy=*sh;copy.font_size=float(size_26_6)/64.f;copy.wrap=AETHER_FALSE;copy.native=p::NativeText{std::move(run.run),run.baseline};next.push(std::move(copy),w.origin[i],w.tag[i]);}
+  }
+ }
+ w.commands=std::move(next.commands);w.origin=std::move(next.origin);w.tag=std::move(next.tag);w.spacing=std::move(next.spacing);
+ return masks;
+}
+
+// ---- 4. Modo tolerante: degradar el comando que el kernel rechazo ------------
+bool degrade(Work& w,std::size_t i) {
+ if(i>=w.commands.size())return false;
+ auto& command=w.commands[i];
+ if(auto* clip=std::get_if<p::PushClip>(&command)) {
+  if(min_radius(clip->radii)!=0||!uniform(clip->radii)){clip->radii=all(0);w.degraded(i);return true;}
+  if(far(clip->rect)){clip->rect=near(clip->rect);return true;}
+  // Ultimo recurso: un recorte que no se puede expresar se sustituye por uno
+  // vacio de efecto (todo el plano), para no perder el resto del frame.
+  const p::Rect everything{-far_limit,-far_limit,2*far_limit,2*far_limit};
+  if(clip->rect.x==everything.x&&clip->rect.y==everything.y&&clip->rect.width==everything.width&&clip->rect.height==everything.height)return false;
+  clip->rect=everything;w.degraded(i);return true;
+ }
+ if(auto* transform=std::get_if<p::PushTransform>(&command)) {
+  if(transform->matrix.dx==0&&transform->matrix.dy==0&&translation(transform->matrix))return false;
+  transform->matrix=p::identity;w.degraded(i);return true;
+ }
+ if(const auto* border=std::get_if<p::BorderGroup>(&command)) {
+  std::vector<Command> fills;as_fills(*border,fills);
+  const auto origin=w.origin[i],tag=w.tag[i];
+  w.degraded(i);w.erase(i);
+  for(std::size_t k=0;k<fills.size();++k) {
+   w.commands.insert(w.commands.begin()+std::ptrdiff_t(i+k),std::move(fills[k]));
+   w.origin.insert(w.origin.begin()+std::ptrdiff_t(i+k),origin);w.tag.insert(w.tag.begin()+std::ptrdiff_t(i+k),tag);
+   w.spacing.insert(w.spacing.begin()+std::ptrdiff_t(i+k),0.f);
+  }
+  return true;
+ }
+ const bool draw=std::holds_alternative<p::Fill>(command)||std::holds_alternative<p::Stroke>(command)||
+  std::holds_alternative<p::Text>(command)||std::holds_alternative<p::TextShadow>(command)||
+  std::holds_alternative<p::BoxShadow>(command)||std::holds_alternative<p::LinearGradientFill>(command)||
+  std::holds_alternative<p::Image>(command);
+ if(!draw)return false;
+ // Primero la forma barata (sin radios); si aun asi no entra, se omite.
+ const auto square=[&](p::Radii& radii){if(min_radius(radii)==0&&uniform(radii))return false;radii=all(0);w.degraded(i);return true;};
+ if(auto* fill=std::get_if<p::Fill>(&command);fill&&square(fill->radii))return true;
+ if(auto* stroke=std::get_if<p::Stroke>(&command);stroke&&square(stroke->radii))return true;
+ if(auto* gradient=std::get_if<p::LinearGradientFill>(&command);gradient&&square(gradient->radii))return true;
+ w.dropped(w.origin[i],w.tag[i]);w.erase(i);
+ return true;
+}
+}
+
+Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHost* host,std::uint32_t flags,float device_scale,Report& report) noexcept {
+ report=Report{};
+ std::optional<std::size_t> cursor;
+ try {
+  if(!list)return {p::Error{ErrorCode::INVALID_LIST}};
+  Work work;work.report=&report;work.lenient=(flags&lenient_flag)!=0;
+  if(auto error=capture(list,work)){if(error->index)work.issue(std::int32_t(*error->index),error->tag.value_or(-1));return {error};}
+  if(!(device_scale>=0.25f&&device_scale<=16))return {p::Error{ErrorCode::NUMERIC_RANGE}};
+  flatten(work,device_scale);
+  normalize(work);
+  auto masks=resolve_text(work,host);
+  constexpr std::uint32_t max_retries=256;
+  for(;;) {
+   p::Snapshot snapshot;snapshot.commands=work.commands;snapshot.native_text_required=false;
+   auto prepared=p::prepare(snapshot);
+   if(auto* error=std::get_if<p::Error>(&prepared)) {
+    if(error->index&&*error->index<work.origin.size())work.issue(work.origin[*error->index],work.tag[*error->index]);
+    const bool fixable=error->code==ErrorCode::INVALID_PAYLOAD||error->code==ErrorCode::NUMERIC_RANGE||error->code==ErrorCode::UNSUPPORTED_TAG;
+    if(work.lenient&&fixable&&error->index&&report.retries<max_retries&&degrade(work,*error->index)){++report.retries;continue;}
+    return {*error};
+   }
+   const auto result=software::render_general(store,std::get<p::PreparedFrame>(prepared),masks);
+   if(result.status==software::Status::ok)return {std::nullopt,result};
+   const auto index=result.command_index;
+   if(index<work.origin.size())work.issue(work.origin[index],work.tag[index]);
+   // limit_exceeded: el presupuesto de trabajo del kernel es acumulado; en modo
+   // tolerante se abarata o se omite el comando que lo agota y se sigue.
+   const bool fixable=result.status==software::Status::unsupported||result.status==software::Status::numeric_error||
+                      result.status==software::Status::missing_mask||result.status==software::Status::limit_exceeded;
+   if(work.lenient&&fixable&&report.retries<max_retries&&degrade(work,index)){++report.retries;continue;}
+   return {std::nullopt,result};
+  }
+ } catch(const std::bad_alloc&) {
+  return {p::Error{ErrorCode::OUT_OF_MEMORY,cursor}};
+ } catch(...) {
+  // ShapedRun / GlyphMaskA8 lanzan invalid_argument ante limites de transporte.
+  return {p::Error{ErrorCode::LIMIT_EXCEEDED,cursor}};
+ }
+}
+}
