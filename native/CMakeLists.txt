@@ -2840,7 +2840,8 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
     add_executable(aether_b0_source_test tests/test_b0_source.c)
     set_target_properties(aether_b0_source_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
     target_link_libraries(aether_b0_source_test PRIVATE AetherUI::Core Threads::Threads)
-    target_compile_options(aether_b0_source_test PRIVATE -Wall -Wextra -Werror -pedantic)
+    # -UNDEBUG: la prueba comprueba con assert() y debe hacerlo tambien en Release.
+    target_compile_options(aether_b0_source_test PRIVATE -Wall -Wextra -Werror -pedantic -UNDEBUG)
     add_test(NAME aether.b0-source COMMAND aether_b0_source_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/b0/b0_source_stylesheet_controls.html"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"

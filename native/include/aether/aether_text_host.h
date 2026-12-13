@@ -5,6 +5,15 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* EXPERIMENTAL. Esta cabecera no forma parte de la ABI estable de AetherUI.
+ * Sus funciones, estructuras y constantes pueden cambiar o desaparecer sin
+ * subir la version mayor: el host de texto se sustituira por el gestor de
+ * recursos compartido por CPU y GPU, y aether_surface_render_with_text() por
+ * las opciones de superficie (docs/render-nativo-roadmap.md, T0.5, T1.6, T1.7).
+ * Un consumidor debe comprobar AETHER_TEXT_HOST_API_EXPERIMENTAL al compilar
+ * y fijar la version exacta de la biblioteca con la que se probo. */
+#define AETHER_TEXT_HOST_API_EXPERIMENTAL 1
+
 /* Render propio, ruta general de display list.
  *
  * aether_surface_render() rechaza cualquier lista con texto, porque el
