@@ -1,0 +1,1279 @@
+# AetherUI: roadmap del motor de render nativo
+
+Fecha: 13 de diciembre de 2026. Base: `main` en `2f920fb` más la rama `render-nativo` (cuatro commits, PR 11 en borrador). Todas las rutas son relativas a `native/` salvo que se diga otra cosa. Los números de línea son de `main` en `2f920fb`; los de archivos que solo existen en la rama (`general/`) son de la rama.
+
+Este documento responde al encargo "Roadmap del motor de renderizado nativo". Se apoya en la auditoría del 13 de diciembre (`AUDITORIA.md`, con citas de archivo y línea) y en el código de la rama. No contiene implementación.
+
+## 0. Cómo leer este documento
+
+- **Medido** quiere decir medido por mí en Linux (contenedor con Xeon a 2,30 GHz, GCC 13.3, Release). **Objetivo** es una meta todavía sin medir. Nada de GPU ni de Windows está medido.
+- Cada tarea tiene diez campos: objetivo, problema actual, archivos, diseño, dependencias, riesgos, pruebas, métricas, aceptación y PASS/FAIL.
+- **Definición de hecho, común a todas las tareas.** Una tarea no está hecha porque compile o porque una captura se vea bien. Está hecha cuando: (1) sus pruebas están registradas en CTest y pasan en Linux y en Windows, (2) pasan bajo ASan y UBSan, (3) el benchmark de la tarea está en el harness de T0.7 y su resultado está guardado junto al de la línea base, (4) no aumenta la lista de fallos conocidos, y (5) el modo estricto no contiene ninguna aproximación visual.
+- **Regla de exactitud.** El backend CPU es la referencia determinista. Todo cambio de CPU que no pretenda cambiar píxeles debe dar salida idéntica byte a byte a la versión anterior. Todo cambio que sí cambie píxeles (por ejemplo, un antialiasing mejor) sube la versión del oráculo y regenera las imágenes de referencia en un commit aparte y revisable.
+- **Regla de alcance.** El render propio empieza en la display list pública. Lo que requiera cambiar DOM, CSS, layout, el constructor de la display list o los bindings se marca como **dependencia de motor**, porque en esas partes trabajan otros agentes. Esas tareas no las empiezo sin tu indicación.
+
+## 1. Punto de partida (medido)
+
+| Aspecto | `main` | Rama `render-nativo` |
+|---|---|---|
+| Panel flex y grid sin texto, por cuadro | 30 ms a 720p, 70 ms a 1080p, 283 ms a 4K | 1,0 ms, 1,3 ms y 4,9 ms |
+| Mismo panel con texto (262 comandos) | Se rechaza el cuadro entero | 1,6 ms, 1,8 ms y 10,8 ms tras un primer cuadro de 62 a 89 ms |
+| Panel con sombras a 4K | 312 ms | 18 ms |
+| Pico de RAM del proceso | 18, 31 y 102 MiB | Igual, más unos 4,5 MiB con texto |
+| Hilos, SIMD, teselas | Ninguno | Ninguno |
+| Repintado | Completo en cada cuadro | Completo en cada cuadro |
+| Reutilización de framebuffer | No | No |
+| Caché de glifos entre cuadros | No | Sí, por cara, con vaciado total al llenarse |
+| Pruebas (CTest completo) | 387 de 425 | 403 de 426 |
+
+Frente a los presupuestos de cuadro de 16,7 ms (60 FPS) y 8,3 ms (120 FPS): la rama ya cabe en CPU a 720p y 1080p en estas escenas. A 4K con sombras no cabe en 120 FPS, y ninguna escena cabe si además se suma el primer cuadro en frío. Son dos escenas; no bastan para declarar un objetivo cumplido (ver T0.7).
+
+## 2. Arquitectura objetivo
+
+```
+HTML/CSS -> DOM -> cascada -> layout -> display list pública        (motor; no se toca)
+                                             |
+                       [1] Captura y preparación   (una sola: valida, compone matrices y pilas)
+                                             |
+                       [2] Resolución              (geometría final, recortes, recursos, capas)
+                                             |
+                             CUADRO RESUELTO       (única representación compartida)
+                                             |
+                       [3] Composición             (capas, daño, retención, culling)
+                               /                         \
+                [4a] Backend CPU                     [4b] Backend GPU
+                tramos, teselas, SIMD                D3D11 primero, Vulkan después
+                               \                         /
+                       [5] Superficie y presentación  (memoria, DXGI, X11/Wayland)
+
+        Gestor de recursos persistente (fuentes, glifos, imágenes, degradados): lo usan [2], [4a] y [4b]
+```
+
+Contratos:
+
+1. **Display list pública** (`include/aether/aether.h:968-1023`). Es la única entrada. Hoy el render propio necesita además canales laterales privados (`NativePaintList`, `native_srgb_gradients`, `border_groups`); el objetivo es que no haga falta ninguno.
+2. **Preparación** (`src/rendering/preparation/`). Ya existe y es neutral. Se queda como está, con una sola captura.
+3. **Cuadro resuelto.** No existe. Es la promoción de la estructura privada `DrawData` (`software/render_kernel.h:18`) a formato interno estable: operaciones con geometría final, recorte, referencia a recursos por identidad y árbol de capas. Aquí vive toda la semántica gráfica: qué se admite, cómo se traslada y transforma, qué recorta a qué. No sabe nada de píxeles ni de GPU.
+4. **Backends.** Solo ejecutan un cuadro resuelto. Declaran capacidades; lo que un backend no pueda ejecutar con exactitud se rechaza con código de motivo, no se aproxima.
+5. **Composición.** Decide qué capas existen, cuáles se repintan y cuáles solo se recomponen.
+6. **Superficie y presentación.** Lo específico del sistema operativo queda aquí y en la capa de dispositivo del backend GPU.
+7. **Recursos.** Identidades estables (fuente por SHA-256, glifo por fuente, tamaño, índice y fase; imagen por identidad del anfitrión), presupuesto de memoria y desalojo. CPU y GPU comparten identidades y métricas.
+
+Regla sobre la ruta HTML directa (`src/rendering/html_ltr/`, `aether_surface_render_html_ltr`, `aether_b0_source_*`): tiene analizador, admisión CSS y composición de texto propios, es decir, es un segundo camino HTML/CSS. No se amplía. Queda congelada como perfil de pruebas y se retira cuando la ruta general la iguale (T1.8).
+
+## 3. Dictamen sobre los cuatro parches de la rama
+
+| Parche | Dictamen | Correcciones necesarias | Riesgo de arquitectura |
+|---|---|---|---|
+| 1. Pruebas aceptan ABI menor >= 38 (`28762a6`) | Incorporar | Comparar contra la versión que declara la cabecera en vez de un literal, para que no vuelva a desfasarse (T0.1) | Ninguno |
+| 2. Texto en la ruta general (`e915f08`) | Incorporar con correcciones | Quitar las aproximaciones del modo tolerante (T0.4). Marcar como experimental la API nueva (T0.5). Sustituir el vaciado total de la caché por desalojo (T3.1). Unificar la segunda captura (T1.4) | **Alto si se deja como está.** Añade ABI pública (`aether_text_host_*`, `aether_surface_render_with_text`) antes de existir el gestor de recursos, y `general/general_render.cpp` (592 líneas) es una captura paralela a `preparation/aether_command_source.cpp` |
+| 3. Rasterizado por tramos (`1d6ef44`) | Incorporar | Registrar en CTest la comparación rápida contra referencia, que hoy es una sonda local (T0.6). Cubrir el único camino que la prueba de mutación no detecta, el salto del hueco de los bordes | Medio. Mete 445 líneas más en `render_impl`, que ya era monolítica. Se resuelve con la partición de T1.2, que debe ir inmediatamente después |
+| 4. Oráculo de `b2_inline_wrap` (`778660f`) | Incorporar | Ninguna en el render. La regla de holgura de 1/64 px es del motor; conviene que quien mantiene el layout la confirme | Ninguno |
+
+Aproximaciones del modo tolerante del parche 2 que no pueden quedarse (`AETHER_SURFACE_RENDER_LENIENT`):
+
+| Caso | Qué hace hoy | Destino |
+|---|---|---|
+| Rotación y sesgo | Pinta sin girar | Rechazo con motivo hasta T4.1 |
+| Texto con degradado | Usa el color medio | Rechazo con motivo hasta T4.5 |
+| Radios distintos por esquina | Usa el menor | Rechazo con motivo hasta T4.2 |
+| Sombra de caja con radio | La pinta rectangular | Rechazo con motivo hasta T4.3 |
+| Imagen de fondo, `backdrop-filter`, sombra de texto con desenfoque, barra de scroll | Los omite | Rechazo con motivo hasta T4.6, T4.9, T4.8 y T4.10 |
+| Scroll | Pinta en la posición inicial | Rechazo con motivo si el desplazamiento no es 0, hasta T4.10 |
+
+El modo tolerante no es silencioso (devuelve cuántos comandos aproximó u omitió), pero sí produce una imagen distinta de la pedida. Queda solo como herramienta de diagnóstico, nunca como modo de producción.
+
+Fallos de pruebas, separados por origen (CTest completo en la rama, 403 de 426):
+
+- **Del render propio:** `aether.b0-source`. No compila en Release porque sus comprobaciones son `assert` y se compila con `-Werror` (`CMakeLists.txt:2826-2829`). Ya fallaba en `main`. Lo arregla T0.3.
+- **Del motor, ya presentes en `main` (22):** `transform-origin-dispatch`, `z-index`, `flex-negative-space`, seis `stylesheet-eof-*`, `stylesheet-source-order-runtime`, `adjacent-cache-runtime`, `transform-parser`, `fixed-viewport`, `measure_computed`, `style-semantic-diff`, `table-cell-final-private`, `contextual-sampler-atomic`, `inline-hanging-oom`, `block-static-position-lifetime`, `inline-units-oom`, `flex-reverse`, `flex-reverse-private`. No los toco: son de DOM, CSS y layout. Solo los medí en Linux; pueden depender de la plataforma.
+
+## 4. Matriz de compatibilidad gráfica
+
+Estado por comando de la display list pública. "Exacto" significa igual a la referencia por píxel. "Rechazo" significa que el cuadro entero no se pinta.
+
+| Comando o capacidad | `main` | Rama, modo estricto | Falta para cobertura completa | Tarea |
+|---|---|---|---|---|
+| `FILL_ROUNDED_RECT` | Exacto con radio uniforme circular | Igual | Radios por esquina y elípticos | T4.2 |
+| `STROKE_ROUNDED_RECT` | Exacto con radio uniforme | Igual | Radios por esquina y elípticos | T4.2 |
+| `FILL_BORDER_SIDE` | Rechazo si llega suelto | Exacto agrupado, `solid` y `dashed`, sin radio | `dotted`, `double`, `groove`, `ridge`, `inset`, `outset`; lados distintos con radio | T4.4 |
+| `DRAW_BOX_SHADOW` | Exterior, sin radio, desenfoque hasta 64 | Igual | Con radio, `inset`, desenfoque mayor | T4.3 |
+| `FILL_ROUNDED_RECT_GRADIENT` | Rechazo por la lista pública | Lineal exacto | Mismos límites de radio | T4.2, T4.5 |
+| `DRAW_TEXT` | Rechazo | Exacto con glifos propios, de izquierda a derecha, un glifo por carácter | Kerning, itálica, pesos, fallback, bidi, shaping | Fases 3 y 7 |
+| `DRAW_TEXT_SHADOW` | Rechazo | Exacto sin desenfoque | Con desenfoque | T4.8 |
+| `DRAW_TEXT_GRADIENT` | Rechazo | Rechazo (tras T0.4) | Degradado recortado por glifos | T4.5 |
+| `PUSH_CLIP` / `POP_CLIP` | Rectangular y un recorte curvo uniforme; con texto, solo rectangular | Igual | Curvos anidados, elípticos, curvo con texto | T4.7 |
+| `PUSH_TRANSFORM` / `POP_TRANSFORM` | Solo traslación | Traslación y escala uniforme | Rotación, sesgo, matriz 2D general | T4.1 |
+| `DRAW_BACKGROUND_IMAGE` | Rechazo por la lista pública | Rechazo | Registro de imágenes, posición, tamaño y repetición | T4.6 |
+| `APPLY_BACKDROP_FILTER` | Rechazo | Rechazo | `blur`, `brightness`, `contrast`, `saturate` | T4.9 |
+| `PUSH/POP_SCROLL_OFFSET` | Rechazo por la lista pública | Solo desplazamiento 0 | Desplazamiento vivo | T4.10, T5.4 |
+| `DRAW_SCROLLBAR_CHROME` | Rechazo | Rechazo | Barras | T4.10 |
+| `BEGIN/END_PAINT_CHUNK` | Se ignoran | Se ignoran | Daño y retención por trozo | T5.2 |
+| Opacidad de grupo | Hasta 8 niveles, capa de superficie completa | Igual, con caja ajustada al componer | Capas de tamaño ajustado | T2.4 |
+| Escala de pantalla | Solo 1, 1,25, 1,5 y 2 | Igual | Cualquier escala | T4.12 |
+| Antialiasing | Área exacta en rectas, 16x16 en esquinas | Igual | Cobertura analítica | T2.8 |
+| Mezcla | Source-over premultiplicado, sin gamma | Igual | Modos de mezcla | T4.11 |
+
+Lo que hoy depende por completo de Direct2D y DirectWrite o de Cairo y Pango: todo el texto de producción, las transformaciones no triviales, las imágenes, `backdrop-filter`, el scroll, el repintado incremental y la presentación en pantalla.
+
+Lo que el motor todavía no emite (comprobado en la cabecera pública): degradados radiales y cónicos (`aether_background_layer_kind_t` solo tiene lineal e imagen), `font-style` en `DRAW_TEXT` (el comando lleva familia, tamaño, peso, alineación, color y espaciado), decoraciones de texto, modos de mezcla y `filter`. El render propio no puede cubrirlos hasta que la display list los lleve: son **dependencias de motor**.
+
+## 5. Fases y tareas
+
+Orden de fases: 0 consolidación, 1 arquitectura unificada, 2 backend CPU, 3 tipografía base, 4 cobertura gráfica, 5 incremental y composición, 6 backend GPU Direct3D 11, 7 tipografía avanzada, 8 portabilidad. La sección 6 da el camino crítico y lo que puede ir en paralelo.
+
+### Fase 0. Consolidación y base de medida
+
+#### T0.1 Pruebas del render propio ligadas a la versión real de la ABI
+- **Objetivo:** que las 14 pruebas `aether.native-surface*` y `aether.native-html-ltr*` no vuelvan a romperse al subir la ABI.
+- **Problema actual:** en `main` exigen menor == 38 y la ABI va por 0.50; el parche 1 lo cambia a >= 38, que sigue siendo un literal.
+- **Archivos:** `tests/test_native_surface*.c`, `tests/test_native_html_ltr.c`, `tests/test_native_html_static_controls.c`.
+- **Diseño:** comparar `aether_abi_version()` contra las macros de versión de `aether.h` y comprobar aparte las capacidades que cada prueba usa.
+- **Dependencias:** ninguna.
+- **Riesgos:** ninguno técnico.
+- **Pruebas:** las 14, más una que falle si la biblioteca y la cabecera difieren.
+- **Métricas:** no aplica.
+- **Aceptación:** las 14 pasan en `main` + rama, en Linux y Windows, sin literales de versión.
+- **PASS / FAIL:** PASS si pasan tras subir artificialmente el menor de la ABI en una compilación de prueba. FAIL si alguna depende de un número fijo.
+
+#### T0.2 Oráculo de `b2_inline_wrap` confirmado
+- **Objetivo:** dejar cerrada la regla de ajuste de línea que comprueba la prueba.
+- **Problema actual:** la prueba esperaba la regla anterior y abortaba; el parche 4 la alinea con la holgura de 1/64 px del layout.
+- **Archivos:** `tests/test_b2_inline_wrap.cpp`.
+- **Diseño:** la prueba lee la constante de holgura del propio motor en lugar de repetirla.
+- **Dependencias:** confirmación de quien mantiene el layout (dependencia de motor, solo lectura).
+- **Riesgos:** que el motor cambie la holgura; por eso se lee y no se copia.
+- **Pruebas:** la propia, más casos a un lado y otro del umbral.
+- **Métricas:** no aplica.
+- **Aceptación:** pasa en ambas plataformas.
+- **PASS / FAIL:** PASS si un cambio de la constante en el motor no exige tocar la prueba. FAIL si queda un número copiado.
+
+#### T0.3 `aether.b0-source` compila y se ejecuta en Release
+- **Objetivo:** recuperar la única prueba del render propio que hoy ni se construye.
+- **Problema actual:** usa `assert` para comprobar; con `NDEBUG` las variables quedan sin uso y `-Werror` detiene la compilación (`CMakeLists.txt:2826-2829`).
+- **Archivos:** `tests/test_b0_source.c`, `CMakeLists.txt`.
+- **Diseño:** macro de comprobación propia que no depende de `NDEBUG`, como ya hacen otras pruebas con `-UNDEBUG` (`CMakeLists.txt:797-802`).
+- **Dependencias:** ninguna.
+- **Riesgos:** que al ejecutarse destape fallos reales de la ruta de sesión; se registran como fallos del render, no se silencian.
+- **Pruebas:** la propia, en Release y Debug.
+- **Métricas:** no aplica.
+- **Aceptación:** se construye y pasa, o cada fallo real queda abierto con su causa.
+- **PASS / FAIL:** PASS si se ejecuta en Release en ambas plataformas. FAIL si se arregla desactivando comprobaciones.
+
+#### T0.4 Fuera las aproximaciones visuales del modo tolerante
+- **Objetivo:** que ningún cuadro salga distinto de lo pedido sin que sea un error explícito.
+- **Problema actual:** el parche 2 pinta rotaciones sin girar, texto con degradado en color medio, radios por esquina con el menor, sombras con radio rectangulares, y omite imágenes, filtros y barras (ver sección 3).
+- **Archivos:** `src/rendering/general/general_render.cpp`, `general_render.h`, `src/abi/aether_surface.cpp`, `include/aether/aether_text_host.h`, `tests/test_native_surface_general_text.c`.
+- **Diseño:** el modo estricto pasa a ser el único de producción. Cada caso no soportado devuelve un código de motivo estable y el índice del comando. El modo tolerante se renombra a diagnóstico, exige un indicador explícito, y su informe enumera cada comando afectado y su motivo.
+- **Dependencias:** ninguna.
+- **Riesgos:** páginas que hoy "se ven" pasan a rechazarse hasta la fase 4. Es el comportamiento correcto y además mide la cobertura real.
+- **Pruebas:** una por motivo de rechazo; prueba de que el modo de producción nunca devuelve OK con comandos aproximados.
+- **Métricas:** porcentaje de un corpus de páginas que el modo estricto pinta entero (indicador de cobertura de las fases 3 y 4).
+- **Aceptación:** tabla de motivos documentada; ningún camino de producción aproxima.
+- **PASS / FAIL:** PASS si cada caso de la sección 3 produce rechazo con su motivo. FAIL si alguno pinta algo distinto de lo pedido.
+
+#### T0.5 API de texto de la rama marcada como experimental
+- **Objetivo:** no congelar ABI pública antes de tener el gestor de recursos.
+- **Problema actual:** `aether_text_host_*` y `aether_surface_render_with_text` son funciones públicas nuevas; si un binding las adopta, condicionan T1.6 y T1.7.
+- **Archivos:** `include/aether/aether_text_host.h`, `src/abi/aether_text_host.cpp`, `src/abi/aether_surface.cpp`.
+- **Diseño:** declararlas experimentales tras un bit de capacidad, con estructuras con campo `size`, y documentar que serán sustituidas por el gestor de recursos y las opciones de superficie.
+- **Dependencias:** ninguna. Bloquea a T1.6 y T1.7 solo en el nombre final.
+- **Riesgos:** bindings de otros agentes que empiecen a usarlas; se avisa en la cabecera.
+- **Pruebas:** prueba de capacidad; prueba de tamaños de estructura.
+- **Métricas:** no aplica.
+- **Aceptación:** ninguna función nueva queda como ABI estable.
+- **PASS / FAIL:** PASS si quitar la API experimental no rompe ninguna prueba ajena al render propio. FAIL en caso contrario.
+
+#### T0.6 La exactitud de los tramos, como prueba registrada
+- **Objetivo:** que "idéntico byte a byte" lo verifique CTest y no una sonda local.
+- **Problema actual:** las 4.200 comparaciones (y 1.700 bajo ASan y UBSan) las hice con una sonda fuera del repositorio; la prueba de mutación no detecta un camino, el salto del hueco de los bordes.
+- **Archivos:** `src/rendering/software/render_kernel.h`, `tests/` (prueba nueva), `CMakeLists.txt`.
+- **Diseño:** generador determinista de escenas con semilla fija; cada escena se pinta con y sin `AETHER_SURFACE_RENDER_REFERENCE` y se comparan todos los bytes. Casos dirigidos para cada ruta rápida, incluido el hueco de bordes.
+- **Dependencias:** ninguna.
+- **Riesgos:** duración de la prueba; se limita por tiempo y se deja una versión larga para la noche.
+- **Pruebas:** la propia; prueba de mutación documentada (desactivar cada ruta rápida debe cambiar el tiempo y no los bytes; romperla debe hacer fallar la prueba).
+- **Métricas:** número de comparaciones y de rutas cubiertas.
+- **Aceptación:** 0 bytes distintos; todas las rutas rápidas con al menos un caso que falle si se rompen.
+- **PASS / FAIL:** PASS con 0 diferencias y todas las mutaciones detectadas. FAIL con cualquier diferencia o mutación viva.
+
+#### T0.7 Harness de benchmarks reproducible
+- **Objetivo:** medir siempre igual, por etapas, y guardar la línea base.
+- **Problema actual:** las cifras salen de sondas sueltas con dos o tres escenas y una ejecución; no hay percentiles ni cuenta de asignaciones.
+- **Archivos:** `native/bench/` (nuevo), `CMakeLists.txt`.
+- **Diseño:** ejecutable que mide por separado preparación, resolución, rasterizado, composición, copia o presentación y cuadro total; primer cuadro en frío y siguientes; P50, P95 y P99 sobre al menos 200 cuadros; RAM (residente y pico), VRAM cuando haya GPU, asignaciones y bytes por cuadro (contador sobre el asignador), transferencias CPU a GPU y draw calls. Escenas: interfaz simple, panel complejo, texto abundante, sombras, imágenes, animación de opacidad y transformación, y scroll; a 720p, 1080p y 4K. Salida en JSON con commit, compilador y máquina. Backends: CPU de `main`, CPU de la rama, GPU propia cuando exista, y Direct2D y Cairo como referencias externas a través de los bindings.
+- **Dependencias:** ninguna para CPU. Direct2D necesita una máquina Windows.
+- **Riesgos:** ruido en máquinas compartidas; se fija afinidad, se repite y se publica la dispersión.
+- **Pruebas:** el harness se ejecuta en CI en modo corto para que no se rompa.
+- **Métricas:** las que define.
+- **Aceptación:** línea base de `main` y de la rama guardada en el repositorio, reproducible con un comando.
+- **PASS / FAIL:** PASS si dos ejecuciones seguidas difieren menos del 5 % en P50. FAIL si una mejora se declara con una sola escena.
+
+#### T0.8 CI del render propio: sanitizadores, Windows y lista de fallos conocidos
+- **Objetivo:** que cada commit de la rama se compile y pruebe en Linux y Windows, con ASan y UBSan.
+- **Problema actual:** nada de la rama se ha compilado con MSVC. Los 22 fallos del motor tapan regresiones propias.
+- **Archivos:** `.github/workflows/ci.yml` (dependencia de motor: lo comparten otros agentes), `CMakeLists.txt`.
+- **Diseño:** etiqueta CTest `own-renderer` para las pruebas del render; trabajo de CI que ejecuta esa etiqueta con sanitizadores; archivo de fallos conocidos del motor para distinguir regresiones.
+- **Dependencias:** tu visto bueno para tocar el flujo de CI compartido.
+- **Riesgos:** diferencias de coma flotante entre GCC y MSVC en un render que presume de bytes exactos; `-ffp-contract=off` ya está para GCC y Clang (`CMakeLists.txt:152`); para MSVC no hay ninguna opción de coma flotante fijada y habrá que fijar `/fp:precise`.
+- **Pruebas:** las etiquetadas.
+- **Métricas:** tiempo de CI.
+- **Aceptación:** verde en ambas plataformas para la etiqueta; mismos bytes en Linux y Windows.
+- **PASS / FAIL:** PASS si las imágenes de referencia coinciden byte a byte entre plataformas. FAIL si hay que relajar la comparación de CPU.
+
+#### T0.9 Imágenes de referencia y herramienta de comparación
+- **Objetivo:** pruebas visuales de regresión para cada funcionalidad.
+- **Problema actual:** las pruebas comparan bytes contra oráculos escritos a mano; no hay corpus visual.
+- **Archivos:** `tests/golden/` (nuevo), herramienta de diff en `native/tools/`.
+- **Diseño:** imágenes sin compresión con hash; comparador con dos políticas: exacta para CPU, y tolerante con métricas (diferencia máxima por canal, porcentaje de píxeles distintos, error de cobertura en bordes) para GPU.
+- **Dependencias:** T0.7 comparte escenas.
+- **Riesgos:** tamaño del repositorio; se guardan hashes y solo las imágenes pequeñas.
+- **Pruebas:** la herramienta se prueba con imágenes alteradas a propósito.
+- **Métricas:** no aplica.
+- **Aceptación:** cada fila de la matriz de la sección 4 tiene al menos una imagen de referencia y un caso límite.
+- **PASS / FAIL:** PASS si alterar un píxel hace fallar la política exacta. FAIL si una funcionalidad se da por hecha sin imagen de referencia.
+
+### Fase 1. Arquitectura gráfica unificada
+
+#### T1.1 Especificación del cuadro resuelto
+- **Objetivo:** definir la única representación que comparten CPU y GPU.
+- **Problema actual:** la lista de dibujos resueltos existe solo como `DrawData`, privada de `render_impl` y mezclada con campos de rasterizado.
+- **Archivos:** `src/rendering/resolved/` (nuevo), documento en `docs/`.
+- **Diseño:** operaciones tipadas (relleno, trazo, grupo de bordes, sombra, degradado, imagen, glifos, inicio y fin de capa), cada una con geometría en píxeles de dispositivo, matriz afín, recorte resuelto (rectángulo más pila de formas), opacidad y referencias a recursos por identidad. Sin punteros a píxeles, sin costes de CPU. Versión y límites propios.
+- **Dependencias:** ninguna.
+- **Riesgos:** diseñarla a la medida de la CPU; se revisa contra las necesidades de instancing de T6.4 y T6.12 antes de congelarla.
+- **Pruebas:** validación estructural; serialización de depuración estable para comparar cuadros resueltos entre versiones.
+- **Métricas:** bytes por operación.
+- **Aceptación:** documento aprobado; cada comando de la sección 4 tiene su traducción.
+- **PASS / FAIL:** PASS si el diseño expresa las 19 etiquetas sin campos específicos de un backend. FAIL si necesita saber quién va a pintar.
+
+#### T1.2 Partir `render_impl` en resolvedor y rasterizador
+- **Objetivo:** que validar, trasladar, recortar y admitir se haga una vez, fuera del rasterizador.
+- **Problema actual:** `render_impl` (`software/render_kernel.h`, 745 líneas en `main`, más 445 con el parche 3) hace las dos cosas en una función: la pasada 1 resuelve y cobra, la pasada 2 pinta.
+- **Archivos:** `src/rendering/software/render_kernel.h`, `software_renderer.cpp`, `src/rendering/resolved/`, `html_ltr/owned_software_renderer.h`.
+- **Diseño:** `resolve(PreparedFrame, recursos) -> cuadro resuelto` y `rasterize(cuadro resuelto, destino)`. Se hace en dos pasos: primero extraer sin cambiar comportamiento, después mover las decisiones de admisión a capacidades del backend.
+- **Dependencias:** T1.1, T0.6.
+- **Riesgos:** regresiones sutiles de bytes; pérdida de rendimiento por la indirección.
+- **Pruebas:** T0.6 completa; todas las pruebas `own-renderer`; imágenes de referencia.
+- **Métricas:** tiempo de resolución y de rasterizado por separado; no más de un 3 % de pérdida en P50 frente a la rama.
+- **Aceptación:** salida idéntica byte a byte a la rama en todo el corpus.
+- **PASS / FAIL:** PASS con 0 bytes distintos y pérdida dentro del límite. FAIL con cualquier diferencia de salida.
+
+#### T1.3 Presupuestos por backend
+- **Objetivo:** que los límites de trabajo de la CPU no los herede la GPU.
+- **Problema actual:** `max_work = 50000000` y los cargos por píxel (`render_kernel.h:14`, `charge` en 131-134) se aplican al resolver.
+- **Archivos:** `render_kernel.h`, `src/rendering/resolved/`.
+- **Diseño:** el resolvedor calcula un coste neutral (área, número de operaciones, bytes de recursos); cada backend lo convierte en su presupuesto. Se conservan cancelación y límites de memoria.
+- **Dependencias:** T1.2.
+- **Riesgos:** aflojar protecciones contra entradas hostiles.
+- **Pruebas:** pruebas `*-oom` y de límite existentes; casos de coste extremo.
+- **Métricas:** no aplica.
+- **Aceptación:** mismos rechazos por límite que hoy en CPU.
+- **PASS / FAIL:** PASS si las pruebas de límite pasan sin cambios. FAIL si una entrada antes rechazada ahora agota memoria o tiempo.
+
+#### T1.4 Una sola captura de la display list
+- **Objetivo:** eliminar la captura duplicada y los canales laterales.
+- **Problema actual:** hay dos traductores de la lista pública: `preparation/aether_command_source.cpp` (rechaza texto, degradados y bordes sueltos si no llegan por canales privados) y `general/general_render.cpp` del parche 2.
+- **Archivos:** los dos anteriores, `native_paint_list.h`, `display_list_types.h`.
+- **Diseño:** un solo traductor desde la lista pública. Texto, degradados y bordes se resuelven con el gestor de recursos y con reglas de la propia lista, sin `text_runs`, `native_srgb_gradients` ni `border_groups` privados.
+- **Dependencias:** T1.2. Parcialmente T1.6.
+- **Riesgos:** la ruta de sesión HTML depende de esos canales; se mantiene un adaptador hasta T1.8.
+- **Pruebas:** todas las `own-renderer`; comparación de cuadros resueltos entre el traductor viejo y el nuevo.
+- **Métricas:** tiempo de preparación.
+- **Aceptación:** un solo archivo traduce comandos públicos.
+- **PASS / FAIL:** PASS si se elimina `general_render.cpp` o `aether_command_source.cpp` sin perder pruebas. FAIL si quedan dos traductores.
+
+#### T1.5 Abstracción de superficie y presentación
+- **Objetivo:** que el destino de pintado no sea siempre un vector de bytes copiado.
+- **Problema actual:** `FrameStore` (`native_frame.h`) solo entrega memoria; `aether_surface_copy_frame` copia el cuadro dos veces.
+- **Archivos:** `native_frame.h/.cpp`, `src/abi/aether_surface.cpp`, `include/aether/aether.h`.
+- **Diseño:** interfaz de destino con implementaciones: memoria (la actual), memoria con acceso bloqueado sin copia, y ventana (fase 6). Opciones de creación con campo `size`. Regla de hilo propietario explícita.
+- **Dependencias:** T1.2.
+- **Riesgos:** vida de los punteros entregados al anfitrión; se entregan con bloqueo y contador de secuencia.
+- **Pruebas:** pruebas de `FrameStore` existentes; pruebas de bloqueo y de uso tras redimensionar.
+- **Métricas:** tiempo y bytes copiados por cuadro (hoy 2,3, 5,8 y de 20 a 25 ms a 720p, 1080p y 4K).
+- **Aceptación:** el anfitrión puede leer el cuadro sin ninguna copia.
+- **PASS / FAIL:** PASS si el benchmark muestra 0 bytes copiados en la ruta bloqueada. FAIL si la API nueva rompe las garantías transaccionales del cuadro confirmado.
+
+#### T1.6 Gestor de recursos persistente
+- **Objetivo:** fuentes, glifos, imágenes y degradados con identidad estable, presupuesto y desalojo, compartidos por CPU y GPU.
+- **Problema actual:** en `main` los glifos mueren con cada sesión; en la rama el `TextHost` vacía toda la caché al llegar a 1024 tamaños (`general/text_host.cpp:150`) y tiene un tope fijo de 48 MiB.
+- **Archivos:** `src/rendering/resources/` (nuevo), `general/text_host.*`, `html_ltr/font_provider.h`, `persistent_font_provider.h`.
+- **Diseño:** tablas por tipo con claves de contenido (SHA-256 de fuente ya existe en `text/font_source.h`), cuenta de bytes, LRU por generación de cuadro, y notificaciones de alta y baja para que el backend GPU mantenga su atlas.
+- **Dependencias:** T1.1.
+- **Riesgos:** desalojar algo en uso dentro del cuadro; se fijan los recursos del cuadro en curso.
+- **Pruebas:** presión de memoria; desalojo y recarga con salida idéntica; fuga cero bajo ASan.
+- **Métricas:** tasa de aciertos, bytes residentes, tiempo del primer cuadro frente a siguientes.
+- **Aceptación:** límite configurable respetado siempre; ningún vaciado total.
+- **PASS / FAIL:** PASS si con el límite a la mitad la salida es idéntica y la memoria no lo supera. FAIL si el límite se sobrepasa o cambia un píxel.
+
+#### T1.7 Interfaz de backend y selección
+- **Objetivo:** elegir CPU o GPU sin tocar la aplicación HTML/CSS.
+- **Problema actual:** no hay interfaz; el rasterizador se llama directo desde la ABI. En .NET el backend se elige con `RenderModule` (`bindings/dotnet/src/AetherUI.Core/Rendering/RenderModule.cs`).
+- **Archivos:** `src/rendering/backend/` (nuevo), `src/abi/aether_surface.cpp`, `include/aether/aether.h`; bindings (dependencia de motor).
+- **Diseño:** `capacidades()`, `comenzar_cuadro()`, `ejecutar(cuadro resuelto)`, `terminar_cuadro()`. Selección en la creación de la superficie: automática, CPU o GPU, con caída a CPU si el dispositivo falla.
+- **Dependencias:** T1.2, T1.5.
+- **Riesgos:** abstracción demasiado fina que impida el batching; el backend recibe el cuadro entero, no operaciones sueltas.
+- **Pruebas:** backend nulo que cuenta operaciones; mismas pruebas sobre cada backend.
+- **Métricas:** coste de la indirección.
+- **Aceptación:** la misma página se pinta con cualquier backend cambiando una opción.
+- **PASS / FAIL:** PASS si el ejemplo .NET cambia de backend sin recompilar la aplicación. FAIL si la aplicación necesita conocer el backend.
+
+#### T1.8 Ruta HTML directa: congelar y retirar
+- **Objetivo:** no mantener un segundo camino HTML/CSS.
+- **Problema actual:** `html_ltr/admission.cpp` analiza HTML y CSS por su cuenta (8 etiquetas, 30 propiedades) y compone texto propio.
+- **Archivos:** `src/rendering/html_ltr/`, `src/abi/aether_b0_source.cpp`, pruebas `b0-*`, `b1-*`, `b2-*`.
+- **Diseño:** congelar su admisión. Reescribir sus pruebas sobre la ruta general conforme esta las iguale. Dejar sus entradas de ABI como envoltorios de la ruta general, y retirarlas con aviso.
+- **Dependencias:** T1.4, fase 3 para el texto. Decisión tuya sobre la retirada, porque es ABI publicada.
+- **Riesgos:** sus pruebas son las más estrictas del render (bytes exactos con texto); no se pierden, se migran.
+- **Pruebas:** cada prueba migrada debe pasar en ambas rutas antes de retirar la vieja.
+- **Métricas:** líneas de código eliminadas; cobertura conservada.
+- **Aceptación:** un solo parser y una sola lógica CSS en el proceso de pintado.
+- **PASS / FAIL:** PASS si se borra `admission.cpp` sin perder cobertura. FAIL si se le añade una propiedad nueva.
+
+#### T1.9 Modelo de capas del compositor
+- **Objetivo:** representar opacidad, scroll, transformaciones y trozos de pintura como un árbol de capas neutral.
+- **Problema actual:** las capas son una pila implícita dentro del rasterizador (`render_kernel.h:556-596`), con buffers del tamaño de la superficie.
+- **Archivos:** `src/rendering/compositor/` (nuevo), `src/rendering/resolved/`.
+- **Diseño:** el resolvedor emite un árbol de capas con caja, opacidad, transformación y recorte; el compositor decide cuáles se materializan.
+- **Dependencias:** T1.1, T1.2.
+- **Riesgos:** promover demasiadas capas y gastar memoria; política con presupuesto (T5.3).
+- **Pruebas:** grupos anidados hasta el límite; equivalencia con la salida actual.
+- **Métricas:** memoria de capas por cuadro.
+- **Aceptación:** misma imagen que hoy con capas ajustadas a su caja.
+- **PASS / FAIL:** PASS con bytes idénticos. FAIL si una capa ocupa más que su caja.
+
+### Fase 2. Backend CPU
+
+#### T2.1 Reutilizar framebuffers y quitar el borrado doble
+- **Objetivo:** cero reservas de framebuffer en cuadros estables.
+- **Problema actual:** `FrameStore::prepare` crea un vector nuevo por cuadro (`native_frame.cpp:35-39`) que nace a cero, y el rasterizador lo vuelve a borrar (`render_kernel.h:569-572`).
+- **Archivos:** `native_frame.cpp`, `render_kernel.h`.
+- **Diseño:** par de buffers persistentes que se intercambian al confirmar; un solo borrado, y solo de la zona que se va a repintar.
+- **Dependencias:** ninguna (puede ir antes de la fase 1).
+- **Riesgos:** un cuadro fallido no debe ensuciar el confirmado; se conserva la semántica transaccional.
+- **Pruebas:** pruebas de `FrameStore`; fallo inyectado a mitad de cuadro.
+- **Métricas:** asignaciones y bytes por cuadro; dispersión a 4K (hoy máximos de 20 a 32 ms sobre medianas de 5 a 18 ms).
+- **Aceptación:** 0 reservas de framebuffer tras el primer cuadro.
+- **PASS / FAIL:** PASS si el contador de asignaciones de framebuffer es 0 y P99 a 4K baja. FAIL si el cuadro confirmado puede verse a medio pintar.
+
+#### T2.2 Quitar copias por cuadro de la lista
+- **Objetivo:** no volver a capturar ni preparar una lista que no cambió.
+- **Problema actual:** `aether_surface_render` captura, copia cadenas y prepara en cada llamada (`src/abi/aether_surface.cpp:208-226`).
+- **Archivos:** `src/abi/aether_surface.cpp`, `preparation/`.
+- **Diseño:** identidad y generación de la lista; caché del cuadro preparado y del resuelto por superficie.
+- **Dependencias:** T1.2. La generación de la lista puede requerir un campo del constructor (dependencia de motor); alternativa propia: hash del contenido.
+- **Riesgos:** usar un cuadro obsoleto; la clave incluye viewport y escala.
+- **Pruebas:** mutar un comando debe invalidar; lista idéntica no debe volver a preparar.
+- **Métricas:** tiempo de preparación en cuadros repetidos.
+- **Aceptación:** preparación 0 en cuadros con lista igual.
+- **PASS / FAIL:** PASS si el benchmark muestra 0 preparaciones en la escena estática. FAIL si un cambio de la lista no se refleja.
+
+#### T2.3 Arenas y pools por superficie
+- **Objetivo:** cero asignaciones del montón por cuadro en régimen estable.
+- **Problema actual:** vectores de dibujos, `std::map` y `std::set` de máscaras (`software_renderer.cpp:5-15`), bloques de sombras y cruces de glifos se reservan cada cuadro.
+- **Archivos:** `software_renderer.cpp`, `render_kernel.h`, `text/detail/raster_kernel.h`.
+- **Diseño:** arena por cuadro que se reinicia, con capacidad retenida; tablas planas en vez de árboles. Se mantiene la contabilidad de `OwnedBudget`.
+- **Dependencias:** T1.2 facilita, no obliga.
+- **Riesgos:** retener memoria de un cuadro excepcional; recorte de la arena por histéresis.
+- **Pruebas:** pruebas `*-oom`; ASan.
+- **Métricas:** asignaciones por cuadro, P99.
+- **Aceptación:** 0 asignaciones por cuadro en las escenas del harness tras el calentamiento.
+- **PASS / FAIL:** PASS con 0 asignaciones medidas. FAIL si sube la memoria residente más de un 10 %.
+
+#### T2.4 Capas de tamaño ajustado
+- **Objetivo:** que una capa de opacidad ocupe su caja y no la superficie.
+- **Problema actual:** cada nivel reserva un buffer del tamaño de la superficie (`render_kernel.h:556-560`); a 4K son 31,6 MiB por nivel. La rama ya calcula la caja para componer, pero sigue reservando entera.
+- **Archivos:** `render_kernel.h`, `compositor/`.
+- **Diseño:** reserva por caja con pool de capas.
+- **Dependencias:** T1.9.
+- **Riesgos:** cajas mal calculadas con sombras o transformaciones; la caja la da el resolvedor.
+- **Pruebas:** `aether.b0-opacity`, `native-surface-opacity`; anidamiento máximo.
+- **Métricas:** memoria por capa; tiempo de composición.
+- **Aceptación:** memoria de capas proporcional al área cubierta.
+- **PASS / FAIL:** PASS con bytes idénticos y memoria menor. FAIL si alguna capa excede su caja.
+
+#### T2.5 Repintado parcial por regiones de daño
+- **Objetivo:** pintar solo lo que cambió.
+- **Problema actual:** cada cuadro borra y repinta todo; los trozos de pintura se ignoran (`render_kernel.h:539-543`).
+- **Archivos:** `compositor/`, `render_kernel.h`, `render_plan.cpp` (solo lectura).
+- **Diseño:** el compositor calcula rectángulos de daño comparando cuadros resueltos por trozo; el rasterizador recibe una lista de rectángulos como recorte adicional sobre el framebuffer retenido.
+- **Dependencias:** T2.1, T2.2, T1.9. Se completa en T5.2.
+- **Riesgos:** daño insuficiente deja restos; modo de verificación que repinta entero y compara.
+- **Pruebas:** secuencias de cambios con comparación contra repintado completo, byte a byte.
+- **Métricas:** píxeles pintados por cuadro; tiempo con 1 %, 10 % y 100 % de daño.
+- **Aceptación:** resultado idéntico al repintado completo en todas las secuencias.
+- **PASS / FAIL:** PASS con 0 diferencias y coste proporcional al daño. FAIL con un solo resto visual.
+
+#### T2.6 Teselas y paralelización controlada
+- **Objetivo:** usar varios núcleos solo donde compense.
+- **Problema actual:** un hilo; la regla de hilo propietario está en `FrameStore`.
+- **Archivos:** `render_kernel.h`, `software/` (planificador nuevo).
+- **Diseño:** dividir el cuadro en bandas o teselas; cada una recorre la lista resuelta con su recorte. Pool fijo creado por la superficie, sin hilos por cuadro. Resultado independiente del número de hilos porque cada píxel lo escribe una sola tesela.
+- **Dependencias:** T1.2, T2.1, T2.3. Decisión por benchmark de T0.7.
+- **Riesgos:** sobrecoste en cuadros pequeños (hoy 1 a 2 ms a 1080p); contención; anfitriones que no quieran hilos. Umbral de activación y opción para desactivarlo.
+- **Pruebas:** bytes idénticos con 1, 2, 4 y 8 hilos; TSan.
+- **Métricas:** escalado por núcleos a 1080p y 4K; P99.
+- **Aceptación:** se activa solo por encima del umbral donde gana.
+- **PASS / FAIL:** PASS si a 4K reduce P50 al menos un 40 % con 4 núcleos y no empeora 720p. FAIL si la salida depende del número de hilos, o si no alcanza la mejora: entonces no se integra.
+
+#### T2.7 SIMD portable
+- **Objetivo:** acelerar los bucles calientes con SSE2, AVX2 y NEON sin cambiar un byte.
+- **Problema actual:** todo escalar; mezcla entera de 8 bits canal a canal (`render_kernel.h:143-144`).
+- **Archivos:** `software/simd/` (nuevo), `render_kernel.h`.
+- **Diseño:** núcleos para relleno opaco, mezcla source-over de tramos, glifos A8, composición de capas y degradados; SSE2 como base en x64, AVX2 por detección en ejecución, NEON en ARM; el escalar queda como referencia. La división exacta entre 255 se hace con la identidad entera habitual para dar los mismos bytes.
+- **Dependencias:** T0.6, T1.2. Orden por perfil de T0.7.
+- **Riesgos:** diferencias de redondeo; multiplicación de caminos a mantener. Solo se vectoriza lo que el perfil señale.
+- **Pruebas:** cada núcleo contra el escalar con entradas exhaustivas donde sea posible (todas las combinaciones de alfa y cobertura).
+- **Métricas:** ns por píxel por núcleo y juego de instrucciones.
+- **Aceptación:** bytes idénticos en los tres juegos de instrucciones.
+- **PASS / FAIL:** PASS si un núcleo gana al menos un 30 % en su escena y es idéntico. FAIL si no llega: ese núcleo no entra.
+
+#### T2.8 Antialiasing analítico
+- **Objetivo:** mejor calidad y menos coste en bordes curvos.
+- **Problema actual:** esquinas con 256 muestras por píxel (`rounded_area`, `render_kernel.h:30-47`); bordes de degradado con 256 muestras.
+- **Archivos:** `render_kernel.h`, `border_math.h`.
+- **Diseño:** cobertura analítica de arco de círculo y elipse por píxel; acumulación de cobertura por línea para formas generales (compartida con T2.9).
+- **Dependencias:** T0.9 (cambia píxeles: sube la versión del oráculo).
+- **Riesgos:** rompe los oráculos de bytes actuales a propósito; se hace en un commit aislado con regeneración revisada.
+- **Pruebas:** error máximo de cobertura frente a una referencia de 64x64 muestras; imágenes de referencia nuevas.
+- **Métricas:** error de cobertura; tiempo en escenas con radios.
+- **Aceptación:** error máximo menor que el del muestreo actual.
+- **PASS / FAIL:** PASS si el error máximo baja y el tiempo no sube. FAIL si empeora cualquiera de los dos.
+
+#### T2.9 Rasterizador general de caminos
+- **Objetivo:** rellenar y trazar caminos arbitrarios (líneas, cuadráticas, cúbicas, arcos) con transformación afín.
+- **Problema actual:** no existe; las únicas curvas son esquinas circulares y contornos de glifos (`text/detail/raster_kernel.h`).
+- **Archivos:** `src/rendering/path/` (nuevo), reutilizando el barrido de `raster_kernel.h`.
+- **Diseño:** aplanado adaptativo con tolerancia fija, barrido con acumulación de cobertura, regla no cero y par-impar, trazo con uniones y extremos. Es la base de T4.1, T4.2, T4.4 y de las decoraciones de texto.
+- **Dependencias:** T1.1.
+- **Riesgos:** rendimiento en formas grandes; exactitud numérica. Presupuesto de trabajo como en glifos.
+- **Pruebas:** figuras con área conocida; casos degenerados; fuzzing de caminos.
+- **Métricas:** ns por píxel cubierto; error de área.
+- **Aceptación:** área dentro de 1/255 por píxel frente a la referencia.
+- **PASS / FAIL:** PASS si todas las figuras de área conocida cumplen la tolerancia. FAIL con un solo desbordamiento o resultado no determinista.
+
+### Fase 3. Tipografía base
+
+Regla de la fase: CPU y GPU comparten identidad de fuente, de glifo, de métricas y de posición. El layout del motor debe medir con el mismo motor tipográfico que pinta; mientras no lo haga, cada tarea que cambie anchos (kerning, ligaduras) queda detrás de una opción desactivada por defecto. Esa conexión es dependencia de motor.
+
+#### T3.1 Caché persistente de glifos con desalojo
+- **Objetivo:** que un glifo se rasterice una vez por proceso y no por sesión, con límite de memoria.
+- **Problema actual:** en `main` las máscaras viven en la sesión (`html_ltr/paint_finalize.cpp`, `MaskKey` en 281, `prepare_masks` en 306). En la rama, `general/text_host.cpp:150` vacía todo al llegar a 1024 tamaños y el tope es fijo, 48 MiB.
+- **Archivos:** `resources/`, `general/text_host.*`, `html_ltr/paint_finalize.cpp`, `persistent_font_provider.h`.
+- **Diseño:** clave (fuente por hash, glifo, tamaño en 26.6, fase subpíxel, variante de trazado); LRU por bytes; fijado por cuadro; misma tabla alimenta el atlas de GPU (T6.5).
+- **Dependencias:** T1.6.
+- **Riesgos:** fragmentación; se guardan máscaras en páginas.
+- **Pruebas:** desalojo forzado con salida idéntica; texto con miles de tamaños (animación de escala).
+- **Métricas:** primer cuadro con texto (hoy 62 a 89 ms en la rama) frente a siguientes; tasa de aciertos; bytes.
+- **Aceptación:** ningún vaciado total; límite configurable.
+- **PASS / FAIL:** PASS si la escena de escala animada mantiene P95 estable y memoria bajo el límite. FAIL si aparece un pico periódico por vaciado.
+
+#### T3.2 Métricas completas de fuente
+- **Objetivo:** línea base, ascendente, descendente, interlineado y avances correctos según las tablas de la fuente.
+- **Problema actual:** el lector usa lo mínimo de `head`, `hhea`, `hmtx` y `OS/2` (`text/detail/font_kernels.h`); no lee métricas tipográficas de `OS/2`, ni `post` (subrayado), ni tablas verticales.
+- **Archivos:** `text/detail/font_kernels.h`, `text/font_source.h`.
+- **Diseño:** estructura de métricas por fuente con regla documentada de elección entre `hhea` y `OS/2`; posiciones y grosor de subrayado y tachado.
+- **Dependencias:** ninguna.
+- **Riesgos:** cambiar la línea base mueve todo el texto; va con T0.9.
+- **Pruebas:** fuentes de prueba con métricas conocidas; comparación numérica con los valores de las tablas.
+- **Métricas:** no aplica.
+- **Aceptación:** métricas iguales a las de la fuente en las DejaVu y en al menos tres familias más.
+- **PASS / FAIL:** PASS si cada métrica coincide con la tabla. FAIL si alguna se estima.
+
+#### T3.3 Glifos compuestos con transformación
+- **Objetivo:** dibujar bien los glifos compuestos escalados o girados.
+- **Problema actual:** el lector solo admite componentes con desplazamiento; los que traen escala o matriz 2x2 se rechazan (`font_kernels.h`, zona 104-150).
+- **Archivos:** `text/detail/font_kernels.h`, `text/truetype_outline.h`.
+- **Diseño:** aplicar la matriz del componente en coma fija, con las banderas de redondeo y de métricas del estándar; límite de profundidad y de puntos.
+- **Dependencias:** ninguna.
+- **Riesgos:** recursión maliciosa; ya hay límites, se amplían a la matriz.
+- **Pruebas:** fuente sintética con cada tipo de componente; fuzzing (T3.9).
+- **Métricas:** no aplica.
+- **Aceptación:** todos los glifos de las fuentes del corpus se decodifican.
+- **PASS / FAIL:** PASS si el contorno coincide con el calculado a mano en la fuente sintética. FAIL si se rechaza un glifo válido.
+
+#### T3.4 Kerning
+- **Objetivo:** aplicar el ajuste entre pares.
+- **Problema actual:** no se lee `kern` ni `GPOS` (las DejaVu traen ambas); el avance es el de `hmtx` más `letter_spacing`.
+- **Archivos:** `text/detail/font_kernels.h`, composición de texto en `general/` y `html_ltr/paint_finalize.cpp`.
+- **Diseño:** tabla `kern` formato 0 primero; el kerning por `GPOS` llega con T7.1 y tiene prioridad cuando exista.
+- **Dependencias:** T3.2. Dependencia de motor: el layout mide sin kerning; hasta que mida igual, opción desactivada.
+- **Riesgos:** desajuste entre ancho medido y pintado (texto que se sale de su caja).
+- **Pruebas:** pares conocidos (AV, To) con avance esperado en unidades de fuente.
+- **Métricas:** coste por glifo.
+- **Aceptación:** avances iguales a la tabla; ancho pintado igual al medido por el layout cuando se active.
+- **PASS / FAIL:** PASS si no hay ninguna línea cuyo ancho pintado supere el medido. FAIL si se activa sin el medidor unificado.
+
+#### T3.5 Decoraciones de texto
+- **Objetivo:** subrayado, tachado y línea superior.
+- **Problema actual:** `DRAW_TEXT` no lleva decoración (`aether.h`, estructura del comando); el render no las pinta.
+- **Archivos:** resolvedor, `resolved/`; cabecera pública (dependencia de motor).
+- **Diseño:** rectángulos derivados de las métricas de T3.2, con color y grosor; estilos punteado y ondulado sobre T2.9.
+- **Dependencias:** T3.2; que el motor emita la decoración (campo nuevo o comandos de relleno).
+- **Riesgos:** ninguno propio.
+- **Pruebas:** imágenes de referencia por estilo; salto sobre descendentes cuando se implemente.
+- **Métricas:** no aplica.
+- **Aceptación:** posición y grosor según la fuente.
+- **PASS / FAIL:** PASS si coincide con las métricas de la tabla `post`. FAIL si se usa una posición fija.
+
+#### T3.6 Cursivas y pesos
+- **Objetivo:** elegir la cara correcta y sintetizar solo cuando no exista.
+- **Problema actual:** `DRAW_TEXT` lleva familia y peso, no estilo; la rama elige por peso entre las caras registradas.
+- **Archivos:** `general/text_host.*`, `resources/`.
+- **Diseño:** emparejamiento de caras según la regla CSS (peso más cercano, estilo); síntesis declarada: inclinación por transformación de contorno y negrita por engrosado, marcadas como sintéticas en el informe.
+- **Dependencias:** T1.6; estilo de fuente en el comando (dependencia de motor).
+- **Riesgos:** síntesis de mala calidad tomada por definitiva; se informa siempre.
+- **Pruebas:** matriz familia por peso por estilo.
+- **Métricas:** no aplica.
+- **Aceptación:** misma elección de cara que la regla CSS.
+- **PASS / FAIL:** PASS si cada combinación elige la cara esperada. FAIL si se sintetiza habiendo cara real.
+
+#### T3.7 Unicode completo y fuentes de reserva
+- **Objetivo:** cualquier punto de código, con caída ordenada a otras fuentes.
+- **Problema actual:** el lector ya admite `cmap` en formatos 4 y 12 (`font_kernels.h:245-257`), pero no el 14 (selectores de variación). En `main` un carácter sin glifo es un rechazo; la rama busca en las demás caras registradas de la familia y, si no lo encuentra, pinta el glifo de carácter ausente y lo cuenta (`general/text_host.cpp`), sin cadena de reserva configurable ni segmentación por escritura.
+- **Archivos:** `font_kernels.h`, `resources/`, composición de texto.
+- **Diseño:** `cmap` formato 14; segmentación del texto en tramos por fuente; cadena de reserva configurable por el anfitrión; glifo de carácter ausente como último recurso, informado.
+- **Dependencias:** T1.6. Fuentes del sistema: las aporta el anfitrión como bytes; no se usa la API tipográfica del sistema.
+- **Riesgos:** coste de buscar en muchas fuentes; caché de cobertura por fuente.
+- **Pruebas:** texto con planos suplementarios; cadena de tres fuentes.
+- **Métricas:** tiempo de composición por carácter.
+- **Aceptación:** ningún rechazo por carácter ausente.
+- **PASS / FAIL:** PASS si el corpus multilingüe se compone entero. FAIL si un carácter con fuente disponible sale como ausente.
+
+#### T3.8 WOFF y WOFF2
+- **Objetivo:** decidir y resolver la carga de fuentes web comprimidas.
+- **Problema actual:** el lector recibe TrueType sin comprimir. La interfaz objetivo de `Priority_roadmap.md` usa una fuente de iconos en woff2.
+- **Archivos:** `text/font_source.h`, `resources/`.
+- **Diseño:** WOFF necesita un descompresor DEFLATE y WOFF2 uno Brotli más su transformación de tablas. Opciones: decodificadores propios, o exigir que el motor entregue TrueType ya descomprimido. Recomiendo DEFLATE propio (también sirve para PNG, T4.6) y aplazar Brotli.
+- **Dependencias:** decisión tuya, porque afecta al objetivo de cero terceros.
+- **Riesgos:** un descompresor propio es superficie de ataque; va con fuzzing.
+- **Pruebas:** vectores de prueba del formato; fuzzing.
+- **Métricas:** tiempo de carga de fuente.
+- **Aceptación:** la fuente de iconos del objetivo se carga por la vía decidida.
+- **PASS / FAIL:** PASS si los iconos se pintan sin bibliotecas de terceros. FAIL si entra una dependencia no acordada.
+
+#### T3.9 Fuzzing del lector de fuentes
+- **Objetivo:** tratar las fuentes como entrada no confiable de forma demostrable.
+- **Problema actual:** hay validación de límites y pruebas dirigidas, pero no fuzzing.
+- **Archivos:** `native/fuzz/` (nuevo), `text/`.
+- **Diseño:** objetivos libFuzzer para carga de fuente, decodificación de glifo y rasterizado, con ASan y UBSan; corpus inicial con las fuentes de prueba y mutaciones; ejecución corta en CI y larga programada.
+- **Dependencias:** T0.8.
+- **Riesgos:** ninguno; lo que encuentre se corrige antes de ampliar el lector.
+- **Pruebas:** los propios objetivos.
+- **Métricas:** cobertura de líneas del lector; ejecuciones sin fallo.
+- **Aceptación:** al menos 24 horas acumuladas sin fallo por objetivo antes de cada ampliación de formato.
+- **PASS / FAIL:** PASS con 0 fallos y cobertura mayor del 90 % del lector. FAIL con cualquier lectura fuera de límites.
+
+### Fase 4. Cobertura gráfica
+
+Regla de la fase: cada tarea elimina uno o más motivos de rechazo de T0.4. Una tarea termina cuando su comando se pinta exacto en CPU con imagen de referencia y casos límite, no cuando deja de rechazarse.
+
+#### T4.1 Transformaciones afines completas
+- **Objetivo:** rotación, sesgo y escala no uniforme en formas, texto e imágenes.
+- **Problema actual:** solo traslación exacta en `main` (`translation`, `render_kernel.h:135`; `CLIP_TRANSFORM_CROSSING` en `prepare_kernel.h:98`); la rama añade escala uniforme.
+- **Archivos:** resolvedor, `render_kernel.h`, `path/`, texto.
+- **Diseño:** la matriz viaja en cada operación resuelta. Traslación y escala uniforme siguen por las rutas rápidas; el resto va por el rasterizador de caminos (formas), contornos transformados antes de rasterizar (texto) y muestreo inverso (imágenes). Recortes transformados como caminos.
+- **Dependencias:** T1.1, T2.9.
+- **Riesgos:** rendimiento del camino general; calidad del texto girado sin hinting.
+- **Pruebas:** rotaciones de 0 a 360 grados en pasos, sesgos, anidamiento; `transform-origin`.
+- **Métricas:** coste relativo frente al caso sin girar.
+- **Aceptación:** error geométrico menor de 1/16 de píxel en vértices.
+- **PASS / FAIL:** PASS si una rotación de 90 grados coincide byte a byte con la figura equivalente dibujada ya girada. FAIL si algo se pinta sin transformar.
+
+#### T4.2 Radios por esquina y elípticos
+- **Objetivo:** `border-radius` completo.
+- **Problema actual:** el núcleo exige radio único (`area`, `render_kernel.h:138`); la lista pública trae radio horizontal y vertical por esquina.
+- **Archivos:** `render_kernel.h`, `border_math.h`, resolvedor.
+- **Diseño:** cobertura analítica por esquina elíptica (T2.8); reducción de radios que se solapan según la regla CSS; bordes con radios interiores coherentes.
+- **Dependencias:** T2.8.
+- **Riesgos:** juntas entre lados de distinto color en esquinas elípticas.
+- **Pruebas:** cada esquina distinta, radios mayores que la caja, radios cero mezclados.
+- **Métricas:** tiempo frente a radio uniforme.
+- **Aceptación:** error de cobertura dentro de la tolerancia de T2.8.
+- **PASS / FAIL:** PASS si el caso uniforme da los mismos bytes que antes de la tarea. FAIL si alguna esquina usa un radio que no es el suyo.
+
+#### T4.3 Sombras de caja completas
+- **Objetivo:** sombras con radio, extensión, interiores y desenfoque amplio.
+- **Problema actual:** solo exteriores, rectangulares, desenfoque de hasta 64 px (`render_kernel.h:384-391`, `603-621`); el desenfoque gaussiano separable se recalcula cada cuadro.
+- **Archivos:** `render_kernel.h`, `resources/`.
+- **Diseño:** máscara de la forma redondeada desenfocada; para rectángulos redondeados, caché por (tamaño, radios, desenfoque) y dibujo por nueve trozos; sombras interiores recortadas a la caja de relleno.
+- **Dependencias:** T4.2, T1.6.
+- **Riesgos:** memoria de la caché; coste de desenfoques grandes (aproximación por cajas sucesivas solo si su error se mide y se documenta).
+- **Pruebas:** contra una convolución gaussiana de referencia en coma flotante.
+- **Métricas:** tiempo de la escena de sombras (hoy 3 a 18 ms en la rama según resolución).
+- **Aceptación:** error máximo de 1/255 frente a la referencia.
+- **PASS / FAIL:** PASS si la escena de sombras a 4K baja de 8,3 ms con caché caliente. FAIL si el error supera la tolerancia.
+
+#### T4.4 Estilos de borde
+- **Objetivo:** todos los estilos que emite el motor en `FILL_BORDER_SIDE`.
+- **Problema actual:** solo sólido y discontinuo, sin radio (`BorderGroup`, `render_kernel.h:359-382`).
+- **Archivos:** `render_kernel.h`, `border_math.h`, `path/`.
+- **Diseño:** punteado, doble, y los estilos con relieve; juntas en diagonal entre lados; bordes curvos con anchos distintos por lado mediante caminos.
+- **Dependencias:** T4.2, T2.9.
+- **Riesgos:** las reglas de reparto de trazos en esquinas no están del todo fijadas por CSS; se documenta la elegida.
+- **Pruebas:** matriz estilo por ancho por radio.
+- **Métricas:** tiempo por lado.
+- **Aceptación:** ningún rechazo por estilo de borde.
+- **PASS / FAIL:** PASS si cada estilo tiene imagen de referencia y caso límite. FAIL si un estilo se pinta como sólido.
+
+#### T4.5 Degradados
+- **Objetivo:** degradado lineal completo en formas y en texto.
+- **Problema actual:** lineal en formas con restricciones (`render_kernel.h:279-303`); `DRAW_TEXT_GRADIENT` se rechaza en `main` y la rama lo pinta en color medio.
+- **Archivos:** `render_kernel.h`, resolvedor, texto.
+- **Diseño:** evaluación por píxel con paradas arbitrarias y repetición; el degradado de texto usa la máscara del glifo como cobertura y el degradado como fuente. Radial y cónico quedan diseñados en el cuadro resuelto y se activan cuando el motor los emita (dependencia de motor).
+- **Dependencias:** T1.1.
+- **Riesgos:** bandas visibles en degradados largos; interpolación con más precisión y tramado opcional documentado.
+- **Pruebas:** contra evaluación en coma flotante; ángulos y paradas límite.
+- **Métricas:** ns por píxel de degradado.
+- **Aceptación:** error máximo de 1/255 por canal.
+- **PASS / FAIL:** PASS si el texto con degradado coincide con la referencia. FAIL si queda algún color medio.
+
+#### T4.6 Imágenes de fondo
+- **Objetivo:** pintar `DRAW_BACKGROUND_IMAGE` con posición, tamaño, repetición y recorte.
+- **Problema actual:** el núcleo sabe pintar imágenes ya decodificadas (`render_kernel.h:511-520`, `696-726`), pero la ruta general no tiene quién se las dé.
+- **Archivos:** `resources/`, resolvedor, `render_kernel.h`; ABI de entrega de píxeles.
+- **Diseño:** el anfitrión o el motor entregan píxeles ya decodificados por identidad; muestreo bilineal y por área al reducir; repetición por teselas. Decodificadores propios (PNG con el DEFLATE de T3.8; JPEG aparte) como tarea posterior.
+- **Dependencias:** T1.6. Quién decodifica es dependencia de motor y decisión tuya.
+- **Riesgos:** memoria de imágenes grandes; presupuesto y versiones reducidas.
+- **Pruebas:** todas las combinaciones de `background-size`, `position` y `repeat`.
+- **Métricas:** tiempo por megapíxel; memoria.
+- **Aceptación:** geometría igual a la resuelta por el motor (`has_resolved_geometry`).
+- **PASS / FAIL:** PASS si coincide con la referencia en todas las combinaciones. FAIL si una imagen se omite sin error.
+
+#### T4.7 Recortes
+- **Objetivo:** recorte rectangular, redondeado y transformado, anidados.
+- **Problema actual:** rectangular y redondeado uniforme (`render_kernel.h:522-536`); falla al cruzar transformaciones.
+- **Archivos:** resolvedor, `render_kernel.h`, `path/`.
+- **Diseño:** pila de recortes resuelta a rectángulo más máscara de cobertura solo cuando hace falta; intersección analítica de rectángulos redondeados alineados.
+- **Dependencias:** T4.1, T4.2.
+- **Riesgos:** máscaras del tamaño de la superficie; se limitan a la caja.
+- **Pruebas:** anidamiento, recorte dentro de capa de opacidad, recorte girado.
+- **Métricas:** coste del recorte curvo.
+- **Aceptación:** sin fugas de píxeles fuera del recorte.
+- **PASS / FAIL:** PASS si ningún píxel fuera del recorte cambia en la batería. FAIL con uno solo.
+
+#### T4.8 Sombra de texto con desenfoque
+- **Objetivo:** `DRAW_TEXT_SHADOW` completo.
+- **Problema actual:** exacto solo sin desenfoque en la rama; con desenfoque se omite en modo tolerante.
+- **Archivos:** texto, `render_kernel.h`.
+- **Diseño:** máscara del tramo de texto, desenfoque separable sobre A8, composición con el color de la sombra; caché por tramo.
+- **Dependencias:** T3.1.
+- **Riesgos:** coste en texto largo; caché y límite de radio.
+- **Pruebas:** contra referencia gaussiana.
+- **Métricas:** tiempo por tramo.
+- **Aceptación:** error máximo de 1/255.
+- **PASS / FAIL:** PASS con la referencia. FAIL si se omite.
+
+#### T4.9 `backdrop-filter`
+- **Objetivo:** desenfoque, brillo, contraste y saturación del fondo.
+- **Problema actual:** `APPLY_BACKDROP_FILTER` se rechaza.
+- **Archivos:** compositor, `render_kernel.h`.
+- **Diseño:** leer la región ya pintada bajo el elemento, aplicar la cadena de filtros y recortar a la forma redondeada. Obliga a un orden de pintado con lectura del destino, que el compositor debe modelar.
+- **Dependencias:** T1.9, T4.2.
+- **Riesgos:** es lo más caro de la lista; interfiere con el repintado parcial (el daño debe ampliarse al radio del filtro).
+- **Pruebas:** contra referencia; con daño parcial.
+- **Métricas:** tiempo por megapíxel filtrado.
+- **Aceptación:** error dentro de tolerancia y daño correcto.
+- **PASS / FAIL:** PASS si el repintado parcial y el completo coinciden. FAIL si hay restos al mover el contenido de debajo.
+
+#### T4.10 Scroll y barras de desplazamiento
+- **Objetivo:** contenido desplazado de verdad y barras pintadas.
+- **Problema actual:** `PUSH_SCROLL_OFFSET` se acepta solo con desplazamiento cero o se pinta en la posición inicial; `DRAW_SCROLLBAR_CHROME` se rechaza.
+- **Archivos:** resolvedor, compositor; ABI para desplazamientos vivos (dependencia de motor).
+- **Diseño:** el desplazamiento por contenedor (`scroll_container_id`) es una entrada del cuadro, no un dato fijo de la lista; las barras son formas normales.
+- **Dependencias:** T1.9. Se completa en T5.4.
+- **Riesgos:** dos fuentes de verdad del desplazamiento (motor y compositor).
+- **Pruebas:** contenedores anidados; límites de desplazamiento.
+- **Métricas:** ver T5.4.
+- **Aceptación:** misma imagen que repintando con el contenido ya desplazado.
+- **PASS / FAIL:** PASS con bytes idénticos a esa referencia. FAIL si algo se pinta en la posición inicial.
+
+#### T4.11 Modos de mezcla y filtros
+- **Objetivo:** dejar preparado `mix-blend-mode` y `filter`.
+- **Problema actual:** el motor no los emite; el render solo hace source-over premultiplicado (`render_kernel.h:731-734`).
+- **Archivos:** `resolved/`, compositor.
+- **Diseño:** campo de modo de mezcla en la capa del cuadro resuelto; implementación de CPU de los modos separables; se activa cuando exista el comando.
+- **Dependencias:** T1.9; comandos nuevos (dependencia de motor).
+- **Riesgos:** trabajo sin uso; solo se reserva el diseño hasta que el motor lo emita.
+- **Pruebas:** fórmulas contra la especificación de composición.
+- **Métricas:** no aplica todavía.
+- **Aceptación:** el cuadro resuelto admite el campo sin cambios de formato.
+- **PASS / FAIL:** PASS si añadir un modo no cambia la versión del cuadro resuelto. FAIL si exige rediseñarlo.
+
+#### T4.12 Escala de pantalla arbitraria
+- **Objetivo:** cualquier factor de escala.
+- **Problema actual:** solo 1, 1,25, 1,5 y 2 (`render_kernel.h:192`).
+- **Archivos:** resolvedor, `render_kernel.h`.
+- **Diseño:** escala racional en coma fija; ajuste a píxel de bordes finos según regla documentada.
+- **Dependencias:** T1.2.
+- **Riesgos:** líneas de 1 px que se emborronan; regla de ajuste.
+- **Pruebas:** barrido de 1 a 3 en pasos de 0,05.
+- **Métricas:** no aplica.
+- **Aceptación:** ningún rechazo por escala.
+- **PASS / FAIL:** PASS si los cuatro factores actuales dan los mismos bytes que antes. FAIL si alguno cambia sin subir la versión del oráculo.
+
+#### T4.13 Revisión de límites
+- **Objetivo:** límites que protejan sin impedir páginas reales.
+- **Problema actual:** topes fijos (profundidad de opacidad 8, `render_kernel.h:274`; límites de `paint_snapshot.hpp:14-15`; HTML de 64 KiB y viewport de 2048 px como máximo en la sesión HTML, `src/abi/aether_surface.cpp:101-103`).
+- **Archivos:** `paint_snapshot.hpp`, `render_kernel.h`, `aether_surface.cpp`.
+- **Diseño:** límites configurables por superficie con valores por defecto medidos sobre el corpus; cada rechazo por límite informa de cuál.
+- **Dependencias:** T1.3.
+- **Riesgos:** subir un límite sin presupuesto de memoria asociado.
+- **Pruebas:** corpus real más casos hostiles.
+- **Métricas:** porcentaje del corpus rechazado por límite.
+- **Aceptación:** 0 rechazos por límite en el corpus; casos hostiles siguen rechazados.
+- **PASS / FAIL:** PASS si ambas condiciones se cumplen. FAIL si un caso hostil agota memoria.
+
+### Fase 5. Render incremental y composición
+
+Principio: un cambio de layout obliga a nueva lista; un cambio de pintura, a repintar su trozo; un cambio de composición (scroll, transformación, opacidad), solo a recomponer capas ya pintadas. Una interfaz estática no hace nada.
+
+#### T5.1 Retención: cuadro sin cambios, trabajo cero
+- **Objetivo:** que pedir un cuadro idéntico no cueste CPU ni memoria.
+- **Problema actual:** cada llamada repinta todo (1 a 18 ms en la rama, 30 a 310 ms en `main`).
+- **Archivos:** `src/abi/aether_surface.cpp`, compositor.
+- **Diseño:** identidad del cuadro resuelto anterior; si coincide, se devuelve el cuadro confirmado y un informe de "sin cambios".
+- **Dependencias:** T2.2.
+- **Riesgos:** falso "sin cambios"; la identidad incluye recursos y desplazamientos.
+- **Pruebas:** mil cuadros idénticos; cambio mínimo detectado.
+- **Métricas:** tiempo y asignaciones en cuadro sin cambios; uso de CPU en reposo.
+- **Aceptación:** menos de 50 microsegundos y 0 asignaciones por cuadro sin cambios.
+- **PASS / FAIL:** PASS si el proceso en reposo no consume CPU medible por render. FAIL si repinta algo.
+
+#### T5.2 Daño por trozos de pintura
+- **Objetivo:** convertir los cambios de la lista en regiones de daño mínimas.
+- **Problema actual:** `BEGIN_PAINT_CHUNK` y `END_PAINT_CHUNK` llevan `style_node_id` pero se ignoran (`render_kernel.h:539-543`, `prepare_kernel.h:108-110`); existe `render_plan.cpp` con salidas de pintura reutilizables que el render propio no consume. El backend Direct2D del binding .NET tiene su propio plan de daño, que compara listas comando a comando (`Direct2DRenderBackend.DamagePlan.cs`).
+- **Archivos:** compositor, `resolved/`, `render_plan.cpp` (lectura).
+- **Diseño:** hash por trozo; trozos iguales en la misma posición no generan daño; unión de rectángulos de daño con límite de número; conexión con el plan incremental del motor si ya lo calcula (dependencia de motor, solo consumo).
+- **Dependencias:** T2.5, T1.9.
+- **Riesgos:** desbordes de un trozo fuera de su caja (sombras); la caja de daño la da el resolvedor.
+- **Pruebas:** secuencias aleatorias de mutaciones contra repintado completo.
+- **Métricas:** área dañada frente a área cambiada real.
+- **Aceptación:** bytes idénticos al repintado completo.
+- **PASS / FAIL:** PASS con 0 diferencias en 10.000 secuencias. FAIL con una.
+
+#### T5.3 Capas persistentes
+- **Objetivo:** conservar entre cuadros las capas caras que no cambian.
+- **Problema actual:** no hay capas entre cuadros.
+- **Archivos:** compositor, `resources/`.
+- **Diseño:** promoción a capa persistente por política (contenedor con scroll, elemento animado, subárbol caro y estable) con presupuesto de memoria y degradación ordenada cuando se agota.
+- **Dependencias:** T1.9, T2.4, T1.6.
+- **Riesgos:** explosión de memoria; coste de componer muchas capas.
+- **Pruebas:** presión de memoria; equivalencia con y sin capas.
+- **Métricas:** RAM de capas; tiempo de composición.
+- **Aceptación:** misma imagen con y sin promoción.
+- **PASS / FAIL:** PASS si la memoria de capas nunca supera el presupuesto. FAIL si la política cambia un píxel.
+
+#### T5.4 Scroll por composición
+- **Objetivo:** desplazar sin repintar el contenido.
+- **Problema actual:** cada desplazamiento exige lista nueva y repintado total.
+- **Archivos:** compositor; ABI de desplazamiento (dependencia de motor).
+- **Diseño:** el contenido del contenedor vive en una capa mayor que su ventana visible; desplazar es componer con otro origen y pintar solo la franja nueva.
+- **Dependencias:** T4.10, T5.3.
+- **Riesgos:** elementos fijos y pegajosos dentro del contenedor; `backdrop-filter` sobre contenido que se desplaza.
+- **Pruebas:** scroll continuo contra repintado completo.
+- **Métricas:** P95 y P99 del cuadro durante scroll a 1080p y 4K.
+- **Aceptación:** píxeles pintados por cuadro proporcionales a la franja nueva.
+- **PASS / FAIL:** PASS si el scroll a 4K en CPU cumple 16,7 ms en P95 en la máquina de referencia. FAIL si repinta el contenedor entero.
+
+#### T5.5 Animaciones de transformación y opacidad
+- **Objetivo:** animar sin repintar el contenido de la capa.
+- **Problema actual:** cualquier cambio repinta todo.
+- **Archivos:** compositor.
+- **Diseño:** transformación y opacidad son propiedades de la capa; el motor comunica el valor del cuadro sin rehacer la lista.
+- **Dependencias:** T5.3, T4.1. Canal de valores animados (dependencia de motor).
+- **Riesgos:** calidad al escalar una capa ya rasterizada; se vuelve a rasterizar al terminar o al pasar un umbral.
+- **Pruebas:** animación contra repintado completo con tolerancia documentada durante el movimiento y exactitud al parar.
+- **Métricas:** P95 del cuadro en animación.
+- **Aceptación:** 0 repintados de contenido durante la animación.
+- **PASS / FAIL:** PASS si el contador de rasterizado no sube durante la animación y el cuadro final es exacto. FAIL en caso contrario.
+
+#### T5.6 Descarte de lo invisible
+- **Objetivo:** no resolver ni pintar lo que no se ve.
+- **Problema actual:** el recorte se aplica al pintar, no antes; lo tapado por un relleno opaco se pinta igual.
+- **Archivos:** resolvedor, compositor.
+- **Diseño:** descarte por viewport y por recorte al resolver; oclusión conservadora por rectángulos opacos grandes.
+- **Dependencias:** T1.2.
+- **Riesgos:** oclusión mal calculada con radios o transparencia; solo rectángulos opacos sin radio al principio.
+- **Pruebas:** equivalencia byte a byte con el descarte desactivado.
+- **Métricas:** operaciones descartadas; tiempo en páginas largas.
+- **Aceptación:** bytes idénticos.
+- **PASS / FAIL:** PASS si una página 10 veces más alta que el viewport cuesta lo mismo que una de un viewport. FAIL con cualquier diferencia de imagen.
+
+#### T5.7 Planificador de cuadros y reposo
+- **Objetivo:** pintar solo cuando hay daño y entregar a tiempo.
+- **Problema actual:** el ritmo lo decide cada binding. El PR 10 de tu repositorio añade ritmo de cuadros DXGI opcional en .NET.
+- **Archivos:** ABI de superficie; bindings (dependencia de motor).
+- **Diseño:** la superficie expone "hay trabajo pendiente" y una estimación de coste; el anfitrión decide cuándo. Sin temporizadores propios en el núcleo.
+- **Dependencias:** T5.1, T1.5. Coordinación con el PR 10.
+- **Riesgos:** duplicar lógica con el binding.
+- **Pruebas:** escena estática durante 60 s sin ningún repintado.
+- **Métricas:** uso de CPU en reposo; latencia de entrada a pantalla.
+- **Aceptación:** 0 cuadros pintados sin daño.
+- **PASS / FAIL:** PASS si la escena estática no pinta. FAIL si hay trabajo periódico.
+
+### Fase 6. Backend GPU propio: Direct3D 11
+
+Regla de la fase: solo Direct3D 11 y DXGI como API del sistema. Nada de Direct2D ni DirectWrite. Geometría, shaders HLSL, atlas y composición son código de AetherUI. El backend consume el mismo cuadro resuelto que la CPU y nunca sube un framebuffer de CPU completo por cuadro. Los shaders se compilan a bytecode en la compilación del proyecto con el compilador del SDK de Windows, que es herramienta de construcción y no dependencia en ejecución. Nada de esto se ha podido probar todavía: mi entorno es Linux, así que la fase exige una máquina o un CI con Windows.
+
+#### T6.1 Capa de dispositivo mínima
+- **Objetivo:** interfaz interna de GPU que D3D11 implemente hoy y Vulkan mañana.
+- **Problema actual:** no existe.
+- **Archivos:** `src/rendering/gpu/rhi/` (nuevo), `src/rendering/gpu/d3d11/`.
+- **Diseño:** buffers, texturas, shaders, estados, destinos y una lista de órdenes de dibujo. Pensada para lo que este render necesita, no una abstracción general.
+- **Dependencias:** T1.1, T1.7.
+- **Riesgos:** abstraer de más o de menos; se valida escribiendo el esqueleto de Vulkan (T8.1) antes de congelarla.
+- **Pruebas:** dispositivo WARP en CI; capa de depuración de D3D11 sin avisos.
+- **Métricas:** no aplica.
+- **Aceptación:** ningún tipo de D3D11 fuera de `gpu/d3d11/`.
+- **PASS / FAIL:** PASS si el resto del árbol compila sin cabeceras de Windows. FAIL si un tipo de D3D se filtra al cuadro resuelto.
+
+#### T6.2 Presentación DXGI
+- **Objetivo:** presentar directo en la ventana.
+- **Problema actual:** el binding .NET presenta por Direct2D sobre su propia cadena de intercambio.
+- **Archivos:** `gpu/d3d11/`, T1.5; `bindings/dotnet` (dependencia de motor).
+- **Diseño:** cadena de intercambio en modo flip, redimensionado, presentación con rectángulos de daño, sincronización vertical configurable; convive con el ritmo de cuadros del PR 10.
+- **Dependencias:** T6.1, T1.5.
+- **Riesgos:** propiedad de la ventana compartida con el binding; integración con WPF o WinForms si se usan.
+- **Pruebas:** redimensionado continuo; minimizar y restaurar; varios monitores con distinta escala.
+- **Métricas:** latencia de presentación.
+- **Aceptación:** presentación sin copia intermedia.
+- **PASS / FAIL:** PASS si no hay lectura de vuelta ni subida de cuadro completo. FAIL si aparece cualquiera de las dos.
+
+#### T6.3 Pipeline de shaders
+- **Objetivo:** juego reducido de shaders HLSL propios, precompilados.
+- **Problema actual:** no existen.
+- **Archivos:** `gpu/shaders/` (nuevo), `CMakeLists.txt`.
+- **Diseño:** pocos pipelines (forma con distancia con signo, glifo, imagen, composición, desenfoque); constantes por cuadro y datos por instancia; alfa premultiplicado en todo el camino, igual que la CPU.
+- **Dependencias:** T6.1.
+- **Riesgos:** diferencias de espacio de color con la CPU; se fija sRGB sin linealizar, como hace hoy la CPU, y se documenta.
+- **Pruebas:** compilación en CI; cada shader con una escena mínima frente a la CPU.
+- **Métricas:** número de pipelines y de cambios de estado por cuadro.
+- **Aceptación:** bytecode incluido en la biblioteca; sin compilación en ejecución.
+- **PASS / FAIL:** PASS si la biblioteca arranca sin el compilador de shaders instalado. FAIL si depende de él en ejecución.
+
+#### T6.4 Rectángulos redondeados y bordes
+- **Objetivo:** la primitiva más frecuente, por instancias.
+- **Problema actual:** no existe en GPU.
+- **Archivos:** `gpu/`, shaders.
+- **Diseño:** un quad por forma; el pixel shader evalúa la distancia con signo del rectángulo con radios elípticos por esquina y deriva la cobertura; bordes como diferencia de dos formas; lados de distinto color con selección por diagonal.
+- **Dependencias:** T6.3, T4.2 (misma definición geométrica).
+- **Riesgos:** la cobertura por distancia difiere de la analítica de CPU en esquinas muy pequeñas; tolerancia en T6.15.
+- **Pruebas:** matriz de T4.2 y T4.4 frente a CPU.
+- **Métricas:** formas por milisegundo; draw calls.
+- **Aceptación:** dentro de la tolerancia de T6.15.
+- **PASS / FAIL:** PASS si la matriz completa cumple la tolerancia. FAIL si algún estilo cae a subir píxeles de CPU.
+
+#### T6.5 Atlas de glifos A8
+- **Objetivo:** texto en GPU con las mismas máscaras que la CPU.
+- **Problema actual:** no existe.
+- **Archivos:** `gpu/`, `resources/`.
+- **Diseño:** el gestor de recursos (T3.1) notifica altas y bajas; el backend mantiene páginas de atlas A8 con empaquetado por estantes, subida solo de rectángulos nuevos y desalojo por páginas; un quad por glifo, por instancias.
+- **Dependencias:** T3.1, T6.3.
+- **Riesgos:** agotar el atlas con muchos tamaños; páginas múltiples y desalojo coordinado con el cuadro en curso.
+- **Pruebas:** mismas escenas de texto que CPU; presión del atlas.
+- **Métricas:** bytes subidos por cuadro (0 en régimen estable); VRAM del atlas.
+- **Aceptación:** texto idéntico a CPU cuando el glifo cae en píxel entero y sin transformación (muestreo punto a punto).
+- **PASS / FAIL:** PASS si en ese caso la diferencia con CPU es 0. FAIL si se sube el atlas entero por cuadro.
+
+#### T6.6 Degradados
+- **Objetivo:** degradados evaluados en el shader.
+- **Problema actual:** no existe.
+- **Archivos:** shaders, `gpu/`.
+- **Diseño:** paradas en una textura de rampa por degradado en caché, o evaluadas en el shader si son pocas; misma parametrización que T4.5.
+- **Dependencias:** T6.3, T4.5.
+- **Riesgos:** precisión de 8 bits en la rampa; rampa de mayor precisión.
+- **Pruebas:** frente a CPU.
+- **Métricas:** no aplica.
+- **Aceptación:** dentro de tolerancia.
+- **PASS / FAIL:** PASS con la tolerancia. FAIL si se rasteriza en CPU y se sube.
+
+#### T6.7 Sombras
+- **Objetivo:** sombras de caja y de texto en GPU.
+- **Problema actual:** no existe.
+- **Archivos:** shaders, `gpu/`.
+- **Diseño:** para rectángulos redondeados, evaluación cerrada o por textura en caché con nueve trozos, igual que T4.3; para formas generales y texto, desenfoque separable en dos pasadas sobre destino intermedio.
+- **Dependencias:** T6.4, T4.3.
+- **Riesgos:** la forma cerrada es una aproximación del gaussiano; su error se mide contra la referencia de CPU.
+- **Pruebas:** frente a CPU.
+- **Métricas:** tiempo de la escena de sombras.
+- **Aceptación:** dentro de tolerancia.
+- **PASS / FAIL:** PASS con la tolerancia. FAIL si el error visible supera lo documentado.
+
+#### T6.8 Imágenes y texturas
+- **Objetivo:** imágenes de fondo en GPU.
+- **Problema actual:** no existe.
+- **Archivos:** `gpu/`, `resources/`.
+- **Diseño:** texturas persistentes por identidad de recurso, con niveles reducidos; atlas para imágenes pequeñas; repetición por coordenadas.
+- **Dependencias:** T4.6, T6.3.
+- **Riesgos:** VRAM; presupuesto y desalojo.
+- **Pruebas:** matriz de T4.6 frente a CPU.
+- **Métricas:** VRAM; subidas por cuadro.
+- **Aceptación:** 0 subidas en régimen estable.
+- **PASS / FAIL:** PASS con la tolerancia y 0 subidas. FAIL si una imagen se vuelve a subir sin cambiar.
+
+#### T6.9 Recortes
+- **Objetivo:** recorte rectangular, redondeado y por camino.
+- **Problema actual:** no existe.
+- **Archivos:** `gpu/`, shaders.
+- **Diseño:** rectángulo alineado por tijera; redondeado por distancia en el shader de la forma recortada; anidados o girados por stencil.
+- **Dependencias:** T6.4, T4.7.
+- **Riesgos:** la tijera rompe lotes; se ordena para agrupar.
+- **Pruebas:** batería de T4.7.
+- **Métricas:** lotes rotos por recorte.
+- **Aceptación:** sin fugas.
+- **PASS / FAIL:** PASS si ningún píxel fuera del recorte cambia. FAIL con uno.
+
+#### T6.10 Transformaciones
+- **Objetivo:** matriz afín por instancia.
+- **Problema actual:** no existe.
+- **Archivos:** shaders.
+- **Diseño:** la matriz viaja por instancia; la cobertura por distancia se corrige con las derivadas de pantalla.
+- **Dependencias:** T6.4, T4.1.
+- **Riesgos:** texto girado desde atlas A8 pierde calidad; se rasterizan máscaras para la transformación cuando supera un umbral.
+- **Pruebas:** batería de T4.1.
+- **Métricas:** no aplica.
+- **Aceptación:** dentro de tolerancia.
+- **PASS / FAIL:** PASS con la tolerancia. FAIL si la GPU gira distinto que la CPU más allá de ella.
+
+#### T6.11 Capas, mezcla y `backdrop-filter`
+- **Objetivo:** composición de capas en GPU.
+- **Problema actual:** no existe.
+- **Archivos:** `gpu/`, compositor.
+- **Diseño:** destinos intermedios en pool por tamaño; composición con opacidad; lectura del fondo para `backdrop-filter` mediante copia de la región; modos de mezcla por estado de mezcla o por shader.
+- **Dependencias:** T1.9, T5.3, T4.9.
+- **Riesgos:** cambios de destino caros; se minimizan con el orden del compositor.
+- **Pruebas:** baterías de opacidad y de filtro.
+- **Métricas:** cambios de destino por cuadro; VRAM de capas.
+- **Aceptación:** dentro de tolerancia.
+- **PASS / FAIL:** PASS con la tolerancia y VRAM bajo presupuesto. FAIL si no.
+
+#### T6.12 Lotes, instancias y sincronización
+- **Objetivo:** pocas llamadas de dibujo y cero esperas.
+- **Problema actual:** no existe.
+- **Archivos:** `gpu/`.
+- **Diseño:** agrupar por pipeline y textura respetando el orden de pintado; buffers de instancias dinámicos con mapeo sin espera; nunca leer de la GPU en el camino del cuadro.
+- **Dependencias:** T6.4, T6.5.
+- **Riesgos:** reordenar rompe el orden de pintado; solo se agrupa lo contiguo o lo que no se solapa.
+- **Pruebas:** equivalencia con el modo de una llamada por operación.
+- **Métricas:** draw calls por cuadro; tiempo de CPU del backend; bytes transferidos.
+- **Aceptación:** el panel de referencia en menos de 20 llamadas.
+- **PASS / FAIL:** PASS si agrupar no cambia la imagen y reduce llamadas al menos 10 veces. FAIL si cambia un píxel fuera de tolerancia.
+
+#### T6.13 Caminos y curvas
+- **Objetivo:** formas generales en GPU.
+- **Problema actual:** no existe.
+- **Archivos:** `gpu/`, `path/`.
+- **Diseño:** primera versión: máscara de cobertura rasterizada en CPU (T2.9), en caché en atlas. Después, evaluar cobertura en GPU por stencil o por acumulación, solo si las medidas lo justifican.
+- **Dependencias:** T2.9, T6.5.
+- **Riesgos:** caminos animados obligan a subir máscaras cada cuadro; ahí compensa la versión en GPU.
+- **Pruebas:** batería de T2.9.
+- **Métricas:** bytes subidos por cuadro en escenas con caminos.
+- **Aceptación:** dentro de tolerancia.
+- **PASS / FAIL:** PASS con la tolerancia. FAIL si un camino estático se sube más de una vez.
+
+#### T6.14 Pérdida de dispositivo
+- **Objetivo:** recuperarse sin cerrar la aplicación.
+- **Problema actual:** no existe.
+- **Archivos:** `gpu/d3d11/`, `resources/`.
+- **Diseño:** todos los recursos de GPU se reconstruyen desde el gestor de recursos, que es la fuente de verdad en CPU; si la recreación falla, caída al backend de CPU.
+- **Dependencias:** T1.6, T1.7.
+- **Riesgos:** estados a medias.
+- **Pruebas:** pérdida inyectada en cada punto del cuadro.
+- **Métricas:** tiempo de recuperación.
+- **Aceptación:** el cuadro siguiente a la pérdida es correcto.
+- **PASS / FAIL:** PASS en 1.000 pérdidas inyectadas sin fallo ni fuga. FAIL con una sola caída.
+
+#### T6.15 Tolerancias y pruebas frente a la CPU
+- **Objetivo:** definir cuándo la GPU "coincide" con la CPU.
+- **Problema actual:** no hay criterio.
+- **Archivos:** `tests/`, herramienta de T0.9.
+- **Diseño:** propuesta inicial, a ajustar con medidas: interior de formas opacas, diferencia 0; bordes con antialiasing, hasta 2/255 por canal; texto en píxel entero, 0; degradados, hasta 1/255; desenfoques, hasta 2/255; como mucho un 0,5 % de píxeles fuera del interior exacto, y ninguno con diferencia mayor de 8/255. Pruebas separadas para cobertura, color, composición, recorte y geometría. En CI se usa WARP, que es determinista; en GPU reales se aplica la tolerancia y no se exige igualdad de bytes.
+- **Dependencias:** T0.9.
+- **Riesgos:** una tolerancia amplia tapa errores; por eso las pruebas dirigidas por categoría.
+- **Pruebas:** las propias; imágenes con errores inyectados que deben detectarse.
+- **Métricas:** histograma de diferencias por escena.
+- **Aceptación:** tolerancias documentadas con su justificación medida.
+- **PASS / FAIL:** PASS si cada error inyectado (recorte de un píxel, canal intercambiado, falta de premultiplicado) se detecta. FAIL si alguno pasa.
+
+#### T6.16 Integración con .NET
+- **Objetivo:** elegir el backend propio desde la aplicación sin tocar el HTML ni el CSS.
+- **Problema actual:** `WindowsDirect2DRenderModule` es la única vía en Windows.
+- **Archivos:** `bindings/dotnet/` (dependencia de motor: módulo nuevo junto al de Direct2D, sin modificar el existente).
+- **Diseño:** módulo de render nativo que implementa `IRenderBackend` delegando en la superficie nativa; selección por configuración; Direct2D sigue como opción y como referencia.
+- **Dependencias:** T1.7, T6.2. Tu visto bueno para añadir el módulo al binding.
+- **Riesgos:** solaparse con el trabajo de otros agentes en el binding.
+- **Pruebas:** ejemplo .NET con los tres backends.
+- **Métricas:** las de T0.7 en los tres.
+- **Aceptación:** cambiar de backend es una línea de configuración.
+- **PASS / FAIL:** PASS si la misma aplicación corre con CPU propia, GPU propia y Direct2D. FAIL si hay que cambiar la aplicación.
+
+#### T6.17 Daño y retención en GPU
+- **Objetivo:** aplicar la fase 5 al backend de GPU.
+- **Problema actual:** no existe.
+- **Archivos:** `gpu/`, compositor.
+- **Diseño:** capas persistentes como texturas; scroll y animaciones recomponen sin volver a dibujar; presentación con rectángulos de daño.
+- **Dependencias:** T5.3, T5.4, T5.5, T6.11.
+- **Riesgos:** VRAM.
+- **Pruebas:** baterías de la fase 5 sobre GPU.
+- **Métricas:** tiempo de GPU y de CPU por cuadro en scroll y animación; consumo en reposo.
+- **Aceptación:** en reposo, 0 llamadas de dibujo.
+- **PASS / FAIL:** PASS si scroll y animación a 4K cumplen 8,3 ms en P95 en la GPU de referencia. FAIL si en reposo se sigue presentando.
+
+### Fase 7. Tipografía avanzada
+
+Cada tarea de esta fase amplía un lector de datos no confiables: no empieza sin T3.9 en marcha y no termina sin su objetivo de fuzzing.
+
+#### T7.1 GSUB y GPOS: ligaduras, kerning por clases y marcas
+- **Objetivo:** composición OpenType para escrituras simples.
+- **Problema actual:** `GSUB` y `GPOS` se ignoran; la correspondencia es un carácter, un glifo.
+- **Archivos:** `text/shaping/` (nuevo), `text/shaped_run.h`.
+- **Diseño:** lector de listas de escrituras, características y búsquedas; tipos de búsqueda por orden de uso real: sustitución simple, ligaduras, pares, marca sobre base, contextuales. Motor de composición propio, sin HarfBuzz.
+- **Dependencias:** T3.4, T3.7, T3.9. Dependencia de motor: el layout debe medir con este compositor.
+- **Riesgos:** es la tarea tipográfica más grande; la especificación tiene muchos casos. Se entrega por tipos de búsqueda, cada uno con pruebas.
+- **Pruebas:** corpus de cadenas con secuencia de glifos y posiciones esperadas, generado una vez con una herramienta externa usada solo como oráculo de pruebas, nunca enlazada.
+- **Métricas:** glifos compuestos por milisegundo; caché de tramos compuestos.
+- **Aceptación:** latín, griego y cirílico con ligaduras y kerning de `GPOS` iguales al oráculo.
+- **PASS / FAIL:** PASS con el 100 % del corpus de esas escrituras. FAIL si una característica se aplica a medias sin informar.
+
+#### T7.2 Bidireccionalidad
+- **Objetivo:** texto de derecha a izquierda y mixto.
+- **Problema actual:** la ruta HTML directa se llama `html_ltr` porque solo admite izquierda a derecha.
+- **Archivos:** `text/bidi/` (nuevo).
+- **Diseño:** algoritmo bidireccional de Unicode con sus tablas generadas desde los datos oficiales; reordenación por línea tras el ajuste.
+- **Dependencias:** T7.1. Dependencia de motor: el ajuste de línea vive en el layout.
+- **Riesgos:** repartir responsabilidades con el layout.
+- **Pruebas:** la batería de conformidad oficial del algoritmo.
+- **Métricas:** coste por carácter.
+- **Aceptación:** conformidad completa.
+- **PASS / FAIL:** PASS con el 100 % de la batería oficial. FAIL con menos.
+
+#### T7.3 Escrituras complejas
+- **Objetivo:** árabe, hebreo con marcas, devanagari y similares.
+- **Problema actual:** no soportadas.
+- **Archivos:** `text/shaping/`.
+- **Diseño:** formas contextuales árabes primero (unión de letras), después modelos silábicos índicos; segmentación por escritura.
+- **Dependencias:** T7.1, T7.2.
+- **Riesgos:** alcance muy grande; se prioriza por las lenguas que necesites.
+- **Pruebas:** corpus con oráculo externo, como T7.1.
+- **Métricas:** no aplica.
+- **Aceptación:** por escritura, 100 % de su corpus.
+- **PASS / FAIL:** PASS por escritura con su corpus completo. FAIL si se declara soporte con corpus parcial.
+
+#### T7.4 Hinting
+- **Objetivo:** mejorar la nitidez del texto pequeño en pantallas de baja densidad.
+- **Problema actual:** `fpgm`, `prep` y las instrucciones de glifo se ignoran; el rasterizado es sin hinting (`q1_unhinted`, `text/truetype_raster.h:5`).
+- **Archivos:** `text/`.
+- **Diseño:** dos caminos a evaluar con medidas y capturas: ajuste automático ligero solo vertical (alinear alturas a la rejilla), o intérprete completo de instrucciones TrueType. Recomiendo empezar por el primero: mucho menos código y superficie de ataque.
+- **Dependencias:** T3.2, T3.9.
+- **Riesgos:** un intérprete de instrucciones es una máquina virtual con entrada no confiable.
+- **Pruebas:** comparación visual a 9 a 14 px con y sin; fuzzing del intérprete si se hace.
+- **Métricas:** contraste de trazos horizontales; coste por glifo.
+- **Aceptación:** mejora medible de nitidez sin cambiar avances.
+- **PASS / FAIL:** PASS si mejora la métrica de contraste y no cambia ningún ancho de línea. FAIL si altera el layout.
+
+#### T7.5 OpenType CFF y CFF2
+- **Objetivo:** fuentes con contornos cúbicos.
+- **Problema actual:** se rechazan (`font_kernels.h:30`).
+- **Archivos:** `text/cff/` (nuevo), `text/truetype_outline.h` (segmento cúbico).
+- **Diseño:** intérprete de charstrings tipo 2 con subrutinas y límites de pila y profundidad; contornos cúbicos al rasterizador de T2.9.
+- **Dependencias:** T2.9, T3.9.
+- **Riesgos:** otro intérprete con entrada no confiable.
+- **Pruebas:** fuentes CFF de prueba; fuzzing.
+- **Métricas:** tiempo de decodificación por glifo.
+- **Aceptación:** las fuentes del corpus se decodifican enteras.
+- **PASS / FAIL:** PASS con el corpus y 24 h de fuzzing sin fallo. FAIL con cualquier lectura fuera de límites.
+
+#### T7.6 Fuentes variables
+- **Objetivo:** ejes de peso, anchura e inclinación.
+- **Problema actual:** `fvar` y `gvar` se rechazan.
+- **Archivos:** `text/variations/` (nuevo).
+- **Diseño:** `fvar`, `avar`, `gvar` y variación de métricas; la instancia (coordenadas normalizadas) entra en la clave de glifo.
+- **Dependencias:** T3.1, T3.6, T3.9.
+- **Riesgos:** explosión de la caché con animación de ejes.
+- **Pruebas:** instancias con nombre frente a sus equivalentes estáticas.
+- **Métricas:** coste de instanciar un glifo.
+- **Aceptación:** instancia con nombre igual a la fuente estática correspondiente dentro de una unidad de fuente.
+- **PASS / FAIL:** PASS con esa igualdad. FAIL si se interpola mal un contorno.
+
+#### T7.7 Fuentes de color y emoji
+- **Objetivo:** glifos en color.
+- **Problema actual:** tablas de color rechazadas.
+- **Archivos:** `text/color/` (nuevo), `resolved/` (glifo como imagen o como capas).
+- **Diseño:** primero capas de color planas (COLR versión 0 con CPAL), que reutilizan el rasterizador; después degradados de COLR versión 1; los formatos de mapa de bits exigen decodificador PNG (T4.6).
+- **Dependencias:** T3.7, T4.5.
+- **Riesgos:** el atlas A8 no basta; hace falta un segundo atlas de color en GPU.
+- **Pruebas:** fuente de color de prueba.
+- **Métricas:** VRAM del atlas de color.
+- **Aceptación:** emoji de capas planas correctos en CPU y GPU.
+- **PASS / FAIL:** PASS con la fuente de prueba en ambos backends. FAIL si sale en un solo color sin informar.
+
+#### T7.8 Investigación: texto vectorial en GPU
+- **Objetivo:** decidir si compensa rasterizar contornos directamente en GPU.
+- **Problema actual:** el plan base usa máscaras A8 en atlas.
+- **Archivos:** documento y prototipo fuera del camino de producción.
+- **Diseño:** prototipo de cobertura por curva en el shader frente al atlas, en texto animado, girado y muy grande.
+- **Dependencias:** T6.5, T6.10.
+- **Riesgos:** dedicar tiempo sin retorno; tarea acotada con criterio de salida.
+- **Pruebas:** las de tolerancia.
+- **Métricas:** tiempo de GPU, VRAM y calidad frente al atlas.
+- **Aceptación:** informe con recomendación.
+- **PASS / FAIL:** PASS si el informe decide con medidas en al menos tres escenas. FAIL si se integra sin ellas.
+
+#### T7.9 Investigación: gamma y subpíxel
+- **Objetivo:** decidir sobre mezcla con corrección de gamma y antialiasing de subpíxel.
+- **Problema actual:** cobertura lineal sobre sRGB sin corregir, escala de grises.
+- **Archivos:** documento y prototipo.
+- **Diseño:** medir legibilidad y coste; el subpíxel complica composición y transformaciones, así que la opción por defecto es no hacerlo.
+- **Dependencias:** T3.1.
+- **Riesgos:** cambiar la mezcla cambia todas las imágenes de referencia.
+- **Pruebas:** comparativas visuales con Direct2D y Cairo como referencia externa.
+- **Métricas:** contraste percibido; coste.
+- **Aceptación:** decisión documentada.
+- **PASS / FAIL:** PASS si la decisión se toma con capturas y medidas. FAIL si se cambia la mezcla sin regenerar y revisar referencias.
+
+### Fase 8. Portabilidad y sustitución de los backends externos
+
+#### T8.1 Backend Vulkan
+- **Objetivo:** GPU propia en Linux y base para móvil.
+- **Problema actual:** no existe.
+- **Archivos:** `src/rendering/gpu/vulkan/` (nuevo).
+- **Diseño:** segunda implementación de la capa de T6.1; shaders desde la misma fuente, compilados a SPIR-V en la construcción.
+- **Dependencias:** fase 6 estable.
+- **Riesgos:** si exige cambiar el cuadro resuelto o el compositor, T6.1 estaba mal; por eso su esqueleto se escribe durante T6.1.
+- **Pruebas:** las de T6.15 con un rasterizador de software de Vulkan en CI.
+- **Métricas:** las de T0.7.
+- **Aceptación:** misma batería que D3D11.
+- **PASS / FAIL:** PASS si no se toca parser, layout, cuadro resuelto ni compositor. FAIL si hay que tocarlos.
+
+#### T8.2 ARM y móvil
+- **Objetivo:** CPU con NEON y GPU en ARM.
+- **Problema actual:** no se ha compilado para ARM.
+- **Archivos:** `software/simd/`, CMake, CI.
+- **Diseño:** compilación cruzada y pruebas bajo emulación; presupuestos de memoria más bajos por defecto.
+- **Dependencias:** T2.7, T8.1.
+- **Riesgos:** orden de bytes y alineación en el lector de fuentes; ya lee byte a byte, se verifica.
+- **Pruebas:** toda la etiqueta `own-renderer` en ARM64.
+- **Métricas:** las de T0.7 en un dispositivo de referencia.
+- **Aceptación:** mismos bytes de CPU que en x64.
+- **PASS / FAIL:** PASS con imágenes de referencia idénticas. FAIL si difieren.
+
+#### T8.3 ABI estable y resto de bindings
+- **Objetivo:** que todos los bindings puedan usar el render nativo con una ABI versionada.
+- **Problema actual:** la ABI de superficie nativa solo la ejercen pruebas en C.
+- **Archivos:** `include/aether/aether.h`, bindings (dependencia de motor).
+- **Diseño:** política de versiones y capacidades; estructuras con `size`; guía de integración; las funciones experimentales de T0.5 se sustituyen por las definitivas.
+- **Dependencias:** T1.5, T1.7.
+- **Riesgos:** congelar pronto.
+- **Pruebas:** prueba de compatibilidad binaria entre versiones menores.
+- **Métricas:** no aplica.
+- **Aceptación:** un binding además de .NET integra el render nativo.
+- **PASS / FAIL:** PASS si un binario compilado contra la versión anterior sigue funcionando. FAIL si no.
+
+#### T8.4 Retirada progresiva de Direct2D y Cairo
+- **Objetivo:** que el render propio sea el predeterminado y los externos queden como referencia opcional.
+- **Problema actual:** hoy son los únicos completos.
+- **Archivos:** bindings (dependencia de motor), documentación.
+- **Diseño:** criterios de cambio por plataforma: cobertura del corpus al 100 % en modo estricto, benchmarks de T0.7 iguales o mejores en P95 en todas las escenas, cero regresiones visuales revisadas, y un periodo con el propio como opción antes de ser el predeterminado.
+- **Dependencias:** fases 4, 5 y 6; fase 7 según las lenguas que necesites.
+- **Riesgos:** cambiar antes de tiempo.
+- **Pruebas:** corpus completo en ambos.
+- **Métricas:** todas las de T0.7 frente a Direct2D y Cairo.
+- **Aceptación:** decisión tuya con los datos delante.
+- **PASS / FAIL:** PASS si se cumplen todos los criterios en la plataforma. FAIL si falla uno: el externo sigue siendo el predeterminado ahí.
+
+### Tareas transversales de exactitud y seguridad
+
+#### TX.1 Fuzzing de la display list y del cuadro resuelto
+- **Objetivo:** que ninguna lista de comandos, por malformada que sea, cause lectura o escritura fuera de límites, bucle sin fin o consumo sin tope.
+- **Problema actual:** hay validación y pruebas dirigidas de límites y de memoria agotada; no hay fuzzing.
+- **Archivos:** `native/fuzz/`, `preparation/`, resolvedor.
+- **Diseño:** fuzzing estructurado que genera listas con pilas desbalanceadas, números no finitos, tamaños extremos y cadenas inválidas.
+- **Dependencias:** T0.8.
+- **Riesgos:** ninguno.
+- **Pruebas:** los objetivos.
+- **Métricas:** cobertura; horas sin fallo.
+- **Aceptación:** 24 h acumuladas sin fallo antes de cada publicación.
+- **PASS / FAIL:** PASS con 0 fallos. FAIL con uno.
+
+#### TX.2 Pruebas de estrés y de larga duración
+- **Objetivo:** detectar fugas y degradación.
+- **Problema actual:** no hay pruebas largas.
+- **Archivos:** `native/bench/`, CI programado.
+- **Diseño:** horas de cuadros con mutaciones, redimensionados, cambio de fuentes y, en GPU, pérdidas de dispositivo; se vigila memoria y percentiles.
+- **Dependencias:** T0.7.
+- **Riesgos:** ninguno.
+- **Pruebas:** la propia.
+- **Métricas:** pendiente de memoria residente y de P99 a lo largo del tiempo.
+- **Aceptación:** memoria y P99 planos.
+- **PASS / FAIL:** PASS si la memoria no crece tras el calentamiento en 4 horas. FAIL si crece.
+
+#### TX.3 Cancelación y presupuestos conservados
+- **Objetivo:** que cada fase mantenga cancelación, presupuestos de memoria y semántica transaccional del cuadro.
+- **Problema actual:** existen (`OwnedBudget`, `charge`, `FrameStore`); el riesgo es perderlos al reorganizar.
+- **Archivos:** todos los de las fases 1, 2 y 6.
+- **Diseño:** lista de invariantes comprobada por pruebas: un cuadro fallido no altera el confirmado; todo bucle largo consulta la cancelación; toda reserva pasa por presupuesto.
+- **Dependencias:** acompaña a cada tarea.
+- **Riesgos:** ninguno.
+- **Pruebas:** fallo de reserva inyectado en cada punto; cancelación en cada fase.
+- **Métricas:** latencia de cancelación.
+- **Aceptación:** invariantes verdes en cada PR.
+- **PASS / FAIL:** PASS si la inyección exhaustiva no deja estado a medias. FAIL si lo deja una vez.
+
+## 6. Camino crítico y trabajo en paralelo
+
+**Camino crítico** (cada paso bloquea al siguiente):
+
+1. T0.4, T0.6 y T0.1: la rama queda sin aproximaciones, con su exactitud y sus pruebas registradas.
+2. T0.7 y T0.9: sin medida y sin imágenes de referencia nada posterior puede darse por terminado.
+3. T1.1 y T1.2: cuadro resuelto y partición de `render_impl`. Es el cuello de botella de todo el plan: CPU avanzada, compositor y GPU dependen de ello.
+4. T1.6, T1.7 y T1.9: recursos, interfaz de backend y modelo de capas.
+5. T3.1 y T2.9: caché de glifos y rasterizador de caminos, que desbloquean la cobertura.
+6. Fase 4 (T4.1, T4.2 y T4.5 primero): cobertura completa en CPU, que es la referencia.
+7. T6.1 a T6.5 y T6.15: primera imagen por GPU con formas y texto, comparada con la CPU.
+8. T5.2 a T5.5 y T6.17: incremental y composición en ambos backends.
+9. T8.4: sustitución de los backends externos.
+
+**Pueden ir en paralelo sin comprometer la arquitectura:**
+
+- Dentro de la fase 0, todas las tareas son independientes entre sí.
+- T2.1 (framebuffers) y T2.3 (arenas) no dependen del cuadro resuelto y pueden hacerse durante la fase 1.
+- T3.2, T3.3, T3.4 y T3.9 (lector de fuentes) solo tocan `text/` y avanzan en paralelo con las fases 1 y 2.
+- T2.9 (caminos) es un módulo nuevo; solo necesita la especificación T1.1.
+- En la fase 4, una vez hechas T1.2 y T2.9, cada tarea toca un comando distinto y son paralelas, salvo las cadenas T4.2, T4.3 y T4.4, y T4.1 con T4.7.
+- En la fase 6, tras T6.3, las primitivas T6.4 a T6.10 son paralelas.
+- La fase 7 es paralela a las fases 5 y 6 porque vive en `text/`.
+
+**No deben ir en paralelo:** dos tareas que cambien a la vez `render_kernel.h` antes de T1.2; cualquier tarea de GPU antes de congelar T1.1; SIMD (T2.7) o hilos (T2.6) antes de tener T0.6 y T0.7.
+
+**Con otros agentes del motor:** las tareas marcadas con dependencia de motor necesitan tu decisión o un cambio de su lado. Ninguna de este plan modifica parser, CSS, layout ni el constructor de la display list.
+
+## 7. Benchmarks y objetivos
+
+Lo medido hasta hoy está en la sección 1. Lo siguiente son objetivos, no resultados.
+
+- **Presupuestos:** 16,7 ms por cuadro para 60 FPS y 8,3 ms para 120 FPS, de principio a fin (preparación, resolución, rasterizado, composición y presentación). El objetivo de rasterizado es la mitad del presupuesto, para dejar margen al motor y a la presentación.
+- **CPU, objetivo:** 60 FPS de cuadro completo a 1080p en todas las escenas del harness y a 4K con repintado parcial; 120 FPS a 1080p en escenas de interfaz con daño parcial. A 4K con repintado total de escenas pesadas no lo prometo en CPU: la sombra a 4K está hoy en 18 ms.
+- **GPU, objetivo:** 120 FPS a 4K en todas las escenas, con 0 bytes de cuadro subidos por CPU y consumo nulo en reposo.
+- **Memoria, objetivo:** RAM estable tras el calentamiento, con cada caché bajo su límite configurado; VRAM bajo presupuesto con desalojo.
+- **Regla de comparación:** una mejora se declara solo con todas las escenas y resoluciones, P50, P95 y P99, y la máquina descrita. Si una escena empeora más de un 5 %, se dice y se justifica o no se integra.
+- **Referencias externas:** Direct2D y Cairo se miden con las mismas escenas a través de los bindings. Son la vara para T8.4, no una dependencia.
+
+## 8. Riesgos globales y decisiones que necesito de ti
+
+**Riesgos**
+
+- El motor tipográfico completo (fase 7) es por sí solo un proyecto del tamaño del resto del render. Por eso va al final y por escrituras.
+- Todo lo de Direct3D 11 está sin probar: no tengo Windows. Sin CI o máquina con Windows, la fase 6 no puede cumplir la definición de terminado.
+- El texto se mide en el layout y se pinta en el render. Mientras sean dos implementaciones, kerning y ligaduras pueden descuadrar líneas.
+- La exactitud byte a byte entre GCC y MSVC no está comprobada.
+- La partición de `render_impl` (T1.2) toca el archivo más delicado; se hace sin cambiar un byte de salida o no se hace.
+
+**Decisiones abiertas**
+
+1. Formatos comprimidos (WOFF2, PNG, JPEG): ¿decodificadores propios, o el motor entrega datos ya descomprimidos? (T3.8, T4.6)
+2. Estilo de fuente y decoraciones en `DRAW_TEXT`, degradados radial y cónico, modos de mezcla, desplazamientos vivos: necesitan campos o comandos nuevos en la display list, que es zona de tus otros agentes. (T3.5, T3.6, T4.5, T4.10, T4.11)
+3. Medidor de texto único para layout y render. (T3.4, T7.1)
+4. Retirar la ruta HTML directa, que es ABI publicada. (T1.8)
+5. Tocar el flujo de CI compartido y añadir un módulo al binding .NET. (T0.8, T6.16)
+6. Lenguas prioritarias para la fase 7. (T7.2, T7.3)
