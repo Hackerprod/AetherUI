@@ -317,27 +317,39 @@ inline int uniform_border_owner(const prep::BorderGroup& g,double x0,double x1,d
  }
  return -1;
 }
-template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storage storage,typename Storage::Store& store,const typename Storage::PreparedFrame& frame,
- const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks, prep::Cancellation* cancel) noexcept {
+// Lo que la primera pasada deja listo para pintar. `draws` es la lista de
+// dibujo del backend de software: geometria ya recortada, en pixeles de
+// dispositivo y en orden de pintado. El resto son las cuentas del cuadro.
+template<class Storage> struct FramePlan {
+ using Mask=typename Storage::Mask;
+ using Draw=DrawData<Mask,typename Storage::Gradient>;
+ using Key=std::tuple<std::uintptr_t,std::uint32_t,std::uint32_t,unsigned,unsigned>;
+ decltype(std::declval<Storage&>().template map<Key,std::shared_ptr<const Mask>>()) lookup;
+ decltype(std::declval<Storage&>().template vector<Draw>()) draws;
+ std::size_t max_layer_depth{};
+ std::uint64_t surface_bytes{};
+ std::uint64_t mask_bytes{},glyph_uses{},mask_pixels{},image_bytes{},image_uses{};
+ std::uint64_t corner_pixels{},inner_corner_pixels{},clip_corner_pixels{};
+ explicit FramePlan(Storage& storage):lookup(storage.template map<Key,std::shared_ptr<const Mask>>()),draws(storage.template vector<Draw>()){}
+};
+// Primera pasada (T1.2): admision, geometria y presupuesto. Recorre los
+// comandos preparados, rechaza lo que este rasterizador no pinta, cobra el
+// trabajo y deja en `plan` la lista de dibujo. No toca la superficie.
+// Devuelve Status::ok, o el fallo con el indice del comando y el trabajo
+// cobrado hasta ese punto. Puede lanzar: quien llama traduce la excepcion.
+template<class ClipPolicy,class Storage> Result plan_frame(Storage& storage,const typename Storage::PreparedFrame& frame,
+ const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks,prep::Cancellation* cancel,
+ const Viewport& v,const bool spans,FramePlan<Storage>& plan,std::size_t& index,std::uint64_t& work) {
  using Mask=typename Storage::Mask;using Font=typename Storage::Font;using Text=typename Storage::Text;using Gradient=typename Storage::Gradient;
  using Draw=DrawData<Mask,Gradient>;
- const auto started=std::chrono::steady_clock::now();
- const bool spans=span_raster(storage);
- Viewport v;
- if(auto s=store.current_viewport(v);s!=FrameStatus::ok) return failed(s);
- if(v.dpi!=1 && v.dpi!=1.25 && v.dpi!=1.5 && v.dpi!=2) return {Status::unsupported};
- if(!v.width || !v.height) return failed(FrameStatus::suspended);
- // FrameStore owns validation of viewport and its 64 MiB per-surface limit.
- std::uint64_t work=std::uint64_t(v.width)*std::uint64_t(v.height);
- if(work>max_work) return {Status::limit_exceeded};
- std::size_t index=0;
- std::uint64_t mask_bytes=0,glyph_uses=0,mask_pixels=0,metadata_bytes=0,image_bytes=0,image_uses=0;
- std::uint64_t corner_pixels=0,sampled_pixels=0,inner_corner_pixels=0,inner_sampled_pixels=0,clip_corner_pixels=0,joint_sampled_pixels=0;
- try {
-  if(cancelled(cancel)) return {Status::cancelled};
-  using Key=std::tuple<std::uintptr_t,std::uint32_t,std::uint32_t,unsigned,unsigned>;
+ using Key=typename FramePlan<Storage>::Key;
+ auto& lookup=plan.lookup;auto& draws=plan.draws;auto& max_layer_depth=plan.max_layer_depth;
+ auto& mask_bytes=plan.mask_bytes;auto& glyph_uses=plan.glyph_uses;auto& mask_pixels=plan.mask_pixels;
+ auto& image_bytes=plan.image_bytes;auto& image_uses=plan.image_uses;
+ auto& corner_pixels=plan.corner_pixels;auto& inner_corner_pixels=plan.inner_corner_pixels;auto& clip_corner_pixels=plan.clip_corner_pixels;
+ std::uint64_t metadata_bytes=0;
+ // El cuerpo conserva la sangria que tenia dentro de render_impl.
   const auto key=[](const Font* f,std::uint32_t id,std::uint32_t flags,unsigned x,unsigned y){return Key{reinterpret_cast<std::uintptr_t>(f),id,flags,x,y};};
-  auto lookup=storage.template map<Key,std::shared_ptr<const Mask>>();
   auto fonts=storage.template set<const Font*>();
   if(masks) {
    if(masks->size()>text::max_frame_glyphs) return {Status::limit_exceeded};
@@ -354,15 +366,14 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
      return {Status::invalid_mask};
    }
   }
-  auto draws=storage.template vector<Draw>();
   auto clips=storage.template vector<ClipState>();
   // Local ABI matrices retain fractions lost by the prepared float product.
   // Keep this state independent of clips and opacity; clips are device-space.
   auto transforms=storage.template vector<std::pair<double,double>>();
   double transform_x=0,transform_y=0;
   CurvedClip curve;
-  std::size_t layer_depth=0,max_layer_depth=0;
-  const auto surface_bytes=std::uint64_t(v.width)*std::uint64_t(v.height)*4;
+  std::size_t layer_depth=0;
+  const auto surface_bytes=std::uint64_t(v.width)*std::uint64_t(v.height)*4;plan.surface_bytes=surface_bytes;
   // Presupuesto combinado (m3): imágenes + máscaras + metadatos + superficie
   // ≤ 64 MiB. El pre-paso suma los bytes de imagen deduplicados por identidad
   // del shared_ptr; sin imágenes el comportamiento es exactamente el actual.
@@ -709,6 +720,32 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
     return {Status::limit_exceeded,FrameStatus::ok,d.index,work};
    clip_corner_pixels+=bound;
   }
+ return {Status::ok};
+}
+// Segunda pasada: pinta la lista de dibujo sobre la superficie candidata,
+// compone las capas de opacidad y confirma el cuadro.
+template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storage storage,typename Storage::Store& store,const typename Storage::PreparedFrame& frame,
+ const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks, prep::Cancellation* cancel) noexcept {
+ using Gradient=typename Storage::Gradient;
+ const auto started=std::chrono::steady_clock::now();
+ const bool spans=span_raster(storage);
+ Viewport v;
+ if(auto s=store.current_viewport(v);s!=FrameStatus::ok) return failed(s);
+ if(v.dpi!=1 && v.dpi!=1.25 && v.dpi!=1.5 && v.dpi!=2) return {Status::unsupported};
+ if(!v.width || !v.height) return failed(FrameStatus::suspended);
+ // FrameStore owns validation of viewport and its 64 MiB per-surface limit.
+ std::uint64_t work=std::uint64_t(v.width)*std::uint64_t(v.height);
+ if(work>max_work) return {Status::limit_exceeded};
+ std::size_t index=0;
+ std::uint64_t sampled_pixels=0,inner_sampled_pixels=0,joint_sampled_pixels=0;
+ try {
+  if(cancelled(cancel)) return {Status::cancelled};
+  FramePlan<Storage> plan(storage);
+  if(const auto planned=plan_frame<ClipPolicy,Storage>(storage,frame,masks,cancel,v,spans,plan,index,work);planned.status!=Status::ok) return planned;
+  auto& draws=plan.draws;const auto& lookup=plan.lookup;
+  const auto max_layer_depth=plan.max_layer_depth;const auto surface_bytes=plan.surface_bytes;
+  const auto mask_bytes=plan.mask_bytes,glyph_uses=plan.glyph_uses,mask_pixels=plan.mask_pixels,image_bytes=plan.image_bytes,image_uses=plan.image_uses;
+  const auto corner_pixels=plan.corner_pixels,inner_corner_pixels=plan.inner_corner_pixels,clip_corner_pixels=plan.clip_corner_pixels;
   if(cancelled(cancel)) return {Status::cancelled,FrameStatus::ok,index,work};
   auto layers=storage.layers(max_layer_depth);
   for(auto& layer:layers) {

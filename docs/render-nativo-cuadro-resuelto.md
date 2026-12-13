@@ -168,6 +168,19 @@ Lo que el paso siguiente de T1.2 tiene que respetar para no cambiar ni un byte, 
 4. Un trazo sin grosor con radios distintos por esquina hoy se rechaza; el resolvedor lo omite. Una sombra de texto con extensión o interior hoy se rechaza como no soportada; el resolvedor la da por incoherente. Son casos límite que el plan debe seguir rechazando igual.
 5. Las máscaras de glifos se buscan hoy por fuente, glifo, banderas y fase de subpíxel. Hasta que exista la caché de glifos, una tabla lateral llevará cada tirada a sus máscaras.
 
+### Partición del núcleo (T1.2, paso 2)
+
+`render_impl` (`native/src/rendering/software/render_kernel.h`) ya no es una sola función. Quedó en dos componentes con una frontera explícita:
+
+| Componente | Responsabilidad | Entrada | Salida |
+| --- | --- | --- | --- |
+| `plan_frame` | Admisión de lo que este rasterizador sabe pintar, geometría en píxeles de dispositivo, recortes y cobro del trabajo | Comandos preparados, máscaras de glifos, tamaño de la superficie | `FramePlan`: lista de dibujo en orden de pintado y cuentas del cuadro. No toca la superficie |
+| Pasada de pintado (resto de `render_impl`) | Rasterizado, capas de opacidad, confirmación o descarte del cuadro | `FramePlan` y la superficie candidata | Píxeles y métricas |
+
+Es una extracción sin cambio de comportamiento: el cuerpo de cada pasada es el mismo código de antes y lo único nuevo es la estructura que las une. La pasada de pintado no lee ya ningún comando preparado salvo por los punteros que la lista de dibujo guarda (degradado, bordes e imagen).
+
+El siguiente paso sustituye la entrada de `plan_frame`: en vez de los comandos preparados leerá el cuadro resuelto. Por eso `plan_frame` es, en el diseño final, la parte específica del backend de software (su admisión y su bajada a lista de dibujo), y el resolvedor es la parte común con la GPU.
+
 ## 13. Criterio de aceptación de T1.1
 
 - PASS si el diseño expresa las 19 etiquetas sin campos específicos de un backend: se cumple, sección 6.
