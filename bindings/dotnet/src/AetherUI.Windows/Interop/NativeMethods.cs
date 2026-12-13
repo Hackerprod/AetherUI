@@ -4,11 +4,16 @@ namespace AetherUI.Windows.Interop;
 
 internal static class NativeMethods
 {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool CloseHandle(nint handle);
+
     internal const uint CsOwnDc = 0x0020;
     internal const uint WsOverlappedWindow = 0x00CF0000;
     internal const uint WsVisible = 0x10000000;
     internal const uint CwUseDefault = 0x80000000;
     internal const int SwShow = 5;
+    internal const int SwShowNoActivate = 4;
     internal const int GwlpUserData = -21;
     internal const uint WmCreate = 0x0001;
     internal const uint WmDestroy = 0x0002;
@@ -35,6 +40,11 @@ internal static class NativeMethods
     internal const uint WmTimer = 0x0113;
     internal const uint WmQuit = 0x0012;
     internal const uint WmApp = 0x8000;
+    internal const uint WmShowWindow = 0x0018;
+    internal const uint WmFramePacingWake = WmApp + 0x341;
+    internal const uint WmFramePacingNestedPump = WmApp + 0x342;
+    internal const uint WmFramePacingNestedPumpExit = WmApp + 0x343;
+    internal const uint WmFramePacingOwnerCommand = WmApp + 0x344;
     internal const uint PmRemove = 0x0001;
     internal const int ErrorClassAlreadyExists = 1410;
     internal static readonly nint HwndMessage = new(-3);
@@ -102,6 +112,18 @@ internal static class NativeMethods
         internal uint Time;
         internal Point Position;
         internal uint Private;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct WindowPos
+    {
+        internal nint Window;
+        internal nint InsertAfter;
+        internal int X;
+        internal int Y;
+        internal int Width;
+        internal int Height;
+        internal uint Flags;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -209,6 +231,14 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool UpdateWindow(nint window);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool IsIconic(nint window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool IsWindowVisible(nint window);
+
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern int GetMessageW(out Message message, nint window, uint minimum, uint maximum);
 
@@ -222,6 +252,9 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool PostMessageW(nint window, uint message, nuint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    internal static extern uint InSendMessageEx(nint reserved);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

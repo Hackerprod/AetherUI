@@ -25,6 +25,13 @@ public sealed partial class Direct2DRenderBackend
     internal long DiagnosticCaptureCopyCount { get; private set; }
     internal long DiagnosticCaptureCommitCount { get; private set; }
     internal long BackendFrameSequence { get; private set; }
+    internal long SuccessfulPresentSequence { get; private set; }
+    internal int LastPresentStatusCode { get; private set; }
+    internal void RecordPresentStatus(int statusCode)
+    {
+        LastPresentStatusCode = statusCode;
+        if (statusCode == 0) SuccessfulPresentSequence++;
+    }
     internal long DeviceGeneration => _diagnosticDeviceGeneration;
     internal int DiagnosticTargetPixelWidth => _targetPixelWidth;
     internal int DiagnosticTargetPixelHeight => _targetPixelHeight;

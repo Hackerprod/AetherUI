@@ -5,6 +5,8 @@ using AetherUI.Css;
 using AetherUI.Layout;
 using AetherUI.Primitives;
 using AetherUI.Rendering;
+using AetherUI.Windows.Hosting;
+using AetherUI.Windows.Interop;
 using SharpGen.Runtime;
 using Vortice;
 using Vortice.Direct2D1;
@@ -25,7 +27,7 @@ namespace AetherUI.Windows.Graphics;
 /// Direct2D/DirectWrite implementation of AetherUI's retained display-list backend.
 /// A single D3D11/DXGI/Direct2D device-context pipeline owns every GPU resource.
 /// </summary>
-public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IIncrementalRenderBackend
+public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IIncrementalRenderBackend, IFramePresentGate
 {
     private readonly nint _windowHandle;
     private readonly DriverType? _forcedDriverType;
@@ -40,6 +42,8 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
     private ID3D11Device? _d3dDevice;
     private ID3D11DeviceContext? _d3dContext;
     private IDXGISwapChain1? _swapChain;
+    private nint _frameLatencyWaitableObject;
+    private long _swapChainGeneration;
     private ID2D1Device? _d2dDevice;
     private ID2D1DeviceContext? _renderTarget;
     private ID2D1Bitmap1? _targetBitmap;
@@ -56,6 +60,36 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
     private bool _isDrawSegmentActive;
     private bool _disposed;
     private readonly bool _incrementalDebug;
+    private readonly bool _frameGateRequired;
+    private readonly FramePresentPermitLatch _framePermit;
+
+    public nint FrameLatencyWaitableObject => _frameLatencyWaitableObject;
+    public long SwapChainGeneration => _swapChainGeneration;
+    public bool FrameAuthorizationPending => _framePermit.IsPending;
+    public bool HasFrameAuthorization(long windowGeneration, long swapChainGeneration, long waitToken) =>
+        _framePermit.IsAuthorizedFor(new FramePacingStateMachine.Ticket(windowGeneration, swapChainGeneration, waitToken));
+
+    public void AuthorizeFrame(long windowGeneration, long swapChainGeneration, long waitToken)
+    {
+        if (!_frameGateRequired) throw new InvalidOperationException("Frame pacing is not enabled for this renderer.");
+        if (swapChainGeneration != _swapChainGeneration || _frameLatencyWaitableObject == nint.Zero)
+            throw new InvalidOperationException("The frame permit belongs to an obsolete swap-chain generation.");
+        _framePermit.Authorize(new FramePacingStateMachine.Ticket(windowGeneration, swapChainGeneration, waitToken));
+    }
+
+    public void CancelFrameAuthorization() => _framePermit.Cancel();
+
+    public void RecreateAfterDeviceLoss()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _framePermit.Cancel();
+        CreateDeviceResources();
+    }
+
+    private void ConsumeFrameAuthorization()
+    {
+        _framePermit.Consume();
+    }
 
     private int _lastTransformPushes;
     private int _lastTransformPops;
@@ -110,7 +144,18 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
     }
 
     public Direct2DRenderBackend(nint windowHandle, int pixelWidth, int pixelHeight, float dpiScale)
-        : this(windowHandle, pixelWidth, pixelHeight, dpiScale, null)
+        : this(windowHandle, pixelWidth, pixelHeight, dpiScale, null, false)
+    {
+    }
+
+    internal Direct2DRenderBackend(nint windowHandle, int pixelWidth, int pixelHeight, float dpiScale, bool enableFramePacing)
+        : this(windowHandle, pixelWidth, pixelHeight, dpiScale, null, enableFramePacing)
+    {
+    }
+
+    internal Direct2DRenderBackend(nint windowHandle, int pixelWidth, int pixelHeight, float dpiScale,
+        bool enableFramePacing, DriverType? forcedDriverType)
+        : this(windowHandle, pixelWidth, pixelHeight, dpiScale, forcedDriverType, enableFramePacing)
     {
     }
 
@@ -118,12 +163,12 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
     // swap-chain pipeline deterministically on WARP.
     internal Direct2DRenderBackend(nint windowHandle, int pixelWidth, int pixelHeight, float dpiScale,
         DriverType forcedDriverType)
-        : this(windowHandle, pixelWidth, pixelHeight, dpiScale, (DriverType?)forcedDriverType)
+        : this(windowHandle, pixelWidth, pixelHeight, dpiScale, (DriverType?)forcedDriverType, false)
     {
     }
 
     private Direct2DRenderBackend(nint windowHandle, int pixelWidth, int pixelHeight, float dpiScale,
-        DriverType? forcedDriverType)
+        DriverType? forcedDriverType, bool enableFramePacing)
     {
         if (windowHandle == nint.Zero)
         {
@@ -132,6 +177,8 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
 
         _windowHandle = windowHandle;
         _forcedDriverType = forcedDriverType;
+        _frameGateRequired = enableFramePacing;
+        _framePermit = new FramePresentPermitLatch(enableFramePacing);
         _pixelWidth = Math.Max(1, pixelWidth);
         _pixelHeight = Math.Max(1, pixelHeight);
         _dpiScale = NormalizeDpiScale(dpiScale);
@@ -221,7 +268,7 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
         CheckDiagnosticRenderThread();
         try
         {
-            RenderCore(displayList, clearColor, allowDeviceRetry: true);
+            RenderCore(displayList, clearColor, allowDeviceRetry: !_frameGateRequired);
             CompleteDiagnosticRender();
         }
         catch
@@ -453,7 +500,9 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
 
         UpdateRetainedFrameCache(target, displayList);
 
+        ConsumeFrameAuthorization();
         var presentResult = _swapChain!.Present(1, PresentFlags.None);
+        RecordPresentStatus(presentResult.Code);
         if (presentResult.Failure)
         {
             if (RecoverFromDeviceLoss(presentResult, allowDeviceRetry))
@@ -861,6 +910,14 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
             CreateD2DAndSwapChain();
             return;
         }
+        if (_frameGateRequired)
+        {
+            // Experimental pacing must report unsupported DXGI on the selected adapter; a
+            // silent switch to WARP would invalidate both the support result and A/B label.
+            CreateD3DDevice(DriverType.Hardware);
+            CreateD2DAndSwapChain();
+            return;
+        }
         try
         {
             CreateD3DDevice(DriverType.Hardware);
@@ -888,11 +945,15 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
     private void CreateD2DAndSwapChain()
     {
         using var dxgiDevice = _d3dDevice!.QueryInterface<IDXGIDevice>();
-        using var adapter = dxgiDevice.GetAdapter();
-        using var factory = adapter.GetParent<IDXGIFactory2>();
-
         _d2dDevice = _d2dFactory.CreateDevice(dxgiDevice);
         _renderTarget = _d2dDevice.CreateDeviceContext(DeviceContextOptions.None);
+        CreateSwapChainForWindow(dxgiDevice);
+    }
+
+    private void CreateSwapChainForWindow(IDXGIDevice dxgiDevice)
+    {
+        using var adapter = dxgiDevice.GetAdapter();
+        using var factory = adapter.GetParent<IDXGIFactory2>();
         _swapChain = factory.CreateSwapChainForHwnd(
             _d3dDevice,
             _windowHandle,
@@ -910,7 +971,17 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
                 Scaling.None,
                 SwapEffect.FlipSequential,
                 AlphaMode.Ignore,
-                SwapChainFlags.None));
+                _frameGateRequired ? SwapChainFlags.FrameLatencyWaitableObject : SwapChainFlags.None));
+        if (_frameGateRequired)
+        {
+            using var swapChain2 = _swapChain.QueryInterface<IDXGISwapChain2>();
+            swapChain2.MaximumFrameLatency = 1;
+            _frameLatencyWaitableObject = swapChain2.FrameLatencyWaitableObject;
+            if (_frameLatencyWaitableObject == nint.Zero)
+                throw new InvalidOperationException("DXGI did not provide a frame latency waitable object.");
+        }
+        _swapChainGeneration++;
+        _framePermit.SetSwapChainGeneration(_swapChainGeneration);
         factory.MakeWindowAssociation(_windowHandle, WindowAssociationFlags.IgnoreAltEnter);
         CreateTargetBitmap();
     }
@@ -927,6 +998,24 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
             return;
         }
 
+        if (_frameGateRequired && _framePermit.IsPending)
+        {
+            // The wait was consumed but the host did not reach Present. ResizeBuffers cannot
+            // manufacture a second DXGI signal for that outstanding frame slot. Recreate only
+            // the swap chain/target binding, keeping the D3D device and Direct2D device context.
+            ReleaseTargetBitmap();
+            if (_frameLatencyWaitableObject != nint.Zero)
+            {
+                _ = NativeMethods.CloseHandle(_frameLatencyWaitableObject);
+                _frameLatencyWaitableObject = nint.Zero;
+            }
+            _swapChain.Dispose();
+            _swapChain = null;
+            using var dxgiDevice = _d3dDevice!.QueryInterface<IDXGIDevice>();
+            CreateSwapChainForWindow(dxgiDevice);
+            return;
+        }
+
         ReleaseTargetBitmap();
         _d3dContext?.ClearState();
         _d3dContext?.Flush();
@@ -935,7 +1024,7 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
             (uint)Math.Max(1, _pixelWidth),
             (uint)Math.Max(1, _pixelHeight),
             Format.Unknown,
-            SwapChainFlags.None);
+            _frameGateRequired ? SwapChainFlags.FrameLatencyWaitableObject : SwapChainFlags.None);
         if (result.Failure)
         {
             if (result == Vortice.DXGI.ResultCode.DeviceRemoved || result == Vortice.DXGI.ResultCode.DeviceReset)
@@ -947,6 +1036,9 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
 
             result.CheckError();
         }
+
+        _swapChainGeneration++;
+        _framePermit.SetSwapChainGeneration(_swapChainGeneration);
 
         CreateTargetBitmap();
     }
@@ -1093,6 +1185,7 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
 
     private void ReleaseDeviceResources()
     {
+        _framePermit.Cancel();
         InvalidateDiagnosticCaptureResult();
         _diagnosticDeviceGeneration++;
         _isDrawSegmentActive = false;
@@ -1109,6 +1202,11 @@ public sealed partial class Direct2DRenderBackend : IRenderBackendWithText, IInc
         _renderTarget = null;
         _d2dDevice?.Dispose();
         _d2dDevice = null;
+        if (_frameLatencyWaitableObject != nint.Zero)
+        {
+            _ = NativeMethods.CloseHandle(_frameLatencyWaitableObject);
+            _frameLatencyWaitableObject = nint.Zero;
+        }
         _swapChain?.Dispose();
         _swapChain = null;
         _d3dContext?.Dispose();
