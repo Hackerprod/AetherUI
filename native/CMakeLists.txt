@@ -135,6 +135,12 @@ target_include_directories(aether_core
 target_compile_definitions(aether_core PRIVATE AETHER_EXPORTS)
 # Evidence collection only; no resolver reuse/fastpath. Production stays OFF.
 option(AETHER_EFFECT_CAPTURE "Capture experimental R0c preparation effects" OFF)
+# T1.2 (render propio): resuelve y valida en paralelo cada cuadro que entra al
+# rasterizador, sin cambiar lo que se pinta. Solo para pruebas.
+option(AETHER_RESOLVED_SHADOW "Resolve and validate every frame alongside the software rasterizer" OFF)
+if(AETHER_RESOLVED_SHADOW)
+    add_compile_definitions(AETHER_RESOLVED_SHADOW)
+endif()
 if(AETHER_EFFECT_CAPTURE)
     target_compile_definitions(aether_core PRIVATE AETHER_EFFECT_CAPTURE=1)
 endif()
@@ -2678,6 +2684,19 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
     endif()
     add_test(NAME aether.resolved-frame COMMAND aether_resolved_frame_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/resolved-frame-v1.txt")
+
+    # T1.2, paso 1: resolvedor. Prepara un cuadro a mano y lo resuelve; no
+    # enlaza el rasterizador.
+    add_executable(aether_resolve_test tests/test_resolve.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_resolve_test PRIVATE src
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_resolve_test PRIVATE cxx_std_20)
+    set_target_properties(aether_resolve_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.resolve COMMAND aether_resolve_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/resolve-v1.txt")
 endif()
 # $<TARGET_OBJECTS:...> does not propagate object-library link requirements.
 get_property(surface_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)

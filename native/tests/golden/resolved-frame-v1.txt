@@ -33,17 +33,17 @@ glyph-run 0 14 0 20 32 0 4 solid 1 1 1 1 0
 glyph-run 0 14 0 20 56 0 4 gradient 0 0
 backdrop 8 60 60 72 3 3 3 3 3 3 3 3 0 2
 layer 1 32 32 128 80
-op fill 0 0 - 0 1
-op fill 0 0 0 1 1
-op box_shadow 0 0 0 0 1
-op stroke 0 0 0 0 1
-op borders 0 0 0 0 1
-op image 0 2 0 0 0.75
-op backdrop_filter 0 0 0 0 1
-op begin_layer 0 0 1 0 0.5
-op glyphs 0 0 1 0 1
-op glyphs 0 0 1 1 1
-op glyphs 0 1 1 2 1
-op end_layer 0 0 1 - 1
-op fill 1 0 0 2 1
-op fill 2 0 0 3 1
+op fill 0 0 - 0 1 0
+op fill 0 0 0 1 1 1
+op box_shadow 0 0 0 0 1 2
+op stroke 0 0 0 0 1 3
+op borders 0 0 0 0 1 4
+op image 0 2 0 0 0.75 5
+op backdrop_filter 0 0 0 0 1 6
+op begin_layer 0 0 1 0 0.5 7
+op glyphs 0 0 1 0 1 8
+op glyphs 0 0 1 1 1 9
+op glyphs 0 1 1 2 1 10
+op end_layer 0 0 1 - 1 11
+op fill 1 0 0 2 1 12
+op fill 2 0 0 3 1 13

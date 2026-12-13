@@ -103,7 +103,8 @@ enum class FilterKind : std::uint8_t { blur, brightness, contrast, saturate };
 struct FilterStep { FilterKind kind{}; double amount{}; };
 
 // Trozo de pintado: rango de operaciones con el identificador que le dio el
-// motor. Los rangos pueden anidarse, pero no solaparse a medias.
+// motor, en orden de inicio. Los rangos pueden anidarse (el de fuera va
+// antes), pero no solaparse a medias.
 struct Chunk { std::int64_t id{}; Index first_operation{}; std::uint32_t operation_count{}; };
 
 // ---- Operaciones -----------------------------------------------------------
@@ -114,10 +115,13 @@ enum class OperationKind : std::uint8_t {
 enum class Role : std::uint8_t { content, scrollbar_track, scrollbar_thumb, scrollbar_corner };
 
 // Cabecera común. `payload` indexa la tabla de su tipo (end_layer no tiene).
+// `source` es el índice del comando de entrada que produjo la operación:
+// sirve para que un backend diga qué comando rechaza y para depurar.
 struct Operation {
  OperationKind kind{}; Role role{Role::content};
  Index transform{}; Index clip{none}; Index payload{none};
  float opacity{1};
+ std::uint32_t source{};
 };
 
 struct Fill { Rect rect{}; Radii radii{}; Paint paint{}; };
@@ -363,8 +367,7 @@ inline std::optional<Issue> validate(const Frame& f) {
   const auto& c=f.chunks[i];
   if(!range(c.first_operation,c.operation_count,f.operations.size())) return fail(IssueCode::chunk,"chunks",i);
   const std::size_t end=std::size_t(c.first_operation)+c.operation_count;
-  if(i&&(c.first_operation<f.chunks[i-1].first_operation||
-     (c.first_operation==f.chunks[i-1].first_operation&&c.operation_count>f.chunks[i-1].operation_count))) return fail(IssueCode::chunk,"chunks",i);
+  if(i&&c.first_operation<f.chunks[i-1].first_operation) return fail(IssueCode::chunk,"chunks",i);
   while(!open.empty()&&open.back()<=c.first_operation) open.pop_back();
   if(!open.empty()&&end>open.back()) return fail(IssueCode::chunk,"chunks",i);
   if(open.size()>=limits::max_layer_depth) return fail(IssueCode::chunk,"chunks",i);
@@ -430,7 +433,7 @@ inline std::string dump(const Frame& f) {
  for(const auto& v:f.glyph_runs) w.s("glyph-run").u(v.font).d(v.size).u(v.style_flags).d(v.origin_x).d(v.origin_y).u(v.first_glyph).u(v.glyph_count).p(v.paint).d(v.blur_radius).end();
  for(const auto& v:f.backdrops) w.s("backdrop").r(v.rect).q(v.radii).u(v.first_step).u(v.step_count).end();
  for(const auto& v:f.layers) w.s("layer").u(v.id).r(v.device_bounds).end();
- for(const auto& v:f.operations) w.s("op ").s(detail::name(v.kind)).u(std::uint64_t(v.role)).x(v.transform).x(v.clip).x(v.payload).g(v.opacity).end();
+ for(const auto& v:f.operations) w.s("op ").s(detail::name(v.kind)).u(std::uint64_t(v.role)).x(v.transform).x(v.clip).x(v.payload).g(v.opacity).u(v.source).end();
  return std::move(w.out);
 }
 

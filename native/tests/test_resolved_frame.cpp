@@ -19,7 +19,8 @@ static int failures = 0;
 
 static r::Operation op(r::OperationKind kind, r::Index payload, r::Index transform = 0, r::Index clip = r::none,
                        float opacity = 1, r::Role role = r::Role::content) {
- r::Operation o; o.kind = kind; o.payload = payload; o.transform = transform; o.clip = clip; o.opacity = opacity; o.role = role; return o;
+ static std::uint32_t next = 0;
+ r::Operation o; o.source = next++ % 14; o.kind = kind; o.payload = payload; o.transform = transform; o.clip = clip; o.opacity = opacity; o.role = role; return o;
 }
 static r::Paint solid(float red, float green, float blue, float alpha) { r::Paint p; p.color = {red, green, blue, alpha}; return p; }
 static r::Radii all(double v) { return {{v, v}, {v, v}, {v, v}, {v, v}}; }
@@ -180,6 +181,8 @@ int main(int argc, char** argv) {
  expect("trozo fuera de las operaciones", C::chunk, [](r::Frame& g) { g.chunks[0].operation_count = 14; });
  expect("trozos solapados a medias", C::chunk, [](r::Frame& g) { g.chunks[1] = {101, 7, 6}; });
  expect("trozos desordenados", C::chunk, [](r::Frame& g) { std::swap(g.chunks[0], g.chunks[1]); });
+ expect("trozo interior antes que el exterior", C::chunk, [](r::Frame& g) { g.chunks = {{101, 7, 3}, {100, 7, 5}}; });
+ { r::Frame g = sample(); g.chunks = {{1, 3, 0}, {2, 3, 4}, {3, 7, 0}}; CHECK(!r::validate(g)); } // trozos vacíos y hermanos
 
  // 5. Bytes por operación (métrica de T1.1).
  const std::size_t total = r::byte_size(f);
