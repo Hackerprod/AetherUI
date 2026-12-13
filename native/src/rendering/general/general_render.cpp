@@ -20,7 +20,7 @@ struct Work {
  std::vector<std::int32_t> tag;           // aether_paint_command_tag_t de origen
  std::vector<float> spacing;              // letter-spacing (solo texto)
  Report* report{};
- bool lenient{};
+ bool diagnostic{};
  void push(Command c,std::int32_t index,std::int32_t t,float ls=0) {
   commands.push_back(std::move(c));origin.push_back(index);tag.push_back(t);spacing.push_back(ls);
  }
@@ -28,12 +28,34 @@ struct Work {
   commands.erase(commands.begin()+std::ptrdiff_t(i));origin.erase(origin.begin()+std::ptrdiff_t(i));
   tag.erase(tag.begin()+std::ptrdiff_t(i));spacing.erase(spacing.begin()+std::ptrdiff_t(i));
  }
- void issue(std::int32_t index,std::int32_t t) noexcept {
-  if(report->first_issue_index<0){report->first_issue_index=index;report->first_issue_tag=t;}
+ void note(std::int32_t index,std::int32_t t,Reason why,Action action) noexcept {
+  if(report->first_issue_index<0){report->first_issue_index=index;report->first_issue_tag=t;report->first_issue_reason=why;}
+  ++report->issue_count;
+  if(report->issues.size()<max_reported_issues){try{report->issues.push_back({index,t,why,action});}catch(...){}}
  }
- void degraded(std::size_t i) noexcept {++report->degraded;issue(origin[i],tag[i]);}
- void dropped(std::int32_t index,std::int32_t t) noexcept {++report->dropped;issue(index,t);}
+ // Solo diagnostico: el comando se pinto distinto de lo pedido / no se pinto.
+ void degraded(std::size_t i,Reason why) noexcept {++report->degraded;note(origin[i],tag[i],why,Action::approximated);}
+ void dropped(std::int32_t index,std::int32_t t,Reason why) noexcept {++report->dropped;note(index,t,why,Action::omitted);}
+ // El frame entero se rechaza por este comando.
+ void rejected(std::int32_t index,std::int32_t t,Reason why) noexcept {note(index,t,why,Action::rejected);}
 };
+Reason from_code(ErrorCode code) noexcept {
+ switch(code) {
+ case ErrorCode::LIMIT_EXCEEDED: case ErrorCode::COMMAND_COUNT: return Reason::limit;
+ case ErrorCode::NUMERIC_RANGE: return Reason::geometry_range;
+ case ErrorCode::INVALID_PAYLOAD: return Reason::invalid_payload;
+ default: return Reason::other;
+ }
+}
+Reason from_tag(std::int32_t tag) noexcept {
+ switch(tag) {
+ case AETHER_PAINT_DRAW_TEXT_GRADIENT: return Reason::text_gradient;
+ case AETHER_PAINT_DRAW_BACKGROUND_IMAGE: return Reason::background_image;
+ case AETHER_PAINT_APPLY_BACKDROP_FILTER: return Reason::backdrop_filter;
+ case AETHER_PAINT_DRAW_SCROLLBAR_CHROME: return Reason::scrollbar_chrome;
+ default: return Reason::other;
+ }
+}
 // Devuelve true si cambio algo: cada byte que no forma UTF-8 valido (incluidas
 // formas largas, sustitutos y valores fuera de rango) se sustituye por U+FFFD.
 bool sanitize_utf8(std::string& text) {
@@ -69,8 +91,8 @@ bool uniform(p::Radii r) noexcept {
 }
 p::Radii all(float r) noexcept {return {r,r,r,r,r,r,r,r};}
 // El kernel exige radio uniforme y 2r <= min(ancho, alto). Devuelve true si cambio algo.
-bool fit_radii(p::Radii& radii,p::Rect rect,bool lenient) noexcept {
- if(!lenient&&!uniform(radii))return false; // estricto: el kernel lo rechazara
+bool fit_radii(p::Radii& radii,p::Rect rect,bool diagnostic) noexcept {
+ if(!diagnostic&&!uniform(radii))return false; // estricto: el kernel lo rechazara
  const float limit=std::max(0.f,std::min(rect.width,rect.height)/2);
  float r=uniform(radii)?radii.top_left_x:min_radius(radii);
  if(!(r>=0))r=0;
@@ -92,10 +114,13 @@ std::optional<p::Error> capture(aether_display_list_t list,Work& w) {
  w.commands.reserve(source.size());
  std::vector<bool> scroll_emitted;
  std::size_t bytes=0;
- const auto fail=[&](ErrorCode code,std::size_t i){return p::Error{code,i,int(source[i].tag)};};
+ const auto fail=[&](ErrorCode code,std::size_t i,Reason why=Reason::none) {
+  w.rejected(std::int32_t(i),std::int32_t(source[i].tag),why==Reason::none?from_code(code):why);
+  return p::Error{code,i,int(source[i].tag)};
+ };
  for(std::size_t i=0;i<source.size();++i) {
   const auto& c=source[i];const auto index=std::int32_t(i),tag=std::int32_t(c.tag);
-  std::optional<Command> made;float spacing=0;bool approximated=false;
+  std::optional<Command> made;float spacing=0;Reason approximated=Reason::none;
   switch(c.tag) {
   case AETHER_PAINT_FILL_ROUNDED_RECT: {const auto& d=c.data.fill_rounded_rect;made=p::Fill{d.rect,d.radii,d.color};break;}
   case AETHER_PAINT_STROKE_ROUNDED_RECT: {const auto& d=c.data.stroke_rounded_rect;made=p::Stroke{d.rect,d.radii,d.stroke_width,d.color};break;}
@@ -111,15 +136,15 @@ std::optional<p::Error> capture(aether_display_list_t list,Work& w) {
   case AETHER_PAINT_DRAW_TEXT_GRADIENT: {
    // Los tres comparten el prefijo text/rect/font_family/font_size/font_weight/text_align.
    const auto& d=c.data.draw_text;
-   if(!d.text){if(!w.lenient)return fail(ErrorCode::INVALID_PAYLOAD,i);w.dropped(index,tag);continue;}
+   if(!d.text){if(!w.diagnostic)return fail(ErrorCode::INVALID_PAYLOAD,i);w.dropped(index,tag,Reason::invalid_payload);continue;}
    const auto length=bounded_length(d.text,p::max_text_bytes+1);
    if(length>p::max_text_bytes)return fail(ErrorCode::LIMIT_EXCEEDED,i);
    if(!length)continue; // nada que pintar
    std::string family(d.font_family,bounded_length(d.font_family,sizeof(d.font_family)-1));
    if(family.empty())family="sans-serif";
    std::string text(d.text,length);
-   // Tolerante: bytes sueltos se pintan como U+FFFD en vez de perder la linea.
-   if(w.lenient&&sanitize_utf8(text))approximated=true;
+   // Diagnostico: bytes sueltos se pintan como U+FFFD en vez de perder la linea.
+   if(w.diagnostic&&sanitize_utf8(text))approximated=Reason::text_invalid_utf8;
    if(c.tag==AETHER_PAINT_DRAW_TEXT) {
     spacing=d.letter_spacing;
     made=p::Text{std::move(text),d.rect,std::move(family),d.font_size,d.font_weight,d.text_align,d.color,d.wrap?AETHER_TRUE:AETHER_FALSE,std::nullopt};
@@ -127,26 +152,26 @@ std::optional<p::Error> capture(aether_display_list_t list,Work& w) {
     const auto& s=c.data.draw_text_shadow;spacing=s.letter_spacing;
     made=p::TextShadow{std::move(text),s.rect,std::move(family),s.font_size,s.font_weight,s.text_align,s.shadow,s.wrap?AETHER_TRUE:AETHER_FALSE,std::nullopt};
    } else {
-    if(!w.lenient)return fail(ErrorCode::UNSUPPORTED_TAG,i);
+    if(!w.diagnostic)return fail(ErrorCode::UNSUPPORTED_TAG,i,Reason::text_gradient);
     // Texto con gradiente -> color medio de las paradas (aproximacion declarada).
     const auto& g=c.data.draw_text_gradient;spacing=g.letter_spacing;
     p::Color mean{0,0,0,0};
     const int n=g.gradient.stops?std::max(0,g.gradient.stop_count):0;
     for(int k=0;k<n;++k){const auto& col=g.gradient.stops[k].color;mean.r+=col.r*col.a;mean.g+=col.g*col.a;mean.b+=col.b*col.a;mean.a+=col.a;}
     if(n&&mean.a>0){mean.r/=mean.a;mean.g/=mean.a;mean.b/=mean.a;mean.a=mean.a/float(n)*std::clamp(g.opacity,0.f,1.f);}
-    else {w.dropped(index,tag);continue;}
+    else {w.dropped(index,tag,Reason::text_gradient);continue;}
     const auto unit=[](float v){return std::isfinite(v)?std::clamp(v,0.f,1.f):0.f;};
     mean={unit(mean.r),unit(mean.g),unit(mean.b),unit(mean.a)};
     made=p::Text{std::move(text),g.rect,std::move(family),g.font_size,g.font_weight,g.text_align,mean,AETHER_FALSE,std::nullopt};
-    approximated=true;
+    approximated=Reason::text_gradient;
    }
    break;
   }
   case AETHER_PAINT_FILL_ROUNDED_RECT_GRADIENT: {
    const auto& d=c.data.fill_rounded_rect_gradient;const auto& g=d.gradient;
    if(g.stop_count<2||std::size_t(g.stop_count)>p::max_gradient_stops||!g.stops) {
-    if(!w.lenient)return fail(ErrorCode::LIMIT_EXCEEDED,i);
-    w.dropped(index,tag);continue;
+    if(!w.diagnostic)return fail(ErrorCode::LIMIT_EXCEEDED,i,Reason::gradient_stops);
+    w.dropped(index,tag,Reason::gradient_stops);continue;
    }
    p::LinearGradientFill fill;fill.rect=d.rect;fill.gradient_rect=d.gradient_rect;fill.radii=d.radii;fill.opacity=d.opacity;
    const double norm=std::hypot(double(g.direction_x),double(g.direction_y));
@@ -182,7 +207,7 @@ std::optional<p::Error> capture(aether_display_list_t list,Work& w) {
     if(group.sides[std::size_t(s.side)].present)break;
     group.sides[std::size_t(s.side)]={true,s.style,s.color};
    }
-   if(invalid||j==i){if(!w.lenient)return fail(ErrorCode::INVALID_PAYLOAD,i);w.dropped(index,tag);i=std::max(j,i+1)-1;continue;}
+   if(invalid||j==i){if(!w.diagnostic)return fail(ErrorCode::INVALID_PAYLOAD,i);w.dropped(index,tag,Reason::invalid_payload);i=std::max(j,i+1)-1;continue;}
    i=j-1;made=group;break;
   }
   case AETHER_PAINT_PUSH_SCROLL_OFFSET: {
@@ -201,11 +226,11 @@ std::optional<p::Error> capture(aether_display_list_t list,Work& w) {
   case AETHER_PAINT_DRAW_BACKGROUND_IMAGE:
   case AETHER_PAINT_APPLY_BACKDROP_FILTER:
   case AETHER_PAINT_DRAW_SCROLLBAR_CHROME:
-   if(!w.lenient)return fail(ErrorCode::UNSUPPORTED_TAG,i);
-   w.dropped(index,tag);continue;
+   if(!w.diagnostic)return fail(ErrorCode::UNSUPPORTED_TAG,i,from_tag(tag));
+   w.dropped(index,tag,from_tag(tag));continue;
   default: return fail(ErrorCode::UNKNOWN_TAG,i);
   }
-  if(w.lenient) {
+  if(w.diagnostic) {
    // Saneado minimo para que un payload raro no tumbe el frame entero.
    if(auto* t=std::get_if<p::Text>(&*made))t->font_weight=std::clamp(t->font_weight,1,1000);
    if(auto* t=std::get_if<p::TextShadow>(&*made))t->font_weight=std::clamp(t->font_weight,1,1000);
@@ -214,17 +239,17 @@ std::optional<p::Error> capture(aether_display_list_t list,Work& w) {
   if(const auto error=p::validate_command(*made,bytes)) {
    const bool scope=std::holds_alternative<p::PushClip>(*made)||std::holds_alternative<p::PushTransform>(*made)||
                     std::holds_alternative<p::PushScroll>(*made)||std::holds_alternative<p::BeginChunk>(*made);
-   if(!w.lenient||scope||*error==ErrorCode::LIMIT_EXCEEDED)return fail(*error,i);
-   w.dropped(index,tag);continue;
+   if(!w.diagnostic||scope||*error==ErrorCode::LIMIT_EXCEEDED)return fail(*error,i);
+   w.dropped(index,tag,from_code(*error));continue;
   }
   w.push(std::move(*made),index,tag,spacing);
-  if(approximated)w.degraded(w.commands.size()-1);
+  if(approximated!=Reason::none)w.degraded(w.commands.size()-1,approximated);
  }
  if(!scroll_emitted.empty())return p::Error{ErrorCode::UNCLOSED_SCOPE};
  return {};
 }
 
-// ---- 2. Reescrituras: las exactas siempre, las aproximadas solo en tolerante --
+// ---- 2. Reescrituras: las exactas siempre, las aproximadas solo en diagnostico --
 bool translation(const p::Matrix& m) noexcept {return m.m11==1&&m.m12==0&&m.m21==0&&m.m22==1;}
 // Borde uniforme (mismo color y grosor, estilo solido) -> trazo redondeado exacto.
 std::optional<p::Stroke> as_stroke(const p::BorderGroup& g) noexcept {
@@ -259,7 +284,7 @@ void as_fills(const p::BorderGroup& g,std::vector<Command>& out) {
 // aplica aqui a la geometria de cada comando del ambito (rectangulos, radios,
 // grosores, sombras y tamano de fuente) y el PUSH_TRANSFORM queda como identidad.
 // Las traslaciones sueltas se dejan al kernel, igual que antes.
-// En modo tolerante, una matriz que no es escala uniforme (rotacion, sesgo,
+// En modo diagnostico, una matriz que no es escala uniforme (rotacion, sesgo,
 // escala distinta por eje) se aproxima por la escala uniforme de igual area
 // alrededor de su punto fijo, de modo que el contenido se queda en su sitio en
 // vez de desplazarse con la parte de traslacion de la matriz.
@@ -301,7 +326,7 @@ void flatten(Work& w,float device_scale) {
    const auto& m=push->matrix;
    std::optional<Similarity> inner;
    if(uniform_scale(m)){if(current.active||m.m11!=1)inner=Similarity{double(m.m11),double(m.dx),double(m.dy),true};}
-   else if(w.lenient&&!translation(m)){inner=approximate(m);if(inner)w.degraded(i);}
+   else if(w.diagnostic&&!translation(m)){inner=approximate(m);if(inner)w.degraded(i,Reason::transform);}
    if(!inner)continue; // traslacion fuera de un ambito escalado, o matriz que rechazara el kernel
    current={current.s*inner->s,current.s*inner->tx+current.tx,current.s*inner->ty+current.ty,true};
    push->matrix=p::identity;
@@ -338,41 +363,41 @@ p::Rect near(p::Rect r) noexcept {
 void normalize(Work& w) {
  for(std::size_t i=0;i<w.commands.size();++i) {
   auto& command=w.commands[i];
-  if(w.lenient) {
-   if(auto* fill=std::get_if<p::Fill>(&command);fill&&far(fill->rect)){fill->rect=near(fill->rect);if(min_radius(fill->radii)!=0||!uniform(fill->radii)){fill->radii=all(0);w.degraded(i);}}
-   else if(auto* clip=std::get_if<p::PushClip>(&command);clip&&far(clip->rect)){clip->rect=near(clip->rect);if(min_radius(clip->radii)!=0||!uniform(clip->radii)){clip->radii=all(0);w.degraded(i);}}
-   else if(auto* gradient=std::get_if<p::LinearGradientFill>(&command);gradient&&far(gradient->rect)&&!far(gradient->gradient_rect)){gradient->rect=near(gradient->rect);if(min_radius(gradient->radii)!=0||!uniform(gradient->radii)){gradient->radii=all(0);w.degraded(i);}}
+  if(w.diagnostic) {
+   if(auto* fill=std::get_if<p::Fill>(&command);fill&&far(fill->rect)){fill->rect=near(fill->rect);if(min_radius(fill->radii)!=0||!uniform(fill->radii)){fill->radii=all(0);w.degraded(i,Reason::geometry_range);}}
+   else if(auto* clip=std::get_if<p::PushClip>(&command);clip&&far(clip->rect)){clip->rect=near(clip->rect);if(min_radius(clip->radii)!=0||!uniform(clip->radii)){clip->radii=all(0);w.degraded(i,Reason::geometry_range);}}
+   else if(auto* gradient=std::get_if<p::LinearGradientFill>(&command);gradient&&far(gradient->rect)&&!far(gradient->gradient_rect)){gradient->rect=near(gradient->rect);if(min_radius(gradient->radii)!=0||!uniform(gradient->radii)){gradient->radii=all(0);w.degraded(i,Reason::geometry_range);}}
   }
-  if(auto* fill=std::get_if<p::Fill>(&command)) {if(fit_radii(fill->radii,fill->rect,w.lenient))w.degraded(i);}
-  else if(auto* gradient=std::get_if<p::LinearGradientFill>(&command)) {if(fit_radii(gradient->radii,gradient->rect,w.lenient))w.degraded(i);}
+  if(auto* fill=std::get_if<p::Fill>(&command)) {if(fit_radii(fill->radii,fill->rect,w.diagnostic))w.degraded(i,Reason::nonuniform_radii);}
+  else if(auto* gradient=std::get_if<p::LinearGradientFill>(&command)) {if(fit_radii(gradient->radii,gradient->rect,w.diagnostic))w.degraded(i,Reason::nonuniform_radii);}
   else if(auto* stroke=std::get_if<p::Stroke>(&command)) {
-   if(w.lenient&&stroke->stroke_width>0&&(stroke->rect.width==0||stroke->rect.height==0)) {
+   if(w.diagnostic&&stroke->stroke_width>0&&(stroke->rect.width==0||stroke->rect.height==0)) {
     // Linea central degenerada: el kernel la rechaza. Se pinta como relleno del grosor.
     const float half=stroke->stroke_width/2;
     command=p::Fill{{stroke->rect.x-half,stroke->rect.y-half,stroke->rect.width+2*half,stroke->rect.height+2*half},all(0),stroke->color};
-    w.degraded(i);
-   } else if(fit_radii(stroke->radii,stroke->rect,w.lenient))w.degraded(i);
-  } else if(auto* clip=std::get_if<p::PushClip>(&command)) {if(fit_radii(clip->radii,clip->rect,w.lenient))w.degraded(i);}
+    w.degraded(i,Reason::stroke_degenerate);
+   } else if(fit_radii(stroke->radii,stroke->rect,w.diagnostic))w.degraded(i,Reason::nonuniform_radii);
+  } else if(auto* clip=std::get_if<p::PushClip>(&command)) {if(fit_radii(clip->radii,clip->rect,w.diagnostic))w.degraded(i,Reason::nonuniform_radii);}
   else if(auto* transform=std::get_if<p::PushTransform>(&command)) {
-   if(w.lenient&&!translation(transform->matrix)) {
+   if(w.diagnostic&&!translation(transform->matrix)) {
     const auto& m=transform->matrix;
-    transform->matrix={1,0,0,1,std::isfinite(m.dx)?m.dx:0,std::isfinite(m.dy)?m.dy:0};w.degraded(i);
+    transform->matrix={1,0,0,1,std::isfinite(m.dx)?m.dx:0,std::isfinite(m.dy)?m.dy:0};w.degraded(i,Reason::transform);
    }
   } else if(auto* shadow=std::get_if<p::BoxShadow>(&command)) {
    auto& s=shadow->shadow;
-   if(!w.lenient)continue;
+   if(!w.diagnostic)continue;
    if(s.inset||shadow->rect.width>8192||shadow->rect.height>8192||std::abs(s.offset_x)>8192||std::abs(s.offset_y)>8192||std::abs(s.spread_radius)>8192) {
-    w.dropped(w.origin[i],w.tag[i]);w.erase(i--);continue;
+    w.dropped(w.origin[i],w.tag[i],s.inset?Reason::box_shadow_inset:Reason::box_shadow_range);w.erase(i--);continue;
    }
-   bool changed=false;
-   if(min_radius(shadow->radii)!=0||!uniform(shadow->radii)){shadow->radii=all(0);changed=true;}
-   if(s.blur_radius>64){s.blur_radius=64;changed=true;}
-   if(s.blur_radius>0&&s.blur_radius<1){s.blur_radius=0;changed=true;}
-   if(changed)w.degraded(i);
+   Reason changed=Reason::none;
+   if(s.blur_radius>64){s.blur_radius=64;changed=Reason::box_shadow_range;}
+   if(s.blur_radius>0&&s.blur_radius<1){s.blur_radius=0;changed=Reason::box_shadow_range;}
+   if(min_radius(shadow->radii)!=0||!uniform(shadow->radii)){shadow->radii=all(0);changed=Reason::box_shadow_rounded;}
+   if(changed!=Reason::none)w.degraded(i,changed);
   } else if(auto* text_shadow=std::get_if<p::TextShadow>(&command)) {
    const auto& s=text_shadow->shadow;
-   if(w.lenient&&(s.inset||s.spread_radius!=0||s.blur_radius!=0||std::abs(s.offset_x)>8192||std::abs(s.offset_y)>8192)) {
-    w.dropped(w.origin[i],w.tag[i]);w.erase(i--);continue;
+   if(w.diagnostic&&(s.inset||s.spread_radius!=0||s.blur_radius!=0||std::abs(s.offset_x)>8192||std::abs(s.offset_y)>8192)) {
+    w.dropped(w.origin[i],w.tag[i],(s.inset||s.spread_radius!=0||s.blur_radius!=0)?Reason::text_shadow_blur:Reason::geometry_range);w.erase(i--);continue;
    }
   } else if(auto* border=std::get_if<p::BorderGroup>(&command)) {
    const bool rounded=min_radius(border->outer_radii)!=0||!uniform(border->outer_radii)||min_radius(border->inner_radii)!=0||!uniform(border->inner_radii);
@@ -381,8 +406,8 @@ void normalize(Work& w) {
     // Exacto si los radios eran uniformes; aproximado si no.
     const bool exact=uniform(border->outer_radii);
     if(exact)command=*stroke;
-    else if(w.lenient){command=*stroke;w.degraded(i);}
-   } else if(w.lenient){border->outer_radii=all(0);border->inner_radii=all(0);w.degraded(i);}
+    else if(w.diagnostic){command=*stroke;w.degraded(i,Reason::border_rounded);}
+   } else if(w.diagnostic){border->outer_radii=all(0);border->inner_radii=all(0);w.degraded(i,Reason::border_rounded);}
   }
  }
 }
@@ -472,7 +497,7 @@ bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& 
 std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextHost* host) {
  std::vector<std::shared_ptr<const text::GlyphMaskA8>> masks;
  std::unordered_set<const text::GlyphMaskA8*> seen;
- Work next;next.report=w.report;next.lenient=w.lenient;
+ Work next;next.report=w.report;next.diagnostic=w.diagnostic;
  next.commands.reserve(w.commands.size());
  if(host)host->trim_caches();
  Displacement displacement;
@@ -493,7 +518,7 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
   }
   if(!ok) {
    // Sin host o sin fuentes: en estricto el kernel rechazara el comando sin nativa.
-   if(w.lenient)w.dropped(w.origin[i],w.tag[i]);
+   if(w.diagnostic)w.dropped(w.origin[i],w.tag[i],Reason::text_not_resolved);
    else next.push(std::move(command),w.origin[i],w.tag[i]);
    continue;
   }
@@ -507,27 +532,73 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
  return masks;
 }
 
-// ---- 4. Modo tolerante: degradar el comando que el kernel rechazo ------------
-bool degrade(Work& w,std::size_t i) {
+// ---- 4. Motivo de un rechazo ----------------------------------------------------
+// El kernel y la preparacion devuelven un estado generico. Aqui se traduce a un
+// motivo estable mirando el comando que rechazaron. `none` = el comando en si
+// no tiene nada que el render no sepa pintar (el motivo sale entonces del estado).
+Reason explain(const Command& c) noexcept {
+ const auto rounded=[](const p::Radii& r){return min_radius(r)!=0||!uniform(r);};
+ if(const auto* t=std::get_if<p::Text>(&c))return t->native?Reason::none:Reason::text_not_resolved;
+ if(const auto* t=std::get_if<p::TextShadow>(&c)) {
+  const auto& s=t->shadow;
+  if(s.inset||s.spread_radius!=0||s.blur_radius!=0)return Reason::text_shadow_blur;
+  return t->native?Reason::none:Reason::text_not_resolved;
+ }
+ if(const auto* f=std::get_if<p::Fill>(&c))return uniform(f->radii)?Reason::none:Reason::nonuniform_radii;
+ if(const auto* f=std::get_if<p::Stroke>(&c))return uniform(f->radii)?Reason::none:Reason::nonuniform_radii;
+ if(const auto* f=std::get_if<p::LinearGradientFill>(&c))return uniform(f->radii)?Reason::none:Reason::nonuniform_radii;
+ if(const auto* k=std::get_if<p::PushClip>(&c))return !uniform(k->radii)?Reason::nonuniform_radii:rounded(k->radii)?Reason::rounded_clip:Reason::none;
+ if(const auto* m=std::get_if<p::PushTransform>(&c))return translation(m->matrix)?Reason::none:Reason::transform;
+ if(const auto* b=std::get_if<p::BoxShadow>(&c)) {
+  const auto& s=b->shadow;
+  if(s.inset)return Reason::box_shadow_inset;
+  if(rounded(b->radii))return Reason::box_shadow_rounded;
+  if(s.blur_radius>64||(s.blur_radius>0&&s.blur_radius<1)||std::abs(s.spread_radius)>8192||std::abs(s.offset_x)>8192||
+     std::abs(s.offset_y)>8192||b->rect.width>8192||b->rect.height>8192)return Reason::box_shadow_range;
+  return Reason::none;
+ }
+ if(const auto* g=std::get_if<p::BorderGroup>(&c)) {
+  if(rounded(g->outer_radii)||rounded(g->inner_radii))return Reason::border_rounded;
+  for(const auto& side:g->sides)if(side.present&&side.style!=AETHER_BORDER_STYLE_SOLID&&side.style!=AETHER_BORDER_STYLE_DASHED)return Reason::border_style;
+  return Reason::none;
+ }
+ return Reason::none;
+}
+Reason from_status(software::Status status) noexcept {
+ switch(status) {
+ case software::Status::limit_exceeded: return Reason::limit;
+ case software::Status::numeric_error: return Reason::geometry_range;
+ case software::Status::missing_mask: return Reason::text_not_resolved;
+ default: return Reason::other;
+ }
+}
+Reason why_rejected(const Work& w,std::size_t i,Reason fallback) noexcept {
+ if(i>=w.commands.size())return fallback;
+ const auto specific=explain(w.commands[i]);
+ return specific==Reason::none?fallback:specific;
+}
+
+// ---- 5. Modo diagnostico: degradar el comando que el kernel rechazo -----------
+bool degrade(Work& w,std::size_t i,Reason why) {
  if(i>=w.commands.size())return false;
  auto& command=w.commands[i];
  if(auto* clip=std::get_if<p::PushClip>(&command)) {
-  if(min_radius(clip->radii)!=0||!uniform(clip->radii)){clip->radii=all(0);w.degraded(i);return true;}
+  if(min_radius(clip->radii)!=0||!uniform(clip->radii)){clip->radii=all(0);w.degraded(i,why);return true;}
   if(far(clip->rect)){clip->rect=near(clip->rect);return true;}
   // Ultimo recurso: un recorte que no se puede expresar se sustituye por uno
   // vacio de efecto (todo el plano), para no perder el resto del frame.
   const p::Rect everything{-far_limit,-far_limit,2*far_limit,2*far_limit};
   if(clip->rect.x==everything.x&&clip->rect.y==everything.y&&clip->rect.width==everything.width&&clip->rect.height==everything.height)return false;
-  clip->rect=everything;w.degraded(i);return true;
+  clip->rect=everything;w.degraded(i,why);return true;
  }
  if(auto* transform=std::get_if<p::PushTransform>(&command)) {
   if(transform->matrix.dx==0&&transform->matrix.dy==0&&translation(transform->matrix))return false;
-  transform->matrix=p::identity;w.degraded(i);return true;
+  transform->matrix=p::identity;w.degraded(i,why);return true;
  }
  if(const auto* border=std::get_if<p::BorderGroup>(&command)) {
   std::vector<Command> fills;as_fills(*border,fills);
   const auto origin=w.origin[i],tag=w.tag[i];
-  w.degraded(i);w.erase(i);
+  w.degraded(i,why);w.erase(i);
   for(std::size_t k=0;k<fills.size();++k) {
    w.commands.insert(w.commands.begin()+std::ptrdiff_t(i+k),std::move(fills[k]));
    w.origin.insert(w.origin.begin()+std::ptrdiff_t(i+k),origin);w.tag.insert(w.tag.begin()+std::ptrdiff_t(i+k),tag);
@@ -541,11 +612,11 @@ bool degrade(Work& w,std::size_t i) {
   std::holds_alternative<p::Image>(command);
  if(!draw)return false;
  // Primero la forma barata (sin radios); si aun asi no entra, se omite.
- const auto square=[&](p::Radii& radii){if(min_radius(radii)==0&&uniform(radii))return false;radii=all(0);w.degraded(i);return true;};
+ const auto square=[&](p::Radii& radii){if(min_radius(radii)==0&&uniform(radii))return false;radii=all(0);w.degraded(i,why);return true;};
  if(auto* fill=std::get_if<p::Fill>(&command);fill&&square(fill->radii))return true;
  if(auto* stroke=std::get_if<p::Stroke>(&command);stroke&&square(stroke->radii))return true;
  if(auto* gradient=std::get_if<p::LinearGradientFill>(&command);gradient&&square(gradient->radii))return true;
- w.dropped(w.origin[i],w.tag[i]);w.erase(i);
+ w.dropped(w.origin[i],w.tag[i],why);w.erase(i);
  return true;
 }
 }
@@ -555,8 +626,8 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
  std::optional<std::size_t> cursor;
  try {
   if(!list)return {p::Error{ErrorCode::INVALID_LIST}};
-  Work work;work.report=&report;work.lenient=(flags&lenient_flag)!=0;
-  if(auto error=capture(list,work)){if(error->index)work.issue(std::int32_t(*error->index),error->tag.value_or(-1));return {error};}
+  Work work;work.report=&report;work.diagnostic=(flags&diagnostic_flag)!=0;
+  if(auto error=capture(list,work))return {error}; // capture ya anoto el comando y su motivo
   if(!(device_scale>=0.25f&&device_scale<=16))return {p::Error{ErrorCode::NUMERIC_RANGE}};
   flatten(work,device_scale);
   normalize(work);
@@ -566,20 +637,23 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
    p::Snapshot snapshot;snapshot.commands=work.commands;snapshot.native_text_required=false;
    auto prepared=p::prepare(snapshot);
    if(auto* error=std::get_if<p::Error>(&prepared)) {
-    if(error->index&&*error->index<work.origin.size())work.issue(work.origin[*error->index],work.tag[*error->index]);
+    const bool located=error->index&&*error->index<work.origin.size();
+    const auto why=located?why_rejected(work,*error->index,from_code(error->code)):from_code(error->code);
     const bool fixable=error->code==ErrorCode::INVALID_PAYLOAD||error->code==ErrorCode::NUMERIC_RANGE||error->code==ErrorCode::UNSUPPORTED_TAG;
-    if(work.lenient&&fixable&&error->index&&report.retries<max_retries&&degrade(work,*error->index)){++report.retries;continue;}
+    if(work.diagnostic&&fixable&&error->index&&report.retries<max_retries&&degrade(work,*error->index,why)){++report.retries;continue;}
+    if(located)work.rejected(work.origin[*error->index],work.tag[*error->index],why);
     return {*error};
    }
    const auto result=software::render_general(store,std::get<p::PreparedFrame>(prepared),masks,nullptr,(flags&reference_flag)!=0);
    if(result.status==software::Status::ok)return {std::nullopt,result};
    const auto index=result.command_index;
-   if(index<work.origin.size())work.issue(work.origin[index],work.tag[index]);
+   const auto why=why_rejected(work,index,from_status(result.status));
    // limit_exceeded: el presupuesto de trabajo del kernel es acumulado; en modo
-   // tolerante se abarata o se omite el comando que lo agota y se sigue.
+   // diagnostico se abarata o se omite el comando que lo agota y se sigue.
    const bool fixable=result.status==software::Status::unsupported||result.status==software::Status::numeric_error||
                       result.status==software::Status::missing_mask||result.status==software::Status::limit_exceeded;
-   if(work.lenient&&fixable&&report.retries<max_retries&&degrade(work,index)){++report.retries;continue;}
+   if(work.diagnostic&&fixable&&report.retries<max_retries&&degrade(work,index,why)){++report.retries;continue;}
+   if(index<work.origin.size())work.rejected(work.origin[index],work.tag[index],why);
    return {std::nullopt,result};
   }
  } catch(const std::bad_alloc&) {

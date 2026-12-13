@@ -61,31 +61,79 @@ AETHER_API aether_text_metrics_t aether_text_host_measure(const char* text,
 AETHER_API aether_status_t aether_text_host_font_metrics(const aether_computed_style_t* style,
     aether_font_metrics_t* out, void* user_data);
 
-/* Informe de un render general. El llamador pone size = sizeof(informe). */
+/* Motivo estable por el que un comando se rechazo (modo normal) o se pinto
+ * distinto de lo pedido (modo diagnostico). Los valores no se reutilizan. */
+typedef enum aether_surface_render_reason_e {
+    AETHER_RENDER_REASON_NONE = 0,
+    AETHER_RENDER_REASON_OTHER = 1,              /* estado generico del rasterizador */
+    AETHER_RENDER_REASON_INVALID_PAYLOAD = 2,
+    AETHER_RENDER_REASON_LIMIT = 3,              /* limite de comandos, bytes o trabajo */
+    AETHER_RENDER_REASON_GEOMETRY_RANGE = 4,     /* geometria fuera del rango admitido */
+    AETHER_RENDER_REASON_TEXT_NOT_RESOLVED = 10, /* sin host, sin fuente o tamano no admitido */
+    AETHER_RENDER_REASON_TEXT_INVALID_UTF8 = 11,
+    AETHER_RENDER_REASON_TEXT_GRADIENT = 12,     /* DRAW_TEXT_GRADIENT */
+    AETHER_RENDER_REASON_TEXT_SHADOW_BLUR = 13,  /* sombra de texto con desenfoque, extension o inset */
+    AETHER_RENDER_REASON_NONUNIFORM_RADII = 20,  /* radios distintos por esquina o elipticos */
+    AETHER_RENDER_REASON_BORDER_ROUNDED = 21,    /* lados de borde con radio que no forman un trazo uniforme */
+    AETHER_RENDER_REASON_BORDER_STYLE = 22,      /* estilo distinto de solid y dashed */
+    AETHER_RENDER_REASON_STROKE_DEGENERATE = 23,
+    AETHER_RENDER_REASON_ROUNDED_CLIP = 24,      /* recorte redondeado que el rasterizador no admite ahi */
+    AETHER_RENDER_REASON_BOX_SHADOW_INSET = 30,
+    AETHER_RENDER_REASON_BOX_SHADOW_ROUNDED = 31,
+    AETHER_RENDER_REASON_BOX_SHADOW_RANGE = 32,  /* desenfoque, extension o desplazamiento fuera de rango */
+    AETHER_RENDER_REASON_GRADIENT_STOPS = 40,
+    AETHER_RENDER_REASON_TRANSFORM = 50,         /* rotacion, sesgo o escala distinta por eje */
+    AETHER_RENDER_REASON_BACKGROUND_IMAGE = 60,
+    AETHER_RENDER_REASON_BACKDROP_FILTER = 61,
+    AETHER_RENDER_REASON_SCROLLBAR_CHROME = 62
+} aether_surface_render_reason_t;
+typedef enum aether_surface_render_action_e {
+    AETHER_RENDER_ACTION_REJECTED = 1,     /* el frame entero se rechazo por este comando */
+    AETHER_RENDER_ACTION_APPROXIMATED = 2, /* solo diagnostico: pintado distinto de lo pedido */
+    AETHER_RENDER_ACTION_OMITTED = 3       /* solo diagnostico: no pintado */
+} aether_surface_render_action_t;
+typedef struct aether_surface_render_issue_s {
+    int32_t command_index;  /* indice en la lista publica */
+    int32_t command_tag;    /* aether_paint_command_tag_t */
+    uint32_t reason;        /* aether_surface_render_reason_t */
+    uint32_t action;        /* aether_surface_render_action_t */
+} aether_surface_render_issue_t;
+
+/* Informe de un render general. El llamador pone size = sizeof(informe) y, si
+ * quiere la lista de incidencias, `issues` e `issue_capacity`. */
 typedef struct aether_surface_render_report_s {
     uint32_t size;
     uint32_t commands;        /* comandos de la lista */
     uint32_t text_commands;   /* DRAW_TEXT / sombras de texto resueltos a glifos */
     uint32_t glyphs;          /* glifos pintados */
     uint32_t missing_glyphs;  /* puntos de codigo sin glifo en ninguna fuente */
-    uint32_t degraded;        /* comandos pintados con una aproximacion (solo modo tolerante) */
-    uint32_t dropped;         /* comandos no pintados (solo modo tolerante) */
-    uint32_t retries;         /* pasadas extra del modo tolerante */
-    int32_t first_issue_index;/* indice en la lista del primer comando degradado, omitido o que fallo; -1 si ninguno */
+    uint32_t degraded;        /* comandos aproximados (solo modo diagnostico) */
+    uint32_t dropped;         /* comandos omitidos (solo modo diagnostico) */
+    uint32_t retries;         /* pasadas extra del modo diagnostico */
+    int32_t first_issue_index;/* indice en la lista del primer comando aproximado, omitido o rechazado; -1 si ninguno */
     int32_t first_issue_tag;  /* su aether_paint_command_tag_t; -1 si ninguno */
+    uint32_t first_issue_reason; /* su aether_surface_render_reason_t; NONE si ninguno */
+    uint32_t issue_count;     /* salida: incidencias encontradas (puede superar issue_capacity) */
+    uint32_t issue_capacity;  /* entrada: elementos disponibles en `issues` */
+    aether_surface_render_issue_t* issues; /* entrada: destino opcional; se escriben min(count, capacity) */
 } aether_surface_render_report_t;
 
-/* Sin esta bandera el render es estricto: cualquier comando que no se pueda
- * pintar fielmente rechaza el frame entero y conserva el frame confirmado.
- * Con ella, lo no soportado se aproxima o se omite y se cuenta en el informe:
- * radios no uniformes -> radio minimo; borde con radio -> trazo uniforme o lados
- * rectos; sombra de caja con radio -> sombra rectangular; rotaciones, sesgos y
- * escalas distintas por eje -> escala uniforme de igual area alrededor de su punto
- * fijo (el contenido se queda en su sitio, sin girar); recorte redondeado anidado
- * -> rectangular;
- * sombra de texto con desenfoque, imagenes de fondo, backdrop-filter y la barra de
- * scroll -> omitidos; texto con gradiente -> color medio del gradiente. */
-#define AETHER_SURFACE_RENDER_LENIENT UINT32_C(1)
+/* Modo normal (sin banderas): estricto. Cualquier comando que no se pueda pintar
+ * fielmente rechaza el frame entero, conserva el frame confirmado y deja en el
+ * informe el comando y su motivo. Es el unico modo de produccion: nunca devuelve
+ * AETHER_OK con algo pintado distinto de lo pedido.
+ *
+ * AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE es una herramienta de diagnostico,
+ * no un modo de produccion: pinta lo que puede para ver cuanto falta. Lo que no
+ * sabe pintar lo aproxima o lo omite, y el frame resultante NO es fiel. Exige un
+ * informe (sin el devuelve AETHER_ERROR_INVALID_ARGUMENT), y el informe cuenta y
+ * enumera cada comando afectado con su motivo. Aproximaciones: radios no
+ * uniformes -> radio minimo; borde con radio -> trazo uniforme o lados rectos;
+ * sombra de caja con radio -> rectangular; rotaciones, sesgos y escalas distintas
+ * por eje -> escala uniforme de igual area, sin girar; recorte redondeado no
+ * admitido -> rectangular; texto con gradiente -> color medio. Omisiones: sombra
+ * de texto con desenfoque, imagenes de fondo, backdrop-filter y barra de scroll. */
+#define AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE UINT32_C(1)
 
 /* Pinta con el rasterizador de referencia, pixel a pixel, en vez del rapido por
  * tramos. El resultado es identico byte a byte; solo es mas lento. Existe para
@@ -94,7 +142,7 @@ typedef struct aether_surface_render_report_s {
 
 /* Como aether_surface_render(), pero acepta la lista general del motor con
  * texto. `text_host` puede ser NULL (entonces el texto se rechaza, o se omite en
- * modo tolerante). `report` es opcional. Los gradientes lineales se interpolan en
+ * modo diagnostico). `report` es opcional. Los gradientes lineales se interpolan en
  * sRGB premultiplicado. Los desplazamientos de scroll se pintan en su posicion
  * inicial (0,0): la lista publica no transporta el estado de scroll vivo.
  * Las escalas uniformes (transform: scale(1.02)) y la escala de dispositivo de

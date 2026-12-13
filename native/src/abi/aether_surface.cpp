@@ -2,6 +2,7 @@
 #include "../rendering/native_frame.h"
 #include "../rendering/preparation/native_command_source.h"
 #include "../rendering/software/software_renderer.h"
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include "../rendering/html_ltr/session.h"
@@ -239,7 +240,10 @@ AETHER_API aether_status_t aether_surface_render_with_text(aether_surface_t surf
         if (status != AETHER_OK) return status;
         if (!list) return AETHER_ERROR_NULL_ARG;
         if (report && report->size != sizeof(*report)) return AETHER_ERROR_INVALID_ARGUMENT;
-        if (flags & ~(AETHER_SURFACE_RENDER_LENIENT | AETHER_SURFACE_RENDER_REFERENCE)) return AETHER_ERROR_INVALID_ARGUMENT;
+        if (flags & ~(AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE | AETHER_SURFACE_RENDER_REFERENCE)) return AETHER_ERROR_INVALID_ARGUMENT;
+        // El modo diagnostico pinta frames que no son fieles: no se permite sin informe.
+        if ((flags & AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE) && !report) return AETHER_ERROR_INVALID_ARGUMENT;
+        if (report && report->issue_capacity && !report->issues) return AETHER_ERROR_INVALID_ARGUMENT;
         if (!viewport.width || !viewport.height) return AETHER_ERROR_SUSPENDED;
         namespace g = aether::rendering::general;
         g::Report inner;
@@ -252,6 +256,12 @@ AETHER_API aether_status_t aether_surface_render_with_text(aether_surface_t surf
             report->retries = inner.retries;
             report->first_issue_index = inner.first_issue_index;
             report->first_issue_tag = inner.first_issue_tag;
+            report->first_issue_reason = uint32_t(inner.first_issue_reason);
+            report->issue_count = inner.issue_count;
+            const size_t written = std::min<size_t>(inner.issues.size(), report->issue_capacity);
+            for (size_t k = 0; k < written; ++k)
+                report->issues[k] = {inner.issues[k].index, inner.issues[k].tag,
+                    uint32_t(inner.issues[k].reason), uint32_t(inner.issues[k].action)};
         }
         if (outcome.preparation) return preparation_status(outcome.preparation->code);
         return rendering_status(outcome.render);

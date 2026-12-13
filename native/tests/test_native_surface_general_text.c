@@ -61,7 +61,7 @@ static int ink(const unsigned char* px,int w,int h,float x,float y,float rw,floa
     return n;
 }
 static int is_color(const unsigned char* px,int w,int x,int y,int b,int g,int r) {const unsigned char* p=px+4*(y*w+x);return p[0]==b&&p[1]==g&&p[2]==r&&p[3]==255;}
-static aether_surface_render_report_t report(void) {aether_surface_render_report_t r;memset(&r,0xa5,sizeof(r));r.size=sizeof(r);return r;}
+static aether_surface_render_report_t report(void) {aether_surface_render_report_t r;memset(&r,0xa5,sizeof(r));r.size=sizeof(r);r.issue_capacity=0;r.issues=NULL;return r;}
 static aether_computed_style_t style(float size,int weight) {
     aether_computed_style_t s;memset(&s,0,sizeof(s));s.font_size=size;s.font_weight=weight;strcpy(s.font_family,"sans-serif");return s;
 }
@@ -117,14 +117,26 @@ int main(int argc,char** argv) {
     r.size=4;CHECK(aether_surface_render_with_text(s,a.list,host,0,&r)==AETHER_ERROR_INVALID_ARGUMENT);
     /* Sin host: estricto rechaza, tolerante pinta el resto y cuenta lo omitido. */
     r=report();CHECK(aether_surface_render_with_text(s,a.list,NULL,0,&r)==AETHER_ERROR_UNSUPPORTED);
-    r=report();OK(aether_surface_render_with_text(s,a.list,NULL,AETHER_SURFACE_RENDER_LENIENT,&r));
+    CHECK(r.first_issue_tag==AETHER_PAINT_DRAW_TEXT&&r.first_issue_reason==AETHER_RENDER_REASON_TEXT_NOT_RESOLVED&&r.issue_count==1&&r.degraded==0&&r.dropped==0);
+    /* El modo diagnostico pinta frames que no son fieles: no se acepta sin informe. */
+    CHECK(aether_surface_render_with_text(s,a.list,NULL,AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE,NULL)==AETHER_ERROR_INVALID_ARGUMENT);
+    r=report();r.issue_capacity=4;CHECK(aether_surface_render_with_text(s,a.list,NULL,0,&r)==AETHER_ERROR_INVALID_ARGUMENT);
+    r=report();OK(aether_surface_render_with_text(s,a.list,NULL,AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE,&r));
     CHECK(r.dropped==(uint32_t)texts&&r.text_commands==0&&r.glyphs==0&&r.first_issue_tag==AETHER_PAINT_DRAW_TEXT);
+    CHECK(r.first_issue_reason==AETHER_RENDER_REASON_TEXT_NOT_RESOLVED&&r.issue_count==(uint32_t)texts);
+    {   /* La lista de incidencias enumera cada comando afectado, con motivo y accion. */
+        aether_surface_render_issue_t issues[8];memset(issues,0xa5,sizeof(issues));
+        r=report();r.issues=issues;r.issue_capacity=1;OK(aether_surface_render_with_text(s,a.list,NULL,AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE,&r));
+        CHECK(r.issue_count==(uint32_t)texts&&issues[0].command_index==r.first_issue_index&&issues[1].command_index==(int32_t)0xa5a5a5a5);
+        r=report();r.issues=issues;r.issue_capacity=8;OK(aether_surface_render_with_text(s,a.list,NULL,AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE,&r));
+        for(int k=0;k<texts&&k<8;++k)CHECK(issues[k].command_tag==AETHER_PAINT_DRAW_TEXT&&issues[k].reason==AETHER_RENDER_REASON_TEXT_NOT_RESOLVED&&issues[k].action==AETHER_RENDER_ACTION_OMITTED&&(k==0||issues[k].command_index>issues[k-1].command_index));
+    }
     int w=0,h=0;unsigned char* blank=frame(s,&w,&h);CHECK(w==240&&h==80);
     CHECK(is_color(blank,w,5,5,255,255,255));CHECK(ink(blank,w,h,0,0,240,80)==0);
     /* Con host, estricto: todo el texto, sin degradar nada. */
     r=report();OK(aether_surface_render_with_text(s,a.list,host,0,&r));
     CHECK(r.commands==(uint32_t)aether_display_list_get_count(a.list));CHECK(r.text_commands==(uint32_t)texts);
-    CHECK(r.glyphs==9+8+1);CHECK(r.missing_glyphs==0&&r.degraded==0&&r.dropped==0&&r.retries==0);CHECK(r.first_issue_index==-1&&r.first_issue_tag==-1);
+    CHECK(r.glyphs==9+8+1);CHECK(r.missing_glyphs==0&&r.degraded==0&&r.dropped==0&&r.retries==0);CHECK(r.first_issue_index==-1&&r.first_issue_tag==-1&&r.first_issue_reason==AETHER_RENDER_REASON_NONE&&r.issue_count==0);
     unsigned char* text=frame(s,&w,&h);
     const int inside=ink(text,w,h,first.x,first.y,first.width,first.height);CHECK(inside>40); /* "Hola" tiene tinta dentro de su caja */
     CHECK(ink(text,w,h,first.x,0,first.width,first.y)==0);                                     /* y nada por encima de ella */
@@ -179,11 +191,50 @@ int main(int argc,char** argv) {
             "body{background:#fff;color:#000;font-family:sans-serif;font-size:16px}.k{margin:20px;width:120px;height:30px;background:#eee;border-radius:12px;box-shadow:0 4px 12px rgba(0,0,0,.4)}",240,80);
         OK(aether_surface_render_with_text(s,a.list,host,0,NULL));
         r=report();CHECK(aether_surface_render_with_text(s,k.list,host,0,&r)==AETHER_ERROR_UNSUPPORTED);CHECK(r.first_issue_tag==AETHER_PAINT_DRAW_BOX_SHADOW);
+        CHECK(r.first_issue_reason==AETHER_RENDER_REASON_BOX_SHADOW_ROUNDED&&r.issue_count==1&&r.degraded==0&&r.dropped==0);
         {int kw=0,kh=0;unsigned char* kept=frame(s,&kw,&kh);CHECK(memcmp(text,kept,(size_t)w*(size_t)h*4)==0);free(kept);}
-        r=report();OK(aether_surface_render_with_text(s,k.list,host,AETHER_SURFACE_RENDER_LENIENT,&r));
+        r=report();OK(aether_surface_render_with_text(s,k.list,host,AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE,&r));
         CHECK(r.degraded==1&&r.dropped==0&&r.glyphs==6&&r.first_issue_tag==AETHER_PAINT_DRAW_BOX_SHADOW);
+        CHECK(r.first_issue_reason==AETHER_RENDER_REASON_BOX_SHADOW_ROUNDED&&r.issue_count==1);
         {int kw=0,kh=0;unsigned char* px=frame(s,&kw,&kh);CHECK(memcmp(text,px,(size_t)w*(size_t)h*4)!=0);CHECK(ink(px,kw,kh,20,20,120,30)>40);free(px);}
         release(&k);
+    }
+    /* --- Cada cosa que el render no sabe pintar fielmente se rechaza con su motivo.
+     * El modo normal nunca devuelve AETHER_OK con una aproximacion: ni rotaciones
+     * pintadas sin girar, ni radios cambiados, ni sombras omitidas. El frame
+     * confirmado no cambia. Si la lista de un caso no trae el comando esperado,
+     * el caso falla: no se da por bueno lo que no se ha ejercitado. */
+    {
+        static const struct { const char* name; const char* css; int tag; uint32_t reason; } cases[]={
+            {"rotacion",".q{margin:20px;width:80px;height:30px;background:#c00;transform:rotate(20deg)}",AETHER_PAINT_PUSH_TRANSFORM,AETHER_RENDER_REASON_TRANSFORM},
+            {"sesgo",".q{margin:20px;width:80px;height:30px;background:#c00;transform:skewX(20deg)}",AETHER_PAINT_PUSH_TRANSFORM,AETHER_RENDER_REASON_TRANSFORM},
+            {"escala por eje",".q{margin:20px;width:80px;height:30px;background:#c00;transform:scale(1.5,1)}",AETHER_PAINT_PUSH_TRANSFORM,AETHER_RENDER_REASON_TRANSFORM},
+            {"radios por esquina",".q{margin:20px;width:80px;height:30px;background:#c00;border-radius:14px 2px 14px 2px}",AETHER_PAINT_FILL_ROUNDED_RECT,AETHER_RENDER_REASON_NONUNIFORM_RADII},
+            {"sombra de texto con desenfoque",".q{margin:20px;width:120px;text-shadow:1px 1px 3px rgba(0,0,0,.6)}",AETHER_PAINT_DRAW_TEXT_SHADOW,AETHER_RENDER_REASON_TEXT_SHADOW_BLUR},
+            {"backdrop-filter",".q{margin:20px;width:80px;height:30px;background:rgba(255,255,255,.4);backdrop-filter:blur(4px)}",AETHER_PAINT_APPLY_BACKDROP_FILTER,AETHER_RENDER_REASON_BACKDROP_FILTER},
+            {"borde punteado",".q{margin:20px;width:80px;height:30px;border:4px dotted #06c}",AETHER_PAINT_FILL_BORDER_SIDE,AETHER_RENDER_REASON_BORDER_STYLE},
+        };
+        OK(aether_surface_render_with_text(s,a.list,host,0,NULL));
+        for(size_t t=0;t<sizeof(cases)/sizeof(cases[0]);++t) {
+            char css2[512];snprintf(css2,sizeof(css2),"body{background:#fff;color:#000;font-family:sans-serif;font-size:16px}%s",cases[t].css);
+            Scene q=scene(host,"<body><div class='q'>Texto</div></body>",css2,240,80);
+            if(count_tag(q.list,(aether_paint_command_tag_t)cases[t].tag)<1){fprintf(stderr,"FAIL caso '%s': la lista no trae el comando esperado\n",cases[t].name);exit(1);}
+            aether_surface_render_issue_t one;memset(&one,0,sizeof(one));
+            r=report();r.issues=&one;r.issue_capacity=1;
+            const aether_status_t status=aether_surface_render_with_text(s,q.list,host,0,&r);
+            if(status==AETHER_OK||r.first_issue_reason!=cases[t].reason||r.first_issue_tag!=cases[t].tag||r.issue_count!=1||
+               one.action!=AETHER_RENDER_ACTION_REJECTED||one.reason!=cases[t].reason||one.command_index!=r.first_issue_index||r.degraded!=0||r.dropped!=0) {
+                fprintf(stderr,"FAIL caso '%s': status=%d tag=%d motivo=%u incidencias=%u\n",cases[t].name,(int)status,(int)r.first_issue_tag,(unsigned)r.first_issue_reason,(unsigned)r.issue_count);exit(1);
+            }
+            {int kw=0,kh=0;unsigned char* kept=frame(s,&kw,&kh);CHECK(memcmp(text,kept,(size_t)w*(size_t)h*4)==0);free(kept);}
+            /* Diagnostico: mismo comando y mismo motivo, pero contado como aproximado u omitido. */
+            r=report();r.issues=&one;r.issue_capacity=1;OK(aether_surface_render_with_text(s,q.list,host,AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE,&r));
+            if(r.degraded+r.dropped<1||r.first_issue_reason!=cases[t].reason||one.action==AETHER_RENDER_ACTION_REJECTED) {
+                fprintf(stderr,"FAIL caso '%s' (diagnostico): motivo=%u aprox=%u omit=%u\n",cases[t].name,(unsigned)r.first_issue_reason,(unsigned)r.degraded,(unsigned)r.dropped);exit(1);
+            }
+            OK(aether_surface_render_with_text(s,a.list,host,0,NULL));
+            release(&q);
+        }
     }
     /* --- Rasterizado por tramos: identico byte a byte al de referencia --------
      * El rasterizador pinta por tramos lo que puede decidir sin muestrear y deja
@@ -208,9 +259,9 @@ int main(int argc,char** argv) {
             Scene q=scene(host,html,sheets[i],320,200);
             for(int t=0;t<2;++t) {
                 aether_surface_render_report_t ra=report(),rb=report();
-                OK(aether_surface_render_with_text(targets[t],q.list,host,AETHER_SURFACE_RENDER_LENIENT,&ra));
+                OK(aether_surface_render_with_text(targets[t],q.list,host,AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE,&ra));
                 int aw=0,ah=0;unsigned char* by_spans=frame(targets[t],&aw,&ah);
-                OK(aether_surface_render_with_text(targets[t],q.list,host,AETHER_SURFACE_RENDER_LENIENT|AETHER_SURFACE_RENDER_REFERENCE,&rb));
+                OK(aether_surface_render_with_text(targets[t],q.list,host,AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE|AETHER_SURFACE_RENDER_REFERENCE,&rb));
                 int bw=0,bh=0;unsigned char* by_pixels=frame(targets[t],&bw,&bh);
                 CHECK(aw==bw&&ah==bh&&ra.glyphs==rb.glyphs&&ra.degraded==rb.degraded&&ra.dropped==rb.dropped&&ra.dropped==0);
                 CHECK(memcmp(by_spans,by_pixels,(size_t)aw*(size_t)ah*4)==0);

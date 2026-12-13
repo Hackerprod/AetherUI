@@ -6,13 +6,32 @@
 #include "../software/software_renderer.h"
 #include <aether/rendering/preparation/paint_snapshot.hpp>
 #include <optional>
+#include <vector>
 
 namespace aether::rendering::general {
-inline constexpr std::uint32_t lenient_flag = 1u;
+// Solo diagnostico: aproxima u omite lo que no sabe pintar y lo enumera en el
+// informe. Nunca es un modo de produccion.
+inline constexpr std::uint32_t diagnostic_flag = 1u;
 inline constexpr std::uint32_t reference_flag = 2u;
+// Motivo estable de un rechazo (estricto) o de una aproximacion u omision
+// (diagnostico). Los valores son ABI: coinciden con aether_surface_render_reason_t.
+enum class Reason : std::uint32_t {
+ none=0, other=1, invalid_payload=2, limit=3, geometry_range=4,
+ text_not_resolved=10, text_invalid_utf8=11, text_gradient=12, text_shadow_blur=13,
+ nonuniform_radii=20, border_rounded=21, border_style=22, stroke_degenerate=23, rounded_clip=24,
+ box_shadow_inset=30, box_shadow_rounded=31, box_shadow_range=32,
+ gradient_stops=40, transform=50,
+ background_image=60, backdrop_filter=61, scrollbar_chrome=62
+};
+enum class Action : std::uint32_t { rejected=1, approximated=2, omitted=3 };
+struct Issue { std::int32_t index{-1}, tag{-1}; Reason reason{Reason::none}; Action action{Action::rejected}; };
+inline constexpr std::size_t max_reported_issues = 4096;
 struct Report {
  std::uint32_t commands{}, text_commands{}, glyphs{}, missing_glyphs{}, degraded{}, dropped{}, retries{};
  std::int32_t first_issue_index{-1}, first_issue_tag{-1};
+ Reason first_issue_reason{Reason::none};
+ std::uint32_t issue_count{};      // total; issues guarda como mucho max_reported_issues
+ std::vector<Issue> issues;
 };
 struct Outcome {
  std::optional<preparation::Error> preparation; // fallo antes del rasterizador
