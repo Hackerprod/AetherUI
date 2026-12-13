@@ -129,22 +129,25 @@ Una caja con relleno cuesta 144 bytes y una tirada de 10 glifos 344. El cuadro d
 
 ## 12. Resolvedor y comprobación sobre cuadros reales (T1.2, paso 1)
 
-`native/src/rendering/resolved/resolve.h` traduce un `PreparedFrame` al cuadro resuelto. Es el punto común de las dos rutas actuales (lista general y HTML directa). No cobra trabajo ni rechaza por lo que un rasterizador sepa pintar: solo falla por texto sin conformar, datos incoherentes o límites del formato.
+`native/src/rendering/resolved/resolve.h` traduce un `PreparedFrame` al cuadro resuelto. Lee el cuadro preparado común (`preparation::PreparedFrame`), que es el que usan la lista general y la ruta HTML directa de producción (`aether_interaction.cpp`). No lee el cuadro propio de la ruta HTML directa (`InteractionPreparedFrame`), que hoy solo usan dos pruebas; su destino depende de T1.8. No cobra trabajo ni rechaza por lo que un rasterizador sepa pintar: solo falla por texto sin conformar, datos incoherentes o límites del formato.
 
 Su prueba propia, `aether.resolve` (`native/tests/test_resolve.cpp`), corre en la compilación normal: prepara a mano un cuadro de 22 comandos con todos los tipos del modelo de preparación, lo resuelve y comprueba campo a campo las 11 operaciones, los nodos de transformación y scroll, los recortes en píxeles, la imagen compartida, las posiciones de los glifos y el volcado contra `native/tests/golden/resolve-v1.txt`. También comprueba que un texto sin conformar falla con su motivo y su evento en vez de omitirse.
 
-El núcleo todavía no consume el cuadro resuelto. Para probar el formato contra cuadros reales hay un modo sombra, apagado por defecto: con la opción de CMake `AETHER_RESOLVED_SHADOW=ON`, cada cuadro que entra al rasterizador se resuelve y se valida en paralelo, sin cambiar lo que se pinta. Si el rasterizador acepta un cuadro que el resolvedor no sabe expresar o que no valida, el proceso aborta con el motivo.
+El núcleo todavía no consume el cuadro resuelto. Para probar el formato contra cuadros reales hay un modo sombra, apagado por defecto: con la opción de CMake `AETHER_RESOLVED_SHADOW=ON`, cada cuadro que pasa por la entrada única del núcleo (`render_impl`, `native/src/rendering/software/resolved_shadow.h`) se resuelve y se valida además de pintarse, sin cambiar lo que se pinta. Si el núcleo acepta un cuadro que el resolvedor no sabe expresar o que no valida, el proceso aborta con el motivo.
 
-Resultado en Linux (GCC 13, Release), con las 46 pruebas del render propio en modo sombra:
+Corrección del 13 de diciembre: la primera versión del modo sombra enganchaba solo las tres entradas de `software_renderer.cpp` y dejaba fuera los cuadros de la ruta HTML directa, que llama al núcleo sin pasar por ellas. Las cifras de entonces (1.748 cuadros, 1.720 aceptados) cubrían solo la lista general. Las de abajo cubren todas las rutas.
+
+Resultado en Linux (GCC 13, Release), con las 47 pruebas del render propio y las 4 de interacción en modo sombra (51 pruebas, todas pasan):
 
 | Medida | Valor |
 | --- | --- |
-| Cuadros que entraron al rasterizador | 1.748 |
-| Cuadros aceptados por el rasterizador | 1.720 |
+| Cuadros del tipo común que entraron al núcleo | 2.039 |
+| De ellos, aceptados por el núcleo | 1.836 |
 | Aceptados que no se resolvieron o no validaron | 0 |
 | Cuadros que el resolvedor no tradujo (también rechazados por el rasterizador) | 3 |
-| Operaciones resueltas | 42.450 |
-| Bytes por operación, contando todas las tablas | 193 de media |
+| Cuadros del tipo propio de la ruta HTML directa, que el resolvedor no lee | 48 |
+| Operaciones resueltas | 42.759 |
+| Bytes por operación, contando todas las tablas | 196 de media |
 
 Por escena del benchmark, a 1080p:
 

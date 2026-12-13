@@ -2,6 +2,9 @@
 #include "software_renderer.h"
 #include "shadow_math.h"
 #include "border_math.h"
+#ifdef AETHER_RESOLVED_SHADOW
+#include "resolved_shadow.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <new>
@@ -724,7 +727,7 @@ template<class ClipPolicy,class Storage> Result plan_frame(Storage& storage,cons
 }
 // Segunda pasada: pinta la lista de dibujo sobre la superficie candidata,
 // compone las capas de opacidad y confirma el cuadro.
-template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storage storage,typename Storage::Store& store,const typename Storage::PreparedFrame& frame,
+template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typename Storage::Store& store,const typename Storage::PreparedFrame& frame,
  const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks, prep::Cancellation* cancel) noexcept {
  using Gradient=typename Storage::Gradient;
  const auto started=std::chrono::steady_clock::now();
@@ -1139,5 +1142,14 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
    std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(prepared_at-started).count()),
    std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-prepared_at).count()),image_uses,image_bytes};
  } catch(const std::bad_alloc&) {return {Status::allocation_failed,FrameStatus::ok,index,work};} catch(...) {return storage.unexpected(index,work);}
+}
+// Entrada unica del nucleo para todas las rutas.
+template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storage storage,typename Storage::Store& store,const typename Storage::PreparedFrame& frame,
+ const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks, prep::Cancellation* cancel) noexcept {
+ const Result result=render_frame<ClipPolicy,Storage>(std::move(storage),store,frame,masks,cancel);
+#ifdef AETHER_RESOLVED_SHADOW
+ resolved_shadow::check(store,frame,result);
+#endif
+ return result;
 }
 }
