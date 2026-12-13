@@ -2647,6 +2647,15 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
     add_test(NAME aether.native-surface-span-equivalence-long CONFIGURATIONS Nightly COMMAND aether_native_surface_span_equivalence_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf" 2000 0x5eed1234)
+    # Benchmark del render propio por la ABI publica (roadmap T0.7). La prueba
+    # registrada es una pasada corta para que el benchmark no se rompa; las
+    # medidas se toman a mano con una build Release (ver native/bench/README.md).
+    add_executable(aether_native_surface_render_benchmark tests/benchmark_native_surface_render.c)
+    set_target_properties(aether_native_surface_render_benchmark PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_link_libraries(aether_native_surface_render_benchmark PRIVATE AetherUI::Core Threads::Threads)
+    add_test(NAME aether.native-surface-render-benchmark-smoke COMMAND aether_native_surface_render_benchmark
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf" --frames 2 --size 720p)
 endif()
 # $<TARGET_OBJECTS:...> does not propagate object-library link requirements.
 get_property(surface_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)

@@ -1,0 +1,229 @@
+/* Benchmark del render propio por la ABI publica (roadmap T0.7, primer incremento).
+ *
+ * Compila sin cambios contra main y contra la rama del render propio: si la
+ * cabecera aether_text_host.h existe, mide la ruta general con texto
+ * (aether_surface_render_with_text); si no, mide aether_surface_render y omite
+ * las escenas con texto. Asi las dos lineas base salen del mismo codigo.
+ *
+ * Que mide, por escena y tamano: estilo, layout y construccion de la lista (una
+ * vez, del motor, solo como contexto), primer cuadro en frio, y despues N
+ * cuadros de la misma escena: P50, P95, P99, minimo, maximo y media del render,
+ * P50 de aether_surface_copy_frame, memoria residente y pico del proceso.
+ * Es un repintado completo de una escena que no cambia: todavia no hay etapas
+ * internas (preparacion, resolucion, rasterizado), ni cuenta de asignaciones,
+ * ni escenas animadas; llegan con T1.2 y T2.3.
+ *
+ * Uso:
+ *   aether_native_surface_render_benchmark Regular.ttf Bold.ttf
+ *       [--frames N] [--warmup N] [--scene nombre] [--size 720p|1080p|4k]
+ *       [--reference] [--commit texto]
+ * --warmup (por defecto 10) son cuadros que se pintan y no se cuentan, despues
+ * del primero en frio.
+ * Salida: un documento JSON por stdout. "4k" es 1920x1080 CSS a escala 2
+ * (3840x2160 fisicos). El pico de memoria es del proceso entero: para una cifra
+ * limpia por escena, una ejecucion por escena con --scene y --size.
+ * La memoria solo se mide en Linux; en otros sistemas sale -1. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+#include <aether/aether.h>
+#if defined(__has_include)
+#if __has_include(<aether/aether_text_host.h>)
+#include <aether/aether_contextual_layout.h>
+#include <aether/aether_text_host.h>
+#define BENCH_TEXT 1
+#endif
+#endif
+#ifndef BENCH_TEXT
+#define BENCH_TEXT 0
+#endif
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+static double now_ms(void) {LARGE_INTEGER f,c;QueryPerformanceFrequency(&f);QueryPerformanceCounter(&c);return (double)c.QuadPart*1000.0/(double)f.QuadPart;}
+static double status_mib(const char* key) {(void)key;return -1;}
+static void machine(char* out,size_t n) {snprintf(out,n,"windows");}
+#else
+#include <time.h>
+static double now_ms(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (double)t.tv_sec*1e3+(double)t.tv_nsec/1e6;}
+static double status_mib(const char* key) {
+    FILE* f=fopen("/proc/self/status","r");char line[256];long kb=-1;if(!f)return -1;
+    while(fgets(line,sizeof line,f))if(!strncmp(line,key,strlen(key))){sscanf(line+strlen(key),"%ld",&kb);break;}
+    fclose(f);return kb<0?-1:(double)kb/1024.0;
+}
+static void machine(char* out,size_t n) {
+    FILE* f=fopen("/proc/cpuinfo","r");char line[256];snprintf(out,n,"desconocida");if(!f)return;
+    while(fgets(line,sizeof line,f))if(!strncmp(line,"model name",10)){char* v=strchr(line,':');if(v){v+=2;v[strcspn(v,"\n")]=0;snprintf(out,n,"%s",v);}break;}
+    fclose(f);
+}
+#endif
+#define DIE(...) do{fprintf(stderr,__VA_ARGS__);fprintf(stderr,"\n");exit(2);}while(0)
+#define OK(x) do{aether_status_t s_=(x);if(s_!=AETHER_OK)DIE("estado %d en la linea %d",(int)s_,__LINE__);}while(0)
+
+static aether_text_metrics_t fake_measure(const char* text,const aether_computed_style_t* style,float max_width,void* user) {
+    aether_text_metrics_t m={(float)strlen(text)*8,16,12};(void)style;(void)max_width;(void)user;return m;
+}
+static unsigned char* slurp(const char* path,size_t* n) {
+    FILE* f=fopen(path,"rb");if(!f)DIE("no se puede abrir %s",path);fseek(f,0,SEEK_END);long size=ftell(f);fseek(f,0,SEEK_SET);
+    unsigned char* b=malloc((size_t)size);if(!b||fread(b,1,(size_t)size,f)!=(size_t)size)DIE("no se puede leer %s",path);fclose(f);*n=(size_t)size;return b;
+}
+static int by_value(const void* a,const void* b) {const double x=*(const double*)a,y=*(const double*)b;return x<y?-1:x>y;}
+static double percentile(const double* sorted,int n,double p) {int i=(int)(p*n+0.999999)-1;if(i<0)i=0;if(i>=n)i=n-1;return sorted[i];}
+
+/* ---- Escenas ---------------------------------------------------------------- */
+#define CARD(k,v,d) "<div class='card'><p class='k'>" k "</p><p class='v'>" v "</p><p class='d'>" d "</p><div class='bar'></div></div>"
+#define SHELL(top,cards,panel) "<body><div class='app'><div class='side'><div class='logo'>AetherUI</div><div class='nav'>Inicio</div><div class='nav'>Env\xc3\xados</div><div class='nav on'>Panel</div><div class='nav'>Ajustes</div></div><div class='main'><div class='top'>" top "</div><div class='grid'>" cards "</div><div class='panel'>" panel "</div></div></div></body>"
+#define CARDS CARD("Usuarios activos","12.480","+4,2 % esta semana") CARD("Env\xc3\xados hoy","1.932","Latinoam\xc3\xa9rica: 71 %") CARD("Ingresos","$ 48.210","Comisi\xc3\xb3n media 2,9 %") CARD("Tiempo medio","3 min 12 s","Objetivo: 4 min") CARD("Incidencias","7","2 sin asignar") CARD("Satisfacci\xc3\xb3n","4,8 / 5","1.204 valoraciones")
+#define LOG "<p class='log'>09:41 Pago confirmado por la pasarela. El motor parte las l\xc3\xadneas y el render propio dibuja cada fragmento con sus propios glifos.</p><p class='log'>09:38 Nuevo env\xc3\xado a Bogot\xc3\xa1. Todo en orden: \xc3\xb1, \xc3\xbc y \xc2\xbf tambi\xc3\xa9n se ven.</p>"
+#define P4 LOG LOG LOG LOG
+#define BASE "body{font-family:sans-serif;font-size:14px;color:#e2e8f0}.app{display:flex;height:100vh;background:#0f172a}.side{width:220px;padding:16px;background:#111827;display:flex;flex-direction:column;gap:8px}.logo{height:40px;background:#6366f1;color:#fff;font-weight:700;font-size:18px;padding:8px 12px}.nav{height:36px;background:#1f2937;padding:9px 12px}.nav.on{background:#4f46e5;color:#fff;font-weight:700}.main{flex:1;padding:24px;display:flex;flex-direction:column;gap:16px}.top{height:56px;background:#1e293b;padding:12px 16px}h1{font-size:24px;font-weight:700;color:#fff}h2{font-size:16px;font-weight:700;margin-bottom:8px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.card{height:140px;padding:16px;background:#1e293b}.k{font-size:12px;color:#94a3b8}.v{font-size:28px;font-weight:700;color:#fff}.d{font-size:12px;color:#94a3b8}.bar{height:8px;margin-top:12px;background:#22c55e}.panel{flex:1;background:#1e293b;padding:16px;overflow:hidden}.log{margin-bottom:6px;line-height:20px}"
+typedef struct { const char* name; const char* what; int text; const char* html; const char* css; } BenchScene;
+static const BenchScene scenes[]={
+    {"planos","cajas de color sin texto",0,
+        "<body><div class='app'><div class='side'><div class='logo'></div><div class='nav'></div><div class='nav'></div><div class='nav on'></div><div class='nav'></div></div><div class='main'><div class='top'></div><div class='grid'><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div></div><div class='panel'></div></div></div></body>",
+        BASE},
+    {"sombras","cajas con sombra desenfocada, sin texto",0,
+        "<body><div class='app'><div class='side'><div class='logo'></div><div class='nav'></div><div class='nav'></div><div class='nav on'></div><div class='nav'></div></div><div class='main'><div class='top'></div><div class='grid'><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div></div><div class='panel'></div></div></div></body>",
+        BASE ".card,.top,.panel{box-shadow:0 4px 12px rgba(0,0,0,.4)}"},
+    {"interfaz","interfaz simple con texto",1,SHELL("<h1>Panel de control</h1>",CARDS,"<h2>Registro de eventos</h2>" LOG),BASE},
+    {"panel","panel complejo: radios, trazos, bordes por lado, degradados y texto",1,SHELL("<h1>Panel de control</h1>",CARDS,"<h2>Registro de eventos</h2>" LOG),
+        BASE ".card,.panel,.nav,.logo{border-radius:12px}.bar{border-radius:4px}.card{border:1px solid #334155}.top{background:linear-gradient(90deg,#4f46e5,#06b6d4)}.panel{border-style:solid;border-width:1px 1px 1px 4px;border-color:#334155 #334155 #334155 #22c55e;border-radius:0}.logo{background:linear-gradient(180deg,#818cf8,#4f46e5)}"},
+    {"texto","texto abundante",1,SHELL("<h1>Registro completo</h1>","","<h2>Eventos</h2>" P4 P4 P4 P4 P4 P4),BASE ".grid{display:none}"},
+};
+typedef struct { const char* name; int css_width,css_height; unsigned quarters; } BenchSize;
+static const BenchSize sizes[]={{"720p",1280,720,4},{"1080p",1920,1080,4},{"4k",1920,1080,8}};
+
+typedef struct { aether_doc_t doc; aether_style_runtime_t runtime; aether_style_map_t styles; aether_layout_engine_t engine; aether_layout_result_t layout; aether_display_list_builder_t builder; aether_display_list_t list; double style_ms,layout_ms,list_ms; } Built;
+static Built build(const BenchScene* scene,const BenchSize* size,void* host) {
+    Built b;memset(&b,0,sizeof b);const float w=(float)size->css_width,h=(float)size->css_height;
+    const double t0=now_ms();
+    OK(aether_doc_create(&b.doc));OK(aether_doc_parse_html(b.doc,scene->html));
+    aether_style_runtime_options_t options={0};aether_style_environment_t env={w,h,1,16,0,0,0};int64_t sheet=0;aether_style_update_t* updates=NULL;
+    OK(aether_style_runtime_create(&options,&env,NULL,NULL,&b.runtime));
+    OK(aether_style_runtime_add_stylesheet(b.runtime,"*{margin:0;padding:0;border:0;box-sizing:border-box}html,body,div,p,h1,h2{display:block;}",0,"reset",&sheet,NULL));
+    OK(aether_style_runtime_add_stylesheet(b.runtime,scene->css,2,"consumer",&sheet,NULL));
+    const int32_t count=aether_style_runtime_resolve_subtree(b.runtime,aether_doc_get_document_element(b.doc),&updates);if(count<0)DIE("resolve_subtree");aether_style_updates_free(updates,count);
+    OK(aether_style_runtime_create_resolved_style_map(b.runtime,b.doc,&b.styles));
+    const double t1=now_ms();
+#if BENCH_TEXT
+    if(host) {
+        OK(aether_layout_create(aether_text_host_measure,host,&b.engine));
+        aether_layout_set_contextual_text_measurer(b.engine,aether_text_host_measure_contextual,host);
+        aether_layout_set_text_measure_options(b.engine,AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE);
+        OK(aether_layout_set_font_metrics(b.engine,aether_text_host_font_metrics,host));
+    } else
+#endif
+    OK(aether_layout_create(fake_measure,NULL,&b.engine));
+    OK(aether_layout_layout(b.engine,b.doc,b.styles,w,h,NULL,NULL,&b.layout));
+    const double t2=now_ms();
+#if BENCH_TEXT
+    if(host) {
+        OK(aether_display_list_builder_create(aether_text_host_measure,host,&b.builder));
+        aether_display_list_builder_set_contextual_text_measurer(b.builder,aether_text_host_measure_contextual,host);
+    } else
+#endif
+    OK(aether_display_list_builder_create(fake_measure,NULL,&b.builder));
+    OK(aether_display_list_build(b.builder,b.layout,NULL,&b.list));
+    b.style_ms=t1-t0;b.layout_ms=t2-t1;b.list_ms=now_ms()-t2;(void)host;return b;
+}
+static void destroy(Built* b) {aether_display_list_destroy(b->list);aether_display_list_builder_destroy(b->builder);aether_layout_result_destroy(b->layout);aether_layout_destroy(b->engine);aether_style_map_destroy(b->styles);aether_style_runtime_destroy(b->runtime);aether_doc_destroy(b->doc);}
+
+static unsigned long long last_work;static unsigned last_glyphs;static int last_reason;
+static aether_status_t paint(aether_surface_t surface,aether_display_list_t list,void* host,int reference) {
+#if BENCH_TEXT
+    aether_surface_render_report_t report;memset(&report,0,sizeof report);report.size=sizeof report;
+    const aether_status_t status=aether_surface_render_with_text(surface,list,host,reference?AETHER_SURFACE_RENDER_REFERENCE:0,&report);
+    last_work=report.raster_work;last_glyphs=report.glyphs;last_reason=(int)report.first_issue_reason;return status;
+#else
+    (void)host;(void)reference;last_work=0;last_glyphs=0;last_reason=0;return aether_surface_render(surface,list);
+#endif
+}
+
+int main(int argc,char** argv) {
+    if(argc<3)DIE("uso: %s Regular.ttf Bold.ttf [--frames N] [--warmup N] [--scene nombre] [--size 720p|1080p|4k] [--reference] [--commit texto]",argv[0]);
+    int frames=200,warmup=10,reference=0;const char* only_scene=NULL;const char* only_size=NULL;const char* commit="sin indicar";
+    for(int i=3;i<argc;++i) {
+        if(!strcmp(argv[i],"--frames")&&i+1<argc)frames=atoi(argv[++i]);
+        else if(!strcmp(argv[i],"--warmup")&&i+1<argc)warmup=atoi(argv[++i]);
+        else if(!strcmp(argv[i],"--scene")&&i+1<argc)only_scene=argv[++i];
+        else if(!strcmp(argv[i],"--size")&&i+1<argc)only_size=argv[++i];
+        else if(!strcmp(argv[i],"--commit")&&i+1<argc)commit=argv[++i];
+        else if(!strcmp(argv[i],"--reference"))reference=1;
+        else DIE("argumento desconocido: %s",argv[i]);
+    }
+    if(frames<1||frames>100000||warmup<0||warmup>100000)DIE("--frames o --warmup fuera de rango");
+    void* host=NULL;
+#if BENCH_TEXT
+    {
+        size_t regular_size=0,bold_size=0;unsigned char* regular=slurp(argv[1],&regular_size);unsigned char* bold=slurp(argv[2],&bold_size);
+        aether_text_host_t created=NULL;OK(aether_text_host_create(&created));
+        OK(aether_text_host_add_font(created,"DejaVu Sans",400,regular,regular_size));OK(aether_text_host_add_font(created,"DejaVu Sans",700,bold,bold_size));
+        OK(aether_text_host_add_alias(created,"sans-serif","DejaVu Sans"));host=created;free(regular);free(bold);
+    }
+#else
+    (void)slurp;if(reference)DIE("--reference necesita la ruta general con texto");
+#endif
+    char cpu[160];machine(cpu,sizeof cpu);
+    const uint32_t abi=aether_abi_version();
+    printf("{\n \"herramienta\": \"aether_native_surface_render_benchmark\",\n \"commit\": \"%s\",\n \"abi\": \"%u.%u\",\n \"ruta\": \"%s\",\n \"rasterizado\": \"%s\",\n",commit,
+        (unsigned)AETHER_ABI_VERSION_GET_MAJOR(abi),(unsigned)AETHER_ABI_VERSION_GET_MINOR(abi),BENCH_TEXT?"aether_surface_render_with_text":"aether_surface_render",reference?"referencia pixel a pixel":"por defecto");
+#if defined(__clang__)
+    printf(" \"compilador\": \"clang %d.%d\",\n",__clang_major__,__clang_minor__);
+#elif defined(__GNUC__)
+    printf(" \"compilador\": \"gcc %d.%d\",\n",__GNUC__,__GNUC_MINOR__);
+#elif defined(_MSC_VER)
+    printf(" \"compilador\": \"msvc %d\",\n",_MSC_VER);
+#else
+    printf(" \"compilador\": \"desconocido\",\n");
+#endif
+#ifdef NDEBUG
+    printf(" \"aserciones\": false,\n");
+#else
+    printf(" \"aserciones\": true,\n");
+#endif
+    printf(" \"maquina\": \"%s\",\n \"cuadros\": %d,\n \"calentamiento\": %d,\n \"resultados\": [",cpu,frames,warmup);
+    double* times=malloc(sizeof(double)*(size_t)frames);double copies[9];if(!times)DIE("memoria");
+    int printed=0,matched=0;
+    for(size_t si=0;si<sizeof scenes/sizeof scenes[0];++si) for(size_t zi=0;zi<sizeof sizes/sizeof sizes[0];++zi) {
+        const BenchScene* scene=&scenes[si];const BenchSize* size=&sizes[zi];
+        if((only_scene&&strcmp(only_scene,scene->name))||(only_size&&strcmp(only_size,size->name)))continue;
+        ++matched;
+        printf("%s\n  {\"escena\": \"%s\", \"descripcion\": \"%s\", \"tamano\": \"%s\", \"ancho\": %d, \"alto\": %d",printed++?",":"",scene->name,scene->what,size->name,
+            (int)(size->css_width*size->quarters/4),(int)(size->css_height*size->quarters/4));
+        if(scene->text&&!host){printf(", \"estado\": \"omitida: esta biblioteca no pinta texto en la ruta general\"}");continue;}
+        Built b=build(scene,size,scene->text?host:NULL);
+        aether_surface_t surface=NULL;OK(aether_surface_create_scaled(size->css_width,size->css_height,size->quarters,&surface));
+        double start=now_ms();aether_status_t status=paint(surface,b.list,host,reference);const double first=now_ms()-start;
+        printf(", \"comandos\": %d, \"estilo_ms\": %.3f, \"layout_ms\": %.3f, \"lista_ms\": %.3f",(int)aether_display_list_get_count(b.list),b.style_ms,b.layout_ms,b.list_ms);
+        if(status!=AETHER_OK) {
+            printf(", \"estado\": \"rechazada\", \"codigo\": %d, \"motivo\": %d, \"rechazo_ms\": %.3f}",(int)status,last_reason,first);
+        } else {
+            double sum=0;
+            for(int i=0;i<warmup;++i)if(paint(surface,b.list,host,reference)!=AETHER_OK)DIE("el calentamiento falla");
+            for(int i=0;i<frames;++i){start=now_ms();status=paint(surface,b.list,host,reference);times[i]=now_ms()-start;sum+=times[i];if(status!=AETHER_OK)DIE("el cuadro %d falla con estado %d",i,(int)status);}
+            qsort(times,(size_t)frames,sizeof(double),by_value);
+            aether_surface_frame_info info;memset(&info,0,sizeof info);info.struct_size=sizeof info;OK(aether_surface_copy_frame(surface,&info,NULL,0));
+            unsigned char* pixels=malloc((size_t)info.byte_count);if(!pixels)DIE("memoria");unsigned long checksum=0;
+            for(int i=0;i<9;++i){start=now_ms();OK(aether_surface_copy_frame(surface,&info,pixels,(size_t)info.byte_count));copies[i]=now_ms()-start;}
+            qsort(copies,9,sizeof(double),by_value);
+            for(size_t i=0;i<(size_t)info.byte_count;i+=4099)checksum+=pixels[i];
+            /* Todas las escenas pintan un fondo opaco de lado a lado. Si la esquina inferior
+             * derecha queda transparente, la biblioteca ha ignorado la escala de pantalla y
+             * la medida no es comparable con otra que si llena el cuadro. */
+            const int covers=info.byte_count>=4&&pixels[info.byte_count-1]!=0;
+            free(pixels);
+            printf(", \"estado\": \"ok\", \"primer_cuadro_ms\": %.3f, \"p50_ms\": %.3f, \"p95_ms\": %.3f, \"p99_ms\": %.3f, \"min_ms\": %.3f, \"max_ms\": %.3f, \"media_ms\": %.3f, \"copia_p50_ms\": %.3f, \"trabajo\": %llu, \"glifos\": %u, \"suma_control\": %lu, \"llena_el_cuadro\": %s, \"residente_mib\": %.1f, \"pico_proceso_mib\": %.1f}",
+                first,percentile(times,frames,.50),percentile(times,frames,.95),percentile(times,frames,.99),times[0],times[frames-1],sum/frames,copies[4],last_work,last_glyphs,checksum,covers?"true":"false",status_mib("VmRSS:"),status_mib("VmHWM:"));
+        }
+        OK(aether_surface_destroy(surface));destroy(&b);fflush(stdout);
+    }
+    printf("\n ]\n}\n");free(times);
+#if BENCH_TEXT
+    OK(aether_text_host_destroy(host));
+#endif
+    if(!matched)DIE("ninguna escena o tamano coincide");
+    return 0;
+}

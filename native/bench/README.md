@@ -1,0 +1,74 @@
+# Benchmark del render propio
+
+Herramienta de la tarea T0.7 del roadmap (`docs/render-nativo-roadmap.md`). Mide solo el render propio por la ABI pública; no mide Direct2D ni Cairo, que no se pueden ejecutar desde el núcleo.
+
+## Qué mide
+
+`aether_native_surface_render_benchmark` construye cinco escenas con el motor real (estilo, layout y display list) y las pinta en 720p, 1080p y 4K (1920×1080 CSS a escala 2). Por cada escena y tamaño escribe en JSON:
+
+- tiempo de estilo, layout y construcción de la lista, una vez;
+- primer cuadro en frío;
+- P50, P95, P99, mínimo, máximo y media de los cuadros siguientes, tras un calentamiento;
+- P50 de copiar el cuadro al llamante;
+- trabajo cobrado al presupuesto del rasterizador y glifos pintados;
+- una suma de control de la imagen y si la imagen llena el cuadro;
+- memoria residente y pico del proceso (solo Linux; en otros sistemas vale -1).
+
+Las escenas son: `planos` (cajas de color), `sombras` (cajas con sombra desenfocada), `interfaz` (interfaz simple con texto), `panel` (radios, trazos, bordes por lado, degradados y texto) y `texto` (texto abundante). Una escena rechazada no se mide: se anota su código y su motivo.
+
+El mismo archivo fuente compila contra una biblioteca sin host de texto (por ejemplo `main` en 2f920fb). En ese caso mide `aether_surface_render` y omite las escenas con texto.
+
+## Cómo se ejecuta
+
+```
+cmake -S native -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target aether_native_surface_render_benchmark
+build/aether_native_surface_render_benchmark \
+    native/tests/fixtures/fonts/DejaVuSans.ttf native/tests/fixtures/fonts/DejaVuSans-Bold.ttf \
+    --commit $(git rev-parse --short HEAD) > pasada-1.json
+```
+
+Opciones: `--frames N` (200), `--warmup N` (10), `--scene nombre`, `--size 720p|1080p|4k`, `--reference` (rasterizado píxel a píxel del oráculo) y `--commit etiqueta`.
+
+Para comparar dos salidas:
+
+```
+python3 native/scripts/bench_compare.py pasada-1.json pasada-2.json
+```
+
+Devuelve 1 si alguna medida comparable difiere más del 5 % en P50 (`--limite` lo cambia). No compara una medida si una de las partes no pintó la escena o no llenó el cuadro.
+
+CTest ejecuta una pasada mínima (`aether.native-surface-render-benchmark-smoke`, 2 cuadros en 720p) para que la herramienta no se rompa sin que nadie lo vea. Esa prueba no comprueba tiempos.
+
+## Línea base guardada
+
+`baselines/` contiene dos pasadas de la rama `render-nativo` en c9e3cdd y dos de `main` en 2f920fb, intercaladas, con el mismo fuente del benchmark, Release, GCC 13.3, un núcleo fijado con `taskset`, en una máquina virtual compartida con un Xeon a 2,30 GHz. P50 en milisegundos, pasada 1 / pasada 2:
+
+| Escena | Tamaño | `main` 2f920fb | Rama c9e3cdd |
+|---|---|---|---|
+| planos | 720p | 29,55 / 29,57 | 0,96 / 0,56 |
+| planos | 1080p | 68,52 / 67,80 | 2,14 / 1,22 |
+| planos | 4k | 75,41 / 73,71 (solo un cuarto del cuadro) | 9,10 / 5,57 |
+| sombras | 720p | 48,96 / 48,37 | 4,70 / 4,21 |
+| sombras | 1080p | 107,64 / 107,26 | 8,59 / 7,51 |
+| sombras | 4k | 112,39 / 115,34 (solo un cuarto del cuadro) | 33,16 / 39,76 |
+| interfaz | 720p | no pinta texto | 1,58 / 1,56 |
+| interfaz | 1080p | no pinta texto | 2,75 / 2,79 |
+| interfaz | 4k | no pinta texto | 11,15 / 7,57 |
+| panel | 720p | no pinta texto | 5,03 / 4,79 |
+| panel | 1080p | no pinta texto | 6,67 / 6,17 |
+| panel | 4k | no pinta texto | rechazada (`LIMIT`) |
+| texto | 720p | no pinta texto | 2,77 / 2,75 |
+| texto | 1080p | no pinta texto | 4,13 / 4,11 |
+| texto | 4k | no pinta texto | 11,71 / 12,25 |
+
+P95, P99, primer cuadro, copia y memoria están en los archivos JSON.
+
+## Cómo leer estos números
+
+1. **La línea base no cumple todavía el criterio de repetibilidad de T0.7.** Dos pasadas de `main` difieren menos del 3 %, pero en la rama nueve de catorce medidas difieren más del 5 % y las escenas de cajas planas llegan al 75 %. En diez procesos seguidos la escena `planos` en 720p dio P50 entre 0,55 y 1,09 ms. Las escenas rápidas de la rama están limitadas por el ancho de banda de memoria, que en una máquina virtual compartida depende de los vecinos; `main` es cálculo por píxel y apenas lo nota. La línea base definitiva hay que tomarla en una máquina dedicada.
+2. **La diferencia entre `main` y la rama sí queda fuera del ruido** en las cuatro medidas comparables: entre 30 y 56 veces en cajas planas y entre 10 y 14 veces en sombras, en 720p y 1080p.
+3. **En 4K `main` no es comparable.** La ruta general de `main` ignora la escala de pantalla y pinta solo un cuarto del cuadro, así que su tiempo en 4K es el de 1080p. La rama llena el cuadro.
+4. **La escena `panel` se rechaza en 4K con motivo `LIMIT`.** En 1080p cobra 21 millones de unidades de trabajo y el tope por cuadro es de 50 millones, así que al cuadruplicar los píxeles lo supera. El rechazo es correcto según el contrato actual, pero un panel corriente en 4K tiene que pintarse: queda para T1.3, T2.8 y T4.13.
+5. **Frente a 60 y 120 FPS** (16,6 y 8,3 ms por cuadro, pintando el cuadro completo en un hilo): en 1080p todas las escenas de la rama quedan por debajo de 16,6 ms y solo `sombras` (7,5 a 8,6 ms) roza el límite de 120 FPS; en 4K, `sombras` (33 a 40 ms) no llega a 60 FPS y `texto` (unos 12 ms) no llega a 120 FPS. A esto hay que sumar la copia del cuadro, de 5 a 10 ms en 4K.
+6. Ninguna de estas cifras sirve para declarar una mejora con una sola escena ni con una sola pasada.
