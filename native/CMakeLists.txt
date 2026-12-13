@@ -2669,6 +2669,15 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden" "${CMAKE_CURRENT_BINARY_DIR}/native-surface-golden")
     add_executable(aether_golden_diff tests/aether_golden_diff.c)
     set_target_properties(aether_golden_diff PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    # T1.1: cuadro resuelto (representacion intermedia comun a los backends).
+    # Solo cabeceras: no enlaza el nucleo ni ningun backend.
+    add_executable(aether_resolved_frame_test tests/test_resolved_frame.cpp)
+    target_include_directories(aether_resolved_frame_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(aether_resolved_frame_test PRIVATE -Wall -Wextra -pedantic -Werror)
+    endif()
+    add_test(NAME aether.resolved-frame COMMAND aether_resolved_frame_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/resolved-frame-v1.txt")
 endif()
 # $<TARGET_OBJECTS:...> does not propagate object-library link requirements.
 get_property(surface_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
