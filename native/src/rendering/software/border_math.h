@@ -5,8 +5,10 @@
 namespace aether::rendering::software::border_math {
 namespace p=aether::rendering::preparation;
 struct Point {double x,y;};
+// Funcion de arista compartida por el oraculo (quad) y por el rasterizado por tramos.
+inline double edge(Point a,Point b,double x,double y) noexcept {return (b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x);}
 inline bool quad(const std::array<Point,4>& q,double x,double y) noexcept {
- for(unsigned i=0;i<4;++i){const auto a=q[i],b=q[(i+1)%4];if((b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x)<0)return false;}
+ for(unsigned i=0;i<4;++i)if(edge(q[i],q[(i+1)%4],x,y)<0)return false;
  return true;
 }
 inline double thickness(const p::BorderGroup& g,int side) noexcept {

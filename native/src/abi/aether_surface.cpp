@@ -239,7 +239,7 @@ AETHER_API aether_status_t aether_surface_render_with_text(aether_surface_t surf
         if (status != AETHER_OK) return status;
         if (!list) return AETHER_ERROR_NULL_ARG;
         if (report && report->size != sizeof(*report)) return AETHER_ERROR_INVALID_ARGUMENT;
-        if (flags & ~AETHER_SURFACE_RENDER_LENIENT) return AETHER_ERROR_INVALID_ARGUMENT;
+        if (flags & ~(AETHER_SURFACE_RENDER_LENIENT | AETHER_SURFACE_RENDER_REFERENCE)) return AETHER_ERROR_INVALID_ARGUMENT;
         if (!viewport.width || !viewport.height) return AETHER_ERROR_SUSPENDED;
         namespace g = aether::rendering::general;
         g::Report inner;

@@ -26,10 +26,15 @@ Result render_a8(FrameStore& store,const prep::PreparedFrame& frame,
  return render_kernel::render_impl<render_kernel::FractionalRectA8Clip>(LegacyRenderStorage{},store,frame,&masks,cancel);
 }
 namespace {
-struct GeneralRenderStorage : LegacyRenderStorage { using general_text=void; };
+struct GeneralRenderStorage : LegacyRenderStorage {
+ using general_text=void;
+ bool reference{};
+ bool reference_raster()const noexcept{return reference;}
+};
 }
 Result render_general(FrameStore& store,const prep::PreparedFrame& frame,
- std::span<const std::shared_ptr<const text::GlyphMaskA8>> masks,prep::Cancellation* cancel) noexcept {
- return render_kernel::render_impl<render_kernel::FractionalRectA8Clip>(GeneralRenderStorage{},store,frame,&masks,cancel);
+ std::span<const std::shared_ptr<const text::GlyphMaskA8>> masks,prep::Cancellation* cancel,bool reference) noexcept {
+ GeneralRenderStorage storage;storage.reference=reference;
+ return render_kernel::render_impl<render_kernel::FractionalRectA8Clip>(storage,store,frame,&masks,cancel);
 }
 }

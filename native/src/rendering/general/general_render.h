@@ -9,6 +9,7 @@
 
 namespace aether::rendering::general {
 inline constexpr std::uint32_t lenient_flag = 1u;
+inline constexpr std::uint32_t reference_flag = 2u;
 struct Report {
  std::uint32_t commands{}, text_commands{}, glyphs{}, missing_glyphs{}, degraded{}, dropped{}, retries{};
  std::int32_t first_issue_index{-1}, first_issue_tag{-1};

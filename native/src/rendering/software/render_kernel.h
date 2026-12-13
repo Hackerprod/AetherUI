@@ -10,6 +10,9 @@
 #include <set>
 #include <tuple>
 #include <chrono>
+#include <cstring>
+#include <array>
+#include <concepts>
 namespace aether::rendering::software::render_kernel {
 constexpr std::uint64_t max_work = 50000000;
 struct Rect { double l, t, r, b; };
@@ -79,6 +82,28 @@ template<class Draw> double joint_area(const Draw& d,Rect b,std::uint64_t& sampl
  }
  return (b.r-b.l)*(b.b-b.t)*count/256;
 }
+// Parte (3) del predicado de gradiente: ninguna parada cae estrictamente dentro
+// del rango-t del pixel. Unica fuente de verdad para el oraculo y para los tramos.
+template<class Gradient> struct GradientAxis {
+ const Gradient& g; double length,cx,cy; bool valid;
+ GradientAxis(const Gradient& gradient,Rect gradient_rect) noexcept : g(gradient),
+  length((gradient_rect.r-gradient_rect.l)*std::abs(gradient.direction_x)+(gradient_rect.b-gradient_rect.t)*std::abs(gradient.direction_y)),
+  cx((gradient_rect.l+gradient_rect.r)*.5),cy((gradient_rect.t+gradient_rect.b)*.5),valid(length>0 && std::isfinite(length)) {}
+ double t(double px,double py) const noexcept {return .5+((px-cx)*g.direction_x+(py-cy)*g.direction_y)/length;}
+ double tmin(int x,int y) const noexcept {
+  return t(g.direction_x>=0?double(x):double(x)+1,g.direction_y>=0?double(y):double(y)+1);
+ }
+ double tmax(int x,int y) const noexcept {
+  return t(g.direction_x>=0?double(x)+1:double(x),g.direction_y>=0?double(y)+1:double(y));
+ }
+ bool stop_free(int x,int y) const noexcept {
+  if(!valid)return false;
+  const double lo=tmin(x,y),hi=tmax(x,y);
+  for(const auto& stop:g.stops)
+   if(stop.offset>lo && stop.offset<hi) return false;
+  return true;
+ }
+};
 // Ciclo 03 (§2.2, §2.6): clasificación interior/borde de un píxel de
 // gradiente. Un SOLO predicado, usado por el pre-paso de cargo y por el
 // bucle raster: si ambos divergieran, el presupuesto mentiría.
@@ -98,21 +123,7 @@ template<class Gradient> bool gradient_pixel_interior(
  if(clip.radius!=0 && !central(b,clip)) return false;
  // (3) Ninguna parada estrictamente dentro del rango-t del píxel.
  // t es afín: el rango sobre el píxel está en dos esquinas opuestas.
- const double length=(gradient_rect.r-gradient_rect.l)*std::abs(g.direction_x)+
-                     (gradient_rect.b-gradient_rect.t)*std::abs(g.direction_y);
- if(!(length>0) || !std::isfinite(length)) return false;
- const double cx=(gradient_rect.l+gradient_rect.r)*.5,cy=(gradient_rect.t+gradient_rect.b)*.5;
- const auto t=[&](double px,double py) {
-  return .5+((px-cx)*g.direction_x+(py-cy)*g.direction_y)/length;
- };
- const double xlo=g.direction_x>=0?double(x):double(x)+1;
- const double xhi=g.direction_x>=0?double(x)+1:double(x);
- const double ylo=g.direction_y>=0?double(y):double(y)+1;
- const double yhi=g.direction_y>=0?double(y)+1:double(y);
- const double tmin=t(xlo,ylo),tmax=t(xhi,yhi);
- for(const auto& stop:g.stops)
-  if(stop.offset>tmin && stop.offset<tmax) return false;
- return true;
+ return GradientAxis<Gradient>(g,gradient_rect).stop_free(x,y);
 }
 // Inputs already clipped to the viewport, so integer products are <=8192^2.
 inline std::uint64_t pixel_count(Rect r) noexcept {
@@ -141,6 +152,8 @@ inline double area(Rect r, int x, int y) noexcept {
  return w*h;
 }
 inline unsigned byte(double v) noexcept {return unsigned(std::floor(v*255+0.5));}
+// Igual que byte() para v en [0,1]: ahi floor(v*255+0.5) es truncar un valor >= 0.5.
+inline unsigned unit_byte(double v) noexcept {return unsigned(v*255+0.5);}
 inline unsigned mul(unsigned a,unsigned b) noexcept {return (a*b+127)/255;}
 inline Result failed(FrameStatus s) noexcept {
  return {s==FrameStatus::allocation_failed?Status::allocation_failed:Status::frame_failed,s};
@@ -190,11 +203,126 @@ inline unsigned filtered_a8(unsigned mask,Rect pixel_intersection) noexcept {
  const double coverage=std::clamp((pixel_intersection.r-pixel_intersection.l)*(pixel_intersection.b-pixel_intersection.t),0.0,1.0);
  return static_cast<unsigned>(std::clamp(std::floor(mask*coverage+0.5),0.0,255.0));
 }
+// ---- Rasterizado por tramos (exacto) -----------------------------------------
+// El bucle de composicion es un oraculo pixel a pixel: correcto, pero ~20 ns por
+// pixel incluso en el interior de un rectangulo opaco. Estos ayudantes calculan,
+// por fila, los tramos de pixeles cuyo resultado se conoce sin evaluar el cuerpo
+// de referencia (cobertura exactamente 1, exactamente 0, o un color constante) y
+// los pintan en bloque. Todo lo demas (bordes fraccionarios, esquinas, pixeles
+// muestreados) sigue pasando por el cuerpo de referencia sin cambios, asi que el
+// resultado es identico byte a byte y los contadores de muestreo no varian.
+// Un Storage que declara reference_raster() puede pedir solo el oraculo.
+template<class S> concept ReferenceRasterStorage = requires(const S& s){ {s.reference_raster()} -> std::convertible_to<bool>; };
+template<class S> bool span_raster(const S& s) noexcept {
+ if constexpr(ReferenceRasterStorage<S>) return !s.reference_raster(); else {(void)s;return true;}
+}
+struct Span { int a,b; };
+inline bool some(Span s) noexcept {return s.a<s.b;}
+inline Span meet(Span s,double a,double b) noexcept {
+ const double lo=std::max(double(s.a),a),hi=std::min(double(s.b),b);
+ if(!(lo<hi))return {0,0};
+ return {int(lo),int(hi)};
+}
+// Pixeles [x,x+1) de la fila y contenidos por completo en r: para ellos
+// intersect(r,pixel) es el pixel entero y area(r,x,y) es exactamente 1.
+inline Span full_pixels(Rect r,int y,Span within) noexcept {
+ if(!(double(y)>=r.t && double(y)+1<=r.b))return {0,0};
+ return meet(within,std::ceil(r.l),std::floor(r.r));
+}
+// Pixeles enteros de la fila y para los que central(pixel,{o,radius}) es cierto
+// (el mismo predicado de banda central que usa rounded_area).
+inline Span central_pixels(Rect o,double radius,int y,Span within) noexcept {
+ if(double(y)>=o.t+radius && double(y)+1<=o.b-radius)return within;
+ return meet(within,std::ceil(o.l+radius),std::floor(o.r-radius));
+}
+// p = src + p*(255-sa), con src ya premultiplicado y src[c] <= sa.
+inline void blend_pixel(std::uint8_t* p,unsigned c0,unsigned c1,unsigned c2,unsigned sa) noexcept {
+ const unsigned inv=255-sa;
+ p[0]=std::uint8_t(c0+mul(p[0],inv));p[1]=std::uint8_t(c1+mul(p[1],inv));
+ p[2]=std::uint8_t(c2+mul(p[2],inv));p[3]=std::uint8_t(sa+mul(p[3],inv));
+}
+inline void blend_span(std::uint8_t* p,int n,unsigned c0,unsigned c1,unsigned c2,unsigned sa) noexcept {
+ if(sa==0)return; // src <= sa == 0: p*255/255 == p
+ if(sa==255) {
+  const std::uint8_t px[4]{std::uint8_t(c0),std::uint8_t(c1),std::uint8_t(c2),255};
+  for(int i=0;i<n;++i)std::memcpy(p+std::size_t(i)*4,px,4);
+  return;
+ }
+ for(int i=0;i<n;++i)blend_pixel(p+std::size_t(i)*4,c0,c1,c2,sa);
+}
+// Tramos de la fila y dentro de `within` donde stop_free es FALSO. tmin y tmax
+// son monotonas en x (cada operacion en coma flotante lo es), asi que para cada
+// parada el conjunto {tmin<s} y el conjunto {tmax>s} son un prefijo y un sufijo
+// de la fila, y sus fronteras se hallan por biseccion con las mismas funciones
+// que evalua el oraculo. Devuelve -1 si no cabe en `capacity` (se usa el oraculo).
+template<class Gradient> int gradient_blocked(const GradientAxis<Gradient>& axis,int y,Span within,Span* out,int capacity) noexcept {
+ if(!axis.valid){if(capacity<1)return -1;out[0]=within;return 1;}
+ const bool rising=axis.g.direction_x>=0;
+ int n=0;
+ for(const auto& stop:axis.g.stops) {
+  const double s=stop.offset;
+  // first: menor x en [a,b] tal que pred(x) deja de cumplirse (prefijo cierto).
+  const auto prefix_end=[&](auto&& pred){int lo=within.a,hi=within.b;while(lo<hi){const int mid=lo+(hi-lo)/2;if(pred(mid))lo=mid+1;else hi=mid;}return lo;};
+  int a,b;
+  if(rising) {
+   // tmin creciente: {tmin<s} es prefijo [within.a,u). tmax creciente: {tmax>s} es sufijo [v,within.b).
+   const int u=prefix_end([&](int x){return axis.tmin(x,y)<s;});
+   const int v=prefix_end([&](int x){return !(axis.tmax(x,y)>s);});
+   a=v;b=u;
+  } else {
+   // decrecientes: {tmin<s} es sufijo [u,within.b), {tmax>s} es prefijo [within.a,v).
+   const int u=prefix_end([&](int x){return !(axis.tmin(x,y)<s);});
+   const int v=prefix_end([&](int x){return axis.tmax(x,y)>s;});
+   a=u;b=v;
+  }
+  if(a>=b)continue;
+  if(n==capacity)return -1;
+  out[n++]={a,b};
+ }
+ // Orden por inicio y fusion (n pequeno).
+ for(int i=1;i<n;++i){const Span k=out[i];int j=i-1;while(j>=0&&out[j].a>k.a){out[j+1]=out[j];--j;}out[j+1]=k;}
+ int m=0;
+ for(int i=0;i<n;++i){if(m&&out[i].a<=out[m-1].b)out[m-1].b=std::max(out[m-1].b,out[i].b);else out[m++]=out[i];}
+ return m;
+}
+// Tramo de la fila y que cumple las partes (1) y (2) del predicado de gradiente.
+inline Span gradient_span(Rect r,Rect original,double radius,CurvedClip clip,int y,Span within) noexcept {
+ Span s=full_pixels(r,y,within);
+ if(some(s)&&radius!=0)s=central_pixels(original,radius,y,s);
+ if(some(s)&&clip.radius!=0)s=central_pixels(clip.original,clip.radius,y,s);
+ return s;
+}
+// Lado unico que posee las 256 muestras de un pixel entero de un BorderGroup.
+// Las funciones de arista son monotonas en x y en y por separado, asi que su
+// minimo y su maximo sobre la rejilla de muestras se alcanzan en las 4 muestras
+// extremas. Devuelve el lado (0..3), -1 si ninguna muestra pertenece a un lado, o
+// -2 si el pixel es mixto (lo resuelve el oraculo).
+inline int uniform_border_owner(const prep::BorderGroup& g,double x0,double x1,double y0,double y1) noexcept {
+ const auto o=g.outer,i=g.inner;
+ const border_math::Point a[]{ {o.x,o.y},{double(o.x)+o.width,o.y},{double(o.x)+o.width,double(o.y)+o.height},{o.x,double(o.y)+o.height} };
+ const border_math::Point b[]{ {i.x,i.y},{double(i.x)+i.width,i.y},{double(i.x)+i.width,double(i.y)+i.height},{i.x,double(i.y)+i.height} };
+ const double xs[]{x0,x1},ys[]{y0,y1};
+ for(int s=0;s<4;++s) if(border_math::thickness(g,s)>0) {
+  const std::array<border_math::Point,4> q{a[s],a[(s+1)%4],b[(s+1)%4],b[s]};
+  bool all_in=true,all_out=false;
+  for(unsigned e=0;e<4;++e) {
+   const auto p0=q[e],p1=q[(e+1)%4];
+   bool every=true,none=true; // every: >=0 en las 4 esquinas; none: <0 en las 4
+   for(double py:ys)for(double px:xs){const bool neg=border_math::edge(p0,p1,px,py)<0;if(neg)every=false;else none=false;}
+   if(!every)all_in=false;
+   if(none)all_out=true;
+  }
+  if(all_in)return s;
+  if(!all_out)return -2;
+ }
+ return -1;
+}
 template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storage storage,typename Storage::Store& store,const typename Storage::PreparedFrame& frame,
  const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks, prep::Cancellation* cancel) noexcept {
  using Mask=typename Storage::Mask;using Font=typename Storage::Font;using Text=typename Storage::Text;using Gradient=typename Storage::Gradient;
  using Draw=DrawData<Mask,Gradient>;
  const auto started=std::chrono::steady_clock::now();
+ const bool spans=span_raster(storage);
  Viewport v;
  if(auto s=store.current_viewport(v);s!=FrameStatus::ok) return failed(s);
  if(v.dpi!=1 && v.dpi!=1.25 && v.dpi!=1.5 && v.dpi!=2) return {Status::unsupported};
@@ -298,9 +426,26 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
     {
      const int x0=int(std::floor(r.l)),x1=int(std::ceil(r.r));
      const int y0=int(std::floor(r.t)),y1=int(std::ceil(r.b));
-     for(int y=y0;y<y1;++y) for(int x=x0;x<x1;++x)
-      if(gradient_pixel_interior(r,original,radius,curve,*fill,gradient_rect,x,y))++interior;
-      else ++border;
+     if(!spans) {
+      for(int y=y0;y<y1;++y) for(int x=x0;x<x1;++x)
+       if(gradient_pixel_interior(r,original,radius,curve,*fill,gradient_rect,x,y))++interior;
+       else ++border;
+     } else {
+      // Mismo recuento que el oraculo, por tramos: interior = tramo (1)(2) menos
+      // los intervalos donde una parada cae dentro del pixel.
+      const GradientAxis<Gradient> axis(*fill,gradient_rect);
+      const std::uint64_t columns=x1>x0?std::uint64_t(x1-x0):0;
+      for(int y=y0;y<y1;++y) {
+       std::uint64_t row=0;
+       const Span s=gradient_span(r,original,radius,curve,y,{x0,x1});
+       if(some(s)) {
+        Span blocked[16];const int n=gradient_blocked(axis,y,s,blocked,16);
+        if(n<0){for(int x=s.a;x<s.b;++x)if(axis.stop_free(x,y))++row;}
+        else {row=std::uint64_t(s.b-s.a);for(int i=0;i<n;++i)row-=std::uint64_t(blocked[i].b-blocked[i].a);}
+       }
+       interior+=row;border+=columns-row;
+      }
+     }
     }
     if(!charge(work,interior,1)||!charge(work,border,256*8))return {Status::limit_exceeded,FrameStatus::ok,index,work};
     if(!empty(r)) {
@@ -584,23 +729,41 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
    }
    const auto root_pixels=pixels;
    auto alphas=storage.template vector<unsigned>();alphas.reserve(max_layer_depth);
-   for(const auto& draw:draws) {
+   // Caja de lo que se pinta dentro de cada capa de opacidad. Fuera de ella la
+   // capa vale 0 y componerla es la identidad, asi que basta limpiar y componer
+   // la caja. El oraculo limpia y compone la superficie entera.
+   int layer_boxes[9][4]{};
+   for(std::size_t draw_index=0;draw_index<draws.size();++draw_index) {
+    const auto& draw=draws[draw_index];
     index=draw.index;
     if(cancelled(cancel)) return {Status::cancelled,FrameStatus::ok,index,work};
     if(draw.layer_event==1) {
+     int* box=layer_boxes[std::min<std::size_t>(alphas.size(),8)];
+     box[0]=0;box[1]=0;box[2]=v.width;box[3]=v.height;
+     if(spans) {
+      double l=v.width,t=v.height,right=0,bottom=0;std::size_t depth=1;
+      for(std::size_t k=draw_index+1;k<draws.size()&&depth>0;++k) {
+       const auto& d=draws[k];
+       if(d.layer_event==1)++depth;else if(d.layer_event==-1)--depth;
+       else {l=std::min(l,d.rect.l);t=std::min(t,d.rect.t);right=std::max(right,d.rect.r);bottom=std::max(bottom,d.rect.b);}
+      }
+      box[0]=std::clamp(int(std::floor(l)),0,int(v.width));box[1]=std::clamp(int(std::floor(t)),0,int(v.height));
+      box[2]=std::clamp(int(std::ceil(right)),box[0],int(v.width));box[3]=std::clamp(int(std::ceil(bottom)),box[1],int(v.height));
+     }
      pixels=layers[alphas.size()];alphas.push_back(byte(draw.layer_opacity));
-     for(int y=0;y<v.height;++y){
+     for(int y=box[1];y<box[3];++y){
       if(cancelled(cancel))return {Status::cancelled,FrameStatus::ok,index,work};
-      std::fill_n(pixels.data()+std::size_t(y)*stride,stride,std::uint8_t(0));
+      std::fill_n(pixels.data()+std::size_t(y)*stride+std::size_t(box[0])*4,std::size_t(box[2]-box[0])*4,std::uint8_t(0));
      }
      continue;
     }
     if(draw.layer_event==-1) {
      const auto source=pixels;const auto opacity=alphas.back();alphas.pop_back();
+     const int* box=layer_boxes[std::min<std::size_t>(alphas.size(),8)];
      pixels=alphas.empty()?root_pixels:std::span<std::uint8_t>(layers[alphas.size()-1]);
-     for(int y=0;y<v.height;++y){
+     for(int y=box[1];y<box[3];++y){
       if(cancelled(cancel))return {Status::cancelled,FrameStatus::ok,index,work};
-      for(int x=0;x<v.width;++x){
+      for(int x=box[0];x<box[2];++x){
        const auto offset=std::size_t(y)*stride+std::size_t(x)*4;
        const unsigned alpha=mul(source[offset+3],opacity),inv=255-alpha;
        for(int c=0;c<4;++c)pixels[offset+c]=std::uint8_t(mul(source[offset+c],opacity)+mul(pixels[offset+c],inv));
@@ -620,8 +783,11 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
       for(int i=first;i<last;++i) {
        if(cancelled(cancel)) return Status::cancelled;
        const double lo=std::max(double(i),low),hi=std::min(double(i)+1,high);
-       const double all=shadow_math::integral(lo,hi,a,b,draw.sigma);
-       const double part=shadow_math::integral(std::max(lo,el),std::min(hi,eh),a,b,draw.sigma);
+       // Por tramos: muy dentro de la caja la integral vale lo mismo sin evaluar
+       // erfc, y si el pixel cae entero bajo la caja excluida, part es all.
+       const double plo=std::max(lo,el),phi=std::min(hi,eh);
+       const double all=spans?shadow_math::integral_deep(lo,hi,a,b,draw.sigma):shadow_math::integral(lo,hi,a,b,draw.sigma);
+       const double part=spans?(plo==lo&&phi==hi?all:shadow_math::integral_deep(plo,phi,a,b,draw.sigma)):shadow_math::integral(plo,phi,a,b,draw.sigma);
        if(!shadow_math::bounded(all,hi-lo) || !shadow_math::bounded(part,all)) return Status::numeric_error;
        values[i-first]=std::clamp(all,0.0,hi-lo);excluded[i-first]=std::clamp(part,0.0,values[i-first]);
       }
@@ -634,9 +800,8 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
     const bool fractional_mask=std::is_same_v<ClipPolicy,FractionalRectA8Clip> && draw.mask && !integral_rect(draw.rect);
     const unsigned alpha=byte(draw.color.a);
     const unsigned channels[]{byte(draw.color.b),byte(draw.color.g),byte(draw.color.r)};
-    for(int y=y0;y<y1;++y) {
-     if(cancelled(cancel)) return {Status::cancelled,FrameStatus::ok,index,work};
-     for(int x=x0;x<x1;++x) {
+    // Cuerpo de referencia (oraculo): un pixel, exactamente como siempre.
+    const auto pixel=[&](int x,int y)->Status {
       const auto b=intersect(r,{double(x),double(y),double(x)+1,double(y)+1});
       if(draw.gradient) {
        double sums[4]{};
@@ -659,7 +824,7 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
        const unsigned sa=byte(std::clamp(sums[3]*scale,0.0,1.0)),inv=255-sa;
        auto* p=pixels.data()+std::size_t(y)*stride+std::size_t(x)*4;
        for(int c=0;c<3;++c)p[c]=std::uint8_t(std::min(sa,byte(std::clamp(sums[c]*scale,0.0,1.0)))+mul(p[c],inv));
-       p[3]=std::uint8_t(sa+mul(p[3],inv));continue;
+       p[3]=std::uint8_t(sa+mul(p[3],inv));return Status::ok;
       }
       if(draw.mask) {
        const auto& m=*draw.mask;
@@ -680,10 +845,10 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
        const unsigned sa=mul(alpha,mask),inv=255-sa;
        auto* p=pixels.data()+std::size_t(y)*stride+std::size_t(x)*4;
        for(int c=0;c<3;++c)p[c]=std::uint8_t(mul(channels[c],sa)+mul(p[c],inv));
-       p[3]=std::uint8_t(sa+mul(p[3],inv));continue;
+       p[3]=std::uint8_t(sa+mul(p[3],inv));return Status::ok;
       }
       if(draw.border) {
-       if(b.l>=draw.inner_original.l && b.r<=draw.inner_original.r && b.t>=draw.inner_original.t && b.b<=draw.inner_original.b)continue;
+       if(b.l>=draw.inner_original.l && b.r<=draw.inner_original.r && b.t>=draw.inner_original.t && b.b<=draw.inner_original.b)return Status::ok;
        double sums[4]{};
        for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
         const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
@@ -698,12 +863,12 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
        const unsigned sa=byte(std::clamp(sums[3]*scale,0.0,1.0)),inv=255-sa;
        auto* p=pixels.data()+std::size_t(y)*stride+std::size_t(x)*4;
        for(int c=0;c<3;++c)p[c]=std::uint8_t(std::min(sa,byte(std::clamp(sums[c]*scale,0.0,1.0)))+mul(p[c],inv));
-       p[3]=std::uint8_t(sa+mul(p[3],inv));continue;
+       p[3]=std::uint8_t(sa+mul(p[3],inv));return Status::ok;
       }
       double covered;
       if(draw.shadow) {
-       covered=scratch[x-x0]*scratch[2*nx+y-y0]-scratch[nx+x-x0]*scratch[2*nx+ny+y-y0];
-       if(!shadow_math::bounded(covered,1))return {Status::numeric_error,FrameStatus::ok,index,work};
+       covered=shadow_math::cover(scratch[x-x0],scratch[2*nx+y-y0],scratch[nx+x-x0],scratch[2*nx+ny+y-y0]);
+       if(!shadow_math::bounded(covered,1))return Status::numeric_error;
       } else if(draw.clip.radius>0 && !central(b,draw.clip)) {
        covered=joint_area(draw,b,joint_sampled_pixels);
       } else {
@@ -744,14 +909,189 @@ template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storag
        auto* p=pixels.data()+std::size_t(y)*stride+std::size_t(x)*4;
        for(int c=0;c<3;++c)p[c]=std::uint8_t(std::min(sA,byte(sample[c]/255.0*op*cov))+mul(p[c],inv));
        p[3]=std::uint8_t(sA+mul(p[3],inv));
-       continue;
+       return Status::ok;
       }
       const unsigned coverage=byte(std::clamp(covered,0.0,1.0));
       const unsigned sa=mul(alpha,coverage),inv=255-sa;
       auto* p=pixels.data()+std::size_t(y)*stride+std::size_t(x)*4;
       for(int c=0;c<3;++c) p[c]=std::uint8_t(mul(channels[c],sa)+mul(p[c],inv));
       p[3]=std::uint8_t(sa+mul(p[3],inv));
+      return Status::ok;
+    };
+    const Span whole{x0,x1};
+    const bool coverage_draw=!draw.gradient&&!draw.mask&&!draw.border&&!draw.shadow&&!draw.image;
+    // Cobertura 255: sa=mul(alpha,255) y los canales premultiplicados por sa.
+    const unsigned full_sa=mul(alpha,255u);
+    const unsigned full[]{mul(channels[0],full_sa),mul(channels[1],full_sa),mul(channels[2],full_sa)};
+    struct SideColor {bool ready{};unsigned c[3]{},sa{};} side_colors[4];
+    constexpr std::size_t column_capacity=1024;
+    unsigned column_color[column_capacity][4];unsigned char column_known[column_capacity];
+    const bool by_column=spans&&draw.gradient&&draw.gradient->direction_y==0;
+    if(by_column)std::memset(column_known,0,sizeof column_known);
+    for(int y=y0;y<y1;++y) {
+     if(cancelled(cancel)) return {Status::cancelled,FrameStatus::ok,index,work};
+     int x=x0;
+     auto* const row=pixels.data()+std::size_t(y)*stride;
+     Status failure=Status::ok;
+     // Pixeles [x,end) por el oraculo.
+     const auto until=[&](int end){for(;x<end;++x){failure=pixel(x,y);if(failure!=Status::ok)return false;}return true;};
+     if(spans) {
+      if(coverage_draw) {
+       // Relleno o trazo. Pixel entero, fuera de esquinas: area exterior 1.
+       Span f=full_pixels(r,y,whole);
+       if(some(f)&&draw.clip.radius>0)f=central_pixels(draw.clip.original,draw.clip.radius,y,f);
+       if(some(f)&&draw.radius>0)f=central_pixels(draw.original,draw.radius,y,f);
+       if(some(f)) {
+        const Rect in=draw.inner;
+        Span segments[3];bool solid[3];int count=0;
+        const auto add=[&](Span s,bool is_solid){if(some(s)){segments[count]=s;solid[count]=is_solid;++count;}};
+        if(!(in.r>in.l && in.b>in.t && in.b>double(y) && in.t<double(y)+1)) add(f,true); // el hueco no toca la fila: area interior 0
+        else {
+         add(meet(f,double(f.a),std::floor(in.l)),true);          // a la izquierda del hueco
+         Span hole=full_pixels(in,y,f);                           // dentro del hueco: 1-1=0, no pinta
+         if(some(hole)&&draw.inner_radius>0)hole=central_pixels(draw.inner_original,draw.inner_radius,y,hole);
+         add(hole,false);
+         add(meet(f,std::ceil(in.r),double(f.b)),true);           // a la derecha del hueco
+        }
+        for(int k=0;k<count;++k) {
+         if(!until(segments[k].a))break;
+         if(solid[k])blend_span(row+std::size_t(segments[k].a)*4,segments[k].b-segments[k].a,full[0],full[1],full[2],full_sa);
+         x=segments[k].b;
+        }
+       }
+      } else if(draw.mask) {
+       // Glifo. En pixeles enteros el filtro fraccionario es la identidad.
+       Span f=full_pixels(r,y,whole);
+       if(some(f)&&draw.clip.radius>0)f=central_pixels(draw.clip.original,draw.clip.radius,y,f);
+       if(some(f)&&until(f.a)) {
+        const auto& m=*draw.mask;
+        const std::size_t base=std::size_t(double(y)-draw.original.t)*m.stride+std::size_t(double(f.a)-draw.original.l);
+        auto* p=row+std::size_t(f.a)*4;
+        for(int i=0;i<f.b-f.a;++i,p+=4) {
+         const unsigned mask=m.bytes[base+std::size_t(i)];
+         if(!mask)continue;
+         const unsigned sa=mul(alpha,mask);
+         if(sa)blend_pixel(p,mul(channels[0],sa),mul(channels[1],sa),mul(channels[2],sa),sa);
+        }
+        x=f.b;
+       }
+      } else if(draw.shadow) {
+       // Sombra separable: la misma aritmetica, sin el recorte por pixel.
+       const double row_all=scratch[2*nx+std::size_t(y-y0)],row_excluded=scratch[2*nx+ny+std::size_t(y-y0)];
+       auto* p=row+std::size_t(x0)*4;
+       for(;x<x1;++x,p+=4) {
+        const double covered=shadow_math::cover(scratch[std::size_t(x-x0)],row_all,scratch[nx+std::size_t(x-x0)],row_excluded);
+        if(!shadow_math::bounded(covered,1)){failure=Status::numeric_error;break;}
+        if(!(covered>0))continue; // cobertura 0: sa=0, no pinta
+        const unsigned sa=mul(alpha,unit_byte(std::min(covered,1.0)));
+        if(sa)blend_pixel(p,mul(channels[0],sa),mul(channels[1],sa),mul(channels[2],sa),sa);
+       }
+      } else if(draw.gradient) {
+       // Gradiente: pixeles interiores (una muestra en el centro) por tramos.
+       const Span s=gradient_span(r,draw.original,draw.radius,draw.clip,y,whole);
+       const GradientAxis<Gradient> axis(*draw.gradient,draw.gradient_rect);
+       Span blocked[17];const int n=some(s)?gradient_blocked(axis,y,s,blocked,16):0;
+       // Pixel de borde (esquina, canto fraccionario o parada dentro del pixel):
+       // las mismas 256 muestras en el mismo orden. Con el eje del gradiente
+       // vertical la muestra solo depende de la subfila, y con el eje horizontal
+       // solo de la subcolumna, asi que se calculan 16 en vez de 256.
+       const bool vertical=draw.gradient->direction_x==0,horizontal=draw.gradient->direction_y==0;
+       double row_sample[16][4];unsigned row_known=0;
+       const auto edge=[&](int ex) {
+        const auto b=intersect(r,{double(ex),double(y),double(ex)+1,double(y)+1});
+        double sums[4]{};
+        double column_sample[16][4];unsigned column_known_bits=0;
+        for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx) {
+         const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
+         if(!contains(draw.original,draw.radius,px,py) ||
+            (draw.clip.radius>0&&!contains(draw.clip.original,draw.clip.radius,px,py)))continue;
+         const double* sample;
+         if(vertical) {
+          if(!(row_known>>sy&1u)){gradient_sample(*draw.gradient,draw.gradient_rect,px,py,row_sample[sy]);row_known|=1u<<sy;}
+          sample=row_sample[sy];
+         } else {
+          if(!(column_known_bits>>sx&1u)){gradient_sample(*draw.gradient,draw.gradient_rect,px,py,column_sample[sx]);column_known_bits|=1u<<sx;}
+          sample=column_sample[sx];
+         }
+         for(int c=0;c<4;++c)sums[c]+=sample[c];
+        }
+        const double scale=(b.r-b.l)*(b.b-b.t)/256;
+        const unsigned sa=byte(std::clamp(sums[3]*scale,0.0,1.0)),inv=255-sa;
+        auto* p=row+std::size_t(ex)*4;
+        for(int c=0;c<3;++c)p[c]=std::uint8_t(std::min(sa,byte(std::clamp(sums[c]*scale,0.0,1.0)))+mul(p[c],inv));
+        p[3]=std::uint8_t(sa+mul(p[3],inv));
+       };
+       // Pixeles de borde [x,end): por la via corta si el eje esta alineado.
+       const auto edges=[&](int end){if(!(vertical||horizontal)||n<0)return until(end);for(;x<end;++x)edge(x);return true;};
+       if(some(s)) {
+        if(n>=0) {
+         blocked[n]={s.b,s.b};
+         const auto color=[&](int gx,unsigned* out) {
+          // Con direccion horizontal pura el color solo depende de la columna.
+          const std::size_t slot=std::size_t(gx-x0);
+          if(by_column&&slot<column_capacity&&column_known[slot]){std::memcpy(out,column_color[slot],sizeof column_color[slot]);return;}
+          double sample[4],sums[4];gradient_sample(*draw.gradient,draw.gradient_rect,gx+.5,y+.5,sample);
+          for(int c=0;c<4;++c)sums[c]=sample[c]*256;
+          const double scale=1.0*1.0/256;
+          out[3]=unit_byte(std::clamp(sums[3]*scale,0.0,1.0));
+          for(int c=0;c<3;++c)out[c]=std::min(out[3],unit_byte(std::clamp(sums[c]*scale,0.0,1.0)));
+          if(by_column&&slot<column_capacity){std::memcpy(column_color[slot],out,sizeof column_color[slot]);column_known[slot]=1;}
+         };
+         int from=s.a;
+         for(int k=0;k<=n;++k) {
+          const Span run{from,blocked[k].a};
+          from=blocked[k].b;
+          if(!some(run))continue;
+          if(!edges(run.a))break;
+          unsigned c[4];
+          if(draw.gradient->direction_x==0) {
+           // t no depende de x: un color para todo el tramo.
+           color(run.a,c);blend_span(row+std::size_t(run.a)*4,run.b-run.a,c[0],c[1],c[2],c[3]);
+          } else {
+           auto* p=row+std::size_t(run.a)*4;
+           for(int gx=run.a;gx<run.b;++gx,p+=4){color(gx,c);blend_pixel(p,c[0],c[1],c[2],c[3]);}
+          }
+          x=run.b;
+         }
+        }
+       }
+       if(failure==Status::ok)edges(x1);
+      } else if(draw.border) {
+       // Bordes por lado: se salta el hueco y, donde las 256 muestras son de un
+       // mismo lado solido, se pinta su color (la misma suma de 256 terminos).
+       const Span f=full_pixels(r,y,whole);
+       if(some(f)&&until(f.a)) {
+        const Span hole=full_pixels(draw.inner_original,y,f);
+        const auto& io=draw.inner_original;
+        const double sy0=double(y)+(0+.5)*1.0/16,sy1=double(y)+(15+.5)*1.0/16;
+        while(x<f.b) {
+         if(some(hole)&&x>=hole.a&&x<hole.b){x=hole.b;continue;}
+         const double sx0=double(x)+(0+.5)*1.0/16,sx1=double(x)+(15+.5)*1.0/16;
+         int side=-2;
+         if(empty(io)||sx1<io.l||sx0>io.r||sy1<io.t||sy0>io.b)
+          side=uniform_border_owner(*draw.border,sx0-draw.displacement_x,sx1-draw.displacement_x,sy0-draw.displacement_y,sy1-draw.displacement_y);
+         if(side>=0&&draw.border->sides[side].present&&draw.border->sides[side].style!=AETHER_BORDER_STYLE_SOLID)side=-2;
+         if(side==-2){failure=pixel(x,y);if(failure!=Status::ok)break;++x;continue;}
+         if(side>=0&&draw.border->sides[side].present) {
+          auto& memo=side_colors[side];
+          if(!memo.ready) {
+           const auto& sd=draw.border->sides[side];
+           double sums[4]{};
+           for(int k=0;k<256;++k){const double a=sd.color.a;sums[0]+=sd.color.b*a;sums[1]+=sd.color.g*a;sums[2]+=sd.color.r*a;sums[3]+=a;}
+           const double scale=1.0*1.0/256;
+           memo.sa=byte(std::clamp(sums[3]*scale,0.0,1.0));
+           for(int c=0;c<3;++c)memo.c[c]=std::min(memo.sa,byte(std::clamp(sums[c]*scale,0.0,1.0)));
+           memo.ready=true;
+          }
+          if(memo.sa)blend_pixel(row+std::size_t(x)*4,memo.c[0],memo.c[1],memo.c[2],memo.sa);
+         }
+         ++x;
+        }
+       }
+      }
      }
+     if(failure==Status::ok)until(x1);
+     if(failure!=Status::ok)return {failure,FrameStatus::ok,index,work};
     }
    }
   } // No borrowed view survives commit/discard, including exception unwinding.

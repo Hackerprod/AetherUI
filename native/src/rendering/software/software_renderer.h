@@ -33,6 +33,9 @@ Result render_a8(FrameStore&, const prep::PreparedFrame&,
 // que render_a8, con la capacidad opt-in GeneralTextStorage: el texto fuera de
 // la rejilla 1/64 se ajusta a ella y el texto bajo un recorte redondeado se pinta
 // multiplicado por la cobertura del recorte. render() y render_a8() no cambian.
+// reference=true pinta pixel a pixel con el cuerpo de referencia, sin tramos:
+// es el oraculo contra el que se comprueba, byte a byte, el rasterizado rapido.
 Result render_general(FrameStore&, const prep::PreparedFrame&,
- std::span<const std::shared_ptr<const text::GlyphMaskA8>>, prep::Cancellation* = nullptr) noexcept;
+ std::span<const std::shared_ptr<const text::GlyphMaskA8>>, prep::Cancellation* = nullptr,
+ bool reference = false) noexcept;
 }

@@ -87,6 +87,11 @@ typedef struct aether_surface_render_report_s {
  * scroll -> omitidos; texto con gradiente -> color medio del gradiente. */
 #define AETHER_SURFACE_RENDER_LENIENT UINT32_C(1)
 
+/* Pinta con el rasterizador de referencia, pixel a pixel, en vez del rapido por
+ * tramos. El resultado es identico byte a byte; solo es mas lento. Existe para
+ * pruebas y diagnostico: si alguna vez difieren, el rapido tiene un fallo. */
+#define AETHER_SURFACE_RENDER_REFERENCE UINT32_C(2)
+
 /* Como aether_surface_render(), pero acepta la lista general del motor con
  * texto. `text_host` puede ser NULL (entonces el texto se rechaza, o se omite en
  * modo tolerante). `report` es opcional. Los gradientes lineales se interpolan en

@@ -152,6 +152,12 @@ std::optional<p::Error> capture(aether_display_list_t list,Work& w) {
    const double norm=std::hypot(double(g.direction_x),double(g.direction_y));
    if(norm>0&&std::isfinite(norm)){fill.direction_x=float(g.direction_x/norm);fill.direction_y=float(g.direction_y/norm);}
    else {fill.direction_x=0;fill.direction_y=1;}
+   // El motor entrega seno y coseno en float: un gradiente de 90deg llega con una
+   // componente de ~4e-8 en vez de 0. Se ajusta al eje exacto (lo que CSS pide), y
+   // asi el rasterizador puede tratarlo como puramente horizontal o vertical.
+   constexpr float axis_epsilon=1e-6f;
+   if(std::abs(fill.direction_y)<=axis_epsilon&&fill.direction_x!=0){fill.direction_y=0;fill.direction_x=fill.direction_x>0?1.f:-1.f;}
+   else if(std::abs(fill.direction_x)<=axis_epsilon&&fill.direction_y!=0){fill.direction_x=0;fill.direction_y=fill.direction_y>0?1.f:-1.f;}
    bool positioned=false;
    for(int k=0;k<g.stop_count;++k)if(g.stops[k].has_position||g.stops[k].offset!=0)positioned=true;
    float previous=0;
@@ -565,7 +571,7 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
     if(work.lenient&&fixable&&error->index&&report.retries<max_retries&&degrade(work,*error->index)){++report.retries;continue;}
     return {*error};
    }
-   const auto result=software::render_general(store,std::get<p::PreparedFrame>(prepared),masks);
+   const auto result=software::render_general(store,std::get<p::PreparedFrame>(prepared),masks,nullptr,(flags&reference_flag)!=0);
    if(result.status==software::Status::ok)return {std::nullopt,result};
    const auto index=result.command_index;
    if(index<work.origin.size())work.issue(work.origin[index],work.tag[index]);

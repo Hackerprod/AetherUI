@@ -113,7 +113,7 @@ int main(int argc,char** argv) {
     /* Argumentos. */
     CHECK(aether_surface_render_with_text(NULL,a.list,host,0,&r)==AETHER_ERROR_NULL_ARG);
     CHECK(aether_surface_render_with_text(s,NULL,host,0,&r)==AETHER_ERROR_NULL_ARG);
-    CHECK(aether_surface_render_with_text(s,a.list,host,2,&r)==AETHER_ERROR_INVALID_ARGUMENT);
+    CHECK(aether_surface_render_with_text(s,a.list,host,UINT32_C(0x80000000),&r)==AETHER_ERROR_INVALID_ARGUMENT);
     r.size=4;CHECK(aether_surface_render_with_text(s,a.list,host,0,&r)==AETHER_ERROR_INVALID_ARGUMENT);
     /* Sin host: estricto rechaza, tolerante pinta el resto y cuenta lo omitido. */
     r=report();CHECK(aether_surface_render_with_text(s,a.list,NULL,0,&r)==AETHER_ERROR_UNSUPPORTED);
@@ -184,6 +184,43 @@ int main(int argc,char** argv) {
         CHECK(r.degraded==1&&r.dropped==0&&r.glyphs==6&&r.first_issue_tag==AETHER_PAINT_DRAW_BOX_SHADOW);
         {int kw=0,kh=0;unsigned char* px=frame(s,&kw,&kh);CHECK(memcmp(text,px,(size_t)w*(size_t)h*4)!=0);CHECK(ink(px,kw,kh,20,20,120,30)>40);free(px);}
         release(&k);
+    }
+    /* --- Rasterizado por tramos: identico byte a byte al de referencia --------
+     * El rasterizador pinta por tramos lo que puede decidir sin muestrear y deja
+     * el resto al cuerpo pixel a pixel. AETHER_SURFACE_RENDER_REFERENCE fuerza ese
+     * cuerpo para todo. Si un solo byte difiere, el rapido tiene un fallo. */
+    {
+        static const char* const html="<body><div class='o'><div class='p'><p>Tramos y p\xc3\xadxeles: \xc3\xb1, 1.234,56</p></div><div class='q'><p>Borde</p></div><div class='r'></div><div class='t'><p>Recorte redondeado con texto largo que se sale</p></div></div></body>";
+        static const char* const sheets[]={
+            /* rellenos enteros y fraccionarios, alfa parcial */
+            "body{background:#fff;color:#123;font-family:sans-serif;font-size:15px}.o{padding:7.3px;background:#e8eef7}.p{margin:3.3px 7.7px;padding:6px;background:rgba(20,90,200,.35)}.q{width:133.4px;height:27.25px;background:#fc0}.r{height:18px;margin-left:-12.5px;background:rgba(0,0,0,.5)}.t{width:120px;height:20px;background:#0a7}",
+            /* radios, trazo uniforme, bordes por lado solidos y discontinuos */
+            "body{background:#fff;color:#123;font-family:sans-serif;font-size:15px}.o{padding:8px;background:#eef;border-radius:14px}.p{padding:6px;border-radius:9px;border:2px solid #36c;background:#fff}.q{margin-top:5px;border-width:1px 9px 3px 14px;border-style:solid;border-color:red green blue orange;background:#ffd}.r{height:22px;margin-top:5px;border:4px solid rgba(200,30,30,.6);border-bottom:12px solid rgba(0,120,0,.5);border-right:3px dashed #000}.t{width:150px;height:24px;margin-top:5px;border:1px solid #888;border-radius:6px}",
+            /* gradientes: vertical, horizontal, diagonal, con paradas duras y con radio */
+            "body{background:#fff;color:#fff;font-family:sans-serif;font-size:15px}.o{padding:8px;background:linear-gradient(180deg,#123,#456)}.p{padding:6px;border-radius:10px;background:linear-gradient(90deg,#4f46e5,#06b6d4)}.q{margin-top:5px;height:30.5px;background:linear-gradient(30deg,red 10%,gold 10%,gold 50%,blue)}.r{height:25px;margin-top:5px;border-radius:12px;background:linear-gradient(0deg,rgba(255,0,0,.5),transparent)}.t{width:170.6px;height:24px;margin-top:5px;background:linear-gradient(180deg,#f00,#0f0 30%,#00f 70%,rgba(0,0,0,.2))}",
+            /* sombras, recorte redondeado, escala y sombra de texto */
+            "body{background:#f4f4f5;color:#111;font-family:sans-serif;font-size:15px}.o{padding:14px}.p{padding:6px;background:#fff;box-shadow:0 4px 12px rgba(0,0,0,.4)}.q{margin-top:12px;background:#fff;box-shadow:3px 2px 0 1px #36c;transform:scale(1.07)}.r{height:20px;margin-top:12px;background:#fff;border-radius:8px;box-shadow:0 0 20px 4px rgba(200,0,0,.5)}.t{width:150px;height:24px;margin-top:12px;overflow:hidden;border-radius:10px;background:#dfe;text-shadow:1px 1px 0 #999}"};
+        aether_surface_t fast=NULL,reference=NULL;OK(aether_surface_create(320,200,&fast));OK(aether_surface_create_scaled(320,200,6,&reference)); /* x1 y x1,5 */
+        aether_surface_t targets[2];targets[0]=fast;targets[1]=reference;
+        CHECK(aether_surface_render_with_text(fast,a.list,host,4,NULL)==AETHER_ERROR_INVALID_ARGUMENT);
+        int compared=0;
+        for(size_t i=0;i<sizeof(sheets)/sizeof(sheets[0]);++i) {
+            Scene q=scene(host,html,sheets[i],320,200);
+            for(int t=0;t<2;++t) {
+                aether_surface_render_report_t ra=report(),rb=report();
+                OK(aether_surface_render_with_text(targets[t],q.list,host,AETHER_SURFACE_RENDER_LENIENT,&ra));
+                int aw=0,ah=0;unsigned char* by_spans=frame(targets[t],&aw,&ah);
+                OK(aether_surface_render_with_text(targets[t],q.list,host,AETHER_SURFACE_RENDER_LENIENT|AETHER_SURFACE_RENDER_REFERENCE,&rb));
+                int bw=0,bh=0;unsigned char* by_pixels=frame(targets[t],&bw,&bh);
+                CHECK(aw==bw&&ah==bh&&ra.glyphs==rb.glyphs&&ra.degraded==rb.degraded&&ra.dropped==rb.dropped&&ra.dropped==0);
+                CHECK(memcmp(by_spans,by_pixels,(size_t)aw*(size_t)ah*4)==0);
+                CHECK(ra.glyphs>20&&ink(by_spans,aw,ah,0,0,(float)aw,(float)ah)>0); /* se pinto de verdad */
+                free(by_spans);free(by_pixels);++compared;
+            }
+            release(&q);
+        }
+        CHECK(compared==8);
+        OK(aether_surface_destroy(fast));OK(aether_surface_destroy(reference));
     }
     free(blank);free(text);
     OK(aether_surface_destroy(s));release(&a);
