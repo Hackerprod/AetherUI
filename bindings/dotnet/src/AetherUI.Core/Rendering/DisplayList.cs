@@ -344,6 +344,18 @@ public interface IRenderBackend : IDisposable
     }
 }
 
+/// <summary>Optional one-shot authorization for platform schedulers which gate presentation on a frame opportunity.</summary>
+public interface IFramePresentGate
+{
+    nint FrameLatencyWaitableObject { get; }
+    long SwapChainGeneration { get; }
+    bool FrameAuthorizationPending { get; }
+    bool HasFrameAuthorization(long windowGeneration, long swapChainGeneration, long waitToken);
+    void AuthorizeFrame(long windowGeneration, long swapChainGeneration, long waitToken);
+    void CancelFrameAuthorization();
+    void RecreateAfterDeviceLoss();
+}
+
 public interface IIncrementalRenderBackend
 {
     bool TryRenderIncremental(DisplayList displayList, ColorRgba clearColor);
