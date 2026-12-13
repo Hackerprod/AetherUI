@@ -2656,6 +2656,19 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
     add_test(NAME aether.native-surface-render-benchmark-smoke COMMAND aether_native_surface_render_benchmark
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf" --frames 2 --size 720p)
+    # Imagenes de referencia del render propio (roadmap T0.9): hashes en las
+    # cuatro escalas e imagenes sin comprimir a escala 1 en tests/golden/.
+    # Para regenerarlas tras revisar el cambio: ejecutar el binario con --update.
+    add_executable(aether_native_surface_golden_test tests/test_native_surface_golden.c)
+    set_target_properties(aether_native_surface_golden_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_link_libraries(aether_native_surface_golden_test PRIVATE AetherUI::Core Threads::Threads)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/native-surface-golden")
+    add_test(NAME aether.native-surface-golden COMMAND aether_native_surface_golden_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden" "${CMAKE_CURRENT_BINARY_DIR}/native-surface-golden")
+    add_executable(aether_golden_diff tests/aether_golden_diff.c)
+    set_target_properties(aether_golden_diff PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
 endif()
 # $<TARGET_OBJECTS:...> does not propagate object-library link requirements.
 get_property(surface_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
