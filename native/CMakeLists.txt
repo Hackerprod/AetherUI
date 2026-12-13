@@ -2631,6 +2631,22 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
     add_test(NAME aether.native-surface-general-text COMMAND aether_native_surface_general_text_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+    # Render propio: el rasterizado por tramos tiene que dar los mismos bytes que
+    # el oraculo pixel a pixel (roadmap T0.6). La variante larga solo corre con
+    # `ctest -C Nightly`.
+    add_executable(aether_native_surface_span_equivalence_test tests/test_native_surface_span_equivalence.c)
+    set_target_properties(aether_native_surface_span_equivalence_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_compile_definitions(aether_native_surface_span_equivalence_test PRIVATE EXPECTED_STRICT_SCENES=47)
+    target_link_libraries(aether_native_surface_span_equivalence_test PRIVATE AetherUI::Core Threads::Threads)
+    if(NOT MSVC)
+        target_compile_options(aether_native_surface_span_equivalence_test PRIVATE -Werror)
+    endif()
+    add_test(NAME aether.native-surface-span-equivalence COMMAND aether_native_surface_span_equivalence_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+    add_test(NAME aether.native-surface-span-equivalence-long CONFIGURATIONS Nightly COMMAND aether_native_surface_span_equivalence_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf" 2000 0x5eed1234)
 endif()
 # $<TARGET_OBJECTS:...> does not propagate object-library link requirements.
 get_property(surface_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)

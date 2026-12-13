@@ -1,0 +1,206 @@
+/* Consumidor C11 externo: solo cabeceras publicas instaladas y el DSO.
+ *
+ * Exactitud del rasterizado por tramos del render propio (roadmap T0.6).
+ * El rasterizador pinta por tramos lo que puede decidir sin muestrear y deja el
+ * resto al cuerpo pixel a pixel (el oraculo). AETHER_SURFACE_RENDER_REFERENCE
+ * fuerza el oraculo para todo. Esta prueba pinta cada escena de las dos formas,
+ * en las cuatro escalas de dispositivo, y exige que no difiera ni un byte.
+ *
+ *  - Casos dirigidos: uno o mas por ruta rapida (relleno, trazo con hueco,
+ *    gradiente, bordes por lado, sombra, glifos). Se pintan en modo estricto y
+ *    tienen que pintarse: si el modo estricto rechaza uno, la prueba falla.
+ *  - Escenas generadas: generador determinista con semilla fija. Una escena que
+ *    el modo estricto rechaza se compara en modo diagnostico (las dos pasadas
+ *    aproximan lo mismo, asi que la comparacion sigue siendo valida).
+ *
+ * Que cada ruta rapida tiene un caso que la vigila se comprueba con
+ * scripts/span_equivalence_mutations.py, que rompe cada ruta por separado y
+ * exige que esta prueba falle.
+ *
+ * argv[1] = DejaVuSans.ttf, argv[2] = DejaVuSans-Bold.ttf (fixtures del repo).
+ * argv[3] = numero de escenas generadas (opcional, por defecto 48).
+ * argv[4] = semilla (opcional, por defecto 0x41455448).
+ * AETHER_SPAN_EQUIVALENCE_VERBOSE=1 imprime el modo y el motivo de cada escena. */
+#include <aether/aether.h>
+#include <aether/aether_contextual_layout.h>
+#include <aether/aether_text_host.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x); exit(1); } } while(0)
+#define OK(x) CHECK((x)==AETHER_OK)
+enum { VIEW_W=320, VIEW_H=240 };
+typedef struct { aether_doc_t doc; aether_style_runtime_t runtime; aether_style_map_t styles; aether_layout_engine_t engine; aether_layout_result_t layout; aether_display_list_builder_t builder; aether_display_list_t list; } Scene;
+static unsigned char* slurp(const char* path,size_t* size) {
+    FILE* f=fopen(path,"rb");CHECK(f!=NULL);CHECK(fseek(f,0,SEEK_END)==0);long n=ftell(f);CHECK(n>0);CHECK(fseek(f,0,SEEK_SET)==0);
+    unsigned char* bytes=malloc((size_t)n);CHECK(bytes!=NULL);CHECK(fread(bytes,1,(size_t)n,f)==(size_t)n);fclose(f);*size=(size_t)n;return bytes;
+}
+static Scene scene(aether_text_host_t host,const char* html,const char* css) {
+    Scene s={0}; OK(aether_doc_create(&s.doc));OK(aether_doc_parse_html(s.doc,html));
+    aether_style_runtime_options_t options={0};aether_style_environment_t env={(float)VIEW_W,(float)VIEW_H,1,16,0,0,0};int64_t sheet=0;aether_style_update_t* updates=NULL;
+    OK(aether_style_runtime_create(&options,&env,NULL,NULL,&s.runtime));
+    OK(aether_style_runtime_add_stylesheet(s.runtime,"*{margin:0;padding:0;border:0;}html,body,div,p{display:block;}",0,"reset",&sheet,NULL));
+    OK(aether_style_runtime_add_stylesheet(s.runtime,css,2,"consumer",&sheet,NULL));
+    int32_t count=aether_style_runtime_resolve_subtree(s.runtime,aether_doc_get_document_element(s.doc),&updates);CHECK(count>=0);aether_style_updates_free(updates,count);
+    OK(aether_style_runtime_create_resolved_style_map(s.runtime,s.doc,&s.styles));
+    OK(aether_layout_create(aether_text_host_measure,host,&s.engine));
+    aether_layout_set_contextual_text_measurer(s.engine,aether_text_host_measure_contextual,host);
+    aether_layout_set_text_measure_options(s.engine,AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE);
+    OK(aether_layout_set_font_metrics(s.engine,aether_text_host_font_metrics,host));
+    OK(aether_layout_layout(s.engine,s.doc,s.styles,(float)VIEW_W,(float)VIEW_H,NULL,NULL,&s.layout));
+    OK(aether_display_list_builder_create(aether_text_host_measure,host,&s.builder));
+    aether_display_list_builder_set_contextual_text_measurer(s.builder,aether_text_host_measure_contextual,host);
+    OK(aether_display_list_build(s.builder,s.layout,NULL,&s.list));return s;
+}
+static void release(Scene* s) {aether_display_list_destroy(s->list);aether_display_list_builder_destroy(s->builder);aether_layout_result_destroy(s->layout);aether_layout_destroy(s->engine);aether_style_map_destroy(s->styles);aether_style_runtime_destroy(s->runtime);aether_doc_destroy(s->doc);}
+static unsigned char* frame(aether_surface_t s,size_t* bytes) {
+    aether_surface_frame_info i;memset(&i,0,sizeof(i));i.struct_size=sizeof(i);OK(aether_surface_copy_frame(s,&i,NULL,0));
+    unsigned char* px=malloc((size_t)i.byte_count);CHECK(px!=NULL);OK(aether_surface_copy_frame(s,&i,px,(size_t)i.byte_count));*bytes=(size_t)i.byte_count;return px;
+}
+static aether_surface_render_report_t report(void) {aether_surface_render_report_t r;memset(&r,0,sizeof(r));r.size=sizeof(r);return r;}
+
+/* ---- Generador determinista ------------------------------------------------ */
+static uint32_t rng_state;
+static uint32_t rnd(uint32_t n) {uint32_t x=rng_state;x^=x<<13;x^=x>>17;x^=x<<5;rng_state=x;return n?x%n:x;}
+typedef struct { char text[4096]; size_t used; } Buf;
+static void put(Buf* b,const char* format,...) {
+    va_list args;va_start(args,format);int n=vsnprintf(b->text+b->used,sizeof(b->text)-b->used,format,args);va_end(args);
+    CHECK(n>=0&&(size_t)n<sizeof(b->text)-b->used);b->used+=(size_t)n;
+}
+/* Longitudes con y sin parte fraccionaria: los cantos fraccionarios son los que
+ * separan los pixeles enteros (tramo) de los parciales (oraculo). */
+static const char* len(uint32_t max) {
+    static char slots[8][16];static unsigned next;char* s=slots[next++&7];
+    static const char* const fractions[]={"",".25",".5",".3",".75",".0625","",""};
+    snprintf(s,16,"%u%spx",(unsigned)rnd(max+1),fractions[rnd(8)]);return s;
+}
+static const char* color(void) {
+    static char slots[8][32];static unsigned next;char* s=slots[next++&7];
+    static const char* const alphas[]={"1","1",".5",".35",".8",".04"};
+    snprintf(s,32,"rgba(%u,%u,%u,%s)",(unsigned)rnd(256),(unsigned)rnd(256),(unsigned)rnd(256),alphas[rnd(6)]);return s;
+}
+enum { KINDS=13 };
+static void box(Buf* b,const char* cls,uint32_t kind) {
+    put(b,".%s{margin:%s %s;height:%s;",cls,len(9),len(14),len(40));
+    if(rnd(3)==0)put(b,"width:%s;",len(260));
+    switch(kind) {
+    case 0: put(b,"padding:%s;background:%s;",len(8),color());break;
+    case 1: put(b,"background:%s;border-radius:%s;",color(),len(18));break;
+    case 2: put(b,"border:%s solid %s;",len(9),color());if(rnd(2))put(b,"background:%s;",color());break;
+    case 3: put(b,"border:%s solid %s;border-radius:%s;",len(7),color(),len(16));break;
+    case 4: put(b,"border-style:solid;border-width:%s %s %s %s;border-color:%s %s %s %s;",len(9),len(12),len(6),len(14),color(),color(),color(),color());if(rnd(2))put(b,"background:%s;",color());break;
+    case 5: {static const char* const axes[]={"0deg","90deg","180deg","270deg","to right","to bottom"};
+             put(b,"background:linear-gradient(%s,%s,%s",axes[rnd(6)],color(),color());if(rnd(2))put(b,",%s",color());put(b,");");break;}
+    case 6: {const unsigned stop=10+rnd(80);put(b,"background:linear-gradient(%udeg,%s %u%%,%s %u%%,%s);",(unsigned)rnd(360),color(),stop,color(),stop,color());break;}
+    case 7: put(b,"background:linear-gradient(%udeg,%s,%s);border-radius:%s;",(unsigned)(rnd(4)*90+rnd(2)*30),color(),color(),len(14));break;
+    case 8: put(b,"background:%s;box-shadow:%d.%upx %dpx %s %s %s;",color(),(int)rnd(13)-6,(unsigned)rnd(2)*5,(int)rnd(13)-6,len(18),len(5),color());break;
+    case 9: put(b,"background:%s;opacity:.%u;",color(),(unsigned)(2+rnd(7)));break;
+    case 10: put(b,"overflow:hidden;background:%s;",color());if(rnd(2))put(b,"border-radius:%s;",len(12));break;
+    case 11: put(b,"background:%s;transform:translate(%d.%upx,%d.25px);",color(),(int)rnd(15)-7,(unsigned)rnd(2)*5,(int)rnd(9)-4);break;
+    default: put(b,"color:%s;text-shadow:%dpx %dpx 0 %s;",color(),(int)rnd(5)-2,(int)rnd(5)-2,color());break;
+    }
+    put(b,"}");
+}
+static const char* const generated_html="<body><div class='o'><div class='a'><p>Texto uno: \xc3\xb1, 1.234,56</p></div><div class='b'></div><div class='c'><p>Dos</p></div><div class='d'></div><div class='e'><div class='f'><p>Texto largo dentro de una caja que puede recortar</p></div></div><div class='g'></div><div class='h'><p>Fin</p></div></div></body>";
+static void generate(Buf* b) {
+    static const char* const classes[]={"a","b","c","d","e","f","g","h"};
+    b->used=0;b->text[0]=0;
+    put(b,"body{background:%s;color:%s;font-family:sans-serif;font-size:%upx}.o{padding:%s;}",rnd(2)?"#fff":color(),color(),(unsigned)(11+rnd(9)),len(10));
+    for(size_t i=0;i<sizeof(classes)/sizeof(classes[0]);++i)box(b,classes[i],rnd(KINDS));
+}
+
+/* ---- Comparacion ------------------------------------------------------------ */
+static const uint32_t quarters[]={4,5,6,8}; /* x1, x1.25, x1.5, x2 */
+enum { SCALES=4 };
+static aether_surface_t surfaces[SCALES];
+static int verbose;
+typedef struct { int comparisons,strict,diagnostic; uint64_t bytes; } Totals;
+/* Devuelve 1 si la escena se pinto en modo estricto. */
+static int compare(aether_text_host_t host,const char* html,const char* css,int must_be_strict,const char* name,Totals* totals) {
+    Scene q=scene(host,html,css);int strict_everywhere=1;
+    for(int t=0;t<SCALES;++t) {
+        aether_surface_render_report_t ra=report(),rb=report();
+        uint32_t flags=0;
+        aether_status_t status=aether_surface_render_with_text(surfaces[t],q.list,host,flags,&ra);
+        if(status!=AETHER_OK) {
+            if(verbose||must_be_strict)fprintf(stderr,"%s x%.2f: estricto rechaza (estado %d, comando %d, etiqueta %d, motivo %u)\n",name,quarters[t]/4.0,(int)status,(int)ra.first_issue_index,(int)ra.first_issue_tag,(unsigned)ra.first_issue_reason);
+            CHECK(!must_be_strict);
+            strict_everywhere=0;flags=AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE;ra=report();
+            OK(aether_surface_render_with_text(surfaces[t],q.list,host,flags,&ra));
+        }
+        size_t an=0,bn=0;unsigned char* by_spans=frame(surfaces[t],&an);
+        OK(aether_surface_render_with_text(surfaces[t],q.list,host,flags|AETHER_SURFACE_RENDER_REFERENCE,&rb));
+        unsigned char* by_pixels=frame(surfaces[t],&bn);
+        CHECK(an==bn&&an>0);
+        CHECK(ra.commands==rb.commands&&ra.glyphs==rb.glyphs&&ra.degraded==rb.degraded&&ra.dropped==rb.dropped&&ra.issue_count==rb.issue_count);
+        /* El presupuesto se cobra por tramos con el mismo recuento que el oraculo. */
+        if(ra.raster_work!=rb.raster_work){fprintf(stderr,"FAIL %s x%.2f: trabajo cobrado %llu por tramos y %llu por el oraculo\nCSS: %s\n",name,quarters[t]/4.0,(unsigned long long)ra.raster_work,(unsigned long long)rb.raster_work,css);exit(1);}
+        CHECK(ra.raster_work>0);
+        if(memcmp(by_spans,by_pixels,an)!=0) {
+            size_t at=0;while(by_spans[at]==by_pixels[at])++at;
+            const size_t pixel=at/4,width=an/4/(size_t)((VIEW_H*quarters[t]+2)/4);
+            fprintf(stderr,"FAIL %s x%.2f: tramos y oraculo difieren en el pixel (%zu,%zu), canal %zu: %u frente a %u\nCSS: %s\n",name,quarters[t]/4.0,pixel%width,pixel/width,at%4,(unsigned)by_spans[at],(unsigned)by_pixels[at],css);
+            exit(1);
+        }
+        /* Se pinto de verdad: el frame no es un unico color. */
+        int varied=0;for(size_t i=4;i<an&&!varied;i+=4)varied=memcmp(by_spans,by_spans+i,4)!=0;
+        if(must_be_strict)CHECK(varied);
+        free(by_spans);free(by_pixels);
+        ++totals->comparisons;totals->bytes+=an;if(flags)++totals->diagnostic;else ++totals->strict;
+    }
+    if(verbose)fprintf(stderr,"%s: %s\n",name,strict_everywhere?"estricto":"diagnostico");
+    release(&q);return strict_everywhere;
+}
+
+/* Casos dirigidos: cada uno apunta a una ruta rapida de render_kernel.h. */
+typedef struct { const char* name; const char* html; const char* css; } Directed;
+#define BOXES "<body><div class='o'><div class='a'></div><div class='b'></div><div class='c'></div><div class='d'></div></div></body>"
+#define TEXTS "<body><div class='o'><div class='a'><p>Tramos y p\xc3\xadxeles: \xc3\xb1, 1.234,56</p></div><div class='b'><p>Segunda l\xc3\xadnea con m\xc3\xa1s texto para cruzar la caja</p></div></div></body>"
+static const Directed directed[]={
+    {"relleno entero y fraccionario",BOXES,"body{background:#fff}.o{padding:7.3px;background:#e8eef7}.a{height:20px;background:#36c}.b{margin:3.3px 7.7px;height:17.25px;background:rgba(20,90,200,.35)}.c{width:133.4px;height:27.25px;background:#fc0}.d{height:18px;margin-left:-12.5px;background:rgba(0,0,0,.5)}"},
+    {"relleno redondeado",BOXES,"body{background:#fff}.o{padding:8px;background:#eef;border-radius:14px}.a{height:30px;border-radius:9px;background:#36c}.b{margin:4.5px;height:22.5px;border-radius:11.25px;background:rgba(200,30,30,.6)}.c{height:12px;border-radius:40px;background:#090}.d{height:9.5px;border-radius:2.5px;background:#222}"},
+    {"trazo uniforme con hueco",BOXES,"body{background:#fff}.o{padding:8px}.a{height:30px;border:2px solid #36c}.b{margin:5.5px 3.25px;height:21.5px;border:3.5px solid rgba(200,30,30,.6);background:rgba(0,0,0,.1)}.c{height:14px;border:7px solid #090}.d{margin-top:4px;height:0;border:1px solid #222}"},
+    {"trazo redondeado con hueco redondeado",BOXES,"body{background:#fff}.o{padding:8px}.a{height:34px;border:2px solid #36c;border-radius:9px}.b{margin:5.5px 3.25px;height:25.5px;border:3.5px solid rgba(200,30,30,.6);border-radius:12.5px}.c{height:20px;border:6px solid #090;border-radius:4px}.d{margin-top:4px;height:16px;border:1px solid #222;border-radius:30px}"},
+    {"gradiente vertical y horizontal",BOXES,"body{background:#fff}.o{padding:8px;background:linear-gradient(180deg,#123,#456)}.a{height:30px;background:linear-gradient(90deg,#4f46e5,#06b6d4)}.b{margin:4.5px 6.25px;height:25.5px;background:linear-gradient(0deg,rgba(255,0,0,.5),rgba(0,0,255,.9))}.c{height:20px;background:linear-gradient(270deg,#fc0,#090,#036)}.d{margin-top:3px;height:18px;background:linear-gradient(to right,#000 50%,#fff 50%)}"},
+    {"gradiente diagonal, paradas duras y radio",BOXES,"body{background:#fff}.o{padding:8px}.a{height:40px;background:linear-gradient(30deg,red 10%,blue 10%,blue 60%,#0c0 60%)}.b{margin:4.5px 6.25px;height:30.5px;border-radius:10px;background:linear-gradient(90deg,#4f46e5,#06b6d4)}.c{height:26px;border-radius:13px;background:linear-gradient(135deg,rgba(0,0,0,.2),rgba(0,0,0,.9))}.d{margin-top:3px;height:21.5px;border-radius:6.5px;background:linear-gradient(180deg,#fc0,#c30)}"},
+    {"bordes por lado con hueco entero",BOXES,"body{background:#fff}.o{padding:8px}.a{height:20px;border-style:solid;border-width:1px 9px 3px 14px;border-color:red green blue orange}.b{margin:6px 10px;height:18px;border-style:solid;border-width:4px;border-color:rgba(255,0,0,.5) rgba(0,128,0,.5) rgba(0,0,255,.5) rgba(0,0,0,.5);background:#eee}.c{height:16px;border-style:solid;border-width:0 6px 5px 0;border-color:#000 #36c #c30 #000}.d{margin-top:4px;height:12px;border-style:solid;border-width:8px 2px;border-color:#090 #909}"},
+    {"bordes por lado con hueco fraccionario",BOXES,"body{background:#fff}.o{padding:7.3px;width:170px}.a{height:20.5px;border-style:solid;border-width:1.5px 9.25px 3.75px 14.5px;border-color:red green blue orange}.b{margin:5.5px 3.25px;height:18.25px;border-style:solid;border-width:4.5px;border-color:rgba(255,0,0,.5) rgba(0,128,0,.5) rgba(0,0,255,.5) rgba(0,0,0,.5)}.c{width:133.4px;height:16px;border-style:solid;border-width:2px 6.5px 5px 1px;border-color:#000 #36c #c30 #fc0}.d{margin-top:4px;height:12px;border-style:solid;border-width:8.3px 2.7px;border-color:#090 #909}"},
+    {"sombra sin desenfoque y con desenfoque",BOXES,"body{background:#f4f4f5}.o{padding:16px}.a{height:24px;background:#fff;box-shadow:0 4px 12px rgba(0,0,0,.4)}.b{margin-top:14px;height:20px;background:#fff;box-shadow:3px 2px 0 1px #36c}.c{margin-top:16px;height:18.5px;background:#fff;box-shadow:-2.5px 3.5px 6px 2px rgba(200,0,0,.5)}.d{margin-top:18px;height:30px;background:#fff;box-shadow:0 0 30px 4px rgba(0,0,0,.8)}"},
+    {"glifos en posicion entera y fraccionaria",TEXTS,"body{background:#fff;color:#123;font-family:sans-serif;font-size:15px}.o{padding:8px}.a{padding:6px;background:#e8eef7}.b{margin:3.3px 7.7px;padding:2.25px;color:rgba(200,0,0,.6);font-weight:700;font-size:13.5px}"},
+    {"glifos con sombra de texto y recorte",TEXTS,"body{background:#111;color:#fff;font-family:sans-serif;font-size:17px}.o{padding:8px}.a{padding:6px;text-shadow:1px 2px 0 #36c}.b{width:120px;height:20px;overflow:hidden;background:#333;color:#fc0}"},
+    {"recorte redondeado sobre relleno, gradiente y glifos","<body><div class='o'><div class='a'><div class='b'></div></div><div class='c'><p>Texto pegado a la esquina del recorte redondeado</p></div><div class='d'></div></div></body>",
+        "body{background:#fff;color:#123;font-family:sans-serif;font-size:19px}.o{padding:8px}.a{height:40px;border-radius:14px;overflow:hidden}.b{height:60px;background:#36c}.c{margin-top:6.5px;height:30px;border-radius:15px;overflow:hidden;background:#fc0;line-height:15px}.d{margin-top:6px;height:34.5px;border-radius:12.5px;background:linear-gradient(180deg,#123,#9cf)}"},
+    {"traslacion fraccionaria",BOXES,"body{background:#fff}.o{padding:12px}.a{height:20px;background:#36c;transform:translate(3.5px,2.25px)}.b{margin-top:6px;height:20px;border:2px solid #c30;transform:translate(-4.25px,1px)}.c{margin-top:6px;height:22px;background:linear-gradient(90deg,#fc0,#090);transform:translate(.5px,.5px)}.d{margin-top:6px;height:16px;border-style:solid;border-width:2px 5px 3px 7px;border-color:red green blue orange;transform:translate(1.75px,-.75px)}"},
+};
+
+int main(int argc,char** argv) {
+    CHECK(argc>=3);
+    const int scenes=argc>=4?atoi(argv[3]):48;CHECK(scenes>=0);
+    const uint32_t seed=argc>=5?(uint32_t)strtoul(argv[4],NULL,0):UINT32_C(0x41455448);CHECK(seed!=0);
+    verbose=getenv("AETHER_SPAN_EQUIVALENCE_VERBOSE")!=NULL;
+    size_t regular_size=0,bold_size=0;unsigned char* regular=slurp(argv[1],&regular_size);unsigned char* bold=slurp(argv[2],&bold_size);
+    aether_text_host_t host=NULL;OK(aether_text_host_create(&host));
+    OK(aether_text_host_add_font(host,"DejaVu Sans",400,regular,regular_size));OK(aether_text_host_add_font(host,"DejaVu Sans",700,bold,bold_size));
+    for(int t=0;t<SCALES;++t)OK(aether_surface_create_scaled(VIEW_W,VIEW_H,quarters[t],&surfaces[t]));
+
+    Totals fixed={0,0,0,0},generated={0,0,0,0};
+    const int directed_count=(int)(sizeof(directed)/sizeof(directed[0]));
+    for(int i=0;i<directed_count;++i)CHECK(compare(host,directed[i].html,directed[i].css,1,directed[i].name,&fixed)==1);
+    CHECK(fixed.comparisons==directed_count*SCALES&&fixed.diagnostic==0);
+
+    rng_state=seed;Buf css;int strict_scenes=0;
+    for(int i=0;i<scenes;++i) {
+        char name[32];snprintf(name,sizeof(name),"generada %d",i);
+        generate(&css);strict_scenes+=compare(host,generated_html,css.text,0,name,&generated);
+    }
+    CHECK(generated.comparisons==scenes*SCALES);
+    /* Con la semilla y el numero de escenas por defecto el generador es fijo: si
+     * el modo estricto deja de pintar una escena que pintaba, se ve aqui. */
+    if(argc<4)CHECK(strict_scenes>=EXPECTED_STRICT_SCENES);
+    printf("tramos = oraculo: %d comparaciones dirigidas y %d generadas (%d escenas en estricto, %d comparaciones en diagnostico), %llu bytes, 0 diferencias\n",
+        fixed.comparisons,generated.comparisons,strict_scenes,generated.diagnostic,(unsigned long long)(fixed.bytes+generated.bytes));
+    for(int t=0;t<SCALES;++t)OK(aether_surface_destroy(surfaces[t]));
+    OK(aether_text_host_destroy(host));free(regular);free(bold);return 0;
+}

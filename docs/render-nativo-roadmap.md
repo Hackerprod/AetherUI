@@ -1277,3 +1277,30 @@ Lo medido hasta hoy está en la sección 1. Lo siguiente son objetivos, no resul
 4. Retirar la ruta HTML directa, que es ABI publicada. (T1.8)
 5. Tocar el flujo de CI compartido y añadir un módulo al binding .NET. (T0.8, T6.16)
 6. Lenguas prioritarias para la fase 7. (T7.2, T7.3)
+
+## 9. Registro de avance
+
+Este apartado se actualiza con cada entrega en la rama `render-nativo`. "Implementada" significa código y pruebas en la rama, probados en Linux (GCC 13.3, Release y ASan+UBSan). Ninguna tarea está "completada" según la sección 0 mientras no pase también en Windows con MSVC, y la rama todavía no ejecuta CI.
+
+| Tarea | Estado | Qué hay en la rama | Qué falta para cerrarla |
+|---|---|---|---|
+| T0.1 | Implementada | Las 14 pruebas del render propio comparan la versión con `AETHER_ABI_VERSION_CURRENT`, sin número literal | Comprobar con una subida artificial del minor; Windows |
+| T0.3 | Implementada | `aether_b0_source_test` compila y pasa en Release (`-UNDEBUG`) | Windows |
+| T0.4 | Implementada | El modo estricto rechaza con motivo estable (`aether_surface_render_reason_t`) y lista de incidencias por comando; el antiguo modo tolerante es ahora `AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE`, que exige informe y no es un modo de producción; 7 casos de rechazo probados | Windows; el desplazamiento de scroll sigue pintándose en (0,0) hasta T4.10 |
+| T0.5 | Parcial | La cabecera del host de texto está marcada como experimental | El bit de capacidad vive en `aether.h`, que es zona compartida: necesita tu visto bueno |
+| T0.6 | Implementada, con dos rutas sin vigilar | Prueba `aether.native-surface-span-equivalence`: 13 casos dirigidos en modo estricto y 48 escenas generadas con semilla fija, en las cuatro escalas (244 comparaciones, 0 bytes distintos, mismo trabajo cobrado por tramos y por oráculo). Variante larga con `ctest -C Nightly` (2.000 escenas). Prueba de mutación reproducible en `native/scripts/span_equivalence_mutations.py`: 23 mutaciones, 23 detectadas | Prueba interna del núcleo para las dos rutas que la lista pública no alcanza (ver abajo); Windows |
+
+Rutas rápidas que la prueba de T0.6 no puede vigilar desde la ABI pública:
+
+1. El radio propio de un degradado. El motor emite los degradados con radio 0 dentro de un recorte redondeado, así que esa rama del núcleo no se ejecuta desde la lista pública. El recorte redondeado sí está cubierto.
+2. La caja de las capas de opacidad. La lista pública no lleva grupos de opacidad (el motor reparte la opacidad por comando), así que la ruta de capas solo se alcanza desde la ruta HTML directa, que no tiene modo de referencia.
+
+Además, una mutación es equivalente y no cuenta: el recorte del hueco redondeado de un trazo es redundante porque el hueco es concéntrico con el contorno.
+
+Límites del núcleo encontrados al escribir la prueba. No son errores de los tramos; el modo estricto los rechaza con su motivo, pero dependen de la escala de dispositivo y hay que resolverlos en las tareas indicadas:
+
+- Bordes por lado: el presupuesto cobra 1.024 unidades por píxel de borde. Con el tope de 50.000.000, un cuadro admite unos 48.800 píxeles de borde por lado; una escena que se pinta a escala 1,5 se rechaza a escala 2 con motivo `LIMIT`. (T1.3, T2.8, T4.13)
+- Sombra de caja: un desenfoque mayor de 64 píxeles de dispositivo, o entre 0 y 1, se rechaza con `BOX_SHADOW_RANGE`. Un desenfoque CSS de 40 px se pinta a escala 1 y se rechaza a escala 2. (T4.3, T4.13)
+- Opacidad de grupo: al no existir en la lista pública, un elemento con `opacity` y varios hijos superpuestos no se compone como grupo. Es una decisión de la display list, no del render. (T1.9, T2.4, decisión 2 de la sección 8)
+
+El informe de `aether_surface_render_with_text` incluye ahora `raster_work`, las unidades cobradas al presupuesto del rasterizador, para que las pruebas y los benchmarks puedan compararlas.

@@ -31,6 +31,7 @@ struct Report {
  std::int32_t first_issue_index{-1}, first_issue_tag{-1};
  Reason first_issue_reason{Reason::none};
  std::uint32_t issue_count{};      // total; issues guarda como mucho max_reported_issues
+ std::uint64_t raster_work{};      // unidades cobradas al presupuesto del nucleo en la ultima pasada
  std::vector<Issue> issues;
 };
 struct Outcome {

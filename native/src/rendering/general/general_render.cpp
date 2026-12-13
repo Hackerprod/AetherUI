@@ -645,6 +645,7 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
     return {*error};
    }
    const auto result=software::render_general(store,std::get<p::PreparedFrame>(prepared),masks,nullptr,(flags&reference_flag)!=0);
+   report.raster_work=result.pixel_budget;
    if(result.status==software::Status::ok)return {std::nullopt,result};
    const auto index=result.command_index;
    const auto why=why_rejected(work,index,from_status(result.status));

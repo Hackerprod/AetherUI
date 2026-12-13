@@ -258,6 +258,7 @@ AETHER_API aether_status_t aether_surface_render_with_text(aether_surface_t surf
             report->first_issue_tag = inner.first_issue_tag;
             report->first_issue_reason = uint32_t(inner.first_issue_reason);
             report->issue_count = inner.issue_count;
+            report->raster_work = inner.raster_work;
             const size_t written = std::min<size_t>(inner.issues.size(), report->issue_capacity);
             for (size_t k = 0; k < written; ++k)
                 report->issues[k] = {inner.issues[k].index, inner.issues[k].tag,

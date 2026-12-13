@@ -125,6 +125,7 @@ typedef struct aether_surface_render_report_s {
     uint32_t issue_count;     /* salida: incidencias encontradas (puede superar issue_capacity) */
     uint32_t issue_capacity;  /* entrada: elementos disponibles en `issues` */
     aether_surface_render_issue_t* issues; /* entrada: destino opcional; se escriben min(count, capacity) */
+    uint64_t raster_work;     /* salida: unidades cobradas al presupuesto de trabajo del rasterizador en la ultima pasada; no depende de AETHER_SURFACE_RENDER_REFERENCE */
 } aether_surface_render_report_t;
 
 /* Modo normal (sin banderas): estricto. Cualquier comando que no se pueda pintar
