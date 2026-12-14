@@ -33,8 +33,12 @@ public:
   tt::FontVerticalMetrics vertical{};
   std::unordered_map<std::uint32_t,std::uint32_t> codepoints; // cp -> glifo+1; 0 = sin glifo
   std::unordered_map<std::uint16_t,GlyphInfo> glyphs;
-  std::unordered_map<std::int32_t,std::shared_ptr<const text::FontInstance>> instances; // por size_26_6
-  std::unordered_map<std::uint64_t,std::shared_ptr<const text::GlyphMaskA8>> masks;
+  // Caches con el cuadro de su ultimo uso, para desalojar las menos usadas
+  // recientemente en vez de vaciarlo todo (T1.6).
+  struct CachedInstance { std::shared_ptr<const text::FontInstance> font; std::uint64_t used{}; };
+  struct CachedMask { std::shared_ptr<const text::GlyphMaskA8> mask; std::uint64_t used{}; std::size_t bytes{}; };
+  std::unordered_map<std::int32_t,CachedInstance> instances; // por size_26_6
+  std::unordered_map<std::uint64_t,CachedMask> masks;
   double x_height_units{-1};
  };
  struct LineMetrics { double ascent{}, descent{}, gap{}; double natural()const noexcept{return ascent+descent+gap;} };
@@ -54,9 +58,20 @@ public:
  // Mascara A8 del glifo en la fase horizontal dada (0..63); nullptr si el
  // rasterizador la rechaza. phase_y es siempre 0 (linea base en pixel entero).
  std::shared_ptr<const text::GlyphMaskA8> mask(Face&,const std::shared_ptr<const text::FontInstance>&,std::uint16_t glyph,unsigned phase_x);
- // Acota las caches de mascaras e instancias y retira las lineas colocadas
- // que no se usaron en el cuadro anterior. Llamar solo entre frames.
+ // Retira las lineas colocadas que no se usaron en el cuadro anterior y, si
+ // las caches pasan de su limite, desaloja las mascaras e instancias usadas
+ // hace mas tiempo hasta quedar en tres cuartos del limite (T1.6). Con cada
+ // mascara o instancia desalojada se retiran las lineas que la usan, para que
+ // un cuadro nunca mezcle dos objetos con la misma clave. Llamar solo entre
+ // frames: dentro de un cuadro la cache puede pasar del limite.
  void trim_caches() noexcept;
+ // Limites de las caches de mascaras (bytes) e instancias (numero).
+ static constexpr std::size_t default_mask_byte_limit=48u*1024u*1024u;
+ static constexpr std::size_t default_instance_limit=256;
+ void set_cache_limits(std::size_t mask_bytes,std::size_t instances) noexcept {mask_limit_=mask_bytes;instance_limit_=instances;}
+ std::size_t cached_mask_bytes()const noexcept{return mask_bytes_;}
+ std::size_t cached_instances()const noexcept;
+ std::uint64_t evictions()const noexcept{return evictions_;}
  // Lineas de texto ya colocadas, conservadas entre cuadros (T2.3). La clave
  // describe todas las entradas de la colocacion (texto, familia, peso,
  // alineacion, tamano, espaciado, rectangulo y desplazamientos), asi que la
@@ -85,6 +100,9 @@ private:
  std::vector<std::unique_ptr<Face>> faces_;
  std::unordered_map<std::string,std::string> aliases_;
  std::size_t mask_bytes_{};
+ std::size_t mask_limit_{default_mask_byte_limit},instance_limit_{default_instance_limit};
+ std::uint64_t evictions_{};
+ void evict() ;
  struct LineHash { using is_transparent=void; std::size_t operator()(std::string_view k)const noexcept{return std::hash<std::string_view>{}(k);} };
  std::unordered_map<std::string,PlacedLine,LineHash,std::equal_to<>> lines_;
  std::uint64_t frame_{1};

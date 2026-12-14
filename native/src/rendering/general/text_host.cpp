@@ -7,8 +7,6 @@
 namespace aether::rendering::general {
 namespace {
 constexpr std::size_t max_faces = 64;
-constexpr std::size_t max_cached_mask_bytes = 48u * 1024u * 1024u;
-constexpr std::size_t max_cached_instances = 256;
 std::string lower(std::string_view s) {
  std::string out;out.reserve(s.size());
  for(unsigned char c:s)out.push_back(char(c>='A'&&c<='Z'?c+32:c));
@@ -148,40 +146,114 @@ TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_p
  return line;
 }
 std::shared_ptr<const text::FontInstance> TextHost::instance(Face& f,std::int32_t size_26_6) {
- if(const auto it=f.instances.find(size_26_6);it!=f.instances.end())return it->second;
- if(f.instances.size()>=1024){f.instances.clear();f.masks.clear();lines_.clear();}
+ if(const auto it=f.instances.find(size_26_6);it!=f.instances.end()){it->second.used=frame_;return it->second.font;}
+ // Salvaguarda dentro de un cuadro con muchisimos tamanos: vacia esta cara.
+ // Es seguro a mitad de cuadro porque la instancia nueva es otro objeto y la
+ // clave de mascara del nucleo incluye la instancia.
+ if(f.instances.size()>=1024){
+  for(const auto& [k,m]:f.masks)mask_bytes_-=m.bytes;
+  f.instances.clear();f.masks.clear();lines_.clear();
+ }
  auto font=std::make_shared<const text::FontInstance>(f.source,0u,size_26_6,tt::q1_unhinted);
- f.instances.emplace(size_26_6,font);
+ f.instances.emplace(size_26_6,Face::CachedInstance{font,frame_});
  return font;
 }
 std::shared_ptr<const text::GlyphMaskA8> TextHost::mask(Face& f,const std::shared_ptr<const text::FontInstance>& font,std::uint16_t id,unsigned phase_x) {
  const std::uint64_t key=(std::uint64_t(std::uint32_t(font->size_26_6))<<24)|(std::uint64_t(id)<<8)|(phase_x&63u);
- if(const auto it=f.masks.find(key);it!=f.masks.end())return it->second;
+ if(const auto it=f.masks.find(key);it!=f.masks.end()){it->second.used=frame_;return it->second.mask;}
  const auto& info=glyph(f,id);
  std::shared_ptr<const text::GlyphMaskA8> result;
  if(info.ok&&info.outline) {
   auto raster=tt::rasterize(info.outline,font,phase_x&63u,0);
   if(auto* output=std::get_if<tt::RasterOutput>(&raster))result=output->mask;
  }
- if(result)mask_bytes_+=result->bytes.size()+128;
- f.masks.emplace(key,result);
+ const std::size_t bytes=(result?result->bytes.size():0)+128;
+ mask_bytes_+=bytes;
+ f.masks.emplace(key,Face::CachedMask{result,frame_,bytes});
  return result;
+}
+std::size_t TextHost::cached_instances() const noexcept {
+ std::size_t n=0;
+ for(const auto& face:faces_)n+=face->instances.size();
+ return n;
 }
 void TextHost::trim_caches() noexcept {
  // Solo entre frames: dentro de un frame cada clave de mascara debe resolver
  // siempre al mismo objeto, porque el rasterizador rechaza claves duplicadas.
- // Mascaras e instancias se vacian juntas: la clave incluye la instancia.
- std::size_t instances=0;
- for(const auto& face:faces_)instances+=face->instances.size();
- if(mask_bytes_<=max_cached_mask_bytes&&instances<=max_cached_instances) {
-  // Lineas no usadas en el cuadro anterior: fuera.
-  for(auto it=lines_.begin();it!=lines_.end();)it=it->second.used+1<frame_?lines_.erase(it):std::next(it);
-  ++frame_;
-  return;
+ for(auto it=lines_.begin();it!=lines_.end();)it=it->second.used+1<frame_?lines_.erase(it):std::next(it);
+ if(mask_bytes_>mask_limit_||cached_instances()>instance_limit_) {
+  try {evict();}
+  catch(...) {
+   // Sin memoria para ordenar: se vuelve al vaciado total de antes.
+   for(auto& face:faces_){face->masks.clear();face->instances.clear();}
+   mask_bytes_=0;lines_.clear();++evictions_;
+  }
  }
- for(auto& face:faces_){face->masks.clear();face->instances.clear();}
- mask_bytes_=0;
- lines_.clear();++frame_;
+ ++frame_;
+}
+void TextHost::evict() {
+ // Uso efectivo de cada mascara: su ultimo uso directo o el de una linea
+ // conservada que la usa (una linea reutilizada no vuelve a pedir mascaras).
+ std::unordered_map<const void*,std::uint64_t> line_use;
+ for(const auto& [key,line]:lines_)for(const auto& m:line.masks){auto& u=line_use[m.get()];u=std::max(u,line.used);}
+ struct Entry { std::uint64_t used; std::size_t face; std::uint64_t key; std::size_t bytes; };
+ std::vector<Entry> masks;
+ std::vector<Entry> instances; // key = size_26_6, bytes = suma de sus mascaras
+ for(std::size_t f=0;f<faces_.size();++f) {
+  auto& face=*faces_[f];
+  std::unordered_map<std::int32_t,std::pair<std::uint64_t,std::size_t>> per_size;
+  for(auto& [key,m]:face.masks) {
+   std::uint64_t used=m.used;
+   if(const auto it=line_use.find(m.mask.get());it!=line_use.end())used=std::max(used,it->second);
+   m.used=used;
+   masks.push_back({used,f,key,m.bytes});
+   auto& s=per_size[std::int32_t(key>>24)];s.first=std::max(s.first,used);s.second+=m.bytes;
+  }
+  for(auto& [size,inst]:face.instances) {
+   std::uint64_t used=inst.used;std::size_t bytes=0;
+   if(const auto it=per_size.find(size);it!=per_size.end()){used=std::max(used,it->second.first);bytes=it->second.second;}
+   inst.used=used;
+   instances.push_back({used,f,std::uint64_t(std::uint32_t(size)),bytes});
+  }
+ }
+ const auto older=[](const Entry& a,const Entry& b){return a.used!=b.used?a.used<b.used:a.face!=b.face?a.face<b.face:a.key<b.key;};
+ std::sort(instances.begin(),instances.end(),older);
+ std::sort(masks.begin(),masks.end(),older);
+ PointerSet gone;
+ const auto drop_mask=[&](Face& face,std::unordered_map<std::uint64_t,Face::CachedMask>::iterator it) {
+  if(it->second.mask)gone.insert(it->second.mask.get());
+  mask_bytes_-=it->second.bytes;
+  face.masks.erase(it);
+ };
+ // Instancias por numero: cada una se lleva sus mascaras, cuya clave incluye
+ // el tamano y cuyo objeto apunta a la instancia.
+ std::size_t count=instances.size();
+ const std::size_t instance_target=instance_limit_/4*3;
+ for(const auto& e:instances) {
+  if(count<=instance_target)break;
+  auto& face=*faces_[e.face];
+  const auto size=std::int32_t(std::uint32_t(e.key));
+  for(auto it=face.masks.begin();it!=face.masks.end();)
+   if(std::int32_t(it->first>>24)==size){auto next=std::next(it);drop_mask(face,it);it=next;}else ++it;
+  face.instances.erase(size);--count;
+ }
+ // Mascaras por bytes, de la menos usada recientemente a la mas.
+ const std::size_t mask_target=mask_limit_/4*3;
+ for(const auto& e:masks) {
+  if(mask_bytes_<=mask_target)break;
+  auto& face=*faces_[e.face];
+  if(const auto it=face.masks.find(e.key);it!=face.masks.end())drop_mask(face,it);
+ }
+ // Lineas que usan algo desalojado: fuera, para no mezclar el objeto viejo
+ // con el que se rasterice de nuevo bajo la misma clave.
+ if(gone.size()) {
+  for(auto it=lines_.begin();it!=lines_.end();) {
+   bool stale=false;
+   for(const auto& m:it->second.masks)if(gone.contains(m.get())){stale=true;break;}
+   it=stale?lines_.erase(it):std::next(it);
+  }
+ }
+ ++evictions_;
 }
 const TextHost::PlacedLine* TextHost::find_line(std::string_view key) noexcept {
  const auto it=lines_.find(key);

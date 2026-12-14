@@ -312,6 +312,36 @@ int main(int argc,char** argv) {
         CHECK(memcmp(p0,p1,(size_t)260*110*4)!=0);free(p0);free(p1);
         OK(aether_text_host_destroy(kept));
     }
+    /* --- Desalojo por uso reciente (T1.6) --------------------------------------
+     * Seis paginas de 60 tamanos de letra distintos (360 en total, mas que el
+     * limite de 256 instancias; cada cuadro se queda bajo el presupuesto de
+     * fuentes por cuadro). Recorrerlas y volver a algunas obliga a desalojar
+     * entre cuadros; cada cuadro debe ser identico al de un host nuevo. */
+    {
+        enum { W=900, H=900, N=60, PAGES=6 };
+        char* css=(char*)malloc(48*N*PAGES+256);CHECK(css!=NULL);
+        size_t c=(size_t)sprintf(css,"body{background:#fff;color:#000;font-family:sans-serif;margin:0}");
+        for(int k=0;k<N*PAGES;++k)c+=(size_t)sprintf(css+c,".s%d{font-size:%.2fpx}",k,6.0+0.25*k);
+        char* page_html[PAGES];
+        for(int p=0;p<PAGES;++p) {
+            page_html[p]=(char*)malloc(40*N+64);CHECK(page_html[p]!=NULL);
+            size_t a=(size_t)sprintf(page_html[p],"<body><p>");
+            for(int k=0;k<N;++k)a+=(size_t)sprintf(page_html[p]+a,"<span class='s%d'>ag</span>",p*N+k);
+            sprintf(page_html[p]+a,"</p></body>");
+        }
+        const int order[]={0,1,2,3,4,5,0,3,5,1};
+        aether_text_host_t kept=fresh_host(argv[1],argv[2]);
+        for(size_t i=0;i<sizeof(order)/sizeof(order[0]);++i) {
+            unsigned char* reused=paint(kept,page_html[order[i]],css,W,H);
+            aether_text_host_t clean=fresh_host(argv[1],argv[2]);
+            unsigned char* fresh=paint(clean,page_html[order[i]],css,W,H);
+            CHECK(memcmp(reused,fresh,(size_t)W*H*4)==0);
+            CHECK(ink(fresh,W,H,0,0,W,H)>0);
+            free(reused);free(fresh);OK(aether_text_host_destroy(clean));
+        }
+        OK(aether_text_host_destroy(kept));free(css);
+        for(int p=0;p<PAGES;++p)free(page_html[p]);
+    }
     free(blank);free(text);
     OK(aether_surface_destroy(s));release(&a);
     CHECK(aether_text_host_destroy(NULL)==AETHER_OK);OK(aether_text_host_destroy(host));

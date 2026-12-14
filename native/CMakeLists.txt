@@ -641,6 +641,26 @@ if(AETHERUI_BUILD_TESTS)
     set_target_properties(aether_pointer_set_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.pointer-set COMMAND aether_pointer_set_test)
 
+    # T1.6: desalojo por uso reciente en las caches del host de texto.
+    add_executable(aether_text_host_cache_test tests/test_text_host_cache.cpp
+        src/rendering/general/text_host.cpp
+        src/rendering/text/truetype_outline.cpp
+        src/rendering/text/truetype_cmap.cpp
+        src/rendering/text/truetype_raster.cpp
+        src/rendering/text/real_font_metrics.cpp)
+    target_include_directories(aether_text_host_cache_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_text_host_cache_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_text_host_cache_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    else()
+        target_compile_options(aether_text_host_cache_test PRIVATE /UNDEBUG)
+    endif()
+    set_target_properties(aether_text_host_cache_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.text-host-cache COMMAND aether_text_host_cache_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf")
+
     # Ciclo 04 (§3.5): coste y píxeles del kernel para box-shadow (K1–K6).
     # Mismo patrón que el test de coste de gradiente: compila las fuentes
     # internas en el binario, sin enlazar AetherUI::Core. Sin assert() para
