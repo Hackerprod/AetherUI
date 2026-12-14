@@ -20,6 +20,9 @@ struct Work {
  std::vector<float> spacing;              // letter-spacing (solo texto)
  Report* report{};
  bool diagnostic{};
+ // Reserva las cuatro columnas a la vez: crecer origin/tag/spacing de uno en
+ // uno costaba unas 60 reservas por cuadro en `interfaz` (T2.3).
+ void reserve(std::size_t n) {commands.reserve(n);origin.reserve(n);tag.reserve(n);spacing.reserve(n);}
  void push(Command c,std::int32_t index,std::int32_t t,float ls=0) {
   commands.push_back(std::move(c));origin.push_back(index);tag.push_back(t);spacing.push_back(ls);
  }
@@ -110,7 +113,7 @@ std::optional<p::Error> capture(aether_display_list_t list,Work& w) {
  const auto& source=list->commands;
  if(source.size()>p::max_commands)return p::Error{ErrorCode::COMMAND_COUNT};
  w.report->commands=std::uint32_t(source.size());
- w.commands.reserve(source.size());
+ w.reserve(source.size());
  std::vector<bool> scroll_emitted;
  std::size_t bytes=0;
  const auto fail=[&](ErrorCode code,std::size_t i,Reason why=Reason::none) {
@@ -521,7 +524,7 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
  PointerSet& seen=host?host->frame_masks():local_seen;
  seen.reset();
  Work next;next.report=w.report;next.diagnostic=w.diagnostic;
- next.commands.reserve(w.commands.size());
+ next.reserve(w.commands.size());
  if(host)host->trim_caches();
  Displacement displacement;
  PlaceScratch scratch;std::vector<Placed> placed;

@@ -113,3 +113,5 @@ Quinta medida, 1080p, líneas de texto colocadas conservadas entre cuadros (T2.3
 
 Sexta medida, 1080p, conjunto de máscaras del cuadro sin reservas por elemento (T2.3, cuarto paso), frente al tercer paso: `interfaz` 15.681.420 a 15.578.035 instrucciones por cuadro (-0,66 %), `panel` -0,12 %, `texto` -0,15 %, `planos` y `sombras` igual. Reservas de memoria por cuadro: `interfaz` de 348 a 106, `panel` de 356 a 114, `texto` de 247 a 122; `planos` 64 y `sombras` 72 no cambian. Estado, suma de control, glifos y trabajo iguales en las 15 combinaciones de escena y tamaño.
 
+Séptima medida, 1080p, columnas de trabajo de la ruta general reservadas juntas (T2.3, quinto paso), frente al cuarto paso: reservas de memoria por cuadro `planos` de 64 a 22, `sombras` de 72 a 30, `interfaz` de 106 a 55, `panel` de 114 a 63, `texto` de 122 a 56. Instrucciones entre -0,01 % y -0,12 %, dentro de lo que no cambia el tiempo. Estado, suma de control, glifos y trabajo iguales en las 15 combinaciones.
+
