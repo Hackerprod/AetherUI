@@ -215,7 +215,19 @@ Rendimiento a 1080p, mejor P50 de seis pasadas de 60 cuadros, plan desde eventos
 | `panel` | 8,017 | 7,807 | -2,6 % |
 | `texto` | 5,205 | 5,538 | +6,4 % |
 
-Las diferencias negativas son ruido de esta máquina compartida: el lector solo añade trabajo. En `texto` el coste (unos 0,3 ms) supera el 3 % que el roadmap fija como límite, porque cada cuadro vuelve a copiar las tablas de glifos y a rehacer los comandos. Por eso **la opción queda apagada**: el cuadro resuelto ya basta para pintar lo mismo, pero no se activa en producción hasta que las tablas se conserven entre cuadros (T1.6 y T1.7) o hasta que la medida en un equipo estable diga otra cosa.
+Las diferencias negativas son ruido de esta máquina compartida: el lector solo añade trabajo. Para separar el coste del ruido se contaron las instrucciones por cuadro con `native/scripts/bench_instructions.py` (sección «Instrucciones por cuadro» de `native/bench/README.md`), una medida que en esta máquina repite exacta:
+
+| Escena | Diferencia en instrucciones por cuadro |
+| --- | --- |
+| `planos` | +0,08 % |
+| `sombras` | +0,02 % |
+| `interfaz` | +0,73 % |
+| `panel` | +0,21 % |
+| `texto` | +2,86 % (1,46 millones por cuadro) |
+
+En `texto` el lector copia cada glifo a las tablas y rehace los comandos en cada cuadro. Se probó conservar la memoria del lector entre cuadros: ahorraba 0,15 puntos en instrucciones y añadía estado por hilo, así que se descartó. Lo que de verdad lo baja es no rehacer las tablas de glifos en cada cuadro (T1.6 y T1.7).
+
+Por eso **la opción queda apagada**. En instrucciones el coste queda por debajo del 3 % en las cinco escenas, pero el criterio del roadmap es el P50 en tiempo, y en esta máquina el tiempo de `texto` varía entre pasadas más que la diferencia que se busca (de 9,8 a 15 ms en seis pasadas). La decisión de activarla por defecto se toma con la medida de tiempo en un equipo estable.
 
 ### Partición del núcleo (T1.2, paso 2)
 

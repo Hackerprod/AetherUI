@@ -72,3 +72,23 @@ P95, P99, primer cuadro, copia y memoria están en los archivos JSON.
 4. **La escena `panel` se rechaza en 4K con motivo `LIMIT`.** En 1080p cobra 21 millones de unidades de trabajo y el tope por cuadro es de 50 millones, así que al cuadruplicar los píxeles lo supera. El rechazo es correcto según el contrato actual, pero un panel corriente en 4K tiene que pintarse: queda para T1.3, T2.8 y T4.13.
 5. **Frente a 60 y 120 FPS** (16,6 y 8,3 ms por cuadro, pintando el cuadro completo en un hilo): en 1080p todas las escenas de la rama quedan por debajo de 16,6 ms y solo `sombras` (7,5 a 8,6 ms) roza el límite de 120 FPS; en 4K, `sombras` (33 a 40 ms) no llega a 60 FPS y `texto` (unos 12 ms) no llega a 120 FPS. A esto hay que sumar la copia del cuadro, de 5 a 10 ms en 4K.
 6. Ninguna de estas cifras sirve para declarar una mejora con una sola escena ni con una sola pasada.
+
+## Instrucciones por cuadro
+
+En esta máquina el tiempo de reloj varía demasiado para ver diferencias de pocos puntos. Para comparar dos compilaciones del mismo código está `native/scripts/bench_instructions.py`: ejecuta el benchmark bajo callgrind (valgrind) con N y con 3N cuadros y divide la diferencia por 2N. Así quedan fuera la carga de fuentes, el primer cuadro y el calentamiento. Dos pasadas del mismo ejecutable dan la misma cifra con una diferencia de menos de 10 instrucciones por cuadro.
+
+```
+python3 native/scripts/bench_instructions.py BASE/aether_native_surface_render_benchmark NUEVO/aether_native_surface_render_benchmark --fonts native/tests/fixtures/fonts --frames 10
+```
+
+Cuenta instrucciones, no tiempo: no ve fallos de caché, ancho de banda de memoria ni coste de reservar memoria fuera de la CPU. Sirve para decidir si un cambio añade trabajo; el criterio de aceptación en P50 se sigue midiendo en tiempo, en un equipo estable. Es una herramienta de desarrollo: el render no depende de valgrind.
+
+Primera medida, 1080p, plan desde eventos frente a plan desde el cuadro resuelto (`AETHER_RESOLVED_PLAN`, T1.2 paso 3), commit cb69660, GCC 13.3:
+
+| Escena | Eventos (instr./cuadro) | Cuadro resuelto (instr./cuadro) | Diferencia |
+| --- | --- | --- | --- |
+| planos | 20.100.888 | 20.116.870 | +0,08 % |
+| sombras | 113.862.299 | 113.882.757 | +0,02 % |
+| interfaz | 24.704.556 | 24.884.437 | +0,73 % |
+| panel | 89.862.118 | 90.049.354 | +0,21 % |
+| texto | 51.150.390 | 52.614.267 | +2,86 % |
