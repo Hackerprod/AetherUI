@@ -848,9 +848,38 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
    std::span<std::uint8_t> pixels;
    if(auto s=store.candidate(token,pixels);s!=FrameStatus::ok) return failed(s);
    const auto stride=std::size_t(v.width)*4;
+   // Caja de pixeles que no hace falta borrar: la de un relleno opaco de la
+   // superficie raiz (fuera de toda capa) que el camino por tramos escribe con
+   // blend_span y sa=255, es decir, con un valor que no depende del pixel previo.
+   // Todo lo que pasa despues sobre un pixel raiz es funcion de su valor (mezcla
+   // o composicion de capa), asi que tras esa escritura el resultado es el mismo
+   // tanto si el pixel se borro como si no. Son las filas y columnas enteras que
+   // full_pixels da para ese rectangulo. Se elige la caja mayor; el oraculo
+   // (spans falso) borra siempre la superficie entera.
+   int keep[4]{0,0,0,0};
+   if(spans) {
+    std::uint64_t best=0;int depth=0;
+    for(const auto& d:draws) {
+     if(d.layer_event==1){++depth;continue;}
+     if(d.layer_event==-1){--depth;continue;}
+     if(depth!=0||d.gradient||d.mask||d.border||d.shadow||d.image||d.radius>0||d.clip.radius>0||byte(d.color.a)!=255)continue;
+     if(d.inner.r>d.inner.l&&d.inner.b>d.inner.t)continue;
+     const Rect r=d.rect;
+     if(!(r.l<r.r&&r.t<r.b))continue;
+     const int bx0=int(std::clamp(std::ceil(r.l),0.0,double(v.width))),bx1=int(std::clamp(std::floor(r.r),0.0,double(v.width)));
+     const int by0=int(std::clamp(std::ceil(r.t),0.0,double(v.height))),by1=int(std::clamp(std::floor(r.b),0.0,double(v.height)));
+     if(bx1<=bx0||by1<=by0)continue;
+     const std::uint64_t area=std::uint64_t(bx1-bx0)*std::uint64_t(by1-by0);
+     if(area>best){best=area;keep[0]=bx0;keep[1]=by0;keep[2]=bx1;keep[3]=by1;}
+    }
+   }
    for(int y=0;y<v.height;++y) {
     if(cancelled(cancel)) return {Status::cancelled,FrameStatus::ok,index,work};
-    std::fill_n(pixels.data()+std::size_t(y)*stride,stride,std::uint8_t(0));
+    auto* const row=pixels.data()+std::size_t(y)*stride;
+    if(y>=keep[1]&&y<keep[3]) {
+     std::fill_n(row,std::size_t(keep[0])*4,std::uint8_t(0));
+     std::fill_n(row+std::size_t(keep[2])*4,std::size_t(v.width-keep[2])*4,std::uint8_t(0));
+    } else std::fill_n(row,stride,std::uint8_t(0));
    }
    const auto root_pixels=pixels;
    auto alphas=storage.template vector<unsigned>();alphas.reserve(max_layer_depth);

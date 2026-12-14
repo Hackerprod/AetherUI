@@ -939,6 +939,16 @@ if(AETHERUI_BUILD_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
 
+    # Render propio (T2.1): pintar sobre una superficie usada da los mismos bytes
+    # que sobre una nueva, con capas de opacidad. Mismo enlace que b0-opacity.
+    add_executable(aether_software_clear_skip_test tests/test_software_clear_skip.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_software_clear_skip_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_software_clear_skip_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_software_clear_skip_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_software_clear_skip_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b2-clear-skip COMMAND aether_software_clear_skip_test)
+
     # Ciclo 09: box-shadow en B0. Copia verbatim del bloque b0-opacity
     # (ciclo 08): el test usa B0SourceSession + render_a8, que no se
     # exportan del .so, asi que enlaza $<TARGET_OBJECTS:aether_background_image_test_core>
@@ -2709,6 +2719,17 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         target_compile_options(aether_native_surface_general_text_test PRIVATE -Werror)
     endif()
     add_test(NAME aether.native-surface-general-text COMMAND aether_native_surface_general_text_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+    # Render propio: el cuadro no depende de los pixeles que la superficie tenia
+    # antes (el nucleo no borra lo que un relleno opaco va a escribir entero).
+    add_executable(aether_native_surface_clear_skip_test tests/test_native_surface_clear_skip.c)
+    set_target_properties(aether_native_surface_clear_skip_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_link_libraries(aether_native_surface_clear_skip_test PRIVATE AetherUI::Core Threads::Threads)
+    if(NOT MSVC)
+        target_compile_options(aether_native_surface_clear_skip_test PRIVATE -Werror)
+    endif()
+    add_test(NAME aether.native-surface-clear-skip COMMAND aether_native_surface_clear_skip_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
     # Render propio: el rasterizado por tramos tiene que dar los mismos bytes que
