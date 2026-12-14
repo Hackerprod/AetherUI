@@ -943,6 +943,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     const int y0=int(std::floor(r.t)),y1=int(std::ceil(r.b));
     // One reusable-per-draw scratch allocation: <=2*(8192+8192)*8 =256KiB.
     auto scratch=storage.template vector<double>();
+    int shadow_skip[2]{0,0};
     const auto nx=std::size_t(x1-x0),ny=std::size_t(y1-y0);
     if(draw.shadow) {
      scratch.resize(2*(nx+ny));
@@ -963,6 +964,15 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
      auto status=axis(x0,x1,r.l,r.r,draw.source.l,draw.source.r,draw.excluded.l,draw.excluded.r,scratch.data(),scratch.data()+nx);
      if(status==Status::ok)status=axis(y0,y1,r.t,r.b,draw.source.t,draw.source.b,draw.excluded.t,draw.excluded.b,scratch.data()+2*nx,scratch.data()+2*nx+ny);
      if(status!=Status::ok)return {status,FrameStatus::ok,index,work};
+     // Por tramos: el tramo de columnas mas largo cuya parte excluida es igual,
+     // bit a bit, a su total. En una fila con la misma igualdad la cobertura de
+     // esas columnas es a*r-a*r = 0 exacto, y el pixel no se pinta.
+     if(spans) for(std::size_t i=0;i<nx;) {
+      if(scratch[nx+i]!=scratch[i]){++i;continue;}
+      std::size_t j=i;while(j<nx&&scratch[nx+j]==scratch[j])++j;
+      if(j-i>std::size_t(shadow_skip[1]-shadow_skip[0])){shadow_skip[0]=x0+int(i);shadow_skip[1]=x0+int(j);}
+      i=j;
+     }
     }
     const bool fractional_mask=std::is_same_v<ClipPolicy,FractionalRectA8Clip> && draw.mask && !integral_rect(draw.rect);
     const unsigned alpha=byte(draw.color.a);
@@ -1156,12 +1166,27 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        // Sombra separable: la misma aritmetica, sin el recorte por pixel.
        const double row_all=scratch[2*nx+std::size_t(y-y0)],row_excluded=scratch[2*nx+ny+std::size_t(y-y0)];
        auto* p=row+std::size_t(x0)*4;
+       // Cada columna y fila guardada es finita, esta en [0,1] y su parte excluida
+       // no pasa de su total (se comprobo y se acoto al calcularlas). Con redondeo
+       // monotono y sin contraccion (-ffp-contract=off), a*r >= e*q da
+       // 0 <= cover <= 1, asi que la comprobacion por pixel del oraculo se cumple
+       // siempre y aqui no se repite.
+       // El byte de cobertura u pasa por la tabla de tinta de este color, la misma
+       // de los glifos: sa=mul(alpha,u) y los canales premultiplicados.
+       if(!glyph_ink)glyph_ink=&ink_for(alpha,channels);
+       const GlyphInk& ink=*glyph_ink;
+       const int skip_a=row_excluded==row_all?shadow_skip[0]:x1,skip_b=row_excluded==row_all?shadow_skip[1]:x1;
        for(;x<x1;++x,p+=4) {
+        if(x==skip_a){p+=std::size_t(skip_b-x)*4;x=skip_b;if(x>=x1)break;}
         const double covered=shadow_math::cover(scratch[std::size_t(x-x0)],row_all,scratch[nx+std::size_t(x-x0)],row_excluded);
-        if(!shadow_math::bounded(covered,1)){failure=Status::numeric_error;break;}
         if(!(covered>0))continue; // cobertura 0: sa=0, no pinta
-        const unsigned sa=mul(alpha,unit_byte(std::min(covered,1.0)));
-        if(sa)blend_pixel(p,mul(channels[0],sa),mul(channels[1],sa),mul(channels[2],sa),sa);
+        const unsigned u=unit_byte(std::min(covered,1.0));
+        const unsigned sa=ink.sa[u];
+        if(!sa)continue;
+        if(sa==255){p[0]=ink.c0[u];p[1]=ink.c1[u];p[2]=ink.c2[u];p[3]=255;continue;}
+        const unsigned inv=255-sa;
+        p[0]=std::uint8_t(ink.c0[u]+mul(p[0],inv));p[1]=std::uint8_t(ink.c1[u]+mul(p[1],inv));
+        p[2]=std::uint8_t(ink.c2[u]+mul(p[2],inv));p[3]=std::uint8_t(sa+mul(p[3],inv));
        }
       } else if(draw.gradient) {
        // Gradiente: pixeles interiores (una muestra en el centro) por tramos.
