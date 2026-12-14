@@ -327,17 +327,38 @@ inline int uniform_border_owner(const prep::BorderGroup& g,double x0,double x1,d
 // Lo que la primera pasada deja listo para pintar. `draws` es la lista de
 // dibujo del backend de software: geometria ya recortada, en pixeles de
 // dispositivo y en orden de pintado. El resto son las cuentas del cuadro.
+// Mascaras del cuadro por clave (fuente, glifo, banderas, fase x, fase y).
+// Tabla plana ordenada en lugar de un arbol: una sola reserva por cuadro en
+// vez de un nodo por mascara (T2.3). Se llena con `add`, se ordena con `seal`
+// (que detecta claves repetidas) y despues solo se consulta.
+template<class Vec> struct FlatMaskLookup {
+ using value_type=typename Vec::value_type;
+ Vec items;
+ explicit FlatMaskLookup(Vec v):items(std::move(v)){}
+ template<class K,class V> void add(const K& k,const V& m){items.emplace_back(k,m);}
+ // Ordena y devuelve false si dos mascaras comparten clave.
+ bool seal() {
+  const auto by_key=[](const value_type& a,const value_type& b){return a.first<b.first;};
+  std::sort(items.begin(),items.end(),by_key);
+  return std::adjacent_find(items.begin(),items.end(),[](const value_type& a,const value_type& b){return a.first==b.first;})==items.end();
+ }
+ template<class K> const value_type* find(const K& k)const noexcept {
+  const auto it=std::lower_bound(items.begin(),items.end(),k,[](const value_type& a,const K& b){return a.first<b;});
+  return it!=items.end()&&it->first==k?&*it:nullptr;
+ }
+ std::size_t size()const noexcept{return items.size();}
+};
 template<class Storage> struct FramePlan {
  using Mask=typename Storage::Mask;
  using Draw=DrawData<Mask,typename Storage::Gradient>;
  using Key=std::tuple<std::uintptr_t,std::uint32_t,std::uint32_t,unsigned,unsigned>;
- decltype(std::declval<Storage&>().template map<Key,std::shared_ptr<const Mask>>()) lookup;
+ FlatMaskLookup<decltype(std::declval<Storage&>().template vector<std::pair<Key,std::shared_ptr<const Mask>>>())> lookup;
  decltype(std::declval<Storage&>().template vector<Draw>()) draws;
  std::size_t max_layer_depth{};
  std::uint64_t surface_bytes{};
  std::uint64_t mask_bytes{},glyph_uses{},mask_pixels{},image_bytes{},image_uses{};
  std::uint64_t corner_pixels{},inner_corner_pixels{},clip_corner_pixels{};
- explicit FramePlan(Storage& storage):lookup(storage.template map<Key,std::shared_ptr<const Mask>>()),draws(storage.template vector<Draw>()){}
+ explicit FramePlan(Storage& storage):lookup(storage.template vector<std::pair<Key,std::shared_ptr<const Mask>>>()),draws(storage.template vector<Draw>()){}
 };
 // En los eventos preparados el indice del comando es su posicion; el lector
 // del cuadro resuelto trae el suyo (resolved_plan::sync_index).
@@ -364,18 +385,23 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
   auto fonts=storage.template set<const Font*>();
   if(masks) {
    if(masks->size()>text::max_frame_glyphs) return {Status::limit_exceeded};
+   lookup.items.reserve(masks->size());
+   // Una clave repetida se detecta al ordenar. Si el bucle sale antes, se
+   // mira si ya habia una repetida entre las anteriores, porque el arbol de
+   // antes la rechazaba en cuanto aparecia: el estado devuelto no cambia.
+   const auto stop=[&](Status s){return Result{lookup.seal()?s:Status::invalid_mask};};
    for(const auto& m:*masks) {
-    if(cancelled(cancel))return {Status::cancelled};
+    if(cancelled(cancel))return stop(Status::cancelled);
     if(!m||!storage.valid_mask(*m)) return {Status::invalid_mask};
-    if(m->bytes.size()>text::max_mask_bytes-mask_bytes) return {Status::limit_exceeded};
+    if(m->bytes.size()>text::max_mask_bytes-mask_bytes) return stop(Status::limit_exceeded);
     mask_bytes+=m->bytes.size();
     // Conservative metadata reservation covers map nodes and shared ownership.
     metadata_bytes+=storage.mask_metadata();
     if(fonts.insert(m->font.get()).second)metadata_bytes+=storage.font_bytes(*m->font);
-    if(metadata_bytes>text::max_mask_bytes-mask_bytes) return {Status::limit_exceeded};
-    if(!lookup.emplace(key(m->font.get(),m->glyph_id,m->flags,m->phase_x,m->phase_y),m).second)
-     return {Status::invalid_mask};
+    if(metadata_bytes>text::max_mask_bytes-mask_bytes) return stop(Status::limit_exceeded);
+    lookup.add(key(m->font.get(),m->glyph_id,m->flags,m->phase_x,m->phase_y),m);
    }
+   if(!lookup.seal()) return {Status::invalid_mask};
   }
   auto clips=storage.template vector<ClipState>();
   // Local ABI matrices retain fractions lost by the prepared float product.
@@ -607,7 +633,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      const auto floor64=[](std::int64_t n){return n/64-(n%64<0);};
      const auto ix=floor64(x),iy=floor64(y);
      const auto found=lookup.find(key(run.font.get(),g.id,run.font->raster_flags,unsigned(x-ix*64),unsigned(y-iy*64)));
-     if(found==lookup.end())return {Status::missing_mask,FrameStatus::ok,index,work};
+     if(!found)return {Status::missing_mask,FrameStatus::ok,index,work};
      const auto& m=found->second;
      const auto left=ix+m->bearing_left,top=iy-m->bearing_top;
      // All sums are < 2^40: per-glyph components and glyph count are bounded
@@ -671,7 +697,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      const auto floor64=[](std::int64_t n){return n/64-(n%64<0);};
      const auto ix=floor64(x),iy=floor64(y);
      const auto found=lookup.find(key(run.font.get(),g.id,run.font->raster_flags,unsigned(x-ix*64),unsigned(y-iy*64)));
-     if(found==lookup.end())return {Status::missing_mask,FrameStatus::ok,index,work};
+     if(!found)return {Status::missing_mask,FrameStatus::ok,index,work};
      const auto& m=found->second;
      const auto left=ix+m->bearing_left,top=iy-m->bearing_top;
      const Rect original{double(left),double(top),double(left+m->width),double(top+m->height)};

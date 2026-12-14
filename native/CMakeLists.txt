@@ -610,6 +610,26 @@ if(AETHERUI_BUILD_TESTS)
     set_target_properties(aether_gradient_cost_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.gradient-cost COMMAND aether_gradient_cost_test)
 
+    # T2.3: la tabla plana de mascaras del cuadro devuelve los mismos estados
+    # que el arbol al que sustituye (repetidas, limites, cancelacion).
+    add_executable(aether_mask_lookup_test tests/test_mask_lookup.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_mask_lookup_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_mask_lookup_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_mask_lookup_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    else()
+        target_compile_options(aether_mask_lookup_test PRIVATE /UNDEBUG)
+    endif()
+    set_target_properties(aether_mask_lookup_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.mask-lookup COMMAND aether_mask_lookup_test)
+
     # Ciclo 04 (§3.5): coste y píxeles del kernel para box-shadow (K1–K6).
     # Mismo patrón que el test de coste de gradiente: compila las fuentes
     # internas en el binario, sin enlazar AetherUI::Core. Sin assert() para

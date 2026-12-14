@@ -107,3 +107,5 @@ Las cinco escenas pierden la misma cantidad, unos 8,3 millones de instrucciones:
 
 Tercera medida, 1080p, conservar la memoria de trabajo de la colocación de texto (T2.3, primer paso), commit base 6fb887e: `texto` 42.854.375 a 40.222.403 instrucciones por cuadro (-6,14 %), `interfaz` -1,65 %, `panel` -0,33 %, `planos` y `sombras` sin cambio. Reservas de memoria por cuadro en `texto`: de 16.052 a 3.909.
 
+Cuarta medida, 1080p, tabla plana de máscaras en el núcleo (T2.3, segundo paso), frente al primer paso: `interfaz` 16.133.889 a 16.038.775 instrucciones por cuadro (-0,59 %), `panel` -0,12 %, `texto` 40.222.403 a 40.297.912 (+0,19 %), `planos` y `sombras` igual. Reservas de memoria por cuadro: `interfaz` de 922 a 686, `texto` de 3.909 a 3.789.
+
