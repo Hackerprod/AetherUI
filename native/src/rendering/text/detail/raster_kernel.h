@@ -12,11 +12,50 @@ namespace aether::rendering::text::truetype::raster_kernel {
 struct Run {Cancellation* cancel;RasterWork& work;unsigned since{};
  void check(){++work.cancel_checks;since=0;if(cancel&&cancel->cancelled())throw RasterError::cancelled;}
  void tick(){++work.units;if(++since==64)check();}
+ // n unidades de una vez: mismas unidades que n llamadas a tick y la misma
+ // comprobacion de cancelacion, a lo sumo una por bloque.
+ void ticks(unsigned n){work.units+=n;since+=n;if(since>=64)check();}
 };
 struct Edge {SegmentKind kind;Point a,b,c;int winding;};
 struct Cross {double x;int winding;};
 inline Point lerp(Point a,Point b,double t){return{(1-t)*a.x+t*b.x,(1-t)*a.y+t*b.y};}
 inline Point eval(const Edge& e,double t){return lerp(lerp(e.a,e.b,t),lerp(e.b,e.c,t),t);}
+// Solo la y de eval, con las mismas operaciones en el mismo orden: da el mismo
+// double que eval(e,t).y sin calcular la x en cada paso de la biseccion.
+inline double eval_y(const Edge& e,double t){const double u=1-t,ab=u*e.a.y+t*e.b.y,bc=u*e.b.y+t*e.c.y;return u*ab+t*bc;}
+// Horquilla certificada [lo,hi] de la raiz de y(t)=s en una curva monotona.
+// Fuera de ella el resultado de cada comparacion de la biseccion
+// (eval_y(t)<s, calculado en double) se conoce sin evaluar: si t<lo,
+// y(t)<=s-E y el redondeo de eval_y (menor que E) no llega a s; si t>hi,
+// y(t)>=s+E. Dentro se evalua como siempre. Asi la biseccion recorre el mismo
+// camino de 32 pasos y acaba en el mismo intervalo, con muchas menos
+// evaluaciones. Si algo no se puede certificar, lo=-1 y hi=2: se evalua todo.
+inline void root_bracket(const Edge& e,double s,double& lo,double& hi){
+ lo=-1;hi=2;
+ const double a=e.a.y,b=e.b.y,c=e.c.y;
+ if(!(a<=b&&b<=c&&a<s&&s<c))return; // la curva exacta es no decreciente en [0,1]
+ const double A=a-2*b+c,B=2*(b-a),C=a-s;
+ double t;
+ if(A==0){if(!(B>0))return;t=-C/B;}
+ else{
+  const double d=B*B-4*A*C;if(!(d>=0))return;
+  const double q=-.5*(B+std::sqrt(d));if(q==0)return;
+  const double r1=q/A,r2=C/q;
+  t=(r2>=0&&r2<=1)?r2:r1;
+ }
+ if(!std::isfinite(t))return;
+ {const double slope=2*A*t+B;if(slope>0){const double next=t-((A*t+B)*t+C)/slope;if(std::isfinite(next))t=next;}}
+ const double E=64*std::numeric_limits<double>::epsilon()*(std::abs(a)+std::abs(b)+std::abs(c)+std::abs(s));
+ const double below=s-2*E,above=s+2*E;
+ auto evaluate=[&](double x){const double u=1-x,ab=u*a+x*b,bc=u*b+x*c;return u*ab+x*bc;};
+ for(const double w:{0x1p-40,0x1p-24,0x1p-12}){
+  const double l=t-w,h=t+w;
+  if(!(l<1&&h>0))continue;
+  if(l>0&&!(evaluate(l)<=below))continue;
+  if(h<1&&!(evaluate(h)>=above))continue;
+  lo=l;hi=h;return;
+ }
+}
 inline bool finite(Point p){return std::isfinite(p.x)&&std::isfinite(p.y);}
 inline std::uint64_t mul(std::uint64_t a,std::uint64_t b){if(b&&a>std::numeric_limits<std::uint64_t>::max()/b)throw RasterError::budget_exceeded;return a*b;}
 inline std::uint64_t add(std::uint64_t a,std::uint64_t b){if(a>std::numeric_limits<std::uint64_t>::max()-b)throw RasterError::budget_exceeded;return a+b;}
@@ -104,19 +143,61 @@ template<class Storage> typename Storage::Result rasterize_impl(Storage storage,
   for(std::uint32_t x=0;x<width;++x){run.tick();partial.push_back(0);++work.output_operations;}
   for(std::uint32_t x=0;x<=width;++x){run.tick();delta.push_back(0);++work.output_operations;}
   const double epsilon=128*std::numeric_limits<double>::epsilon()*64*std::max<std::uint64_t>(s,1);
+  // Aristas activas por fila de pixel: solo se prueban las que cruzan la fila.
+  // El conjunto de cruces de cada submuestra es el mismo que probando todas, y
+  // el barrido solo depende de ese conjunto (los cruces iguales se suman), asi
+  // que la mascara sale identica byte a byte. La reserva de trabajo no cambia.
+  auto order=storage.template vector<std::uint32_t>();order.reserve(edges.size());
+  for(std::uint32_t i=0;i<edges.size();++i)order.push_back(i);
+  std::sort(order.begin(),order.end(),[&](std::uint32_t l,std::uint32_t r){return edges[l].a.y<edges[r].a.y;});
+  auto active=storage.template vector<std::uint32_t>();active.reserve(edges.size());std::size_t next_edge=0;
+  auto row_cross=storage.template vector<Cross>();auto curve_slot=storage.template vector<std::size_t>();auto curve_edge=storage.template vector<std::uint32_t>();
+  auto curve_low=storage.template vector<double>();auto curve_high=storage.template vector<double>();auto curve_sample=storage.template vector<double>();
+  auto curve_lo=storage.template vector<double>();auto curve_hi=storage.template vector<double>();
+  auto curve_walk=storage.template vector<std::size_t>();
+  std::size_t row_start[65]{};
   for(std::uint32_t y=0;y<height;++y){run.tick();
    for(auto& n:partial){run.tick();n=0;++work.output_operations;}
    for(auto& n:delta){run.tick();n=0;++work.output_operations;}
-   for(unsigned suby=0;suby<64;++suby){run.tick();crosses.clear();const double sample_y=-double(top)+y+(suby+.5)/64;
-    for(const auto& edge:edges){run.tick();++work.edge_checks;if(sample_y<edge.a.y||sample_y>=edge.c.y)continue;
-     double x;
+   {const double row_low=-double(top)+y,row_high=row_low+1;
+    std::size_t kept=0;for(const auto i:active)if(edges[i].c.y>row_low)active[kept++]=i;active.resize(kept);
+    while(next_edge<order.size()&&edges[order[next_edge]].a.y<row_high){if(edges[order[next_edge]].c.y>row_low)active.push_back(order[next_edge]);++next_edge;}}
+   // Primero se reunen los cruces de las 64 submuestras de la fila; los de curva
+   // se resuelven despues todos a la vez, con la misma biseccion de 32 pasos y
+   // la misma aritmetica, pero sin saltos dependientes entre un cruce y otro.
+   row_cross.clear();curve_slot.clear();curve_low.clear();curve_high.clear();curve_sample.clear();curve_edge.clear();
+   for(unsigned suby=0;suby<64;++suby){run.tick();row_start[suby]=row_cross.size();const double sample_y=-double(top)+y+(suby+.5)/64;
+    for(const auto edge_index:active){const auto& edge=edges[edge_index];run.tick();++work.edge_checks;if(sample_y<edge.a.y||sample_y>=edge.c.y)continue;
+     double x=0;
      if(sample_y==edge.a.y)x=edge.a.x;
      else if(sample_y==edge.c.y)x=edge.c.x;
      else if(edge.kind==SegmentKind::line)x=edge.a.x+(sample_y-edge.a.y)/(edge.c.y-edge.a.y)*(edge.c.x-edge.a.x);
-     else{double low=0,high=1;for(unsigned k=0;k<32;++k){run.tick();++work.root_steps;const auto t=(low+high)*.5;if(eval(edge,t).y<sample_y)low=t;else high=t;}x=eval(edge,(low+high)*.5).x;}
+     else{curve_slot.push_back(row_cross.size());curve_low.push_back(0);curve_high.push_back(1);curve_sample.push_back(sample_y);curve_edge.push_back(edge_index);run.ticks(32);work.root_steps+=32;}
      if(!std::isfinite(x))throw RasterError::numeric_failure;
-     crosses.push_back({x,edge.winding});++work.sweep_operations;
+     row_cross.push_back({x,edge.winding});++work.sweep_operations;
     }
+   }
+   row_start[64]=row_cross.size();
+   {const std::size_t n=curve_slot.size();curve_lo.resize(n);curve_hi.resize(n);curve_walk.resize(n);
+    // Todos los puntos que visita la biseccion son multiplos de 2^-32. Si la
+    // horquilla no contiene ninguno, cada comparacion se decide sin evaluar y el
+    // camino acaba en la celda de 2^-32 que contiene la horquilla: se salta
+    // directamente. Si contiene alguno, se recorre el camino paso a paso.
+    std::size_t pending=0;
+    for(std::size_t j=0;j<n;++j){
+     root_bracket(edges[curve_edge[j]],curve_sample[j],curve_lo[j],curve_hi[j]);
+     const double l=curve_lo[j]*0x1p32,h=curve_hi[j]*0x1p32,cell=std::floor(l);
+     if(curve_lo[j]>0&&curve_hi[j]<1&&cell==std::floor(h)&&cell!=l){curve_low[j]=cell*0x1p-32;curve_high[j]=(cell+1)*0x1p-32;}
+     else curve_walk[pending++]=j;
+    }
+    for(unsigned k=0;k<32;++k)for(std::size_t i=0;i<pending;++i){const std::size_t j=curve_walk[i];
+     const auto t=(curve_low[j]+curve_high[j])*.5;
+     bool below=t<curve_lo[j];
+     if(!below&&!(t>curve_hi[j]))below=eval_y(edges[curve_edge[j]],t)<curve_sample[j];
+     curve_low[j]=below?t:curve_low[j];curve_high[j]=below?curve_high[j]:t;
+    }
+    for(std::size_t j=0;j<n;++j){const double x=eval(edges[curve_edge[j]],(curve_low[j]+curve_high[j])*.5).x;if(!std::isfinite(x))throw RasterError::numeric_failure;row_cross[curve_slot[j]].x=x;}}
+   for(unsigned suby=0;suby<64;++suby){crosses.clear();for(std::size_t i=row_start[suby];i<row_start[suby+1];++i)crosses.push_back(row_cross[i]);
     heap_sort(crosses,run);std::size_t cursor=0;int winding=0;double start=0;
     auto interval=[&](double lo,double hi){run.tick();++work.sweep_operations;
      lo=std::clamp(lo-double(left),0.,double(width));hi=std::clamp(hi-double(left),0.,double(width));

@@ -661,6 +661,25 @@ if(AETHERUI_BUILD_TESTS)
     add_test(NAME aether.text-host-cache COMMAND aether_text_host_cache_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf")
 
+    # Rasterizado de glifos con aristas activas: mismas mascaras que el nucleo anterior.
+    add_executable(aether_glyph_raster_exact_test tests/test_glyph_raster_exact.cpp
+        src/rendering/text/truetype_outline.cpp
+        src/rendering/text/truetype_cmap.cpp
+        src/rendering/text/truetype_raster.cpp)
+    target_include_directories(aether_glyph_raster_exact_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_glyph_raster_exact_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_glyph_raster_exact_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    else()
+        target_compile_options(aether_glyph_raster_exact_test PRIVATE /UNDEBUG)
+    endif()
+    set_target_properties(aether_glyph_raster_exact_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.glyph-raster-exact COMMAND aether_glyph_raster_exact_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf" --stride 61)
+
     # Ciclo 04 (§3.5): coste y píxeles del kernel para box-shadow (K1–K6).
     # Mismo patrón que el test de coste de gradiente: compila las fuentes
     # internas en el binario, sin enlazar AetherUI::Core. Sin assert() para

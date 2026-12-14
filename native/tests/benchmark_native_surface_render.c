@@ -9,7 +9,8 @@
  * vez, del motor, solo como contexto), primer cuadro en frio, y despues N
  * cuadros de la misma escena: P50, P95, P99, minimo, maximo y media del render,
  * P50 de aether_surface_copy_frame, memoria residente y pico del proceso.
- * Es un repintado completo de una escena que no cambia: todavia no hay etapas
+ * Es un repintado completo de una escena que no cambia, salvo "escala", que
+ * cambia el tamano de letra en cada cuadro (ver scale_px). Todavia no hay etapas
  * internas (preparacion, resolucion, rasterizado), ni cuenta de asignaciones,
  * ni escenas animadas; llegan con T1.2 y T2.3.
  *
@@ -80,31 +81,41 @@ static double percentile(const double* sorted,int n,double p) {int i=(int)(p*n+0
 #define LOG "<p class='log'>09:41 Pago confirmado por la pasarela. El motor parte las l\xc3\xadneas y el render propio dibuja cada fragmento con sus propios glifos.</p><p class='log'>09:38 Nuevo env\xc3\xado a Bogot\xc3\xa1. Todo en orden: \xc3\xb1, \xc3\xbc y \xc2\xbf tambi\xc3\xa9n se ven.</p>"
 #define P4 LOG LOG LOG LOG
 #define BASE "body{font-family:sans-serif;font-size:14px;color:#e2e8f0}.app{display:flex;height:100vh;background:#0f172a}.side{width:220px;padding:16px;background:#111827;display:flex;flex-direction:column;gap:8px}.logo{height:40px;background:#6366f1;color:#fff;font-weight:700;font-size:18px;padding:8px 12px}.nav{height:36px;background:#1f2937;padding:9px 12px}.nav.on{background:#4f46e5;color:#fff;font-weight:700}.main{flex:1;padding:24px;display:flex;flex-direction:column;gap:16px}.top{height:56px;background:#1e293b;padding:12px 16px}h1{font-size:24px;font-weight:700;color:#fff}h2{font-size:16px;font-weight:700;margin-bottom:8px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.card{height:140px;padding:16px;background:#1e293b}.k{font-size:12px;color:#94a3b8}.v{font-size:28px;font-weight:700;color:#fff}.d{font-size:12px;color:#94a3b8}.bar{height:8px;margin-top:12px;background:#22c55e}.panel{flex:1;background:#1e293b;padding:16px;overflow:hidden}.log{margin-bottom:6px;line-height:20px}"
-typedef struct { const char* name; const char* what; int text; const char* html; const char* css; } BenchScene;
+/* scaled: si no es NULL, la escena cambia de tamano de letra en cada cuadro. Es un
+ * formato con un %.3f que recibe el tamano en px; cada cuadro se reconstruye la lista
+ * (fuera del tiempo medido) con el siguiente de scale_steps tamanos distintos, para
+ * medir la cache de glifos cuando no le cabe todo lo que ve. */
+typedef struct { const char* name; const char* what; int text; const char* html; const char* css; const char* scaled; } BenchScene;
+#ifndef SCALE_STEPS
+#define SCALE_STEPS 320
+#endif
+static double scale_px(int frame) {return 8.0+0.125*(double)(((frame%SCALE_STEPS)*97)%SCALE_STEPS);}
 static const BenchScene scenes[]={
     {"planos","cajas de color sin texto",0,
         "<body><div class='app'><div class='side'><div class='logo'></div><div class='nav'></div><div class='nav'></div><div class='nav on'></div><div class='nav'></div></div><div class='main'><div class='top'></div><div class='grid'><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div></div><div class='panel'></div></div></div></body>",
-        BASE},
+        BASE,NULL},
     {"sombras","cajas con sombra desenfocada, sin texto",0,
         "<body><div class='app'><div class='side'><div class='logo'></div><div class='nav'></div><div class='nav'></div><div class='nav on'></div><div class='nav'></div></div><div class='main'><div class='top'></div><div class='grid'><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div></div><div class='panel'></div></div></div></body>",
-        BASE ".card,.top,.panel{box-shadow:0 4px 12px rgba(0,0,0,.4)}"},
-    {"interfaz","interfaz simple con texto",1,SHELL("<h1>Panel de control</h1>",CARDS,"<h2>Registro de eventos</h2>" LOG),BASE},
+        BASE ".card,.top,.panel{box-shadow:0 4px 12px rgba(0,0,0,.4)}",NULL},
+    {"interfaz","interfaz simple con texto",1,SHELL("<h1>Panel de control</h1>",CARDS,"<h2>Registro de eventos</h2>" LOG),BASE,NULL},
     {"panel","panel complejo: radios, trazos, bordes por lado, degradados y texto",1,SHELL("<h1>Panel de control</h1>",CARDS,"<h2>Registro de eventos</h2>" LOG),
-        BASE ".card,.panel,.nav,.logo{border-radius:12px}.bar{border-radius:4px}.card{border:1px solid #334155}.top{background:linear-gradient(90deg,#4f46e5,#06b6d4)}.panel{border-style:solid;border-width:1px 1px 1px 4px;border-color:#334155 #334155 #334155 #22c55e;border-radius:0}.logo{background:linear-gradient(180deg,#818cf8,#4f46e5)}"},
-    {"texto","texto abundante",1,SHELL("<h1>Registro completo</h1>","","<h2>Eventos</h2>" P4 P4 P4 P4 P4 P4),BASE ".grid{display:none}"},
+        BASE ".card,.panel,.nav,.logo{border-radius:12px}.bar{border-radius:4px}.card{border:1px solid #334155}.top{background:linear-gradient(90deg,#4f46e5,#06b6d4)}.panel{border-style:solid;border-width:1px 1px 1px 4px;border-color:#334155 #334155 #334155 #22c55e;border-radius:0}.logo{background:linear-gradient(180deg,#818cf8,#4f46e5)}",NULL},
+    {"texto","texto abundante",1,SHELL("<h1>Registro completo</h1>","","<h2>Eventos</h2>" P4 P4 P4 P4 P4 P4),BASE ".grid{display:none}",NULL},
+    {"escala","texto que cambia de tamano en cada cuadro (320 tamanos distintos)",1,SHELL("<h1>Registro completo</h1>","","<h2>Eventos</h2>" P4),BASE ".grid{display:none}",
+        BASE ".grid{display:none}.log,h2{font-size:%.3fpx}"},
 };
 typedef struct { const char* name; int css_width,css_height; unsigned quarters; } BenchSize;
 static const BenchSize sizes[]={{"720p",1280,720,4},{"1080p",1920,1080,4},{"4k",1920,1080,8}};
 
 typedef struct { aether_doc_t doc; aether_style_runtime_t runtime; aether_style_map_t styles; aether_layout_engine_t engine; aether_layout_result_t layout; aether_display_list_builder_t builder; aether_display_list_t list; double style_ms,layout_ms,list_ms; } Built;
-static Built build(const BenchScene* scene,const BenchSize* size,void* host) {
+static Built build(const BenchScene* scene,const char* css,const BenchSize* size,void* host) {
     Built b;memset(&b,0,sizeof b);const float w=(float)size->css_width,h=(float)size->css_height;
     const double t0=now_ms();
     OK(aether_doc_create(&b.doc));OK(aether_doc_parse_html(b.doc,scene->html));
     aether_style_runtime_options_t options={0};aether_style_environment_t env={w,h,1,16,0,0,0};int64_t sheet=0;aether_style_update_t* updates=NULL;
     OK(aether_style_runtime_create(&options,&env,NULL,NULL,&b.runtime));
     OK(aether_style_runtime_add_stylesheet(b.runtime,"*{margin:0;padding:0;border:0;box-sizing:border-box}html,body,div,p,h1,h2{display:block;}",0,"reset",&sheet,NULL));
-    OK(aether_style_runtime_add_stylesheet(b.runtime,scene->css,2,"consumer",&sheet,NULL));
+    OK(aether_style_runtime_add_stylesheet(b.runtime,css,2,"consumer",&sheet,NULL));
     const int32_t count=aether_style_runtime_resolve_subtree(b.runtime,aether_doc_get_document_element(b.doc),&updates);if(count<0)DIE("resolve_subtree");aether_style_updates_free(updates,count);
     OK(aether_style_runtime_create_resolved_style_map(b.runtime,b.doc,&b.styles));
     const double t1=now_ms();
@@ -194,7 +205,9 @@ int main(int argc,char** argv) {
         printf("%s\n  {\"escena\": \"%s\", \"descripcion\": \"%s\", \"tamano\": \"%s\", \"ancho\": %d, \"alto\": %d",printed++?",":"",scene->name,scene->what,size->name,
             (int)(size->css_width*size->quarters/4),(int)(size->css_height*size->quarters/4));
         if(scene->text&&!host){printf(", \"estado\": \"omitida: esta biblioteca no pinta texto en la ruta general\"}");continue;}
-        Built b=build(scene,size,scene->text?host:NULL);
+        char scaled_css[4096];
+        if(scene->scaled){snprintf(scaled_css,sizeof scaled_css,scene->scaled,scale_px(0));}
+        Built b=build(scene,scene->scaled?scaled_css:scene->css,size,scene->text?host:NULL);
         aether_surface_t surface=NULL;OK(aether_surface_create_scaled(size->css_width,size->css_height,size->quarters,&surface));
         double start=now_ms();aether_status_t status=paint(surface,b.list,host,reference);const double first=now_ms()-start;
         printf(", \"comandos\": %d, \"estilo_ms\": %.3f, \"layout_ms\": %.3f, \"lista_ms\": %.3f",(int)aether_display_list_get_count(b.list),b.style_ms,b.layout_ms,b.list_ms);
@@ -202,8 +215,16 @@ int main(int argc,char** argv) {
             printf(", \"estado\": \"rechazada\", \"codigo\": %d, \"motivo\": %d, \"rechazo_ms\": %.3f}",(int)status,last_reason,first);
         } else {
             double sum=0;
-            for(int i=0;i<warmup;++i)if(paint(surface,b.list,host,reference)!=AETHER_OK)DIE("el calentamiento falla");
-            for(int i=0;i<frames;++i){start=now_ms();status=paint(surface,b.list,host,reference);times[i]=now_ms()-start;sum+=times[i];if(status!=AETHER_OK)DIE("el cuadro %d falla con estado %d",i,(int)status);}
+            for(int i=0;i<warmup+frames;++i) {
+                if(scene->scaled) {
+                    /* El cuadro siguiente pinta otro tamano: se reconstruye fuera del tiempo. */
+                    destroy(&b);snprintf(scaled_css,sizeof scaled_css,scene->scaled,scale_px(i+1));
+                    b=build(scene,scaled_css,size,host);
+                }
+                start=now_ms();status=paint(surface,b.list,host,reference);const double t=now_ms()-start;
+                if(status!=AETHER_OK){if(i<warmup)DIE("el calentamiento falla");DIE("el cuadro %d falla con estado %d (motivo %d)",i-warmup,(int)status,last_reason);}
+                if(i>=warmup){times[i-warmup]=t;sum+=t;}
+            }
             qsort(times,(size_t)frames,sizeof(double),by_value);
             aether_surface_frame_info info;memset(&info,0,sizeof info);info.struct_size=sizeof info;OK(aether_surface_copy_frame(surface,&info,NULL,0));
             unsigned char* pixels=malloc((size_t)info.byte_count);if(!pixels)DIE("memoria");unsigned long checksum=0;
