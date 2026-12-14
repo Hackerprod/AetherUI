@@ -92,3 +92,16 @@ Primera medida, 1080p, plan desde eventos frente a plan desde el cuadro resuelto
 | interfaz | 24.704.556 | 24.884.437 | +0,73 % |
 | panel | 89.862.118 | 90.049.354 | +0,21 % |
 | texto | 51.150.390 | 52.614.267 | +2,86 % |
+
+Segunda medida, 1080p, antes y después de reutilizar el buffer del cuadro (T2.1), commit base 8a590b3, GCC 13.3:
+
+| Escena | Antes (instr./cuadro) | Después (instr./cuadro) | Diferencia |
+| --- | --- | --- | --- |
+| planos | 20.100.888 | 11.805.223 | -41,27 % |
+| sombras | 113.862.299 | 105.564.984 | -7,29 % |
+| interfaz | 24.704.556 | 16.405.948 | -33,59 % |
+| panel | 89.862.118 | 81.569.867 | -9,23 % |
+| texto | 51.150.390 | 42.861.334 | -16,21 % |
+
+Las cinco escenas pierden la misma cantidad, unos 8,3 millones de instrucciones: el borrado de cuadro completo que hacía la reserva de memoria a cero. En tiempo de reloj, en esta máquina compartida (tres pasadas alternadas, un núcleo fijo), el P50 baja en 8 de 9 medidas, y el P99 baja a 4K en `planos` (7,3 a 6,2 ms), `interfaz` (22,7 a 7,1 ms) y `texto` (20,0 a 15,4 ms), mientras que en `sombras` cambia de signo entre pasadas. `panel` se rechaza a 4K. La memoria residente sube un cuadro, porque el almacén guarda el buffer de reserva.
+

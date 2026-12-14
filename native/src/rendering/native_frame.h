@@ -38,7 +38,13 @@ public:
     FrameStore& operator=(FrameStore&&) = delete;
     FrameStatus current_viewport(Viewport& out) const noexcept;
     FrameStatus resize(Viewport viewport) noexcept;
+    // The candidate starts fully transparent (all bytes zero).
     FrameStatus prepare(Token& out) noexcept;
+    // Same as prepare, but the candidate's bytes are unspecified: it may reuse
+    // the pixels of a frame that was replaced or discarded. The caller must
+    // write every byte before commit. Avoids allocating and clearing a frame
+    // that the caller clears or overwrites anyway.
+    FrameStatus prepare_for_overwrite(Token& out) noexcept;
     FrameStatus commit(Token token) noexcept;
     FrameStatus discard(Token token) noexcept;
     FrameStatus copy_confirmed(std::optional<Frame>& out) const noexcept;
@@ -50,9 +56,14 @@ public:
 private:
     friend struct FrameStoreTestAccess;
     FrameStatus thread_status() const noexcept;
+    FrameStatus prepare_frame(Token& out, bool clear) noexcept;
     std::thread::id owner_{std::this_thread::get_id()};
     Viewport viewport_{};
     std::optional<Frame> candidate_, confirmed_;
+    // Pixels of the last replaced confirmed frame or discarded candidate, kept
+    // for the next prepare while the viewport size does not change. Never
+    // aliased by a live borrow: borrows expire on commit and discard.
+    std::vector<std::uint8_t> spare_;
     std::uint64_t issued_{}, active_{};
     std::uint64_t sequence_{};
     AllocationHook before_allocation_;

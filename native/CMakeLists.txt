@@ -2679,6 +2679,17 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden" "${CMAKE_CURRENT_BINARY_DIR}/native-surface-golden")
     add_executable(aether_golden_diff tests/aether_golden_diff.c)
     set_target_properties(aether_golden_diff PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    # Almacen de cuadros (native_frame): transacciones, hilo propietario y,
+    # desde T2.1, reutilizacion de los pixeles de un cuadro reemplazado.
+    add_executable(aether_native_frame_test tests/test_native_frame.cpp src/rendering/native_frame.cpp)
+    target_include_directories(aether_native_frame_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(aether_native_frame_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    endif()
+    find_package(Threads REQUIRED)
+    target_link_libraries(aether_native_frame_test PRIVATE Threads::Threads)
+    add_test(NAME aether.native-frame COMMAND aether_native_frame_test)
+
     # T1.1: cuadro resuelto (representacion intermedia comun a los backends).
     # Solo cabeceras: no enlaza el nucleo ni ningun backend.
     add_executable(aether_resolved_frame_test tests/test_resolved_frame.cpp)

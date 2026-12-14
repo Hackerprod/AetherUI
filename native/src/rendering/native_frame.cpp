@@ -1,4 +1,5 @@
 #include "native_frame.h"
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <new>
@@ -24,10 +25,13 @@ FrameStatus FrameStore::resize(Viewport v) noexcept {
     if (thread_status() != FrameStatus::ok) return FrameStatus::wrong_thread;
     if (!valid(v)) return FrameStatus::invalid_viewport;
     viewport_ = v;
+    if (spare_.size() != std::size_t(v.width) * std::size_t(v.height) * 4) spare_ = {};
     candidate_.reset(); active_ = 0;
     return FrameStatus::ok;
 }
-FrameStatus FrameStore::prepare(Token& out) noexcept {
+FrameStatus FrameStore::prepare(Token& out) noexcept { return prepare_frame(out, true); }
+FrameStatus FrameStore::prepare_for_overwrite(Token& out) noexcept { return prepare_frame(out, false); }
+FrameStatus FrameStore::prepare_frame(Token& out, bool clear) noexcept {
     if (thread_status() != FrameStatus::ok) return FrameStatus::wrong_thread;
     if (!viewport_.width || !viewport_.height) return FrameStatus::suspended;
     if (issued_ == std::numeric_limits<std::uint64_t>::max()) return FrameStatus::exhausted;
@@ -35,8 +39,16 @@ FrameStatus FrameStore::prepare(Token& out) noexcept {
         Frame next;
         next.viewport = viewport_;
         next.stride = std::size_t(viewport_.width) * 4;
-        if (before_allocation_) before_allocation_();
-        next.pixels.resize(next.stride * std::size_t(viewport_.height));
+        const std::size_t bytes = next.stride * std::size_t(viewport_.height);
+        if (spare_.size() == bytes) {
+            next.pixels = std::move(spare_);
+            spare_ = {};
+            if (clear) std::fill(next.pixels.begin(), next.pixels.end(), std::uint8_t(0));
+        } else {
+            spare_ = {};
+            if (before_allocation_) before_allocation_();
+            next.pixels.resize(bytes);
+        }
         candidate_ = std::move(next);
         active_ = ++issued_;
         out = Token(this, active_);
@@ -53,6 +65,7 @@ FrameStatus FrameStore::commit(Token token) noexcept {
     if (!active_ || (token.owner_ != this || token.serial_ != active_) || !candidate_) return FrameStatus::stale_token;
     if (sequence_ == std::numeric_limits<std::uint64_t>::max()) return FrameStatus::exhausted;
     candidate_->sequence = ++sequence_;
+    if (confirmed_) spare_ = std::move(confirmed_->pixels);
     confirmed_ = std::move(candidate_);
     candidate_.reset(); active_ = 0;
     return FrameStatus::ok;
@@ -60,6 +73,7 @@ FrameStatus FrameStore::commit(Token token) noexcept {
 FrameStatus FrameStore::discard(Token token) noexcept {
     if (thread_status() != FrameStatus::ok) return FrameStatus::wrong_thread;
     if (!active_ || (token.owner_ != this || token.serial_ != active_) || !candidate_) return FrameStatus::stale_token;
+    spare_ = std::move(candidate_->pixels);
     candidate_.reset(); active_ = 0; return FrameStatus::ok;
 }
 FrameStatus FrameStore::copy_confirmed(std::optional<Frame>& out) const noexcept {

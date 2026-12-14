@@ -794,7 +794,12 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
   }
   const auto prepared_at=std::chrono::steady_clock::now();
   typename Storage::Store::Token token;
-  if(auto s=store.prepare(token);s!=FrameStatus::ok) return failed(s);
+  // La superficie se borra entera justo debajo, asi que si el almacen puede
+  // reutilizar los pixeles de un cuadro anterior no hace falta que los borre.
+  FrameStatus prepared_status;
+  if constexpr(requires { store.prepare_for_overwrite(token); }) prepared_status=store.prepare_for_overwrite(token);
+  else prepared_status=store.prepare(token);
+  if(auto s=prepared_status;s!=FrameStatus::ok) return failed(s);
   Guard<typename Storage::Store> guard{store,token};
   {
    std::span<std::uint8_t> pixels;
