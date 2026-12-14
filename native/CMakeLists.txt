@@ -630,6 +630,17 @@ if(AETHERUI_BUILD_TESTS)
     set_target_properties(aether_mask_lookup_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.mask-lookup COMMAND aether_mask_lookup_test)
 
+    # T2.3: conjunto de punteros que conserva su tabla entre cuadros.
+    add_executable(aether_pointer_set_test tests/test_pointer_set.cpp)
+    target_compile_features(aether_pointer_set_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_pointer_set_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    else()
+        target_compile_options(aether_pointer_set_test PRIVATE /UNDEBUG)
+    endif()
+    set_target_properties(aether_pointer_set_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.pointer-set COMMAND aether_pointer_set_test)
+
     # Ciclo 04 (§3.5): coste y píxeles del kernel para box-shadow (K1–K6).
     # Mismo patrón que el test de coste de gradiente: compila las fuentes
     # internas en el binario, sin enlazar AetherUI::Core. Sin assert() para

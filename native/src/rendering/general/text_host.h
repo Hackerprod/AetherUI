@@ -9,6 +9,7 @@
 #include "../text/truetype_raster.h"
 #include "../text/real_font_metrics.h"
 #include "../text/shaped_run.h"
+#include "pointer_set.h"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -72,6 +73,8 @@ public:
  const PlacedLine* find_line(std::string_view key) noexcept;
  void keep_line(std::string_view key,PlacedLine line);
  std::size_t placed_lines()const noexcept{return lines_.size();}
+ // Mascaras ya anadidas al cuadro en curso; se vacia en cada resolve_text.
+ PointerSet& frame_masks() noexcept{return frame_masks_;}
  aether_text_metrics_t measure(const char* text,const aether_computed_style_t* style,float used_line_height,float max_width) noexcept;
  bool font_metrics(const aether_computed_style_t* style,aether_font_metrics_t* out) noexcept;
  // Paso y linea base de una linea de alto `pitch` (regla de Chrome); pitch<0 = normal.
@@ -85,6 +88,7 @@ private:
  struct LineHash { using is_transparent=void; std::size_t operator()(std::string_view k)const noexcept{return std::hash<std::string_view>{}(k);} };
  std::unordered_map<std::string,PlacedLine,LineHash,std::equal_to<>> lines_;
  std::uint64_t frame_{1};
+ PointerSet frame_masks_;
 };
 // Decodificador UTF-8 tolerante: byte invalido -> U+FFFD y avanza un byte.
 std::uint32_t decode_utf8(std::string_view s,std::size_t& i) noexcept;

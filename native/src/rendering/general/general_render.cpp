@@ -6,7 +6,6 @@
 #include <cmath>
 #include <cstring>
 #include <new>
-#include <unordered_set>
 
 namespace aether::rendering::general {
 namespace {
@@ -438,7 +437,7 @@ struct PlaceScratch {
  std::vector<std::int64_t> at;
 };
 bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& size_26_6,
-           std::vector<Placed>& out,std::unordered_set<const text::GlyphMaskA8*>& seen,
+           std::vector<Placed>& out,PointerSet& seen,
            std::vector<std::shared_ptr<const text::GlyphMaskA8>>& masks,Report& report,PlaceScratch& scratch,
            std::vector<std::shared_ptr<const text::GlyphMaskA8>>* line_masks=nullptr) {
  if(!std::isfinite(in.font_size)||in.font_size<=0||in.font_size>4096)return false;
@@ -491,7 +490,7 @@ bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& 
    auto mask=host.mask(*pending.face,font,std::uint16_t(pending.glyphs[k].id),phase);
    if(!mask){++report.missing_glyphs;continue;}
    if(line_masks&&(line_masks->empty()||line_masks->back()!=mask))line_masks->push_back(mask);
-   if(seen.insert(mask.get()).second)masks.push_back(std::move(mask));
+   if(seen.insert(mask.get()))masks.push_back(std::move(mask));
    kept.push_back(pending.glyphs[k]);at.push_back(pending.at[k]);
   }
   if(kept.empty())continue;
@@ -518,7 +517,9 @@ void line_key(std::string& key,const TextInput& in,double dx,double dy) {
 // Sustituye cada Text / TextShadow por sus runs resueltos. Devuelve las mascaras.
 std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextHost* host) {
  std::vector<std::shared_ptr<const text::GlyphMaskA8>> masks;
- std::unordered_set<const text::GlyphMaskA8*> seen;
+ PointerSet local_seen;
+ PointerSet& seen=host?host->frame_masks():local_seen;
+ seen.reset();
  Work next;next.report=w.report;next.diagnostic=w.diagnostic;
  next.commands.reserve(w.commands.size());
  if(host)host->trim_caches();
@@ -543,7 +544,7 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
    line_key(key,shifted,displacement.x(),displacement.y());
    if(const auto* kept=host->find_line(key)) {
     for(const auto& r:kept->runs)placed.push_back({r.first,r.second});
-    for(const auto& m:kept->masks)if(seen.insert(m.get()).second)masks.push_back(m);
+    for(const auto& m:kept->masks)if(seen.insert(m.get()))masks.push_back(m);
     size_26_6=kept->size_26_6;w.report->glyphs+=kept->glyphs;w.report->missing_glyphs+=kept->missing;ok=true;
    } else {
     const auto glyphs_before=w.report->glyphs,missing_before=w.report->missing_glyphs;
