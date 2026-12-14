@@ -8,6 +8,7 @@
 #include "../text/truetype_cmap.h"
 #include "../text/truetype_raster.h"
 #include "../text/real_font_metrics.h"
+#include "../text/shaped_run.h"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -52,8 +53,25 @@ public:
  // Mascara A8 del glifo en la fase horizontal dada (0..63); nullptr si el
  // rasterizador la rechaza. phase_y es siempre 0 (linea base en pixel entero).
  std::shared_ptr<const text::GlyphMaskA8> mask(Face&,const std::shared_ptr<const text::FontInstance>&,std::uint16_t glyph,unsigned phase_x);
- // Acota las caches de mascaras e instancias. Llamar solo entre frames.
+ // Acota las caches de mascaras e instancias y retira las lineas colocadas
+ // que no se usaron en el cuadro anterior. Llamar solo entre frames.
  void trim_caches() noexcept;
+ // Lineas de texto ya colocadas, conservadas entre cuadros (T2.3). La clave
+ // describe todas las entradas de la colocacion (texto, familia, peso,
+ // alineacion, tamano, espaciado, rectangulo y desplazamientos), asi que la
+ // misma clave da exactamente los mismos runs. Se vacian al anadir fuentes o
+ // al vaciar las caches de mascaras, porque los runs las referencian.
+ struct PlacedLine {
+  std::vector<std::pair<std::shared_ptr<const text::ShapedRun>,float>> runs; // run y linea base
+  std::vector<std::shared_ptr<const text::GlyphMaskA8>> masks; // todas las que usa la linea
+  std::int32_t size_26_6{};
+  std::uint32_t glyphs{},missing{};
+  std::uint64_t used{};
+ };
+ static constexpr std::size_t max_placed_lines=16384;
+ const PlacedLine* find_line(std::string_view key) noexcept;
+ void keep_line(std::string_view key,PlacedLine line);
+ std::size_t placed_lines()const noexcept{return lines_.size();}
  aether_text_metrics_t measure(const char* text,const aether_computed_style_t* style,float used_line_height,float max_width) noexcept;
  bool font_metrics(const aether_computed_style_t* style,aether_font_metrics_t* out) noexcept;
  // Paso y linea base de una linea de alto `pitch` (regla de Chrome); pitch<0 = normal.
@@ -64,6 +82,9 @@ private:
  std::vector<std::unique_ptr<Face>> faces_;
  std::unordered_map<std::string,std::string> aliases_;
  std::size_t mask_bytes_{};
+ struct LineHash { using is_transparent=void; std::size_t operator()(std::string_view k)const noexcept{return std::hash<std::string_view>{}(k);} };
+ std::unordered_map<std::string,PlacedLine,LineHash,std::equal_to<>> lines_;
+ std::uint64_t frame_{1};
 };
 // Decodificador UTF-8 tolerante: byte invalido -> U+FFFD y avanza un byte.
 std::uint32_t decode_utf8(std::string_view s,std::size_t& i) noexcept;

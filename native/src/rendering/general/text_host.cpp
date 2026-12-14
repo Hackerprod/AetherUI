@@ -60,6 +60,7 @@ TextHost::AddStatus TextHost::add_font(std::string_view family,int weight,std::v
  entry->vertical=std::get<tt::FontVerticalMetrics>(vertical);
  if(!entry->vertical.units_per_em)return AddStatus::unsupported;
  faces_.push_back(std::move(entry));
+ lines_.clear(); // otra cara puede cambiar la seleccion y el respaldo
  return AddStatus::ok;
 }
 bool TextHost::add_alias(std::string_view alias,std::string_view family) {
@@ -68,6 +69,7 @@ bool TextHost::add_alias(std::string_view alias,std::string_view family) {
  const auto target=lower(family);
  if(std::none_of(faces_.begin(),faces_.end(),[&](const auto& f){return f->family==target;}))return false;
  aliases_[lower(alias)]=target;
+ lines_.clear(); // un alias puede cambiar la cara elegida
  return true;
 }
 TextHost::Face* TextHost::select(std::string_view list,int weight) noexcept {
@@ -147,7 +149,7 @@ TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_p
 }
 std::shared_ptr<const text::FontInstance> TextHost::instance(Face& f,std::int32_t size_26_6) {
  if(const auto it=f.instances.find(size_26_6);it!=f.instances.end())return it->second;
- if(f.instances.size()>=1024){f.instances.clear();f.masks.clear();}
+ if(f.instances.size()>=1024){f.instances.clear();f.masks.clear();lines_.clear();}
  auto font=std::make_shared<const text::FontInstance>(f.source,0u,size_26_6,tt::q1_unhinted);
  f.instances.emplace(size_26_6,font);
  return font;
@@ -171,9 +173,26 @@ void TextHost::trim_caches() noexcept {
  // Mascaras e instancias se vacian juntas: la clave incluye la instancia.
  std::size_t instances=0;
  for(const auto& face:faces_)instances+=face->instances.size();
- if(mask_bytes_<=max_cached_mask_bytes&&instances<=max_cached_instances)return;
+ if(mask_bytes_<=max_cached_mask_bytes&&instances<=max_cached_instances) {
+  // Lineas no usadas en el cuadro anterior: fuera.
+  for(auto it=lines_.begin();it!=lines_.end();)it=it->second.used+1<frame_?lines_.erase(it):std::next(it);
+  ++frame_;
+  return;
+ }
  for(auto& face:faces_){face->masks.clear();face->instances.clear();}
  mask_bytes_=0;
+ lines_.clear();++frame_;
+}
+const TextHost::PlacedLine* TextHost::find_line(std::string_view key) noexcept {
+ const auto it=lines_.find(key);
+ if(it==lines_.end())return nullptr;
+ it->second.used=frame_;
+ return &it->second;
+}
+void TextHost::keep_line(std::string_view key,PlacedLine line) {
+ if(lines_.size()>=max_placed_lines)return;
+ line.used=frame_;
+ lines_.emplace(std::string(key),std::move(line));
 }
 aether_text_metrics_t TextHost::measure(const char* text,const aether_computed_style_t* style,float used_line_height,float max_width) noexcept {
  aether_text_metrics_t out{0,0,0};

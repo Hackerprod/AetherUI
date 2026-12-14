@@ -109,3 +109,5 @@ Tercera medida, 1080p, conservar la memoria de trabajo de la colocación de text
 
 Cuarta medida, 1080p, tabla plana de máscaras en el núcleo (T2.3, segundo paso), frente al primer paso: `interfaz` 16.133.889 a 16.038.775 instrucciones por cuadro (-0,59 %), `panel` -0,12 %, `texto` 40.222.403 a 40.297.912 (+0,19 %), `planos` y `sombras` igual. Reservas de memoria por cuadro: `interfaz` de 922 a 686, `texto` de 3.909 a 3.789.
 
+Quinta medida, 1080p, líneas de texto colocadas conservadas entre cuadros (T2.3, tercer paso), frente al segundo paso: `texto` 40.297.912 a 36.527.870 instrucciones por cuadro (-9,36 %), `interfaz` 16.038.775 a 15.681.407 (-2,23 %), `panel` -0,45 %, `planos` y `sombras` igual. Reservas de memoria por cuadro: `texto` de 3.789 a 247, `interfaz` de 686 a 348. El benchmark repite el mismo cuadro, que es el caso favorable a esta caché: con texto que cambia en cada cuadro, cada línea nueva cuesta lo del segundo paso más construir su clave y guardar su entrada (unas cuatro reservas más por línea). Ese caso no está medido: el benchmark no tiene una escena con texto cambiante.
+

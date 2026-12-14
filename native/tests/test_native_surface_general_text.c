@@ -65,6 +65,19 @@ static aether_surface_render_report_t report(void) {aether_surface_render_report
 static aether_computed_style_t style(float size,int weight) {
     aether_computed_style_t s;memset(&s,0,sizeof(s));s.font_size=size;s.font_weight=weight;strcpy(s.font_family,"sans-serif");return s;
 }
+/* Host nuevo con las dos caras de prueba (las lineas colocadas empiezan vacias). */
+static aether_text_host_t fresh_host(const char* regular_path,const char* bold_path) {
+    aether_text_host_t h=NULL;OK(aether_text_host_create(&h));
+    size_t n=0;unsigned char* r=slurp(regular_path,&n);OK(aether_text_host_add_font(h,"DejaVu Sans",400,r,n));free(r);
+    unsigned char* b=slurp(bold_path,&n);OK(aether_text_host_add_font(h,"DejaVu Sans",700,b,n));free(b);
+    OK(aether_text_host_add_alias(h,"sans-serif","DejaVu Sans"));return h;
+}
+/* Pinta la escena con el host dado y devuelve el cuadro. */
+static unsigned char* paint(aether_text_host_t host,const char* html,const char* css,int w,int h) {
+    Scene sc=scene(host,html,css,w,h);aether_surface_t s=NULL;OK(aether_surface_create(w,h,&s));
+    aether_surface_render_report_t r=report();OK(aether_surface_render_with_text(s,sc.list,host,AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE,&r));CHECK(r.glyphs>0);
+    int fw=0,fh=0;unsigned char* px=frame(s,&fw,&fh);CHECK(fw==w&&fh==h);OK(aether_surface_destroy(s));release(&sc);return px;
+}
 int main(int argc,char** argv) {
     CHECK(argc>=3);
     size_t regular_size=0,bold_size=0;unsigned char* regular=slurp(argv[1],&regular_size);unsigned char* bold=slurp(argv[2],&bold_size);
@@ -272,6 +285,32 @@ int main(int argc,char** argv) {
         }
         CHECK(compared==8);
         OK(aether_surface_destroy(fast));OK(aether_surface_destroy(reference));
+    }
+    /* --- Lineas colocadas conservadas entre cuadros (T2.3) -------------------
+     * Un host que ya coloco una linea la reutiliza en el cuadro siguiente si
+     * todas sus entradas coinciden. El cuadro debe ser identico byte a byte al
+     * de un host nuevo, tambien al mover el texto una fraccion de pixel, al
+     * cambiar el texto y al volver al estado anterior. */
+    {
+        const char* page="<body><div class='card'><p>Hola mundo</p><p class='b'>AetherUI \xc3\xb1 123</p><p>Hola mundo</p></div></body>";
+        const char* other="<body><div class='card'><p>Hola mundo!</p><p class='b'>AetherUI \xc3\xb1 124</p><p>Hola mundo</p></div></body>";
+        const char* base_css="body{background:#fff;color:#000;font-family:sans-serif;font-size:16px}.card{width:220px;padding:10px}.b{font-weight:700}";
+        const char* shifted_css="body{background:#fff;color:#000;font-family:sans-serif;font-size:16px}.card{width:220px;padding:10px 10px 10px 10.3px}.b{font-weight:700}";
+        const char* pages[]={page,page,page,page,other,page};
+        const char* sheets[]={base_css,base_css,shifted_css,base_css,base_css,shifted_css};
+        aether_text_host_t kept=fresh_host(argv[1],argv[2]);
+        for(int i=0;i<6;++i) {
+            unsigned char* reused=paint(kept,pages[i],sheets[i],260,110);
+            aether_text_host_t clean=fresh_host(argv[1],argv[2]);
+            unsigned char* fresh=paint(clean,pages[i],sheets[i],260,110);
+            CHECK(memcmp(reused,fresh,(size_t)260*110*4)==0);
+            CHECK(ink(fresh,260,110,0,0,260,110)>0);
+            free(reused);free(fresh);OK(aether_text_host_destroy(clean));
+        }
+        /* El desplazamiento de 0,3 px cambia de verdad el cuadro. */
+        unsigned char* p0=paint(kept,page,base_css,260,110);unsigned char* p1=paint(kept,page,shifted_css,260,110);
+        CHECK(memcmp(p0,p1,(size_t)260*110*4)!=0);free(p0);free(p1);
+        OK(aether_text_host_destroy(kept));
     }
     free(blank);free(text);
     OK(aether_surface_destroy(s));release(&a);

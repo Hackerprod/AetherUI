@@ -439,7 +439,8 @@ struct PlaceScratch {
 };
 bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& size_26_6,
            std::vector<Placed>& out,std::unordered_set<const text::GlyphMaskA8*>& seen,
-           std::vector<std::shared_ptr<const text::GlyphMaskA8>>& masks,Report& report,PlaceScratch& scratch) {
+           std::vector<std::shared_ptr<const text::GlyphMaskA8>>& masks,Report& report,PlaceScratch& scratch,
+           std::vector<std::shared_ptr<const text::GlyphMaskA8>>* line_masks=nullptr) {
  if(!std::isfinite(in.font_size)||in.font_size<=0||in.font_size>4096)return false;
  size_26_6=std::int32_t(std::clamp<long>(std::lround(double(in.font_size)*64),1,4096L*64));
  const double size=double(size_26_6)/64;
@@ -489,6 +490,7 @@ bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& 
    const auto phase=unsigned(((pending.at[k]%64)+64)%64);
    auto mask=host.mask(*pending.face,font,std::uint16_t(pending.glyphs[k].id),phase);
    if(!mask){++report.missing_glyphs;continue;}
+   if(line_masks&&(line_masks->empty()||line_masks->back()!=mask))line_masks->push_back(mask);
    if(seen.insert(mask.get()).second)masks.push_back(std::move(mask));
    kept.push_back(pending.glyphs[k]);at.push_back(pending.at[k]);
   }
@@ -505,6 +507,14 @@ bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& 
  }
  return true;
 }
+// Clave de una linea colocada: todas las entradas de `place`, en bytes.
+void line_key(std::string& key,const TextInput& in,double dx,double dy) {
+ key.clear();
+ key.append(*in.text);key.push_back('\0');key.append(*in.family);key.push_back('\0');
+ const auto raw=[&](const auto& v){key.append(reinterpret_cast<const char*>(&v),sizeof(v));};
+ raw(in.rect.x);raw(in.rect.y);raw(in.rect.width);raw(in.rect.height);
+ raw(in.font_size);raw(in.weight);raw(in.align);raw(in.spacing);raw(in.extra_x);raw(in.extra_y);raw(dx);raw(dy);
+}
 // Sustituye cada Text / TextShadow por sus runs resueltos. Devuelve las mascaras.
 std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextHost* host) {
  std::vector<std::shared_ptr<const text::GlyphMaskA8>> masks;
@@ -514,6 +524,7 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
  if(host)host->trim_caches();
  Displacement displacement;
  PlaceScratch scratch;std::vector<Placed> placed;
+ std::string key;std::vector<std::shared_ptr<const text::GlyphMaskA8>> line_masks;
  for(std::size_t i=0;i<w.commands.size();++i) {
   auto& command=w.commands[i];
   displacement.apply(command);
@@ -527,7 +538,28 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
    // La sombra desplaza el origen dentro del kernel; el destino ya lo incluye.
    TextInput shifted=input;
    if(sh){shifted.extra_x=double(sh->shadow.offset_x);shifted.extra_y=double(sh->shadow.offset_y);}
-   ok=place(*host,shifted,displacement.x(),displacement.y(),size_26_6,placed,seen,masks,*w.report,scratch);
+   // Linea ya colocada en un cuadro anterior con las mismas entradas: se
+   // reutilizan sus runs y sus mascaras, que son identicos (T2.3).
+   line_key(key,shifted,displacement.x(),displacement.y());
+   if(const auto* kept=host->find_line(key)) {
+    for(const auto& r:kept->runs)placed.push_back({r.first,r.second});
+    for(const auto& m:kept->masks)if(seen.insert(m.get()).second)masks.push_back(m);
+    size_26_6=kept->size_26_6;w.report->glyphs+=kept->glyphs;w.report->missing_glyphs+=kept->missing;ok=true;
+   } else {
+    const auto glyphs_before=w.report->glyphs,missing_before=w.report->missing_glyphs;
+    line_masks.clear();
+    ok=place(*host,shifted,displacement.x(),displacement.y(),size_26_6,placed,seen,masks,*w.report,scratch,&line_masks);
+    if(ok) {
+     TextHost::PlacedLine line;
+     line.runs.reserve(placed.size());
+     for(const auto& r:placed)line.runs.emplace_back(r.run,r.baseline);
+     std::sort(line_masks.begin(),line_masks.end());
+     line_masks.erase(std::unique(line_masks.begin(),line_masks.end()),line_masks.end());
+     line.masks=line_masks;
+     line.size_26_6=size_26_6;line.glyphs=w.report->glyphs-glyphs_before;line.missing=w.report->missing_glyphs-missing_before;
+     host->keep_line(key,std::move(line));
+    }
+   }
   }
   if(!ok) {
    // Sin host o sin fuentes: en estricto el kernel rechazara el comando sin nativa.
