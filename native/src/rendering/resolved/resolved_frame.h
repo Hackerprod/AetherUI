@@ -54,7 +54,11 @@ inline constexpr double max_font_size = 65536.0;
 
 // ---- Valores ---------------------------------------------------------------
 
-struct Rect { double left{}, top{}, right{}, bottom{}; };
+// Rectángulo local: origen y tamaño, tal como llega del productor. Guardar el
+// tamaño (y no el borde derecho) no pierde nada respecto al float de entrada.
+struct Rect { double x{}, y{}, width{}, height{}; };
+// Caja en píxeles de dispositivo, por sus bordes.
+struct Box { double left{}, top{}, right{}, bottom{}; };
 
 // Misma convención que aether_transform_matrix:
 //   x' = x*m11 + y*m21 + dx;  y' = x*m12 + y*m22 + dy
@@ -79,13 +83,13 @@ struct ScrollNode { std::int64_t id{}; double x{}, y{}; };
 // a su padre; `device` es la acumulada hasta píxeles de dispositivo y es la
 // que manda al pintar. Un nodo con `scroll` es una traslación (-x, -y): el
 // compositor puede mover el scroll recalculando `device` sin volver a resolver.
-struct TransformNode { Index parent{none}; Index scroll{none}; Matrix local{}; Matrix device{}; };
+struct TransformNode { Index parent{none}; Index scroll{none}; Matrix local{}; Matrix device{}; std::uint32_t source{}; };
 
 // Cadena de recortes. El recorte efectivo es la intersección del nodo con
 // todos sus padres. `device_bounds` es un rectángulo conservador en píxeles
 // de dispositivo de esa intersección (el "rectángulo" del recorte resuelto);
 // la forma exacta la dan `rect`, `radii` y `transform` (la "pila de formas").
-struct ClipNode { Index parent{none}; Index transform{}; Rect rect{}; Radii radii{}; Rect device_bounds{}; };
+struct ClipNode { Index parent{none}; Index transform{}; Rect rect{}; Radii radii{}; Box device_bounds{}; std::uint32_t source{}; };
 
 struct GradientStop { float offset{}; Color color{}; };
 struct LinearGradient { Rect box{}; double direction_x{}, direction_y{}; Index first_stop{}; std::uint32_t stop_count{}; };
@@ -152,7 +156,7 @@ struct BackdropFilter { Rect rect{}; Radii radii{}; Index first_step{}; std::uin
 
 // Capa aislada: lo pintado entre begin_layer y end_layer se compone como una
 // unidad con la opacidad de la cabecera de begin_layer.
-struct Layer { std::uint64_t id{}; Rect device_bounds{}; };
+struct Layer { std::uint64_t id{}; Box device_bounds{}; };
 
 struct Frame {
  std::uint32_t version{format_version};
@@ -191,7 +195,8 @@ struct Issue { IssueCode code{}; const char* table{""}; std::size_t index{}; };
 
 namespace detail {
 inline bool finite(double v) noexcept { return std::isfinite(v) && std::abs(v) <= limits::max_coordinate; }
-inline bool ok(const Rect& r) noexcept { return finite(r.left)&&finite(r.top)&&finite(r.right)&&finite(r.bottom)&&r.left<=r.right&&r.top<=r.bottom; }
+inline bool ok(const Rect& r) noexcept { return finite(r.x)&&finite(r.y)&&finite(r.width)&&finite(r.height)&&finite(r.x+r.width)&&finite(r.y+r.height)&&r.width>=0&&r.height>=0; }
+inline bool ok(const Box& r) noexcept { return finite(r.left)&&finite(r.top)&&finite(r.right)&&finite(r.bottom)&&r.left<=r.right&&r.top<=r.bottom; }
 inline bool ok(const Corner& c) noexcept { return finite(c.x)&&finite(c.y)&&c.x>=0&&c.y>=0; }
 inline bool ok(const Radii& r) noexcept { return ok(r.top_left)&&ok(r.top_right)&&ok(r.bottom_right)&&ok(r.bottom_left); }
 inline bool unit(float v) noexcept { return std::isfinite(v) && v>=0 && v<=1; }
@@ -199,7 +204,8 @@ inline bool ok(const Color& c) noexcept { return unit(c.r)&&unit(c.g)&&unit(c.b)
 inline bool ok(const Matrix& m) noexcept { return finite(m.m11)&&finite(m.m12)&&finite(m.m21)&&finite(m.m22)&&finite(m.dx)&&finite(m.dy); }
 inline bool same(const Matrix& a,const Matrix& b) noexcept { return a.m11==b.m11&&a.m12==b.m12&&a.m21==b.m21&&a.m22==b.m22&&a.dx==b.dx&&a.dy==b.dy; }
 inline bool close(double a,double b) noexcept { double s=std::abs(a)>std::abs(b)?std::abs(a):std::abs(b); if(s<1)s=1; return std::abs(a-b)<=1e-9*s; }
-inline bool inside(const Rect& a,const Rect& b) noexcept { return a.left>=b.left&&a.top>=b.top&&a.right<=b.right&&a.bottom<=b.bottom; }
+inline bool inside(const Rect& a,const Rect& b) noexcept { return a.x>=b.x&&a.y>=b.y&&a.x+a.width<=b.x+b.width&&a.y+a.height<=b.y+b.height; }
+inline bool inside(const Box& a,const Box& b) noexcept { return a.left>=b.left&&a.top>=b.top&&a.right<=b.right&&a.bottom<=b.bottom; }
 inline bool range(Index first,std::uint32_t count,std::size_t size) noexcept { return first<=size && count<=size-first; }
 }
 
@@ -226,7 +232,7 @@ inline std::optional<Issue> validate(const Frame& f) {
  if(f.glyphs.size()>limits::max_frame_glyphs) return fail(IssueCode::limit,"glyphs",f.glyphs.size());
  if(f.images.size()>limits::max_resources) return fail(IssueCode::limit,"images",f.images.size());
  if(f.fonts.size()>limits::max_resources) return fail(IssueCode::limit,"fonts",f.fonts.size());
- const Rect whole{0,0,double(f.width),double(f.height)};
+ const Box whole{0,0,double(f.width),double(f.height)};
 
  for(std::size_t i=0;i<f.scrolls.size();++i) {
   const auto& s=f.scrolls[i];
@@ -262,7 +268,7 @@ inline std::optional<Issue> validate(const Frame& f) {
  for(std::size_t i=0;i<f.gradients.size();++i) {
   const auto& g=f.gradients[i];
   if(!ok(g.box)||!finite(g.direction_x)||!finite(g.direction_y)||(g.direction_x==0&&g.direction_y==0)||
-     g.stop_count<2||g.stop_count>limits::max_gradient_stops||!range(g.first_stop,g.stop_count,f.stops.size()))
+     g.stop_count<1||g.stop_count>limits::max_gradient_stops||!range(g.first_stop,g.stop_count,f.stops.size()))
    return fail(IssueCode::gradient,"gradients",i);
   for(std::uint32_t k=1;k<g.stop_count;++k)
    if(f.stops[g.first_stop+k].offset<f.stops[g.first_stop+k-1].offset) return fail(IssueCode::gradient,"gradients",i);
@@ -290,7 +296,7 @@ inline std::optional<Issue> validate(const Frame& f) {
   const auto& v=f.strokes[i];
   if(!ok(v.rect)) return fail(IssueCode::rect,"strokes",i);
   if(!ok(v.radii)) return fail(IssueCode::radii,"strokes",i);
-  if(!finite(v.width)||v.width<=0) return fail(IssueCode::stroke,"strokes",i);
+  if(!finite(v.width)||v.width<0) return fail(IssueCode::stroke,"strokes",i);
   if(!paint_ok(v.paint)) return fail(IssueCode::paint,"strokes",i);
  }
  for(std::size_t i=0;i<f.borders.size();++i) {
@@ -393,7 +399,8 @@ struct Writer {
  Writer& u(std::uint64_t v) { out+=' '; number(v); return *this; }
  Writer& i(std::int64_t v) { out+=' '; number(v); return *this; }
  Writer& x(Index v) { if(v==none) out+=" -"; else u(v); return *this; }
- Writer& r(const Rect& v) { return d(v.left).d(v.top).d(v.right).d(v.bottom); }
+ Writer& r(const Rect& v) { return d(v.x).d(v.y).d(v.width).d(v.height); }
+ Writer& b(const Box& v) { return d(v.left).d(v.top).d(v.right).d(v.bottom); }
  Writer& q(const Radii& v) { return d(v.top_left.x).d(v.top_left.y).d(v.top_right.x).d(v.top_right.y).d(v.bottom_right.x).d(v.bottom_right.y).d(v.bottom_left.x).d(v.bottom_left.y); }
  Writer& c(const Color& v) { return g(v.r).g(v.g).g(v.b).g(v.a); }
  Writer& m(const Matrix& v) { return d(v.m11).d(v.m12).d(v.m21).d(v.m22).d(v.dx).d(v.dy); }
@@ -414,8 +421,8 @@ inline std::string dump(const Frame& f) {
  w.s("aether-resolved").u(f.version).end();
  w.s("frame").u(f.width).u(f.height).d(f.device_scale).end();
  for(const auto& v:f.scrolls) w.s("scroll").i(v.id).d(v.x).d(v.y).end();
- for(const auto& v:f.transforms) w.s("transform").x(v.parent).x(v.scroll).m(v.local).m(v.device).end();
- for(const auto& v:f.clips) w.s("clip").x(v.parent).x(v.transform).r(v.rect).q(v.radii).r(v.device_bounds).end();
+ for(const auto& v:f.transforms) w.s("transform").x(v.parent).x(v.scroll).m(v.local).m(v.device).u(v.source).end();
+ for(const auto& v:f.clips) w.s("clip").x(v.parent).x(v.transform).r(v.rect).q(v.radii).b(v.device_bounds).u(v.source).end();
  for(const auto& v:f.stops) w.s("stop").g(v.offset).c(v.color).end();
  for(const auto& v:f.gradients) w.s("gradient").r(v.box).d(v.direction_x).d(v.direction_y).u(v.first_stop).u(v.stop_count).end();
  for(const auto& v:f.images) w.s("image-resource").h(v.id).u(v.width).u(v.height).end();
@@ -432,7 +439,7 @@ inline std::string dump(const Frame& f) {
  for(const auto& v:f.image_draws) w.s("image").r(v.destination).r(v.source).u(v.image).end();
  for(const auto& v:f.glyph_runs) w.s("glyph-run").u(v.font).d(v.size).u(v.style_flags).d(v.origin_x).d(v.origin_y).u(v.first_glyph).u(v.glyph_count).p(v.paint).d(v.blur_radius).end();
  for(const auto& v:f.backdrops) w.s("backdrop").r(v.rect).q(v.radii).u(v.first_step).u(v.step_count).end();
- for(const auto& v:f.layers) w.s("layer").u(v.id).r(v.device_bounds).end();
+ for(const auto& v:f.layers) w.s("layer").u(v.id).b(v.device_bounds).end();
  for(const auto& v:f.operations) w.s("op ").s(detail::name(v.kind)).u(std::uint64_t(v.role)).x(v.transform).x(v.clip).x(v.payload).g(v.opacity).u(v.source).end();
  return std::move(w.out);
 }

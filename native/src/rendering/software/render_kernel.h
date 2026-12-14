@@ -5,6 +5,9 @@
 #ifdef AETHER_RESOLVED_SHADOW
 #include "resolved_shadow.h"
 #endif
+#ifdef AETHER_RESOLVED_PLAN
+#include "resolved_plan.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <new>
@@ -16,6 +19,7 @@
 #include <cstring>
 #include <array>
 #include <concepts>
+#include <type_traits>
 namespace aether::rendering::software::render_kernel {
 constexpr std::uint64_t max_work = 50000000;
 struct Rect { double l, t, r, b; };
@@ -335,12 +339,16 @@ template<class Storage> struct FramePlan {
  std::uint64_t corner_pixels{},inner_corner_pixels{},clip_corner_pixels{};
  explicit FramePlan(Storage& storage):lookup(storage.template map<Key,std::shared_ptr<const Mask>>()),draws(storage.template vector<Draw>()){}
 };
-// Primera pasada (T1.2): admision, geometria y presupuesto. Recorre los
-// comandos preparados, rechaza lo que este rasterizador no pinta, cobra el
+// En los eventos preparados el indice del comando es su posicion; el lector
+// del cuadro resuelto trae el suyo (resolved_plan::sync_index).
+template<class Event> inline void sync_index(const Event&,std::size_t&) noexcept {}
+// Primera pasada (T1.2): admision, geometria y presupuesto. Recorre una
+// secuencia de eventos (los del PreparedFrame o los que el lector rehace desde
+// el cuadro resuelto), rechaza lo que este rasterizador no pinta, cobra el
 // trabajo y deja en `plan` la lista de dibujo. No toca la superficie.
 // Devuelve Status::ok, o el fallo con el indice del comando y el trabajo
 // cobrado hasta ese punto. Puede lanzar: quien llama traduce la excepcion.
-template<class ClipPolicy,class Storage> Result plan_frame(Storage& storage,const typename Storage::PreparedFrame& frame,
+template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage& storage,const Events& events,
  const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks,prep::Cancellation* cancel,
  const Viewport& v,const bool spans,FramePlan<Storage>& plan,std::size_t& index,std::uint64_t& work) {
  using Mask=typename Storage::Mask;using Font=typename Storage::Font;using Text=typename Storage::Text;using Gradient=typename Storage::Gradient;
@@ -382,7 +390,7 @@ template<class ClipPolicy,class Storage> Result plan_frame(Storage& storage,cons
   // del shared_ptr; sin imágenes el comportamiento es exactamente el actual.
   {
    std::set<const prep::DecodedImage*> seen;
-   for(const auto& event:frame.events()) {
+   for(const auto& event:events) {
     if(const auto* img=image_command(event.command)) {
      ++image_uses;
      if(img->image && seen.insert(img->image.get()).second) image_bytes+=img->image->pixels.size();
@@ -391,7 +399,8 @@ template<class ClipPolicy,class Storage> Result plan_frame(Storage& storage,cons
   }
   if((masks || image_bytes>0) && image_bytes+mask_bytes+metadata_bytes+surface_bytes>text::max_mask_bytes)return {Status::limit_exceeded};
   Rect current{0,0,double(v.width),double(v.height)};
-  for(const auto& event:frame.events()) {
+  for(const auto& event:events) {
+   sync_index(event,index);
    if(cancelled(cancel)) return {Status::cancelled,FrameStatus::ok,index,work};
    const auto& command=event.command;
    if(const auto* push=std::get_if<prep::PushTransform>(&command)) {
@@ -725,6 +734,12 @@ template<class ClipPolicy,class Storage> Result plan_frame(Storage& storage,cons
   }
  return {Status::ok};
 }
+// La primera pasada sobre los eventos del cuadro preparado.
+template<class ClipPolicy,class Storage> Result plan_frame(Storage& storage,const typename Storage::PreparedFrame& frame,
+ const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks,prep::Cancellation* cancel,
+ const Viewport& v,const bool spans,FramePlan<Storage>& plan,std::size_t& index,std::uint64_t& work) {
+ return plan_events<ClipPolicy,Storage>(storage,frame.events(),masks,cancel,v,spans,plan,index,work);
+}
 // Segunda pasada: pinta la lista de dibujo sobre la superficie candidata,
 // compone las capas de opacidad y confirma el cuadro.
 template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typename Storage::Store& store,const typename Storage::PreparedFrame& frame,
@@ -744,7 +759,29 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
  try {
   if(cancelled(cancel)) return {Status::cancelled};
   FramePlan<Storage> plan(storage);
-  if(const auto planned=plan_frame<ClipPolicy,Storage>(storage,frame,masks,cancel,v,spans,plan,index,work);planned.status!=Status::ok) return planned;
+  Result planned{};
+  bool from_resolved=false;
+#ifdef AETHER_RESOLVED_PLAN
+  // El plan sale del cuadro resuelto. `lowered` vive hasta el final: la lista
+  // de dibujo apunta a sus comandos. Si el cuadro no se resuelve o no se
+  // puede leer, decide la via de eventos.
+  resolved_plan::Lowered lowered;
+  if constexpr(std::is_same_v<typename Storage::PreparedFrame,preparation::PreparedFrame>) {
+   if(resolved_plan::build(frame,std::uint32_t(v.width),std::uint32_t(v.height),double(v.dpi),lowered)) {
+    from_resolved=true;
+#ifdef AETHER_RESOLVED_SHADOW
+    resolved_shadow::check_lowered(frame,lowered);
+#endif
+    planned=plan_events<ClipPolicy,Storage>(storage,lowered.events,masks,cancel,v,spans,plan,index,work);
+    if(planned.status==Status::ok) index=frame.events().size();
+   }
+  }
+#endif
+  if(!from_resolved) planned=plan_frame<ClipPolicy,Storage>(storage,frame,masks,cancel,v,spans,plan,index,work);
+#ifdef AETHER_RESOLVED_SHADOW
+  resolved_shadow::note_plan(frame,plan,planned,index,work,from_resolved);
+#endif
+  if(planned.status!=Status::ok) return planned;
   auto& draws=plan.draws;const auto& lookup=plan.lookup;
   const auto max_layer_depth=plan.max_layer_depth;const auto surface_bytes=plan.surface_bytes;
   const auto mask_bytes=plan.mask_bytes,glyph_uses=plan.glyph_uses,mask_pixels=plan.mask_pixels,image_bytes=plan.image_bytes,image_uses=plan.image_uses;

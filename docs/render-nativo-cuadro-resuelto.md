@@ -23,15 +23,16 @@ El cuadro resuelto es esa frontera hecha pública y limpia: lo que hay que pinta
 - La convención de matriz es la de `aether_transform_matrix`: `x' = x*m11 + y*m21 + dx`, `y' = x*m12 + y*m22 + dy`.
 - Cada nodo guarda `local` (hacia su padre) y `device` (acumulada). `device` es la que manda al pintar; `validate()` comprueba que coincide con `local` compuesta con la del padre. Guardar las dos permite que el compositor mueva un scroll recalculando solo las acumuladas, sin volver a resolver (T1.9).
 - La geometría va en `double`. El núcleo actual calcula en `double` y la separación de T1.2 tiene que dar los mismos bytes; un backend de GPU convierte a `float` al llenar sus instancias.
+- Un rectángulo local (`Rect`) es origen y tamaño: `x`, `y`, `width`, `height`, tal como lo entrega el productor. Guardar el borde derecho en lugar del ancho pierde decimales cuando el ancho es mucho menor que la posición, y el lector de la CPU necesita recuperar exactamente el número de entrada. Las cajas en píxeles de dispositivo (`Box`, en `device_bounds`) sí van por sus bordes.
 - Los colores llegan sin premultiplicar, en [0,1], tal como salen de la display list. El formato no convierte espacios de color.
 
 ## 4. Tablas
 
 | Tabla | Contenido |
 | --- | --- |
-| `transforms` | Árbol de transformaciones. El nodo 0 es la raíz. Un nodo puede estar ligado a un scroll. |
+| `transforms` | Árbol de transformaciones. El nodo 0 es la raíz. Un nodo puede estar ligado a un scroll. Cada nodo recuerda el comando de entrada que lo abrió (`source`). |
 | `scrolls` | Identificador del scroll y su desplazamiento actual. |
-| `clips` | Cadena de recortes. Cada nodo tiene su forma (rectángulo, radios elípticos por esquina, transformación) y un rectángulo conservador en píxeles de dispositivo de toda la cadena. |
+| `clips` | Cadena de recortes. Cada nodo tiene su forma (rectángulo, radios elípticos por esquina, transformación), un rectángulo conservador en píxeles de dispositivo de toda la cadena y el comando de entrada que lo abrió (`source`). |
 | `gradients`, `stops` | Degradados lineales con su caja, dirección y paradas. |
 | `images`, `fonts` | Recursos que usa el cuadro, por identidad. |
 | `glyphs` | Identificador de glifo y posición relativa al origen de su tirada. |
@@ -107,10 +108,10 @@ Medido con GCC 13 en Linux de 64 bits:
 | `GlyphRun` | 80, más 24 por glifo |
 | `BackdropFilter` | 104 |
 | `Layer` | 40 |
-| Nodo de transformación | 104 |
-| Nodo de recorte | 136 |
+| Nodo de transformación | 112 |
+| Nodo de recorte | 144 |
 
-Una caja con relleno cuesta 144 bytes y una tirada de 10 glifos 344. El cuadro de muestra de la prueba (14 operaciones de todos los tipos, con sus tablas) ocupa 2.756 bytes. La medida sobre escenas reales está en la sección 12.
+Una caja con relleno cuesta 144 bytes y una tirada de 10 glifos 344. El cuadro de muestra de la prueba (14 operaciones de todos los tipos, con sus tablas) ocupa 2.796 bytes. La medida sobre escenas reales está en la sección 12.
 
 ## 10. Revisión contra el backend de GPU
 
@@ -131,9 +132,9 @@ Una caja con relleno cuesta 144 bytes y una tirada de 10 glifos 344. El cuadro d
 
 `native/src/rendering/resolved/resolve.h` traduce un `PreparedFrame` al cuadro resuelto. Lee el cuadro preparado común (`preparation::PreparedFrame`), que es el que usan la lista general y la ruta HTML directa de producción (`aether_interaction.cpp`). No lee el cuadro propio de la ruta HTML directa (`InteractionPreparedFrame`), que hoy solo usan dos pruebas; su destino depende de T1.8. No cobra trabajo ni rechaza por lo que un rasterizador sepa pintar: solo falla por texto sin conformar, datos incoherentes o límites del formato.
 
-Su prueba propia, `aether.resolve` (`native/tests/test_resolve.cpp`), corre en la compilación normal: prepara a mano un cuadro de 22 comandos con todos los tipos del modelo de preparación, lo resuelve y comprueba campo a campo las 11 operaciones, los nodos de transformación y scroll, los recortes en píxeles, la imagen compartida, las posiciones de los glifos y el volcado contra `native/tests/golden/resolve-v1.txt`. También comprueba que un texto sin conformar falla con su motivo y su evento en vez de omitirse.
+Su prueba propia, `aether.resolve` (`native/tests/test_resolve.cpp`), corre en la compilación normal: prepara a mano un cuadro de 22 comandos con todos los tipos del modelo de preparación, lo resuelve y comprueba campo a campo las 12 operaciones, los nodos de transformación y scroll, los recortes en píxeles, la imagen compartida, las posiciones de los glifos y el volcado contra `native/tests/golden/resolve-v1.txt`. También comprueba que un texto sin conformar falla con su motivo y su evento en vez de omitirse.
 
-El núcleo todavía no consume el cuadro resuelto. Para probar el formato contra cuadros reales hay un modo sombra, apagado por defecto: con la opción de CMake `AETHER_RESOLVED_SHADOW=ON`, cada cuadro que pasa por la entrada única del núcleo (`render_impl`, `native/src/rendering/software/resolved_shadow.h`) se resuelve y se valida además de pintarse, sin cambiar lo que se pinta. Si el núcleo acepta un cuadro que el resolvedor no sabe expresar o que no valida, el proceso aborta con el motivo.
+El núcleo, por defecto, todavía no consume el cuadro resuelto (el lector que lo hace está más abajo, en el paso 3, detrás de una opción). Para probar el formato contra cuadros reales hay un modo sombra, apagado por defecto: con la opción de CMake `AETHER_RESOLVED_SHADOW=ON`, cada cuadro que pasa por la entrada única del núcleo (`render_impl`, `native/src/rendering/software/resolved_shadow.h`) se resuelve y se valida además de pintarse, sin cambiar lo que se pinta. Si el núcleo acepta un cuadro que el resolvedor no sabe expresar o que no valida, el proceso aborta con el motivo.
 
 Corrección del 13 de diciembre: la primera versión del modo sombra enganchaba solo las tres entradas de `software_renderer.cpp` y dejaba fuera los cuadros de la ruta HTML directa, que llama al núcleo sin pasar por ellas. Las cifras de entonces (1.748 cuadros, 1.720 aceptados) cubrían solo la lista general. Las de abajo cubren todas las rutas.
 
@@ -149,7 +150,9 @@ Resultado en Linux (GCC 13, Release), con las 47 pruebas del render propio y las
 | Operaciones resueltas | 42.759 |
 | Bytes por operación, contando todas las tablas | 196 de media |
 
-Por escena del benchmark, a 1080p:
+Tras el paso 3 (una operación por cada evento de dibujo, nodos con `source`), con 53 pruebas (las 51 de arriba y las dos de coste de degradado y de sombra): 2.364 cuadros, 1.850 aceptados, 0 aceptados sin resolver o sin validar, 3 sin traducir, 48 sin lector, 42.781 operaciones y 196,9 bytes por operación.
+
+Por escena del benchmark, a 1080p (medido antes del paso 3; cada nodo ocupa ahora 8 bytes más):
 
 | Escena | Operaciones | Glifos | Bytes del cuadro | Bytes por operación |
 | --- | --- | --- | --- | --- |
@@ -168,8 +171,51 @@ Lo que el paso siguiente de T1.2 tiene que respetar para no cambiar ni un byte, 
 1. El rasterizador devuelve el índice del comando y el trabajo acumulado cuando rechaza, y la ruta general los usa para su informe. Por eso cada operación lleva `source`, y el plan de la CPU debe recorrer las operaciones en orden y cobrar en el mismo punto.
 2. El núcleo suma por separado las traslaciones de transformación y las de scroll. El plan debe rehacer esa suma con las matrices `local` de la cadena, no con la acumulada, para obtener los mismos decimales.
 3. El núcleo rechaza una transformación que no es traslación en el momento de apilarla, aunque no se pinte nada debajo. En el cuadro resuelto ese nodo existe sin operaciones; el plan debe revisar los nodos para conservar el rechazo.
-4. Un trazo sin grosor con radios distintos por esquina hoy se rechaza; el resolvedor lo omite. Una sombra de texto con extensión o interior hoy se rechaza como no soportada; el resolvedor la da por incoherente. Son casos límite que el plan debe seguir rechazando igual.
+4. Un trazo sin grosor con radios distintos por esquina hoy se rechaza; el resolvedor lo omitía (desde el paso 3 lo conserva como operación). Una sombra de texto con extensión o interior hoy se rechaza como no soportada; el resolvedor la da por incoherente. Son casos límite que el plan debe seguir rechazando igual.
 5. Las máscaras de glifos se buscan hoy por fuente, glifo, banderas y fase de subpíxel. Hasta que exista la caché de glifos, una tabla lateral llevará cada tirada a sus máscaras.
+
+### Lector del cuadro resuelto en la CPU (T1.2, paso 3)
+
+Con la opción de CMake `AETHER_RESOLVED_PLAN=ON` (apagada por defecto), la primera pasada del núcleo deja de recorrer los eventos del cuadro preparado. El cuadro se resuelve y un lector (`native/src/rendering/software/resolved_plan.h`) recorre el cuadro resuelto en el orden original y entrega a la pasada de admisión lo que lee de sus tablas: geometría, pinturas, recortes, transformaciones, scroll, capas e imágenes. La pasada de admisión es la misma función (`plan_events`), que ahora acepta cualquier secuencia de eventos; `plan_frame` es esa función sobre los eventos del cuadro preparado.
+
+Cambios en el formato que hizo falta para que el lector recupere exactamente lo que entró:
+
+- `Rect` es origen y tamaño (sección 3). Con bordes se perdían decimales del ancho.
+- Los nodos de transformación y de recorte llevan `source`, igual que las operaciones. El lector mezcla nodos y operaciones por `source` y así repite los rechazos en el mismo comando, incluido el de una transformación que no es traslación sin nada pintado debajo (punto 3 de la lista anterior).
+- Cada evento de dibujo tiene su operación: un trazo sin grosor, una tirada sin glifos o un degradado de una sola parada ya no se omiten ni se convierten. `validate()` los admite.
+- Un lado de borde declarado con estilo `none` o `hidden` no tiene expresión en el formato (`none` queda para el lado ausente): el resolvedor falla y decide la vía de eventos, que lo rechaza como antes.
+- `resolve()` entrega aparte los enlaces de recursos (`Bindings`): el contenido de cada imagen del cuadro.
+
+Límites de este paso, que es un puente y no el final:
+
+- La pasada de admisión sigue trabajando con los tipos de comando de la preparación; el lector los rehace desde las tablas. La conversión `float` a `double` a `float` es exacta. Quitar esos tipos de la lista de dibujo queda para el paso 4.
+- El texto no sale todavía de las tablas: cada tirada de glifos se enlaza por `source` con el texto preparado, que lleva la tirada conformada y la clave de sus máscaras (punto 5). Depende de la caché de glifos (T1.6).
+- Si el cuadro no se resuelve o el lector no lo puede leer, decide la vía de eventos. El cuadro propio de la ruta HTML directa sigue siempre por la vía de eventos.
+- La memoria de las tablas no pasa por la contabilidad del almacén de la ruta HTML directa.
+
+Comprobación en Linux (GCC 13, Release). El modo sombra anota una huella del plan de cada cuadro: estado, índice, trabajo, cuentas y la lista de dibujo completa con el contenido de sus degradados, bordes, imágenes y máscaras. Se pasaron las mismas 53 pruebas con el plan hecho desde los eventos y con el plan hecho desde el cuadro resuelto:
+
+| Medida | Valor |
+| --- | --- |
+| Procesos de prueba comparados | 43, con la misma huella en los dos modos |
+| Planes | 1.926, de ellos 1.877 aceptados y 49 rechazados |
+| Planes hechos desde el cuadro resuelto | 1.923 (los otros 3 no se resuelven y van por eventos) |
+| Comandos rehechos comparados con el evento original | 46.343, todos iguales en valores, orden y scroll |
+| Pruebas con el lector activo | 53 de 53, incluidas las imágenes de referencia y la comparación byte a byte con el rasterizador de referencia |
+
+Los 46 rechazos que pasan por el lector dan el mismo estado, el mismo índice de comando y el mismo trabajo que por eventos.
+
+Rendimiento a 1080p, mejor P50 de seis pasadas de 60 cuadros, plan desde eventos frente a plan desde el cuadro resuelto:
+
+| Escena | Eventos (ms) | Cuadro resuelto (ms) | Diferencia |
+| --- | --- | --- | --- |
+| `planos` | 1,419 | 1,439 | +1,4 % |
+| `sombras` | 9,774 | 9,782 | +0,1 % |
+| `interfaz` | 2,199 | 2,143 | -2,5 % |
+| `panel` | 8,017 | 7,807 | -2,6 % |
+| `texto` | 5,205 | 5,538 | +6,4 % |
+
+Las diferencias negativas son ruido de esta máquina compartida: el lector solo añade trabajo. En `texto` el coste (unos 0,3 ms) supera el 3 % que el roadmap fija como límite, porque cada cuadro vuelve a copiar las tablas de glifos y a rehacer los comandos. Por eso **la opción queda apagada**: el cuadro resuelto ya basta para pintar lo mismo, pero no se activa en producción hasta que las tablas se conserven entre cuadros (T1.6 y T1.7) o hasta que la medida en un equipo estable diga otra cosa.
 
 ### Partición del núcleo (T1.2, paso 2)
 
@@ -182,7 +228,7 @@ Lo que el paso siguiente de T1.2 tiene que respetar para no cambiar ni un byte, 
 
 Es una extracción sin cambio de comportamiento: el cuerpo de cada pasada es el mismo código de antes y lo único nuevo es la estructura que las une. La pasada de pintado no lee ya ningún comando preparado salvo por los punteros que la lista de dibujo guarda (degradado, bordes e imagen).
 
-El siguiente paso sustituye la entrada de `plan_frame`: en vez de los comandos preparados leerá el cuadro resuelto. Por eso `plan_frame` es, en el diseño final, la parte específica del backend de software (su admisión y su bajada a lista de dibujo), y el resolvedor es la parte común con la GPU.
+El paso 3 (arriba) sustituye la entrada de esta pasada por el cuadro resuelto, detrás de una opción. Por eso `plan_frame` es, en el diseño final, la parte específica del backend de software (su admisión y su bajada a lista de dibujo), y el resolvedor es la parte común con la GPU.
 
 ## 13. Criterio de aceptación de T1.1
 

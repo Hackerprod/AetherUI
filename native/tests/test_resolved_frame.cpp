@@ -39,11 +39,11 @@ static r::Frame sample() {
  const r::Matrix scrolled{1, 0, 0, 1, -0.0, -12};
  f.transforms.push_back({0, 0, scrolled, r::compose(scrolled, scale)});          // 2
  // PUSH_CLIP / POP_CLIP: recorte redondeado y, dentro, uno recto.
- f.clips.push_back({r::none, 0, {8, 8, 120, 72}, all(6), {16, 16, 240, 144}});   // 0
- f.clips.push_back({0, 0, {16, 16, 64, 40}, all(0), {32, 32, 128, 80}});         // 1
+ f.clips.push_back({r::none, 0, {8, 8, 112, 64}, all(6), {16, 16, 240, 144}});   // 0
+ f.clips.push_back({0, 0, {16, 16, 48, 24}, all(0), {32, 32, 128, 80}});         // 1
 
  f.stops = {{0, {1, 0, 0, 1}}, {0.5f, {0, 1, 0, 1}}, {1, {0, 0, 1, 0.5f}}};
- f.gradients.push_back({{8, 8, 120, 72}, 1, 0, 0, 3});
+ f.gradients.push_back({{8, 8, 112, 64}, 1, 0, 0, 3});
  f.images.push_back({{0x0123456789abcdefull, 0xfedcba9876543210ull}, 32, 16});
  f.fonts.push_back({{0x1111222233334444ull, 0x5555666677778888ull}, 0});
  f.glyphs = {{43, 0, 0}, {72, 9.5, 0}, {79, 17.25, 0}, {68, 21.0625, -0.5}};
@@ -51,17 +51,17 @@ static r::Frame sample() {
 
  r::Paint gradient; gradient.kind = r::PaintKind::linear_gradient; gradient.gradient = 0;
  f.fills.push_back({{0, 0, 128, 80}, all(0), solid(0.1f, 0.2f, 0.3f, 1)});        // FILL_ROUNDED_RECT
- f.fills.push_back({{8, 8, 120, 72}, {{6, 6}, {6, 3}, {0, 0}, {2, 4}}, gradient}); // FILL_ROUNDED_RECT_GRADIENT
- f.fills.push_back({{116, 8, 120, 72}, all(0), solid(0, 0, 0, 0.25f)});          // DRAW_SCROLLBAR_CHROME: pista
- f.fills.push_back({{116, 20, 120, 40}, all(2), solid(0, 0, 0, 0.5f)});          // DRAW_SCROLLBAR_CHROME: pulgar
- f.shadows.push_back({{16, 16, 64, 40}, all(4), 0, 2, 6, 1, {0, 0, 0, 0.5f}, false}); // DRAW_BOX_SHADOW
- f.strokes.push_back({{16, 16, 64, 40}, all(4), 1.5, solid(1, 1, 1, 1)});         // STROKE_ROUNDED_RECT
- r::Borders b; b.outer = {70, 16, 110, 40}; b.inner = {72, 17, 107, 36};        // FILL_BORDER_SIDE x4, agrupados
+ f.fills.push_back({{8, 8, 112, 64}, {{6, 6}, {6, 3}, {0, 0}, {2, 4}}, gradient}); // FILL_ROUNDED_RECT_GRADIENT
+ f.fills.push_back({{116, 8, 4, 64}, all(0), solid(0, 0, 0, 0.25f)});          // DRAW_SCROLLBAR_CHROME: pista
+ f.fills.push_back({{116, 20, 4, 20}, all(2), solid(0, 0, 0, 0.5f)});          // DRAW_SCROLLBAR_CHROME: pulgar
+ f.shadows.push_back({{16, 16, 48, 24}, all(4), 0, 2, 6, 1, {0, 0, 0, 0.5f}, false}); // DRAW_BOX_SHADOW
+ f.strokes.push_back({{16, 16, 48, 24}, all(4), 1.5, solid(1, 1, 1, 1)});         // STROKE_ROUNDED_RECT
+ r::Borders b; b.outer = {70, 16, 40, 24}; b.inner = {72, 17, 35, 19};        // FILL_BORDER_SIDE x4, agrupados
  b.sides = {{{r::BorderStyle::solid, {1, 0, 0, 1}}, {r::BorderStyle::dashed, {0, 1, 0, 1}},
              {r::BorderStyle::double_line, {0, 0, 1, 1}}, {r::BorderStyle::none, {0, 0, 0, 0}}}};
  f.borders.push_back(b);
- f.image_draws.push_back({{70, 44, 102, 60}, {0, 0, 32, 16}, 0});                // DRAW_BACKGROUND_IMAGE
- f.backdrops.push_back({{8, 60, 60, 72}, all(3), 0, 2});                         // APPLY_BACKDROP_FILTER
+ f.image_draws.push_back({{70, 44, 32, 16}, {0, 0, 32, 16}, 0});                // DRAW_BACKGROUND_IMAGE
+ f.backdrops.push_back({{8, 60, 52, 12}, all(3), 0, 2});                         // APPLY_BACKDROP_FILTER
  r::GlyphRun shadow; shadow.font = 0; shadow.size = 14; shadow.origin_x = 21; shadow.origin_y = 33;
  shadow.first_glyph = 0; shadow.glyph_count = 4; shadow.paint = solid(0, 0, 0, 0.5f); shadow.blur_radius = 2;
  r::GlyphRun text = shadow; text.origin_x = 20; text.origin_y = 32; text.paint = solid(1, 1, 1, 1); text.blur_radius = 0;
@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
  if(stored.str() != text) { std::printf("el volcado difiere de %s\n--- obtenido ---\n%s", argv[1], text.c_str()); ++failures; }
 
  // 3. El volcado distingue el cambio más pequeño posible de un campo.
- { r::Frame g = sample(); g.fills[1].rect.right = std::nextafter(g.fills[1].rect.right, 1e9); CHECK(r::dump(g) != text); CHECK(r::fingerprint(g) != r::fingerprint(f)); CHECK(!r::validate(g)); }
+ { r::Frame g = sample(); g.fills[1].rect.width = std::nextafter(g.fills[1].rect.width, 1e9); CHECK(r::dump(g) != text); CHECK(r::fingerprint(g) != r::fingerprint(f)); CHECK(!r::validate(g)); }
  { r::Frame g = sample(); g.stops[1].offset = std::nextafter(g.stops[1].offset, 1.0f); CHECK(r::dump(g) != text); }
  { r::Frame g = sample(); g.transforms[2].local.dx = 0.0; CHECK(r::dump(g) != text); } // -0 y +0 se distinguen
 
@@ -136,17 +136,17 @@ int main(int argc, char** argv) {
  expect("scroll sin id", C::scroll, [](r::Frame& g) { g.scrolls[0].id = 0; });
  expect("recorte con padre posterior", C::order, [](r::Frame& g) { g.clips[0].parent = 1; });
  expect("recorte con transformación inexistente", C::index, [](r::Frame& g) { g.clips[1].transform = 3; });
- expect("recorte invertido", C::rect, [](r::Frame& g) { g.clips[0].rect.right = 0; });
+ expect("recorte invertido", C::rect, [](r::Frame& g) { g.clips[0].rect.width = -1; });
  expect("recorte mayor que su padre", C::rect, [](r::Frame& g) { g.clips[1].device_bounds.right = 250; });
  expect("recorte fuera del cuadro", C::rect, [](r::Frame& g) { g.clips[0].device_bounds.bottom = 161; });
  expect("radio negativo", C::radii, [](r::Frame& g) { g.clips[0].radii.top_left.x = -1; });
  expect("parada fuera de rango", C::gradient, [](r::Frame& g) { g.stops[2].offset = 1.5f; });
  expect("paradas desordenadas", C::gradient, [](r::Frame& g) { g.stops[1].offset = 0.99f; g.stops[2].offset = 0.5f; });
- expect("degradado de una parada", C::gradient, [](r::Frame& g) { g.gradients[0].stop_count = 1; });
+ expect("degradado sin paradas", C::gradient, [](r::Frame& g) { g.gradients[0].stop_count = 0; });
  expect("degradado sin dirección", C::gradient, [](r::Frame& g) { g.gradients[0].direction_x = 0; });
  expect("paradas fuera de la tabla", C::gradient, [](r::Frame& g) { g.gradients[0].first_stop = 2; });
  expect("imagen sin tamaño", C::image, [](r::Frame& g) { g.images[0].width = 0; });
- expect("origen fuera de la imagen", C::image, [](r::Frame& g) { g.image_draws[0].source.right = 33; });
+ expect("origen fuera de la imagen", C::image, [](r::Frame& g) { g.image_draws[0].source.width = 33; });
  expect("imagen inexistente", C::index, [](r::Frame& g) { g.image_draws[0].image = 1; });
  expect("glifo no finito", C::glyphs, [](r::Frame& g) { g.glyphs[1].x = NAN; });
  expect("glifos fuera de la tabla", C::glyphs, [](r::Frame& g) { g.glyph_runs[1].glyph_count = 5; });
@@ -156,10 +156,10 @@ int main(int argc, char** argv) {
  expect("color fuera de rango", C::paint, [](r::Frame& g) { g.fills[0].paint.color.a = 1.5f; });
  expect("color no finito", C::paint, [nan](r::Frame& g) { g.strokes[0].paint.color.r = nan; });
  expect("pintura sólida con degradado", C::paint, [](r::Frame& g) { g.fills[0].paint.gradient = 0; });
- expect("relleno invertido", C::rect, [](r::Frame& g) { g.fills[0].rect.bottom = -1; });
- expect("coordenada fuera de rango", C::rect, [](r::Frame& g) { g.fills[0].rect.right = 1e9; });
- expect("trazo sin grosor", C::stroke, [](r::Frame& g) { g.strokes[0].width = 0; });
- expect("borde interior fuera del exterior", C::borders, [](r::Frame& g) { g.borders[0].inner.right = 111; });
+ expect("relleno invertido", C::rect, [](r::Frame& g) { g.fills[0].rect.height = -1; });
+ expect("coordenada fuera de rango", C::rect, [](r::Frame& g) { g.fills[0].rect.width = 1e9; });
+ expect("trazo de grosor negativo", C::stroke, [](r::Frame& g) { g.strokes[0].width = -1; });
+ expect("borde interior fuera del exterior", C::borders, [](r::Frame& g) { g.borders[0].inner.width = 39; });
  expect("estilo de borde desconocido", C::borders, [](r::Frame& g) { g.borders[0].sides[1].style = r::BorderStyle(10); });
  expect("color de borde inválido", C::color, [](r::Frame& g) { g.borders[0].sides[0].color.g = -0.1f; });
  expect("sombra con desenfoque negativo", C::shadow, [](r::Frame& g) { g.shadows[0].blur_radius = -1; });

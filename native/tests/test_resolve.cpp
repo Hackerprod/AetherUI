@@ -49,7 +49,7 @@ static std::vector<p::Command> scene(bool with_native) {
   p::PushClip{{5, 5, 190, 140}, radii(6)},                                   // 2
   gradient,                                                                  // 3
   p::Stroke{{10, 10, 100, 40}, radii(0), 2, {1, 1, 1, 1}},                    // 4
-  p::Stroke{{10, 10, 100, 40}, radii(0), 0, {1, 1, 1, 1}},                    // 5: sin grosor, no pinta
+  p::Stroke{{10, 10, 100, 40}, radii(0), 0, {1, 1, 1, 1}},                    // 5: sin grosor: no pinta, pero conserva su operación
   p::PushTransform{{1, 0, 0, 1, 3, 4.5f}},                                   // 6
   borders,                                                                   // 7
   shadow,                                                                    // 8
@@ -95,10 +95,10 @@ int main(int argc, char** argv) {
    CHECK(std::holds_alternative<r::Frame>(second) && r::dump(std::get<r::Frame>(second)) == text); }
 
  // 2. Operaciones en orden de pintado, con el comando que produjo cada una.
- const K kinds[] = {K::fill, K::fill, K::stroke, K::borders, K::box_shadow, K::image, K::image, K::begin_layer, K::glyphs, K::glyphs, K::end_layer};
- const std::uint32_t sources[] = {0, 3, 4, 7, 8, 11, 12, 16, 17, 18, 19};
- CHECK(f.operations.size() == 11);
- for(std::size_t i = 0; i < f.operations.size() && i < 11; ++i) { CHECK(f.operations[i].kind == kinds[i]); CHECK(f.operations[i].source == sources[i]); }
+ const K kinds[] = {K::fill, K::fill, K::stroke, K::stroke, K::borders, K::box_shadow, K::image, K::image, K::begin_layer, K::glyphs, K::glyphs, K::end_layer};
+ const std::uint32_t sources[] = {0, 3, 4, 5, 7, 8, 11, 12, 16, 17, 18, 19};
+ CHECK(f.operations.size() == 12);
+ for(std::size_t i = 0; i < f.operations.size() && i < 12; ++i) { CHECK(f.operations[i].kind == kinds[i]); CHECK(f.operations[i].source == sources[i]); }
 
  // 3. Transformaciones: raíz, traslación (3, 4,5) y scroll (0, 12,25) dentro de ella.
  CHECK(f.transforms.size() == 3 && f.scrolls.size() == 1);
@@ -110,7 +110,7 @@ int main(int argc, char** argv) {
   CHECK(f.transforms[2].local.dy == -12.25 && f.transforms[2].device.dx == 3 && f.transforms[2].device.dy == -7.75);
  }
  CHECK(f.operations[0].transform == 0 && f.operations[0].clip == r::none);
- CHECK(f.operations[3].transform == 1 && f.operations[5].transform == 2 && f.operations[8].transform == 0);
+ CHECK(f.operations[4].transform == 1 && f.operations[6].transform == 2 && f.operations[9].transform == 0);
 
  // 4. Recortes: el redondeado y, dentro del scroll, uno recto ya en píxeles.
  CHECK(f.clips.size() == 2);
@@ -119,20 +119,20 @@ int main(int argc, char** argv) {
   CHECK(f.clips[0].device_bounds.left == 5 && f.clips[0].device_bounds.right == 195 && f.clips[0].device_bounds.bottom == 145);
   CHECK(f.clips[1].parent == 0 && f.clips[1].transform == 2);
   CHECK(f.clips[1].device_bounds.left == 5 && f.clips[1].device_bounds.top == 42.25 && f.clips[1].device_bounds.right == 183 && f.clips[1].device_bounds.bottom == 102.25);
-  CHECK(f.operations[1].clip == 0 && f.operations[5].clip == 1 && f.operations[8].clip == 0);
+  CHECK(f.operations[1].clip == 0 && f.operations[6].clip == 1 && f.operations[9].clip == 0);
  }
 
  // 5. Pintura, trazo sin grosor omitido, bordes y sombra.
  CHECK(f.fills.size() == 2 && f.gradients.size() == 1 && f.stops.size() == 2);
  CHECK(f.fills[1].paint.kind == r::PaintKind::linear_gradient && f.operations[1].opacity == 0.5f);
- CHECK(f.strokes.size() == 1 && f.strokes[0].width == 2);
+ CHECK(f.strokes.size() == 2 && f.strokes[0].width == 2 && f.strokes[1].width == 0); // el trazo sin grosor conserva su operación
  CHECK(f.borders.size() == 1 && f.borders[0].sides[0].style == r::BorderStyle::solid && f.borders[0].sides[1].style == r::BorderStyle::none && f.borders[0].sides[3].style == r::BorderStyle::dashed);
  CHECK(f.shadows.size() == 1 && f.shadows[0].blur_radius == 4 && f.shadows[0].offset_y == 2 && !f.shadows[0].inset);
 
  // 6. Recursos por identidad: dos usos de la misma imagen, una sola entrada.
  CHECK(f.images.size() == 1 && f.image_draws.size() == 2 && f.image_draws[0].image == 0 && f.image_draws[1].image == 0);
  CHECK(f.images[0].width == 2 && f.images[0].height == 2 && (f.images[0].id.high || f.images[0].id.low));
- CHECK(f.operations[5].opacity == 0.75f);
+ CHECK(f.operations[6].opacity == 0.75f);
 
  // 7. Texto: la sombra comparte los glifos del texto y solo cambia el origen.
  CHECK(f.fonts.size() == 1 && f.glyphs.size() == 3 && f.glyph_runs.size() == 2);
@@ -145,9 +145,12 @@ int main(int argc, char** argv) {
   CHECK(f.glyph_runs[0].size == 16 && f.glyph_runs[0].paint.color.a == 0.5f && f.glyph_runs[1].paint.color.a == 1);
  }
 
+ // Cada nodo recuerda el evento que lo abrió.
+ CHECK(f.transforms[1].source == 6 && f.transforms[2].source == 9 && f.clips[0].source == 2 && f.clips[1].source == 10);
+
  // 8. Capa y trozo.
- CHECK(f.layers.size() == 1 && f.layers[0].id == 1 && f.operations[7].opacity == 0.5f);
- CHECK(f.chunks.size() == 1 && f.chunks[0].id == 7 && f.chunks[0].first_operation == 1 && f.chunks[0].operation_count == 10);
+ CHECK(f.layers.size() == 1 && f.layers[0].id == 1 && f.operations[8].opacity == 0.5f);
+ CHECK(f.chunks.size() == 1 && f.chunks[0].id == 7 && f.chunks[0].first_operation == 1 && f.chunks[0].operation_count == 11);
 
  // 9. Volcado contra el guardado.
  if(update) { std::ofstream(argv[1], std::ios::binary) << text; std::printf("referencia actualizada: %s\n", argv[1]); }
