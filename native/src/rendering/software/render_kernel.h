@@ -887,6 +887,19 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
    // capa vale 0 y componerla es la identidad, asi que basta limpiar y componer
    // la caja. El oraculo limpia y compone la superficie entera.
    int layer_boxes[9][4]{};
+   // Tintas de glifo: para un color (alfa y canales) y cada valor de mascara,
+   // sa=mul(alfa,mascara) y los canales mul(canal,sa) que blend_pixel recibe.
+   // Se calculan una vez por color y se reutilizan entre glifos del cuadro; los
+   // bytes que salen son los mismos que con el calculo por pixel.
+   struct GlyphInk {bool ready{};unsigned key{};std::uint8_t sa[256],c0[256],c1[256],c2[256];};
+   GlyphInk inks[4];unsigned next_ink=0;
+   const auto ink_for=[&](unsigned a,const unsigned* ch)->const GlyphInk& {
+    const unsigned key=(a<<24)|(ch[0]<<16)|(ch[1]<<8)|ch[2];
+    for(auto& k:inks)if(k.ready&&k.key==key)return k;
+    auto& k=inks[next_ink++%4];k.ready=true;k.key=key;
+    for(unsigned m=0;m<256;++m){const unsigned sa=mul(a,m);k.sa[m]=std::uint8_t(sa);k.c0[m]=std::uint8_t(mul(ch[0],sa));k.c1[m]=std::uint8_t(mul(ch[1],sa));k.c2[m]=std::uint8_t(mul(ch[2],sa));}
+    return k;
+   };
    for(std::size_t draw_index=0;draw_index<draws.size();++draw_index) {
     const auto& draw=draws[draw_index];
     index=draw.index;
@@ -1076,6 +1089,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     const bool coverage_draw=!draw.gradient&&!draw.mask&&!draw.border&&!draw.shadow&&!draw.image;
     // Cobertura 255: sa=mul(alpha,255) y los canales premultiplicados por sa.
     const unsigned full_sa=mul(alpha,255u);
+    const GlyphInk* glyph_ink=nullptr;
     const unsigned full[]{mul(channels[0],full_sa),mul(channels[1],full_sa),mul(channels[2],full_sa)};
     struct SideColor {bool ready{};unsigned c[3]{},sa{};} side_colors[4];
     constexpr std::size_t column_capacity=1024;
@@ -1121,11 +1135,20 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         const auto& m=*draw.mask;
         const std::size_t base=std::size_t(double(y)-draw.original.t)*m.stride+std::size_t(double(f.a)-draw.original.l);
         auto* p=row+std::size_t(f.a)*4;
+        if(!glyph_ink)glyph_ink=&ink_for(alpha,channels);
+        const GlyphInk& ink=*glyph_ink;
+        const std::uint8_t* bytes=m.bytes.data()+base;
         for(int i=0;i<f.b-f.a;++i,p+=4) {
-         const unsigned mask=m.bytes[base+std::size_t(i)];
+         const unsigned mask=bytes[i];
          if(!mask)continue;
-         const unsigned sa=mul(alpha,mask);
-         if(sa)blend_pixel(p,mul(channels[0],sa),mul(channels[1],sa),mul(channels[2],sa),sa);
+         // blend_pixel(p,c0,c1,c2,sa) con los valores de la tabla; con sa=255
+         // mul(p,0)=0 y el pixel queda en (c0,c1,c2,255).
+         const unsigned sa=ink.sa[mask];
+         if(!sa)continue;
+         if(sa==255){p[0]=ink.c0[mask];p[1]=ink.c1[mask];p[2]=ink.c2[mask];p[3]=255;continue;}
+         const unsigned inv=255-sa;
+         p[0]=std::uint8_t(ink.c0[mask]+mul(p[0],inv));p[1]=std::uint8_t(ink.c1[mask]+mul(p[1],inv));
+         p[2]=std::uint8_t(ink.c2[mask]+mul(p[2],inv));p[3]=std::uint8_t(sa+mul(p[3],inv));
         }
         x=f.b;
        }
