@@ -430,9 +430,16 @@ struct Placed { std::shared_ptr<const text::ShapedRun> run; float baseline{}; };
 struct TextInput { const std::string* text; p::Rect rect; const std::string* family; float font_size; std::int32_t weight,align; float spacing; double extra_x,extra_y; };
 // Convierte una linea en uno o mas runs (uno por cara) ya colocados en la
 // rejilla de dispositivo: linea base en pixel entero, pluma en cuartos de pixel.
+// Memoria de trabajo de `place` que se conserva entre lineas del mismo cuadro,
+// para no reservar y hacer crecer los mismos vectores en cada comando de texto.
+struct PlaceScratch {
+ struct Pending { TextHost::Face* face{}; std::vector<text::Glyph> glyphs; std::vector<std::int64_t> at; };
+ std::vector<Pending> runs; std::size_t used{};
+ std::vector<std::int64_t> at;
+};
 bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& size_26_6,
            std::vector<Placed>& out,std::unordered_set<const text::GlyphMaskA8*>& seen,
-           std::vector<std::shared_ptr<const text::GlyphMaskA8>>& masks,Report& report) {
+           std::vector<std::shared_ptr<const text::GlyphMaskA8>>& masks,Report& report,PlaceScratch& scratch) {
  if(!std::isfinite(in.font_size)||in.font_size<=0||in.font_size>4096)return false;
  size_26_6=std::int32_t(std::clamp<long>(std::lround(double(in.font_size)*64),1,4096L*64));
  const double size=double(size_26_6)/64;
@@ -460,19 +467,24 @@ bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& 
  const std::int64_t kernel_y=std::llround((double(absolute)+dy+in.extra_y)*64);
  const aether_text_metrics_t run_metrics{float(std::clamp(width,0.0,65536.0)),
   float(std::clamp(std::max(metrics.natural(),double(run_baseline)),0.0,65536.0)),run_baseline};
- struct Pending { TextHost::Face* face; std::vector<text::Glyph> glyphs; std::vector<std::int64_t> at; };
- std::vector<Pending> runs;
+ auto& runs=scratch.runs;scratch.used=0;
  double pen=0;
  for(const auto& g:line.glyphs) {
   const std::int64_t at=origin_x+std::llround(pen*4)*16;
   pen+=g.advance+spacing;
   if(!g.drawable)continue;
-  if(runs.empty()||runs.back().face!=g.face)runs.push_back({g.face,{},{}});
-  runs.back().glyphs.push_back({g.glyph,g.cluster,0,0,0,0});runs.back().at.push_back(at);
+  if(scratch.used==0||runs[scratch.used-1].face!=g.face) {
+   if(scratch.used==runs.size())runs.emplace_back();
+   auto& fresh=runs[scratch.used++];fresh.face=g.face;fresh.glyphs.clear();fresh.at.clear();
+  }
+  auto& current=runs[scratch.used-1];
+  current.glyphs.push_back({g.glyph,g.cluster,0,0,0,0});current.at.push_back(at);
  }
- for(auto& pending:runs) {
+ for(std::size_t r=0;r<scratch.used;++r) {
+  auto& pending=runs[r];
   auto font=host.instance(*pending.face,size_26_6);
-  std::vector<text::Glyph> kept;std::vector<std::int64_t> at;
+  std::vector<text::Glyph> kept;kept.reserve(pending.glyphs.size());
+  auto& at=scratch.at;at.clear();
   for(std::size_t k=0;k<pending.glyphs.size();++k) {
    const auto phase=unsigned(((pending.at[k]%64)+64)%64);
    auto mask=host.mask(*pending.face,font,std::uint16_t(pending.glyphs[k].id),phase);
@@ -501,20 +513,21 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
  next.commands.reserve(w.commands.size());
  if(host)host->trim_caches();
  Displacement displacement;
+ PlaceScratch scratch;std::vector<Placed> placed;
  for(std::size_t i=0;i<w.commands.size();++i) {
   auto& command=w.commands[i];
   displacement.apply(command);
   const auto* t=std::get_if<p::Text>(&command);
   const auto* sh=std::get_if<p::TextShadow>(&command);
   if(!t&&!sh){next.push(std::move(command),w.origin[i],w.tag[i]);continue;}
-  std::vector<Placed> placed;std::int32_t size_26_6=0;bool ok=false;
+  placed.clear();std::int32_t size_26_6=0;bool ok=false;
   if(host&&!host->empty()) {
    const TextInput input=t?TextInput{&t->text,t->rect,&t->font_family,t->font_size,t->font_weight,t->text_align,w.spacing[i],0,0}
                           :TextInput{&sh->text,sh->rect,&sh->font_family,sh->font_size,sh->font_weight,sh->text_align,w.spacing[i],0,0};
    // La sombra desplaza el origen dentro del kernel; el destino ya lo incluye.
    TextInput shifted=input;
    if(sh){shifted.extra_x=double(sh->shadow.offset_x);shifted.extra_y=double(sh->shadow.offset_y);}
-   ok=place(*host,shifted,displacement.x(),displacement.y(),size_26_6,placed,seen,masks,*w.report);
+   ok=place(*host,shifted,displacement.x(),displacement.y(),size_26_6,placed,seen,masks,*w.report,scratch);
   }
   if(!ok) {
    // Sin host o sin fuentes: en estricto el kernel rechazara el comando sin nativa.

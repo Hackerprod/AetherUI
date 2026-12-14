@@ -105,3 +105,5 @@ Segunda medida, 1080p, antes y después de reutilizar el buffer del cuadro (T2.1
 
 Las cinco escenas pierden la misma cantidad, unos 8,3 millones de instrucciones: el borrado de cuadro completo que hacía la reserva de memoria a cero. En tiempo de reloj, en esta máquina compartida (tres pasadas alternadas, un núcleo fijo), el P50 baja en 8 de 9 medidas, y el P99 baja a 4K en `planos` (7,3 a 6,2 ms), `interfaz` (22,7 a 7,1 ms) y `texto` (20,0 a 15,4 ms), mientras que en `sombras` cambia de signo entre pasadas. `panel` se rechaza a 4K. La memoria residente sube un cuadro, porque el almacén guarda el buffer de reserva.
 
+Tercera medida, 1080p, conservar la memoria de trabajo de la colocación de texto (T2.3, primer paso), commit base 6fb887e: `texto` 42.854.375 a 40.222.403 instrucciones por cuadro (-6,14 %), `interfaz` -1,65 %, `panel` -0,33 %, `planos` y `sombras` sin cambio. Reservas de memoria por cuadro en `texto`: de 16.052 a 3.909.
+
