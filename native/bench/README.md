@@ -115,3 +115,5 @@ Sexta medida, 1080p, conjunto de máscaras del cuadro sin reservas por elemento 
 
 Séptima medida, 1080p, columnas de trabajo de la ruta general reservadas juntas (T2.3, quinto paso), frente al cuarto paso: reservas de memoria por cuadro `planos` de 64 a 22, `sombras` de 72 a 30, `interfaz` de 106 a 55, `panel` de 114 a 63, `texto` de 122 a 56. Instrucciones entre -0,01 % y -0,12 %, dentro de lo que no cambia el tiempo. Estado, suma de control, glifos y trabajo iguales en las 15 combinaciones.
 
+Octava medida, 1080p, fuentes del núcleo en un vector ordenado y lista de dibujo reservada de una vez en la ruta general (T2.3, sexto paso), frente al quinto paso: reservas de memoria por cuadro `planos` de 22 a 17, `sombras` de 30 a 25, `interfaz` de 55 a 45, `panel` de 63 a 53, `texto` de 56 a 45. Instrucciones entre 0 % y -0,21 %. Estado, suma de control, glifos y trabajo iguales en las 15 combinaciones.
+

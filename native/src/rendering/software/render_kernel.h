@@ -9,6 +9,7 @@
 #include "resolved_plan.h"
 #endif
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <new>
 #include <vector>
@@ -382,7 +383,18 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
  std::uint64_t metadata_bytes=0;
  // El cuerpo conserva la sangria que tenia dentro de render_impl.
   const auto key=[](const Font* f,std::uint32_t id,std::uint32_t flags,unsigned x,unsigned y){return Key{reinterpret_cast<std::uintptr_t>(f),id,flags,x,y};};
-  auto fonts=storage.template set<const Font*>();
+  // Fuentes ya cobradas, en un vector ordenado: el conjunto en arbol reservaba
+  // un nodo por fuente en cada cuadro (T2.3). Cada fuente nueva se cobra en el
+  // presupuesto de metadatos, asi que el vector se queda pequeno.
+  auto fonts=storage.template vector<const Font*>();
+  const Font* last_font=nullptr;
+  const auto first_use=[&fonts,&last_font](const Font* f) {
+   if(f==last_font)return false;
+   last_font=f;
+   const auto at=std::lower_bound(fonts.begin(),fonts.end(),f,std::less<const Font*>{});
+   if(at!=fonts.end()&&*at==f)return false;
+   fonts.insert(at,f);return true;
+  };
   if(masks) {
    if(masks->size()>text::max_frame_glyphs) return {Status::limit_exceeded};
    lookup.items.reserve(masks->size());
@@ -397,7 +409,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     mask_bytes+=m->bytes.size();
     // Conservative metadata reservation covers map nodes and shared ownership.
     metadata_bytes+=storage.mask_metadata();
-    if(fonts.insert(m->font.get()).second)metadata_bytes+=storage.font_bytes(*m->font);
+    if(first_use(m->font.get()))metadata_bytes+=storage.font_bytes(*m->font);
     if(metadata_bytes>text::max_mask_bytes-mask_bytes) return stop(Status::limit_exceeded);
     lookup.add(key(m->font.get(),m->glyph_id,m->flags,m->phase_x,m->phase_y),m);
    }
@@ -424,6 +436,11 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
    }
   }
   if((masks || image_bytes>0) && image_bytes+mask_bytes+metadata_bytes+surface_bytes>text::max_mask_bytes)return {Status::limit_exceeded};
+  // Ruta general: la lista de dibujo tiene como mucho un elemento por evento
+  // casi siempre; reservarla de una vez evita unas diez ampliaciones por cuadro
+  // (T2.3). La ruta HTML directa cuenta su memoria con su propio asignador y
+  // no se toca.
+  if constexpr(requires{typename Storage::general_text;events.size();})draws.reserve(events.size());
   Rect current{0,0,double(v.width),double(v.height)};
   for(const auto& event:events) {
    sync_index(event,index);
