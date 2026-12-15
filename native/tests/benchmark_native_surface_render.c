@@ -91,6 +91,8 @@ typedef struct { const char* name; const char* what; int text; const char* html;
 #define SCALE_STEPS 320
 #endif
 static double scale_px(int frame) {return 8.0+0.125*(double)(((frame%SCALE_STEPS)*97)%SCALE_STEPS);}
+#define PLAIN "<body><div class='app'><div class='side'><div class='logo'></div><div class='nav'></div><div class='nav'></div><div class='nav on'></div><div class='nav'></div></div><div class='main'><div class='top'></div><div class='grid'><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div></div><div class='panel'></div></div></div></body>"
+#define RADIUS(r) ".logo,.nav,.top,.card{border-radius:" r "}.bar{border-radius:4px}" /* el panel recorta (overflow:hidden): un recorte con radios por esquina aun se rechaza */
 static const BenchScene scenes[]={
     {"planos","cajas de color sin texto",0,
         "<body><div class='app'><div class='side'><div class='logo'></div><div class='nav'></div><div class='nav'></div><div class='nav on'></div><div class='nav'></div></div><div class='main'><div class='top'></div><div class='grid'><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div></div><div class='panel'></div></div></div></body>",
@@ -112,6 +114,10 @@ static const BenchScene scenes[]={
         BASE ".top{padding-left:%.3fpx}"},
     {"dano_total","interfaz; cada cuadro cambia el color de fondo de toda la pagina",1,SHELL("<h1>Panel de control</h1>",CARDS,"<h2>Registro de eventos</h2>" LOG),BASE,
         BASE ".app{background:rgb(15,23,%.0f)}"},
+    /* Radios (T4.2): las mismas cajas de "planos" con radio uniforme y con radios
+     * distintos por esquina y elipticos, para medir lo que cuesta cada forma. */
+    {"radios","cajas de color sin texto, radio uniforme",0,PLAIN,BASE RADIUS("16px"),NULL},
+    {"radios_esquina","cajas de color sin texto, radios distintos por esquina y elipticos",0,PLAIN,BASE RADIUS("24px 6px 16px 2px / 12px 18px 6px 24px"),NULL},
 };
 typedef struct { const char* name; int css_width,css_height; unsigned quarters; } BenchSize;
 static const BenchSize sizes[]={{"720p",1280,720,4},{"1080p",1920,1080,4},{"4k",1920,1080,8}};

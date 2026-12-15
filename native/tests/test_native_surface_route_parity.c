@@ -49,8 +49,8 @@ static const char* HTML="<html><body><div class='a'></div><div class='b'><div cl
 static const Case CASES[]={
     {"planos",BOX ".a{background:#c03}.b{background:#06c}.c{background:#fff}.d{background:#393}",0,0},
     {"radio_uniforme",BOX ".a{background:#c03;border-radius:12px}",0,0},
-    {"radio_por_esquina",BOX ".b{background:#06c;border-radius:6px 14px 3px 0}",U,U},
-    {"radio_eliptico",BOX ".c{background:#fff;border-radius:50%}",U,U},
+    {"radio_por_esquina",BOX ".b{background:#06c;border-radius:6px 14px 3px 0}",0,0},
+    {"radio_eliptico",BOX ".c{background:#fff;border-radius:50%}",0,0},
     {"borde_uniforme",BOX ".a{border:3px solid #222}.b{border:2px solid #06c;border-radius:8px;background:#fff}",0,0},
     {"borde_por_lado",BOX ".a{border-top:4px solid #c03;border-right:2px solid #06c;border-bottom:6px solid #393;border-left:1px solid #222}",0,0},
     {"borde_lado_radio",BOX ".a{border-top:4px solid #c03;border-left:4px solid #06c;border-radius:10px;background:#fff}",U,U},

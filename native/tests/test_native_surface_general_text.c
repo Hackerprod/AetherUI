@@ -222,7 +222,8 @@ int main(int argc,char** argv) {
             {"rotacion",".q{margin:20px;width:80px;height:30px;background:#c00;transform:rotate(20deg)}",AETHER_PAINT_PUSH_TRANSFORM,AETHER_RENDER_REASON_TRANSFORM},
             {"sesgo",".q{margin:20px;width:80px;height:30px;background:#c00;transform:skewX(20deg)}",AETHER_PAINT_PUSH_TRANSFORM,AETHER_RENDER_REASON_TRANSFORM},
             {"escala por eje",".q{margin:20px;width:80px;height:30px;background:#c00;transform:scale(1.5,1)}",AETHER_PAINT_PUSH_TRANSFORM,AETHER_RENDER_REASON_TRANSFORM},
-            {"radios por esquina",".q{margin:20px;width:80px;height:30px;background:#c00;border-radius:14px 2px 14px 2px}",AETHER_PAINT_FILL_ROUNDED_RECT,AETHER_RENDER_REASON_NONUNIFORM_RADII},
+            /* Un relleno de color con radios por esquina ya se pinta (T4.2, primer paso); el borde con esos radios aun no. */
+            {"borde con radios por esquina",".q{margin:20px;width:80px;height:30px;border:3px solid #c00;border-radius:14px 2px 14px 2px}",AETHER_PAINT_STROKE_ROUNDED_RECT,AETHER_RENDER_REASON_NONUNIFORM_RADII},
             {"sombra de texto con desenfoque",".q{margin:20px;width:120px;text-shadow:1px 1px 3px rgba(0,0,0,.6)}",AETHER_PAINT_DRAW_TEXT_SHADOW,AETHER_RENDER_REASON_TEXT_SHADOW_BLUR},
             {"backdrop-filter",".q{margin:20px;width:80px;height:30px;background:rgba(255,255,255,.4);backdrop-filter:blur(4px)}",AETHER_PAINT_APPLY_BACKDROP_FILTER,AETHER_RENDER_REASON_BACKDROP_FILTER},
             {"borde punteado",".q{margin:20px;width:80px;height:30px;border:4px dotted #06c}",AETHER_PAINT_FILL_BORDER_SIDE,AETHER_RENDER_REASON_BORDER_STYLE},

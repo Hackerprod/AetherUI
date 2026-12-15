@@ -82,6 +82,7 @@ int main() {
   // 1. La tabla de la CPU.
   require(cpu.dpi_mask == 15, "densidades 1, 1.25, 1.5 y 2");
   require(cpu.rounded_shapes && cpu.rounded_clips, "figuras y recortes redondeados");
+  require(cpu.non_uniform_fills, "rellenos de color con radios por esquina o elipticos (T4.2)");
   require(cpu.border_styles == ((1u << AETHER_BORDER_STYLE_SOLID) | (1u << AETHER_BORDER_STYLE_DASHED)), "bordes solido y discontinuo");
   require(cpu.dashed_min_thickness == 1.0 / 64 && cpu.dashed_max_thickness == 8192 && cpu.dashed_max_segments == 4096, "limites del discontinuo");
   require(cpu.shadow_max_extent == 8192 && cpu.shadow_max_blur == 64 && cpu.shadow_min_blur == 1, "limites de sombra");
@@ -94,7 +95,20 @@ int main() {
   // 2. Motivo de cada rechazo con la tabla de la CPU.
   p::Radii uneven = radii(4); uneven.top_left_x = 6;
   refused("transformacion", {p::PushTransform{{2, 0, 0, 2, 0, 0}}, p::PopTransform{}}, R::transform);
-  refused("radios desiguales", {p::Fill{{10, 10, 50, 40}, uneven, {1, 0, 0, 1}}}, R::radii);
+  // Un relleno de color con radios desiguales se pinta (T4.2); sin esa capacidad,
+  // o en un trazo, o con radios que no caben en la caja, se rechaza.
+  {
+    const p::Fill fill{{10, 10, 50, 40}, uneven, {1, 0, 0, 1}};
+    const auto r = render({background, fill}).result;
+    require(r.status == s::Status::ok && r.refused == R::none, "relleno con radios desiguales pintado");
+    auto without = cpu; without.non_uniform_fills = false;
+    refused("radios desiguales sin la capacidad", {fill}, R::radii, &without);
+    refused("trazo con radios desiguales", {p::Stroke{{10, 10, 50, 40}, uneven, 2, {0, 0, 0, 1}}}, R::radii);
+    p::Radii wide = uneven; wide.top_right_x = 45;
+    refused("radios desiguales que no caben", {p::Fill{{10, 10, 50, 40}, wide, {1, 0, 0, 1}}}, R::radii);
+    refused("radios desiguales bajo recorte redondeado", {p::PushClip{{0, 0, 150, 150}, radii(10)}, fill, p::PopClip{}},
+            R::nested_rounded_clip, nullptr, 2);
+  }
   refused("radio mayor que media caja", {p::Fill{{10, 10, 50, 40}, radii(30), {1, 0, 0, 1}}}, R::radii);
   refused("recorte redondeado anidado", {p::PushClip{{10, 10, 100, 100}, radii(10)}, p::PushClip{{20, 20, 50, 50}, radii(5)},
                                          p::PopClip{}, p::PopClip{}}, R::nested_rounded_clip, nullptr, 2);
