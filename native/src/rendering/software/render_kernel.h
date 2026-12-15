@@ -306,6 +306,7 @@ inline constexpr std::uint64_t cpu_cost_factor(CostKind k) noexcept {
   case CostKind::shadow_corner_evaluations: return 32;
   case CostKind::shadow_corner_terms: return 1;
   case CostKind::dash_arc_pixels: return 256*32;
+  case CostKind::dash_band_pixels: return 16*4;
   case CostKind::count: break;
  }
  return 1;
@@ -593,6 +594,68 @@ inline std::uint64_t quick_border_pixels(const prep::BorderGroup& g,Rect o,Rect 
   }
  }
  return quick;
+}
+// T4.2, noveno paso: interior de banda de un lado discontinuo. Ahi las 256
+// muestras son de ese lado (band_side) y, en el tramo recto del lado, su
+// posicion depende solo de la coordenada a lo largo: border_math::dash usa
+// solo x (lados 0 y 2) o solo y (1 y 3), y rounded_dash::position fuera de las
+// esquinas tambien. Asi que basta con 16 evaluaciones (una por columna o fila
+// de muestras) y sumar el color 16 * encendidas veces: la misma suma, termino a
+// termino iguales, que hace el oraculo muestra a muestra.
+// dash_straight: las 16 coordenadas del pixel a lo largo del lado s, con la
+// misma expresion que el oraculo (b.l + (i + .5) / 16 menos el desplazamiento),
+// caen en el tramo recto (o el grupo no tiene radios).
+inline bool dash_straight(const rounded_dash::Geometry* geo,int s,int x,int y,double dx,double dy) noexcept {
+ if(!geo)return true;
+ static constexpr int start[]{0,1,3,0},end[]{1,2,2,3};
+ const auto& side=geo->sides[std::size_t(s)];
+ const bool h=s%2==0;
+ const double base=h?double(x):double(y),shift=h?dx:dy;
+ const double first=(base+(0+.5)*1.0/16)-shift,last=(base+(15+.5)*1.0/16)-shift;
+ return !(geo->corners[std::size_t(start[s])].round && first<side.straight_start) &&
+        !(geo->corners[std::size_t(end[s])].round && last>side.straight_end);
+}
+// Cuantas de las 16 columnas (lados 0 y 2) o filas (1 y 3) del pixel caen en un trazo.
+inline int dash_columns(const prep::BorderGroup& g,const rounded_dash::Geometry* geo,int s,int x,int y,double dx,double dy) noexcept {
+ int on=0;
+ for(int i=0;i<16;++i) {
+  const double px=double(x)+(i+.5)*1.0/16,py=double(y)+(i+.5)*1.0/16;
+  if(geo?rounded_dash::dash(*geo,s,px-dx,py-dy):border_math::dash(g,s,px-dx,py-dy))++on;
+ }
+ return on;
+}
+// Pixeles de r que el oraculo resuelve con ese atajo: interior de banda (el
+// mismo recorrido que quick_border_pixels) de un lado discontinuo, dentro de
+// su tramo recto. Se cobran como dash_band_pixels en vez de border_edge_pixels.
+inline std::uint64_t dash_band_pixels(const prep::BorderGroup& g,Rect o,Rect in,Rect r,bool curved,const CurvedClip& clip,
+                                      const rounded_dash::Geometry* geo,double dx,double dy) noexcept {
+ if(empty(r))return 0;
+ const auto dashed=[&](int s){const auto& d=g.sides[s];return d.present && d.style==AETHER_BORDER_STYLE_DASHED;};
+ if(!dashed(0)&&!dashed(1)&&!dashed(2)&&!dashed(3))return 0;
+ const auto oc=corners_of(g.outer_radii);
+ const Span whole{int(std::floor(r.l)),int(std::ceil(r.r))};
+ const double xl=std::ceil(in.l),xr=std::floor(in.r);
+ std::uint64_t n=0;
+ const auto count=[&](int s,Span band,double a,double b,int y){
+  if(!dashed(s))return;
+  const Span m=meet(band,a,b);
+  if(some(m))for(int x=m.a;x<m.b;++x)if(dash_straight(geo,s,x,y,dx,dy))++n;
+ };
+ for(int y=int(std::floor(r.t)),end=int(std::ceil(r.b));y<end;++y) {
+  const Span f=full_pixels(r,y,whole);
+  if(!some(f))continue;
+  Span band=curved?corners_central(o,oc,y,f):f;
+  if(some(band)&&rounded(clip))band=clip_central_pixels(clip,y,band);
+  if(!some(band))continue;
+  const double top=y,bottom=double(y)+1;
+  if(top>=o.t && bottom<=in.t)count(0,band,xl,xr,y);
+  else if(top>=in.b && bottom<=o.b)count(2,band,xl,xr,y);
+  else if(top>=in.t && bottom<=in.b) {
+   count(3,band,std::ceil(o.l),std::floor(in.l),y);
+   count(1,band,std::ceil(in.r),std::floor(o.r),y);
+  }
+ }
+ return n;
 }
 // Lo que la primera pasada deja listo para pintar. `draws` es la lista de
 // dibujo del backend de software: geometria ya recortada, en pixeles de
@@ -957,8 +1020,23 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     }
     const auto r=intersect(current,o);
     if(!empty(r)) {
+     bool dashed=false;
+     for(const auto& side:group->sides)if(side.present && side.style==AETHER_BORDER_STYLE_DASHED)dashed=true;
+     // Con radios, un lado discontinuo mide su posicion en arco (rounded_dash.h).
+     rounded_dash::Geometry geo;
+     if(curved && dashed) {
+      geo=rounded_dash::make(*group);
+      for(int s=0;s<4;++s) {
+       const auto& side=group->sides[std::size_t(s)];
+       const double w=border_math::thickness(*group,s);
+       if(side.present && side.style==AETHER_BORDER_STYLE_DASHED && w>0 && geo.sides[std::size_t(s)].length/(6*w)>caps.dashed_max_segments)
+        return refuse(Refusal::dashed_border);
+      }
+     }
      const auto n=pixel_count(r),quick=quick_border_pixels(*group,o,in,r,curved,curve);
-     if(!charge(work,plan.cost,CostKind::border_pixels,n) || !charge(work,plan.cost,CostKind::border_edge_pixels,n-quick))return {Status::limit_exceeded,FrameStatus::ok,index,work};
+     const auto band=dash_band_pixels(*group,o,in,r,curved,curve,curved && dashed?&geo:nullptr,displacement_x,displacement_y);
+     if(!charge(work,plan.cost,CostKind::border_pixels,n) || !charge(work,plan.cost,CostKind::border_edge_pixels,n-quick-band) ||
+        !charge(work,plan.cost,CostKind::dash_band_pixels,band))return {Status::limit_exceeded,FrameStatus::ok,index,work};
      Draw d{r,intersect(current,in),{},index};d.original=o;d.inner_original=in;d.border=group;d.displacement_x=displacement_x;d.displacement_y=displacement_y;d.clip=curve;
      if(curved) {
       const auto outer_corners=corners_bound(o,r,corners_of(group->outer_radii));
@@ -967,19 +1045,10 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
        return {Status::limit_exceeded,FrameStatus::ok,index,work};
       corner_pixels+=outer_corners;inner_corner_pixels+=inner_corners;
       d.elliptic=true;d.corners=group->outer_radii;d.inner_elliptic=true;d.inner_corners=group->inner_radii;
-      bool dashed=false;
-      for(const auto& side:group->sides)if(side.present && side.style==AETHER_BORDER_STYLE_DASHED)dashed=true;
       if(dashed) {
        // Las muestras de las esquinas redondeadas de un lado discontinuo miden
        // su posicion en arco: se cobran los pixeles que pueden tener alguna
        // (rounded_dash::ArcCharge), una vez por esquina.
-       auto geo=rounded_dash::make(*group);
-       for(int s=0;s<4;++s) {
-        const auto& side=group->sides[std::size_t(s)];
-        const double w=border_math::thickness(*group,s);
-        if(side.present && side.style==AETHER_BORDER_STYLE_DASHED && w>0 && geo.sides[std::size_t(s)].length/(6*w)>caps.dashed_max_segments)
-         return refuse(Refusal::dashed_border);
-       }
        const std::uint64_t arc_pixels=rounded_dash::arc_charge(*group,{o.l,o.t,o.r,o.b},{in.l,in.t,in.r,in.b}).count({r.l,r.t,r.r,r.b});
        if(!charge(work,plan.cost,CostKind::dash_arc_pixels,arc_pixels))return {Status::limit_exceeded,FrameStatus::ok,index,work};
        plan.dashes.push_back(geo);d.dash=&plan.dashes.back();
@@ -1741,6 +1810,13 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         if(!draw.border->sides[band].present)return Status::ok;
         const auto& s=draw.border->sides[band];
         for(int k=0;k<256;++k){const double a=s.color.a;sums[0]+=s.color.b*a;sums[1]+=s.color.g*a;sums[2]+=s.color.r*a;sums[3]+=a;}
+       } else if(band>=0 && draw.border->sides[band].style==AETHER_BORDER_STYLE_DASHED &&
+                 dash_straight(draw.dash,band,x,y,draw.displacement_x,draw.displacement_y)) {
+        // Lado discontinuo en su tramo recto (dash_band_pixels): 16 columnas
+        // o filas encendidas o apagadas, cada una 16 muestras del color.
+        const auto& s=draw.border->sides[band];
+        const int k=16*dash_columns(*draw.border,draw.dash,band,x,y,draw.displacement_x,draw.displacement_y);
+        for(int i=0;i<k;++i){const double a=s.color.a;sums[0]+=s.color.b*a;sums[1]+=s.color.g*a;sums[2]+=s.color.r*a;sums[3]+=a;}
        } else
        for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
         const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
@@ -1826,7 +1902,9 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     const unsigned full_sa=mul(alpha,255u);
     const GlyphInk* glyph_ink=nullptr;
     const unsigned full[]{mul(channels[0],full_sa),mul(channels[1],full_sa),mul(channels[2],full_sa)};
-    struct SideColor {bool ready{};unsigned c[3]{},sa{};} side_colors[4];
+    // Color por lado y por columnas encendidas (16 = lado solido); side_ready
+    // marca los ya calculados, asi el resto de dibujos no inicializa la tabla.
+    struct SideColor {unsigned c[3],sa;} side_colors[4][17];std::uint32_t side_ready[4]{};
     constexpr std::size_t column_capacity=1024;
     unsigned column_color[column_capacity][4];unsigned char column_known[column_capacity];
     const bool by_column=spans&&draw.gradient&&draw.gradient->direction_y==0;
@@ -2015,18 +2093,26 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
          if((empty(io)||sx1<io.l||sx0>io.r||sy1<io.t||sy0>io.b) &&
             (!curved || outside_corners({sx0,sy0,sx1,sy1},draw.original,corners_of(draw.corners))))
           side=uniform_border_owner(*draw.border,sx0-draw.displacement_x,sx1-draw.displacement_x,sy0-draw.displacement_y,sy1-draw.displacement_y);
-         if(side>=0&&draw.border->sides[side].present&&draw.border->sides[side].style!=AETHER_BORDER_STYLE_SOLID)side=-2;
+         // Discontinuo en su tramo recto: 16 columnas o filas encendidas o
+         // apagadas (dash_columns), como el oraculo; si no, el oraculo.
+         int on=16;
+         if(side>=0&&draw.border->sides[side].present&&draw.border->sides[side].style!=AETHER_BORDER_STYLE_SOLID) {
+          if(draw.border->sides[side].style==AETHER_BORDER_STYLE_DASHED &&
+             dash_straight(draw.dash,side,x,y,draw.displacement_x,draw.displacement_y))
+           on=dash_columns(*draw.border,draw.dash,side,x,y,draw.displacement_x,draw.displacement_y);
+          else side=-2;
+         }
          if(side==-2){failure=pixel(x,y);if(failure!=Status::ok)break;++x;continue;}
          if(side>=0&&draw.border->sides[side].present) {
-          auto& memo=side_colors[side];
-          if(!memo.ready) {
+          auto& memo=side_colors[side][on];
+          if(!(side_ready[side]>>on&1u)) {
            const auto& sd=draw.border->sides[side];
            double sums[4]{};
-           for(int k=0;k<256;++k){const double a=sd.color.a;sums[0]+=sd.color.b*a;sums[1]+=sd.color.g*a;sums[2]+=sd.color.r*a;sums[3]+=a;}
+           for(int k=0;k<16*on;++k){const double a=sd.color.a;sums[0]+=sd.color.b*a;sums[1]+=sd.color.g*a;sums[2]+=sd.color.r*a;sums[3]+=a;}
            const double scale=1.0*1.0/256;
            memo.sa=byte(std::clamp(sums[3]*scale,0.0,1.0));
            for(int c=0;c<3;++c)memo.c[c]=std::min(memo.sa,byte(std::clamp(sums[c]*scale,0.0,1.0)));
-           memo.ready=true;
+           side_ready[side]|=1u<<on;
           }
           if(memo.sa)blend_pixel(row+std::size_t(x)*4,memo.c[0],memo.c[1],memo.c[2],memo.sa);
          }

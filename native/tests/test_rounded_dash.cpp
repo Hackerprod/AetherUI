@@ -20,7 +20,13 @@
 //     caja alargada hasta el grosor de cada lado discontinuo), contado aqui
 //     pixel a pixel;
 //  7. la posicion a lo largo del lado frente a la escrita aqui con la
-//     integral densa, en puntos al azar del anillo: error menor que 1e-6 px.
+//     integral densa, en puntos al azar del anillo: error menor que 1e-6 px;
+//  8. el cobro de dash_band_pixels (noveno paso): pixeles enteros del interior
+//     de banda de un lado discontinuo, fuera de las cajas de esquina y con sus
+//     16 coordenadas a lo largo dentro del tramo recto, contados aqui pixel a
+//     pixel, tambien bajo un recorte redondeado (solo los pixeles centrales
+//     al recorte), y que border_edge_pixels cobra el resto del anillo. Que su
+//     color es el de las 256 muestras lo fija ya el punto 5.
 // AETHER_ROUNDED_DASH_PPM=ruta escribe la escena de muestra para mirarla.
 #include "../src/rendering/software/software_renderer.h"
 #include "../src/rendering/software/render_kernel.h"
@@ -223,14 +229,14 @@ double dash_margin(double u, double period) {
 }
 
 constexpr int W = 180, H = 140;
-struct Out { std::vector<std::uint8_t> pixels; std::uint64_t work{}, arc{}; s::Status status{}; resolved::Refusal refused{}; };
+struct Out { std::vector<std::uint8_t> pixels; std::uint64_t work{}, arc{}, band{}, ring{}, edge{}; s::Status status{}; resolved::Refusal refused{}; };
 Out paint(std::vector<p::Command> commands, bool reference) {
   FrameStore store;
   if (store.resize({W, H, 1}) != FrameStatus::ok) { std::fprintf(stderr, "FAIL resize\n"); std::exit(1); }
   auto prepared = p::prepare(p::Snapshot{std::move(commands)});
   if (!std::holds_alternative<p::PreparedFrame>(prepared)) { std::fprintf(stderr, "FAIL prepare\n"); std::exit(1); }
   const auto r = s::render_general(store, std::get<p::PreparedFrame>(prepared), {}, nullptr, reference);
-  Out out; out.status = r.status; out.refused = r.refused; out.work = r.pixel_budget; out.arc = r.cost[s::CostKind::dash_arc_pixels];
+  Out out; out.status = r.status; out.refused = r.refused; out.work = r.pixel_budget; out.arc = r.cost[s::CostKind::dash_arc_pixels]; out.band = r.cost[s::CostKind::dash_band_pixels]; out.ring = r.cost[s::CostKind::border_pixels]; out.edge = r.cost[s::CostKind::border_edge_pixels];
   if (r.status != s::Status::ok) return out;
   std::span<const std::uint8_t> view; Viewport v; std::uint64_t seq = 0;
   if (store.confirmed_view(view, v, seq) != FrameStatus::ok) { std::fprintf(stderr, "FAIL view\n"); std::exit(1); }
@@ -496,7 +502,72 @@ int main() {
     require(worst < 1e-6, "posicion a lo largo del lado a menos de 1e-6 px de la escrita aqui");
     std::printf("posicion: error maximo %.3g px\n", worst);
   }
+  // 8. Cobro de dash_band_pixels, contado aqui pixel a pixel.
+  std::uint64_t band_total = 0, clipped_total = 0; int band_cases = 0;
+  {
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<double> U(0, 1);
+    const int start[] = {0, 1, 3, 0}, finish[] = {1, 2, 2, 3};
+    // Pixel [x, x+1] x [y, y+1] que solapa alguna caja de esquina (rx por ry) de la caja dada.
+    const auto in_corner = [](double l, double t, double r, double b, const double* rx, const double* ry, int x, int y) {
+      const double bl[] = {l, r - rx[1], r - rx[2], l}, bt[] = {t, t, b - ry[2], b - ry[3]};
+      for (int k = 0; k < 4; ++k)
+        if (rx[k] > 0 && ry[k] > 0 && x < bl[k] + rx[k] && x + 1.0 > bl[k] && y < bt[k] + ry[k] && y + 1.0 > bt[k]) return true;
+      return false;
+    };
+    for (int t = 0; t < 120; ++t) {
+      const auto c = random_spec(rng, t);
+      const auto g = group(c);
+      const auto f = reference_of(g);
+      // Recorte redondeado con radios distintos por esquina, dentro del grupo.
+      const double cl = std::round((f.l + U(rng) * 12) * 4) / 4, ct = std::round((f.t + U(rng) * 12) * 4) / 4;
+      const double cr = std::round((f.r - U(rng) * 12) * 4) / 4, cb = std::round((f.b - U(rng) * 12) * 4) / 4;
+      double crx[4], cry[4];
+      for (int k = 0; k < 4; ++k) { crx[k] = std::round(U(rng) * 40) / 2; cry[k] = std::round(U(rng) * 40) / 2; }
+      crx[0] = std::max(crx[0], 3.0); cry[0] = std::max(cry[0], 5.0);
+      p::Radii q{float(crx[0]), float(cry[0]), float(crx[1]), float(cry[1]), float(crx[2]), float(cry[2]), float(crx[3]), float(cry[3])};
+      for (int clip = 0; clip < 2; ++clip) {
+        std::vector<p::Command> commands;
+        if (clip) commands.push_back(p::PushClip{{float(cl), float(ct), float(cr - cl), float(cb - ct)}, q});
+        commands.push_back(g);
+        if (clip) commands.push_back(p::PopClip{});
+        const auto spans = paint(commands, false), oracle = paint(commands, true);
+        if (spans.status != s::Status::ok || oracle.status != s::Status::ok) continue;
+        std::uint64_t expected = 0;
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+          const double l = x, r = x + 1.0, tp = y, b = y + 1.0;
+          if (!(l >= f.l && r <= f.r && tp >= f.t && b <= f.b)) continue;
+          if (in_corner(f.l, f.t, f.r, f.b, f.rx, f.ry, x, y)) continue;
+          if (clip && (!(l >= cl && r <= cr && tp >= ct && b <= cb) || in_corner(cl, ct, cr, cb, crx, cry, x, y))) continue;
+          int side = -1;
+          if (l >= f.il && r <= f.ir) { if (tp >= f.t && b <= f.it) side = 0; else if (tp >= f.ib && b <= f.b) side = 2; }
+          if (side < 0 && tp >= f.it && b <= f.ib) { if (l >= f.l && r <= f.il) side = 3; else if (l >= f.ir && r <= f.r) side = 1; }
+          if (side < 0 || c.style[side] != AETHER_BORDER_STYLE_DASHED || !(f.th[side] > 0)) continue;
+          const bool h = side % 2 == 0; const int a = start[side], z = finish[side];
+          const double first = (h ? l : tp) + .5 / 16, last = (h ? l : tp) + 15.5 / 16;
+          const double lo = h ? f.l + f.rx[a] : f.t + f.ry[a], hi = h ? f.r - f.rx[z] : f.b - f.ry[z];
+          if (f.rx[a] > 0 && f.ry[a] > 0 && first < lo) continue;
+          if (f.rx[z] > 0 && f.ry[z] > 0 && last > hi) continue;
+          ++expected;
+        }
+        require(spans.band == expected, clip ? "dash_band_pixels bajo recorte = recuento escrito aqui" : "dash_band_pixels por tramos = recuento escrito aqui", t);
+        require(oracle.band == expected, "dash_band_pixels del oraculo = recuento escrito aqui", t);
+        require(spans.pixels == oracle.pixels && spans.work == oracle.work, "mismos bytes y trabajo por tramos y por oraculo", t);
+        if (!clip) {
+          // El resto del anillo, salvo el hueco y la banda de lados solidos, se cobra muestreado.
+          namespace k = aether::rendering::software::render_kernel;
+          const k::Rect o{f.l, f.t, f.r, f.b}, in{f.il, f.it, f.ir, f.ib};
+          const auto r = k::intersect({0, 0, double(W), double(H)}, o);
+          const bool curved = true;
+          const auto quick = k::quick_border_pixels(g, o, in, r, curved);
+          require(spans.edge == spans.ring - quick - expected, "border_edge_pixels = anillo - atajos - banda discontinua", t);
+          band_total += expected; ++band_cases;
+        } else clipped_total += expected;
+      }
+    }
+    require(band_cases >= 100 && band_total > 0 && clipped_total > 0, "el atajo de banda se ejerce, tambien bajo recorte");
+  }
   if (failures) { std::fprintf(stderr, "%d fallos\n", failures); return 1; }
-  std::printf("discontinuo con radios: %d grupos pintados, como mucho %d pixeles distintos por caso; cobro de arco %llu pixeles para %llu que lo evaluan\n", painted, worst_mismatch, (unsigned long long)total_charged, (unsigned long long)total_needed);
+  std::printf("discontinuo con radios: %d grupos pintados, como mucho %d pixeles distintos por caso; cobro de arco %llu pixeles para %llu que lo evaluan; %llu pixeles de banda discontinua en %d grupos sin muestrear (%llu bajo recorte)\n", painted, worst_mismatch, (unsigned long long)total_charged, (unsigned long long)total_needed, (unsigned long long)band_total, band_cases, (unsigned long long)clipped_total);
   return 0;
 }
