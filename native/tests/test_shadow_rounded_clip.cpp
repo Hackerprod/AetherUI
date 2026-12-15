@@ -15,6 +15,23 @@
 //  4. el cobro: shadow_clip_pixels son los pixeles que tocan alguna caja de
 //     esquina de algun recorte, y shadow_clip_lines las columnas y filas que
 //     tienen alguno, contados aqui pixel a pixel.
+// Segunda parte, sombras con radio (T4.7, tercer paso): caja con radios
+// uniformes, por esquina o elipticos. Fuera del tramo central del recorte cada
+// pixel es la suma, sobre las 16x16 subceldas del pixel recortado al dibujo con
+// centro dentro de todos los recortes y fuera de la caja B (con sus radios), de
+// la integral de la figura S (con los radios que da la extension segun CSS)
+// convolucionada con la gaussiana. Aqui esa integral se escribe de otra forma
+// que en rounded_shadow.h: por cada altura q de S, el tramo [L(q),R(q)] de la
+// fila en forma cerrada en x, y en q Gauss-Legendre por trozos solo donde una
+// esquina de S cambia el tramo (con cambio de variable en los extremos del arco
+// para quitar la raiz), forma cerrada donde no. Sin desenfoque, las subceldas
+// con centro tambien dentro de S. Se comparan uno de cada tres pixeles de
+// esquina; el resto de pixeles, igual que con recortes rectangulares, y que el
+// cobro cubre cada pixel de esquina: sus cuatro vertices en cada curva cuyas
+// cajas de esquina toca (shadow_clip_tests) y, si suma subceldas, sus centros en
+// cada curva (clip_corner_samples) y sus subceldas (corner_samples). Con
+// desenfoque, el pixel entero dentro de los recortes que no toca B va por el
+// camino de siempre. Las evaluaciones de Phi y Psi cobradas son las hechas.
 // AETHER_SHADOW_CLIP_PPM=ruta escribe la escena de muestra para mirarla.
 #include "../src/rendering/software/software_renderer.h"
 #include "../src/rendering/software/render_kernel.h"
@@ -42,6 +59,7 @@ struct Scene {
   std::vector<Clip> clips;
   double bl, bt, bw, bh, ox, oy, spread, blur;
   float color[4];
+  double brx[4]{}, bry[4]{};  // radios de la caja (segunda parte)
 };
 
 // Pertenencia escrita aqui: dentro del rectangulo y, en cada esquina con radios,
@@ -87,22 +105,29 @@ std::vector<p::Command> commands(const Scene& sc, bool round) {
     if (round) r = {float(k.rx[0]), float(k.ry[0]), float(k.rx[1]), float(k.ry[1]), float(k.rx[2]), float(k.ry[2]), float(k.rx[3]), float(k.ry[3])};
     c.push_back(p::PushClip{{float(k.l), float(k.t), float(k.r - k.l), float(k.b - k.t)}, r});
   }
-  c.push_back(p::BoxShadow{{float(sc.bl), float(sc.bt), float(sc.bw), float(sc.bh)}, {},
+  const aether_corner_radii br{float(sc.brx[0]), float(sc.bry[0]), float(sc.brx[1]), float(sc.bry[1]),
+                               float(sc.brx[2]), float(sc.bry[2]), float(sc.brx[3]), float(sc.bry[3])};
+  c.push_back(p::BoxShadow{{float(sc.bl), float(sc.bt), float(sc.bw), float(sc.bh)}, br,
                            aether_shadow{float(sc.ox), float(sc.oy), float(sc.blur), float(sc.spread),
                                          {sc.color[0], sc.color[1], sc.color[2], sc.color[3]}, 0}});
   for (std::size_t i = 0; i < sc.clips.size(); ++i) c.push_back(p::PopClip{});
   return c;
 }
 
-struct Out { std::vector<std::uint8_t> pixels; std::uint64_t work{}, clip_pixels{}, clip_lines{}; s::Status status{}; resolved::Refusal refused{}; };
+struct Out { std::vector<std::uint8_t> pixels; std::uint64_t work{}, clip_pixels{}, clip_lines{}, clip_samples{}, corner_samples{}, evaluations{}, charged_evaluations{}, clip_tests{}; s::Status status{}; resolved::Refusal refused{}; };
 Out paint(std::vector<p::Command> cmds, bool reference) {
   FrameStore store;
   if (store.resize({W, H, 1}) != FrameStatus::ok) { std::fprintf(stderr, "FAIL resize\n"); std::exit(1); }
   auto prepared = p::prepare(p::Snapshot{std::move(cmds)});
   if (!std::holds_alternative<p::PreparedFrame>(prepared)) { std::fprintf(stderr, "FAIL prepare\n"); std::exit(1); }
+  aether::rendering::software::rounded_shadow::rs_calls = 0;
   const auto r = s::render_general(store, std::get<p::PreparedFrame>(prepared), {}, nullptr, reference);
   Out out; out.status = r.status; out.refused = r.refused; out.work = r.pixel_budget;
+  out.evaluations = aether::rendering::software::rounded_shadow::rs_calls;
+  out.charged_evaluations = r.cost[s::CostKind::shadow_corner_evaluations];
   out.clip_pixels = r.cost[s::CostKind::shadow_clip_pixels]; out.clip_lines = r.cost[s::CostKind::shadow_clip_lines];
+  out.clip_samples = r.cost[s::CostKind::clip_corner_samples]; out.corner_samples = r.cost[s::CostKind::corner_samples];
+  out.clip_tests = r.cost[s::CostKind::shadow_clip_tests];
   if (r.status != s::Status::ok) return out;
   std::span<const std::uint8_t> view; Viewport v; std::uint64_t seq = 0;
   if (store.confirmed_view(view, v, seq) != FrameStatus::ok) { std::fprintf(stderr, "FAIL view\n"); std::exit(1); }
@@ -149,6 +174,90 @@ Scene random_scene(std::mt19937& rng) {
   return sc;
 }
 unsigned byte_of(double v) { return unsigned(std::floor(v * 255 + .5)); }
+
+// ---- Segunda parte: figura con radios ---------------------------------------
+struct RR { double l, t, r, b, rx[4], ry[4]; };
+bool in_rr(const RR& o, double x, double y) {
+  Clip c{o.l, o.t, o.r, o.b, {o.rx[0], o.rx[1], o.rx[2], o.rx[3]}, {o.ry[0], o.ry[1], o.ry[2], o.ry[3]}};
+  return inside(c, x, y);
+}
+// Regla de CSS (Backgrounds 3, 7.1.1) para el radio de una sombra exterior
+// con extension e, escrita desde la especificacion.
+double css_spread(double r, double e) {
+  if (r <= 0) return 0;
+  if (e >= 0) { const double q = r / e; return q < 1 && e > 0 ? r + e * (1 + (q - 1) * (q - 1) * (q - 1)) : r + e; }
+  return std::max(0.0, r + e);
+}
+RR figure_of(const Scene& sc) {
+  RR s{sc.bl - sc.spread + sc.ox, sc.bt - sc.spread + sc.oy, sc.bl + sc.bw + sc.spread + sc.ox, sc.bt + sc.bh + sc.spread + sc.oy, {}, {}};
+  for (int k = 0; k < 4; ++k) {
+    s.rx[k] = css_spread(sc.brx[k], sc.spread); s.ry[k] = css_spread(sc.bry[k], sc.spread);
+    if (s.rx[k] <= 0 || s.ry[k] <= 0) s.rx[k] = s.ry[k] = 0;
+  }
+  const double w = s.r - s.l, h = s.b - s.t;
+  double f = 1;
+  auto fit = [&](double side, double a, double b) { if (a + b > side && a + b > 0) f = std::min(f, side / (a + b)); };
+  fit(w, s.rx[0], s.rx[1]); fit(w, s.rx[3], s.rx[2]); fit(h, s.ry[0], s.ry[3]); fit(h, s.ry[1], s.ry[2]);
+  for (int k = 0; k < 4; ++k) { s.rx[k] *= f; s.ry[k] *= f; }
+  return s;
+}
+// Tramo de S a la altura q (S es convexa).
+void row_of(const RR& s, double q, double& L, double& R) {
+  L = s.l; R = s.r;
+  const auto arc = [](double d, double rx, double ry) { const double u = d / ry; return rx * std::sqrt(std::max(0.0, 1 - u * u)); };
+  if (s.rx[0] > 0 && q < s.t + s.ry[0]) L = std::max(L, s.l + s.rx[0] - arc(s.t + s.ry[0] - q, s.rx[0], s.ry[0]));
+  if (s.rx[3] > 0 && q > s.b - s.ry[3]) L = std::max(L, s.l + s.rx[3] - arc(q - (s.b - s.ry[3]), s.rx[3], s.ry[3]));
+  if (s.rx[1] > 0 && q < s.t + s.ry[1]) R = std::min(R, s.r - s.rx[1] + arc(s.t + s.ry[1] - q, s.rx[1], s.ry[1]));
+  if (s.rx[2] > 0 && q > s.b - s.ry[2]) R = std::min(R, s.r - s.rx[2] + arc(q - (s.b - s.ry[2]), s.rx[2], s.ry[2]));
+}
+double Phi(double z) { return 0.5 * std::erfc(-z / std::sqrt(2.0)); }
+// Integral en [u,v] de Phi((c-q)/s) en q: G(c-u)-G(c-v).
+double phi_int(double c, double u, double v, double sg) { return G(c - u, sg) - G(c - v, sg); }
+// Nodos de Gauss-Legendre de 12 puntos en [-1,1].
+const double GLX[6] = {0.1252334085114689, 0.3678314989981802, 0.5873179542866175, 0.7699026741943047, 0.9041172563704749, 0.9815606342467192};
+const double GLW[6] = {0.2491470458134028, 0.2334925365383548, 0.2031674267230659, 0.1600783285433462, 0.1069393259953184, 0.0471753363865118};
+// Integral de la figura convolucionada sobre [xa,xb] x [y0,y1] (sigma > 0).
+double figure_integral(const RR& s, double xa, double xb, double y0, double y1, double sg) {
+  if (!(xb > xa) || !(y1 > y0)) return 0;
+  const auto across = [&](double L, double R) {  // integral en x de [L,R] convolucionado sobre [xa,xb]
+    return R > L ? band(xa, xb, L, R, sg) : 0.0;
+  };
+  const auto by = [&](double q) { return Phi((y1 - q) / sg) - Phi((y0 - q) / sg); };
+  const double lo = std::max(s.t, y0 - 7 * sg), hi = std::min(s.b, y1 + 7 * sg);
+  if (!(hi > lo)) return 0;
+  std::vector<double> cut{lo, hi};
+  for (double c : {s.t + s.ry[0], s.t + s.ry[1], s.b - s.ry[2], s.b - s.ry[3], y0, y1}) if (c > lo && c < hi) cut.push_back(c);
+  std::sort(cut.begin(), cut.end());
+  const double top = std::max(s.ry[0], s.ry[1]), bottom = std::max(s.ry[2], s.ry[3]);
+  double total = 0;
+  for (std::size_t i = 0; i + 1 < cut.size(); ++i) {
+    const double u = cut[i], v = cut[i + 1];
+    if (!(v > u)) continue;
+    const double mid = (u + v) / 2;
+    if (mid >= s.t + top && mid <= s.b - bottom) {  // tramo recto: [l,r] fijo, forma cerrada en q
+      total += across(s.l, s.r) * (phi_int(y1, u, v, sg) - phi_int(y0, u, v, sg));
+      continue;
+    }
+    // Arco: trozos de longitud sigma; el primero desde s.t y el ultimo hasta s.b
+    // con q = extremo + d*t^2 (quita la raiz del arco).
+    const int n = std::max(1, int(std::ceil((v - u) / std::max(sg, 1.0 / 16))));
+    for (int k = 0; k < n; ++k) {
+      const double a = u + (v - u) * k / n, b = u + (v - u) * (k + 1) / n;
+      const bool from_top = a == s.t, to_bottom = b == s.b;
+      for (int g = 0; g < 12; ++g) {
+        const double x = g < 6 ? -GLX[g] : GLX[g - 6], w = g < 6 ? GLW[g] : GLW[g - 6];
+        const double tt = (x + 1) / 2;
+        double q, jac;
+        if (from_top) { q = a + (b - a) * tt * tt; jac = 2 * (b - a) * tt; }
+        else if (to_bottom) { q = b - (b - a) * tt * tt; jac = 2 * (b - a) * tt; }
+        else { q = a + (b - a) * tt; jac = b - a; }
+        double L, R; row_of(s, q, L, R);
+        total += w / 2 * jac * by(q) * across(L, R);
+      }
+    }
+  }
+  return total;
+}
 unsigned mul(unsigned a, unsigned b) { return (a * b + 127) / 255; }
 }  // namespace
 
@@ -241,6 +350,132 @@ int main() {
       }
     }
   }
+  // ---- Segunda parte: sombras con radio --------------------------------------
+  std::mt19937 rng2(13);
+  int round_scenes = 0, round_nested = 0, round_elliptic_box = 0, round_sharp = 0;
+  std::uint64_t round_compared = 0, round_off = 0, round_corner = 0, round_cut = 0;
+  for (int t = 0; t < 64; ++t) {
+    Scene sc = random_scene(rng2);
+    std::uniform_real_distribution<double> U(0, 1);
+    auto q = [](double v) { return std::round(v * 4) / 4; };
+    const int kind = int(U(rng2) * 3);
+    for (int k = 0; k < 4; ++k) {
+      const double r = q(1 + U(rng2) * (std::min(sc.bw, sc.bh) / 2 - 1));
+      sc.brx[k] = kind == 0 ? (k ? sc.brx[0] : r) : q(U(rng2) * sc.bw / 2);
+      sc.bry[k] = kind == 0 ? sc.brx[k] : kind == 1 ? sc.brx[k] : q(U(rng2) * sc.bh / 2);
+      // Que quepan: cada radio a lo sumo medio lado (redondeado hacia abajo).
+      sc.brx[k] = std::min(sc.brx[k], std::floor(sc.bw * 2) / 4); sc.bry[k] = std::min(sc.bry[k], std::floor(sc.bh * 2) / 4);
+      if (sc.brx[k] <= 0 || sc.bry[k] <= 0) sc.brx[k] = sc.bry[k] = 0;
+    }
+    if (kind == 2) ++round_elliptic_box;
+    if (sc.blur == 0) ++round_sharp;
+    const auto spans = paint(commands(sc, true), false);
+    const auto oracle = paint(commands(sc, true), true);
+    const auto flat = paint(commands(sc, false), false);
+    const int u = 100 + t;
+    if (spans.status != s::Status::ok) std::fprintf(stderr, "  caso %d: estado %d, motivo %d\n", u, int(spans.status), int(spans.refused));
+    require(spans.status == s::Status::ok && spans.refused == resolved::Refusal::none, "la sombra con radio bajo recorte redondeado se pinta", u);
+    require(oracle.status == s::Status::ok && flat.status == s::Status::ok, "oraculo y recorte rectangular la pintan", u);
+    if (spans.status != s::Status::ok || oracle.status != s::Status::ok || flat.status != s::Status::ok) continue;
+    ++round_scenes; if (sc.clips.size() > 1) ++round_nested;
+    require(spans.pixels == oracle.pixels, "con radio: tramos = oraculo byte a byte", u);
+    require(spans.work == oracle.work && spans.clip_samples == oracle.clip_samples && spans.clip_tests == oracle.clip_tests, "con radio: tramos = oraculo en trabajo", u);
+    // Las evaluaciones de Phi y de Psi cobradas son exactamente las hechas, en el
+    // oraculo y en los tramos: el arco recortado de cada pixel decide que bordes
+    // de subfila y de subcolumna se piden.
+    require(oracle.evaluations == oracle.charged_evaluations && spans.evaluations == spans.charged_evaluations, "con radio: evaluaciones cobradas = hechas", u);
+    require(spans.clip_pixels == 0 && spans.clip_lines == 0, "con radio no se cobra el camino rectangular", u);
+    const double sg = sc.blur / 2;
+    const RR S = figure_of(sc);
+    const RR B{sc.bl, sc.bt, sc.bl + sc.bw, sc.bt + sc.bh, {sc.brx[0], sc.brx[1], sc.brx[2], sc.brx[3]}, {sc.bry[0], sc.bry[1], sc.bry[2], sc.bry[3]}};
+    double rl = std::max(0.0, S.l - 4 * sg), rt = std::max(0.0, S.t - 4 * sg), rr = std::min(double(W), S.r + 4 * sg), rb = std::min(double(H), S.b + 4 * sg);
+    for (const auto& k : sc.clips) { rl = std::max(rl, k.l); rt = std::max(rt, k.t); rr = std::min(rr, k.r); rb = std::min(rb, k.b); }
+    const bool drawn = S.r > S.l && S.b > S.t && rr > rl && rb > rt;
+    std::vector<char> corner(std::size_t(W) * H, 0);
+    std::uint64_t off = 0, per_curve = 0, cut = 0;
+    if (drawn)
+      for (int y = int(std::floor(rt)); y < int(std::ceil(rb)); ++y)
+        for (int x = int(std::floor(rl)); x < int(std::ceil(rr)); ++x) {
+          bool hit = false;
+          for (const auto& k : sc.clips) if (touches_corner(k, x, y)) { hit = true; ++per_curve; }
+          if (!hit) continue;
+          corner[std::size_t(y) * W + x] = 1; ++off;
+          // Con desenfoque, un pixel entero dentro de los recortes que no toca B (o
+          // queda entero en B) no necesita subceldas: su suma es la integral entera.
+          const double pl = std::max(double(x), rl), pr = std::min(x + 1.0, rr), pt = std::max(double(y), rt), pb = std::min(y + 1.0, rb);
+          bool whole = sc.blur > 0 && pr > pl && pb > pt;
+          for (const auto& k : sc.clips)
+            whole = whole && inside(k, pl, pt) && inside(k, pr, pt) && inside(k, pl, pb) && inside(k, pr, pb);
+          const bool apart = pr <= B.l || pl >= B.r || pb <= B.t || pt >= B.b;
+          const bool within = in_rr(B, pl, pt) && in_rr(B, pr, pt) && in_rr(B, pl, pb) && in_rr(B, pr, pb);
+          if (!(whole && (apart || within))) ++cut;
+        }
+    // El cobro acota lo que se hace: cada pixel de esquina prueba sus cuatro
+    // vertices en cada curva cuyas cajas toca (shadow_clip_tests); el que suma
+    // subceldas prueba cada curva en, como mucho, sus 256 centros
+    // (clip_corner_samples, por pixel y curva) e integra sus subceldas
+    // (corner_samples, una vez por pixel).
+    if (spans.clip_tests < per_curve) std::fprintf(stderr, "  caso %d: cobrado %llu, contado %llu\n", u, (unsigned long long)spans.clip_tests, (unsigned long long)per_curve);
+    require(spans.clip_tests >= per_curve, "shadow_clip_tests cubre cada pixel de esquina de cada curva, contados aqui", u);
+    require(spans.clip_samples >= cut * sc.clips.size(), "clip_corner_samples cubre cada curva de cada pixel que suma subceldas", u);
+    require(spans.corner_samples >= cut, "corner_samples cubre cada pixel de esquina que suma subceldas", u);
+    round_corner += off; round_cut += cut;
+    const unsigned alpha = byte_of(sc.color[3]);
+    const unsigned ch[3] = {byte_of(sc.color[2]), byte_of(sc.color[1]), byte_of(sc.color[0])};
+    int far = 0;
+    for (int y = 0; y < H && far < 3; ++y)
+      for (int x = 0; x < W; ++x) {
+        const std::uint8_t* got = spans.pixels.data() + (std::size_t(y) * W + x) * 4;
+        const std::uint8_t* plain = flat.pixels.data() + (std::size_t(y) * W + x) * 4;
+        if (!corner[std::size_t(y) * W + x]) {
+          if (!std::equal(got, got + 4, plain)) { require(false, "con radio, fuera de las esquinas igual que con recorte rectangular", u); far = 3; break; }
+          continue;
+        }
+        if ((x + 2 * y) % 3) continue;
+        const double pl = std::max(double(x), rl), pr = std::min(x + 1.0, rr), pt = std::max(double(y), rt), pb = std::min(y + 1.0, rb);
+        double cover = 0;
+        if (pr > pl && pb > pt)
+          for (int j = 0; j < 16; ++j) {
+            const double y0 = pt + j * (pb - pt) / 16, y1 = j == 15 ? pb : pt + (j + 1) * (pb - pt) / 16;
+            const double cy = pt + (j + .5) * (pb - pt) / 16;
+            int open = -1;
+            for (int i = 0; i <= 16; ++i) {
+              bool in = false;
+              if (i < 16) {
+                const double cx = pl + (i + .5) * (pr - pl) / 16;
+                in = !in_rr(B, cx, cy);
+                for (const auto& k : sc.clips) in = in && inside(k, cx, cy);
+                if (in && sg == 0) in = in_rr(S, cx, cy);
+              }
+              if (in && open < 0) open = i;
+              if (!in && open >= 0) {
+                const double xa = pl + open * (pr - pl) / 16, xb = i == 16 ? pr : pl + i * (pr - pl) / 16;
+                cover += sg == 0 ? (xb - xa) * (y1 - y0) : figure_integral(S, xa, xb, y0, y1, sg);
+                open = -1;
+              }
+            }
+          }
+        cover = std::clamp(cover, 0.0, 1.0);
+        const unsigned uu = unsigned(cover * 255 + .5), sa = mul(alpha, uu), inv = 255 - sa;
+        std::uint8_t want[4];
+        for (int c = 0; c < 3; ++c) want[c] = std::uint8_t(mul(ch[c], sa) + mul(255, inv));
+        want[3] = std::uint8_t(sa + mul(255, inv));
+        ++round_compared;
+        int worst = 0;
+        for (int c = 0; c < 4; ++c) worst = std::max(worst, std::abs(int(got[c]) - int(want[c])));
+        if (worst == 1) ++round_off;
+        if (worst > 1) {
+          if (far < 3) std::fprintf(stderr, "  caso %d pixel (%d,%d): cobertura aqui %.5f, byte %u frente a %u\n", u, x, y, cover, unsigned(got[3]), unsigned(want[3]));
+          ++far;
+        }
+      }
+    require(far == 0, "con radio: cada pixel de esquina comparado es la sombra recortada escrita aqui (a un nivel)", u);
+  }
+  require(round_scenes == 64, "todas las escenas con radio se pintan");
+  require(round_nested > 10 && round_elliptic_box > 10 && round_sharp > 3, "hay anidados, cajas elipticas y sin desenfoque");
+  require(round_compared > 3000, "hay pixeles de esquina con radio que comparar");
+  std::printf("sombras con radio bajo recorte redondeado: %d escenas (%d anidadas, %d cajas elipticas, %d sin desenfoque), %llu pixeles de esquina (%llu por subceldas), %llu comparados con la integral escrita aqui (%llu a un nivel)\n",
+              round_scenes, round_nested, round_elliptic_box, round_sharp, (unsigned long long)round_corner, (unsigned long long)round_cut, (unsigned long long)round_compared, (unsigned long long)round_off);
   require(scenes == 160, "todas las escenas se pintan");
   require(nested > 20 && elliptic > 40, "hay recortes anidados y elipticos");
   require(clipped_pixels > 10000, "hay pixeles de esquina que comparar");

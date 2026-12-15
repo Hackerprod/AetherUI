@@ -174,8 +174,10 @@ void coverage_case(std::mt19937& rng, int t, bool border) {
   // Una muestra justo sobre la curva puede caer a un lado u otro segun como se
   // escriba la comparacion: se admite alguna, nunca una fuga.
   {
-    // Cada curva de la cadena cobra los pixeles de r que tocan sus cajas de
-    // esquina (como mucho todo r): la suma acota lo que el oraculo muestrea.
+    // Cada curva de la cadena cobra los pixeles enteros de r que tocan sus cajas
+    // de esquina, mas el pixel de cada vertice sin radio que es fraccionario en
+    // los dos ejes (como mucho todo r): la suma acota lo que el oraculo muestrea,
+    // que decide por pixel entero si es central.
     const auto count = [](double l, double t, double r, double b) -> std::uint64_t {
       if (!(r > l && b > t)) return 0;
       return std::uint64_t(std::ceil(r) - std::floor(l)) * std::uint64_t(std::ceil(b) - std::floor(t));
@@ -186,9 +188,15 @@ void coverage_case(std::mt19937& rng, int t, bool border) {
       const double bx[4][4] = {{sh.l, sh.t, sh.cx[0], sh.cy[0]}, {sh.cx[1], sh.t, sh.r, sh.cy[1]},
                                {sh.cx[2], sh.cy[2], sh.r, sh.b}, {sh.l, sh.cy[3], sh.cx[3], sh.b}};
       std::uint64_t sum = 0;
-      for (int k = 0; k < 4; ++k)
-        if (sh.rx[k] > 0 || sh.ry[k] > 0)
-          sum += count(std::max(L, bx[k][0]), std::max(T, bx[k][1]), std::min(R, bx[k][2]), std::min(B, bx[k][3]));
+      const double gl = std::floor(L), gt = std::floor(T), gr = std::ceil(R), gb = std::ceil(B);
+      for (int k = 0; k < 4; ++k) {
+        if (sh.rx[k] > 0 && sh.ry[k] > 0) {
+          sum += count(std::max(gl, bx[k][0]), std::max(gt, bx[k][1]), std::min(gr, bx[k][2]), std::min(gb, bx[k][3]));
+          continue;
+        }
+        const double vx = k == 0 || k == 3 ? sh.l : sh.r, vy = k < 2 ? sh.t : sh.b;
+        if (vx != std::floor(vx) && vy != std::floor(vy) && std::floor(vx) >= gl && std::floor(vx) < gr && std::floor(vy) >= gt && std::floor(vy) < gb) ++sum;
+      }
       expected += std::min(sum, count(L, T, R, B));
     }
     require(by_spans.clip_corners == expected, "cada recorte de la cadena cobra sus esquinas", t);

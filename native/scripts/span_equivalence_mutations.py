@@ -28,7 +28,9 @@ FONTS = [str(ROOT / "tests/fixtures/fonts/DejaVuSans.ttf"), str(ROOT / "tests/fi
 # (nombre, archivo, texto original, texto mutado, numero de apariciones esperado)
 MUTATIONS = [
     ("sombra bajo recorte redondeado: los tramos no suman celdas", KERNEL,
-     "if(clip_row&&(x<central_clip.a||x>=central_clip.b)) {", "if(false&&clip_row&&(x<central_clip.a||x>=central_clip.b)) {", 1),
+     "if(off&&!round) {", "if(false&&off&&!round) {", 1),
+    ("sombra con radio bajo recorte redondeado: los tramos no suman subceldas", KERNEL,
+     "if(round&&off) {", "if(false&&round&&off) {", 1),
     ("relleno: el tramo solido pierde su ultimo pixel", KERNEL,
      "segments[k].b-segments[k].a,full[0]", "segments[k].b-segments[k].a-1,full[0]", 1),
     ("trazo: el hueco se pinta", KERNEL, "add(hole,false);", "add(hole,true);", 1),

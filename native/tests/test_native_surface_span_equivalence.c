@@ -197,6 +197,15 @@ static const Directed directed[]={
         "body{background:#f4f4f5}.o{margin:3.5px;padding:6.25px;overflow:hidden;border-radius:26px 8px 40px 14px/20px 30px 24px 10px;background:#fff}"
         ".a{height:22px;background:#eef;box-shadow:-3.5px 4px 14px 2px rgba(0,0,0,.6)}.b{margin-top:9px;padding:5px;height:44px;overflow:hidden;border-radius:12.5px;background:#ddf}"
         ".c{height:30px;background:#fff;box-shadow:4px 3px 9px 6px rgba(200,30,30,.7)}.d{margin-top:9px;height:20px;background:#eee;box-shadow:0 0 0 7.5px #36c}"},
+    /* T4.7, tercer paso: sombras con radios (uniformes, por esquina y elipticos,
+     * con y sin desenfoque) bajo recortes redondeados, uno de ellos anidado. */
+    {"sombras con radio bajo recorte redondeado",
+        "<body><div class='o'><div class='a'></div><div class='b'><div class='c'></div></div><div class='d'></div></div></body>",
+        "body{background:#f4f4f5}.o{margin:2.5px;padding:5.75px;overflow:hidden;border-radius:30px 10px 36px 16px/22px 28px 26px 12px;background:#fff}"
+        ".a{height:24px;background:#eef;border-radius:9px 3px 14px 6px/5px 8px 10px 4px;box-shadow:-4.5px 3px 12px 3px rgba(0,0,0,.6)}"
+        ".b{margin-top:8px;padding:5px;height:46px;overflow:hidden;border-radius:14.5px;background:#ddf}"
+        ".c{height:32px;background:#fff;border-radius:11px;box-shadow:5px 4px 10px 5px rgba(200,30,30,.7)}"
+        ".d{margin-top:8px;height:22px;background:#eee;border-radius:7px;box-shadow:0 0 0 6.5px #36c}"},
     {"traslacion fraccionaria",BOXES,"body{background:#fff}.o{padding:12px}.a{height:20px;background:#36c;transform:translate(3.5px,2.25px)}.b{margin-top:6px;height:20px;border:2px solid #c30;transform:translate(-4.25px,1px)}.c{margin-top:6px;height:22px;background:linear-gradient(90deg,#fc0,#090);transform:translate(.5px,.5px)}.d{margin-top:6px;height:16px;border-style:solid;border-width:2px 5px 3px 7px;border-color:red green blue orange;transform:translate(1.75px,-.75px)}"},
 };
 

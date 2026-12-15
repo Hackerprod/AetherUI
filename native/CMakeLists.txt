@@ -696,6 +696,9 @@ if(AETHERUI_BUILD_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_compile_features(aether_shadow_rounded_clip_test PRIVATE cxx_std_20)
+    # Cuenta las evaluaciones de Phi y de Psi de las sombras con radio (RS_COUNT):
+    # la prueba compara lo cobrado con lo hecho.
+    target_compile_definitions(aether_shadow_rounded_clip_test PRIVATE RS_COUNT)
     set_target_properties(aether_shadow_rounded_clip_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.shadow-rounded-clip COMMAND aether_shadow_rounded_clip_test)
 

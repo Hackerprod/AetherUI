@@ -212,8 +212,18 @@ int main() {
     refused("sombra con radios sin la capacidad", {round}, R::shadow_shape, &without);
     p::BoxShadow wide = round; wide.radii.top_right_x = 1000;
     refused("sombra con radios que no caben", {wide}, R::shadow_shape);
-    refused("sombra con radios bajo recorte redondeado", {p::PushClip{{0, 0, 150, 150}, radii(10)}, round, p::PopClip{}},
-            R::nested_rounded_clip, nullptr, 2);
+    // T4.7, tercer paso: con radios bajo un recorte redondeado tambien se pinta;
+    // sin la capacidad se rechaza.
+    for (const auto* sh : {&round, &sharp}) {
+      const auto r = render({background, p::PushClip{{0, 0, 150, 150}, radii(50)}, *sh, p::PopClip{}}).result;
+      require(r.status == s::Status::ok && r.refused == R::none, "sombra con radios bajo recorte redondeado pintada");
+      require(r.cost[s::CostKind::corner_samples] > 0 && r.cost[s::CostKind::clip_corner_samples] > 0 &&
+              r.cost[s::CostKind::shadow_clip_tests] > 0,
+              "la sombra con radios bajo recorte cobra sus subceldas, las pruebas del recorte y las de sus vertices");
+    }
+    auto no_clip = cpu; no_clip.shadows_in_rounded_clip = false;
+    refused("sombra con radios bajo recorte redondeado sin la capacidad", {p::PushClip{{0, 0, 150, 150}, radii(10)}, round, p::PopClip{}},
+            R::nested_rounded_clip, &no_clip, 2);
   }
   // Sombra rectangular bajo un recorte redondeado (T4.7, segundo paso): se pinta
   // y cobra sus celdas; sin la capacidad, se rechaza.
@@ -222,6 +232,8 @@ int main() {
     const auto r = render(clipped).result;
     require(r.status == s::Status::ok && r.refused == R::none, "sombra rectangular bajo recorte redondeado pintada");
     require(r.cost[s::CostKind::shadow_clip_pixels] > 0 && r.cost[s::CostKind::shadow_clip_lines] > 0, "la sombra bajo recorte cobra sus celdas");
+    require(r.cost[s::CostKind::shadow_clip_tests] > 0 && r.cost[s::CostKind::clip_corner_samples] == 0,
+            "la sombra rectangular bajo recorte no cobra 256 muestras por pixel de esquina, sino sus tramos");
     auto c = cpu; c.shadows_in_rounded_clip = false;
     refused("sombra bajo recorte redondeado sin la capacidad", clipped, R::nested_rounded_clip, &c, 2);
   }

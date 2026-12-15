@@ -151,6 +151,8 @@ static const BenchScene scenes[]={
      * redondeado (la zona principal recorta con radios); antes se rechazaban. */
     {"sombras_recorte","cajas con sombra desenfocada bajo un recorte redondeado, sin texto",0,PLAIN,BASE SHADOWS ".main{overflow:hidden;border-radius:40px}",NULL},
     {"sombras_recorte_esquina","cajas con sombra desenfocada bajo un recorte con radios distintos por esquina y elipticos, sin texto",0,PLAIN,BASE SHADOWS ".main{overflow:hidden;border-radius:60px 20px 40px 10px / 30px 50px 20px 60px}",NULL},
+    {"sombras_radio_recorte","cajas con radio y sombra desenfocada bajo un recorte redondeado, sin texto",0,PLAIN,BASE RADIUS("16px") SHADOWS ".main{overflow:hidden;border-radius:40px}",NULL},
+    {"sombras_radio_recorte_esquina","cajas con radios elipticos y sombra desenfocada bajo un recorte con radios distintos por esquina, sin texto",0,PLAIN,BASE ".card,.top,.panel{border-radius:24px 8px 18px 4px / 12px 20px 8px 16px}" SHADOWS ".main{overflow:hidden;border-radius:60px 20px 40px 10px / 30px 50px 20px 60px}",NULL},
     {"recortes_anidados","interfaz con texto, ventana y panel que recortan con radios, tarjetas con borde",1,SHELL("<h1>Panel de control</h1>",CARDS,"<h2>Registro de eventos</h2>" LOG),BASE RADIUS("12px") ".app{overflow:hidden;border-radius:20px}.card{border:1px solid #334155}",NULL},
 };
 typedef struct { const char* name; int css_width,css_height; unsigned quarters; } BenchSize;

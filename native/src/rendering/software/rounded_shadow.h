@@ -23,6 +23,8 @@
 // la caja no recorta el pixel, las mismas muestras).
 // Sin desenfoque (sigma 0) la cobertura es el area de S menos B, con 16x16
 // muestras en los pixeles que tocan una caja de esquina de S o de B.
+#include <array>
+#include <limits>
 #include <utility>
 #include <vector>
 #include <bit>
@@ -224,6 +226,45 @@ inline bool shape_in(Box o,const Radii& r,double px,double py) noexcept {
  if(px<o.l+r.x[3] && py>o.b-r.y[3] && !ellipse_in(px-(o.l+r.x[3]),py-(o.b-r.y[3]),r.x[3],r.y[3])) return false;
  return true;
 }
+// Tramo de una fila de subceldas dentro de una figura convexa: el intervalo
+// [lo,hi] en x calculado con la raiz de la elipse y su margen eps. Un centro a
+// mas de eps del intervalo se decide con el; dentro del margen se llama al
+// predicado exacto, asi que el resultado es el mismo que probar cada centro y
+// el predicado solo se evalua en las pocas subceldas pegadas al borde.
+// unsure() deja todo al predicado.
+struct Row {
+ double lo,hi,eps;
+ static constexpr Row all() noexcept {return {-std::numeric_limits<double>::infinity(),std::numeric_limits<double>::infinity(),0};}
+ static constexpr Row unsure() noexcept {return {0,0,std::numeric_limits<double>::infinity()};}
+ // 1 dentro, 0 fuera, -1 hay que preguntar al predicado.
+ int classify(double x) const noexcept {
+  if(x>=lo+eps&&x<=hi-eps)return 1;
+  if(x<lo-eps||x>hi+eps)return 0;
+  return -1;
+ }
+ Row operator&(const Row& o) const noexcept {return {std::max(lo,o.lo),std::min(hi,o.hi),std::max(eps,o.eps)};}
+};
+// Fila y de un rectangulo o con esquinas elipticas (rx[k], ry[k]) en el orden
+// de shape_in: el mismo conjunto que shape_in y corner_inside. Cada esquina
+// izquierda solo acota por abajo y cada derecha por arriba, aunque las cajas de
+// esquina se solapen. El margen cubre el error de la raiz cerca de la tangente
+// (del orden de rx por la raiz del epsilon de la maquina) y el redondeo de las
+// coordenadas.
+inline Row shape_row(Box o,const double* rx,const double* ry,double y) noexcept {
+ if(!(o.r>o.l&&o.b>o.t))return {1,0,0};
+ double m=0;for(int k=0;k<4;++k)m=std::max({m,rx[k],ry[k]});
+ const double eps=1e-6*(1+m)+1e-9*(1+std::fabs(o.l)+std::fabs(o.r)+std::fabs(o.t)+std::fabs(o.b));
+ if(y<o.t-eps||y>o.b+eps)return {1,0,0};
+ if(y<o.t+eps||y>o.b-eps)return Row::unsure();
+ double lo=o.l,hi=o.r;
+ const auto half=[](double d,double r){const double q=d/r;return r*std::sqrt(std::max(0.0,1-q*q));};
+ if(rx[0]>0&&ry[0]>0&&y<o.t+ry[0])lo=std::max(lo,o.l+rx[0]-half(y-(o.t+ry[0]),ry[0])*rx[0]/ry[0]);
+ if(rx[3]>0&&ry[3]>0&&y>o.b-ry[3])lo=std::max(lo,o.l+rx[3]-half(y-(o.b-ry[3]),ry[3])*rx[3]/ry[3]);
+ if(rx[1]>0&&ry[1]>0&&y<o.t+ry[1])hi=std::min(hi,o.r-rx[1]+half(y-(o.t+ry[1]),ry[1])*rx[1]/ry[1]);
+ if(rx[2]>0&&ry[2]>0&&y>o.b-ry[2])hi=std::min(hi,o.r-rx[2]+half(y-(o.b-ry[2]),ry[2])*rx[2]/ry[2]);
+ return {lo,hi,eps};
+}
+inline Row shape_row(Box o,const Radii& r,double y) noexcept {return shape_row(o,r.x,r.y,y);}
 // Caja de la esquina k de o (rx x ry pegada al vertice).
 inline Box corner_box(Box o,const Radii& r,int k) noexcept {
  const double rx=r.x[k],ry=r.y[k];
@@ -249,6 +290,9 @@ inline bool touches_corner(Box p,Box o,const Radii& r) noexcept {
 //  1: p no tiene nada en comun con B (cae en una muesca de B): no se resta nada;
 //  2: p cruza el arco de B: se integran sus 16x16 subceldas.
 enum class Hole : unsigned char { rect, none, sampled };
+#if defined(__GNUC__)
+[[gnu::always_inline]]
+#endif
 inline Hole hole_of(Box p,Box b,const Radii& r) noexcept {
  if(!touches_corner(p,b,r)) return Hole::rect;
  for(int k=0;k<4;++k){
@@ -277,10 +321,25 @@ struct Zone {
  bool some() const noexcept {return xa<xb&&ya<yb;}
 };
 // Cuentas de trabajo de un dibujo, las mismas que cobra el plan.
+// Recorte redondeado del dibujo (T4.7): inside(px,py) es la pertenencia de un
+// punto a la cadena de recortes y central(y,x0,x1) el tramo [a,b) de pixeles de
+// la fila y que son centrales a todas sus curvas. Fuera de ese tramo cada pixel
+// suma sus 16x16 subceldas con centro dentro del recorte y fuera de B: el mismo
+// predicado de centro de subcelda que el relleno de la caja bajo ese recorte, asi
+// que la sombra cubre justo las subceldas que la caja no cubre. Sin recorte,
+// NoClip.
+struct NoClip {
+ static constexpr bool active() noexcept {return false;}
+ static constexpr bool inside(double,double) noexcept {return true;}
+ static constexpr Row row(double) noexcept {return Row::all();}
+ static std::pair<int,int> central(int,int x0,int x1) noexcept {return {x0,x1};}
+};
+
 struct Work {
  std::uint64_t entries{};  // evaluaciones de Phi o de Psi (cada una, un erfc)
  std::uint64_t terms{};    // productos y restas de las tablas y de cada pixel
  std::uint64_t sampled{};  // pixeles del arco de B integrados por subceldas
+ std::uint64_t clipped{};  // pixeles no centrales al recorte que suman subceldas
  std::uint64_t samples{};  // pixeles muestreados sin desenfoque
  std::size_t doubles{};    // memoria de las tablas
 };
@@ -292,7 +351,8 @@ public:
  // Geometria del dibujo: S y sus radios, B y los suyos, sigma, rectangulo del
  // dibujo r y sus pixeles [x0,x1) x [y0,y1). Solo nodos y ventanas: lo que
  // necesita el plan para contar.
- void shape(Box s_,const Radii& sr_,Box b_,const Radii& br_,double sigma_,Box r_,int x0_,int x1_,int y0_,int y1_) {
+ template<class Clip=NoClip>
+ void shape(Box s_,const Radii& sr_,Box b_,const Radii& br_,double sigma_,Box r_,int x0_,int x1_,int y0_,int y1_,const Clip& clip=Clip{}) {
   s=s_;sr=sr_;b=b_;br=br_;sigma=sigma_;r=r_;x0=x0_;x1=x1_;y0=y0_;y1=y1_;row_ready=false;
   b_round=any_radius(br);s_round=any_radius(sr);
   nodes=0;
@@ -345,8 +405,15 @@ public:
   const std::size_t nx_all=std::size_t(x1-x0);
   wins.resize(win_count+row_slots+nx_all);
   int* index=wins.data()+win_count+row_slots;
+  // Columnas con algun pixel no central al recorte: tambien guardan cache.
+  std::fill_n(index,nx_all,-1);
+  if(sigma>0&&clip.active())for(int y=y0;y<y1;++y){
+   const auto [a,e]=clip.central(y,x0,x1);
+   for(int x=x0;x<std::min(a,x1);++x)if(needs_cells(x,y,clip))index[x-x0]=-2;
+   for(int x=std::max(e,x0);x<x1;++x)if(needs_cells(x,y,clip))index[x-x0]=-2;
+  }
   for(int x=x0;x<x1;++x){
-   bool touch=false;
+   bool touch=index[x-x0]==-2;
    if(sigma>0&&b_round)for(int k=0;k<4;++k){
     if(!(br.x[k]>0&&br.y[k]>0))continue;
     const Box cb=corner_box(b,br,k);
@@ -369,7 +436,7 @@ public:
  }
  // Lo que cuesta pintar el dibujo; recorre los pixeles de las cajas de esquina
  // de B (y de S sin desenfoque) para saber cuales se integran por subceldas.
- Work work() const {
+ template<class Clip=NoClip> Work work(const Clip& clip=Clip{}) const {
   Work w{};w.doubles=cell_count+16*16*4+sub_need();
   for(int k=0;k<4;++k){
    const Zone& q=z[k];if(!q.some())continue;
@@ -385,11 +452,31 @@ public:
    for(int y=q.ya;y<q.yb;++y){const int* v=wins.data()+q.w_v+2*std::size_t(y-q.ya);w.terms+=nx*std::uint64_t(v[1]-v[0]);}
    for(int x=q.xa;x<q.xb;++x){const int* h=wins.data()+q.w_h+2*std::size_t(x-q.xa);w.terms+=ny*std::uint64_t(h[1]-h[0]);}
   }
-  std::vector<std::pair<int,int>> sampled;
+  // Con recorte, los pixeles no centrales a el van por clipped_cover y no por
+  // cover: se cuentan una vez, con su propio arco.
+  std::vector<std::pair<int,int>> central;
+  if(clip.active())for(int y=y0;y<y1;++y)central.push_back(clip.central(y,x0,x1));
+  const auto off=[&](int x,int y){
+   if(!clip.active())return false;
+   const auto& c=central[std::size_t(y-y0)];return (x<c.first||x>=c.second)&&needs_cells(x,y,clip);
+  };
+  std::vector<std::array<int,3>> sampled;
   visit_special([&](int x,int y,Hole h){
+   if(off(x,y))return;
    if(sigma==0){++w.samples;return;}
-   if(h==Hole::sampled)sampled.push_back({y,x});
+   if(h==Hole::sampled)sampled.push_back({y,x,0});
   });
+  if(clip.active())for(int y=y0;y<y1;++y){
+   const auto& c=central[std::size_t(y-y0)];
+   const auto each=[&](int x){
+    const Box p{col_lo(x),row_lo(y),col_hi(x),row_hi(y)};
+    if(!(p.r>p.l&&p.b>p.t))return;
+    ++w.clipped;
+    if(sigma==0)++w.samples;else sampled.push_back({y,x,1});
+   };
+   for(int x=x0;x<std::min(c.first,x1);++x)if(needs_cells(x,y,clip))each(x);
+   for(int x=std::max(c.second,x0);x<x1;++x)if(needs_cells(x,y,clip))each(x);
+  }
   // El pintado recorre cada fila de una vez, de izquierda a derecha: los bordes
   // de fila de cada ranura se evaluan la primera vez que un pixel de esa fila
   // los pide (row_needs, la misma lista que usa sampled_cover).
@@ -397,11 +484,12 @@ public:
   std::vector<unsigned> known(row_slots,0u),known_col(cache_cols*col_slots,0u);
   const int* index=wins.data()+win_count+row_slots;
   int at_y=0;bool any=false;
-  for(const auto& [y,x]:sampled){
+  for(const auto& [y,x,cut]:sampled){
    if(!any||y!=at_y){std::fill(known.begin(),known.end(),0u);at_y=y;any=true;}
    ++w.sampled;
    // Cada factor suma un producto por tramo y resta los bordes de sus subfilas.
-   const Arc a=arc({col_lo(x),row_lo(y),col_hi(x),row_hi(y)});
+   const Box p{col_lo(x),row_lo(y),col_hi(x),row_hi(y)};
+   const Arc a=cut?arc(p,clip):arc(p);
    const std::uint64_t per=std::uint64_t(a.pieces)+std::uint64_t(a.rows);
    w.terms+=per;
    for(int k=0;k<4;++k){
@@ -409,6 +497,9 @@ public:
     const int* v=win_v(k,y);const int* h=win_h(k,x);
     w.terms+=per*(1+std::uint64_t(v[1]-v[0]+h[1]-h[0]));
    }
+   // Toda columna con un pixel de subceldas tiene cache (shape); si no, el plan
+   // no puede contarla y la sombra se rechaza en vez de escribir fuera.
+   if(index[x-x0]<0){w.doubles=std::numeric_limits<std::uint64_t>::max();return w;}
    unsigned* col_known=known_col.data()+std::size_t(index[x-x0])*col_slots;
    const auto count=[&](unsigned* seen){
     return [&,seen](std::size_t slot,unsigned mask,unsigned evals){
@@ -469,11 +560,48 @@ public:
    return (p.r-p.l)*(p.b-p.t)*inside/256;
   }
   const Hole h=b_round?hole_of(p,b,br):Hole::rect;
-  if(h==Hole::sampled)return sampled_cover(x,y,p);
+  if(h==Hole::sampled)return sampled_cover(x,y,p,arc(p));
   double all=0,ex=0;notch(x,y,all,ex);
   if(h==Hole::none)return all_x*all_y-all;
   if(all==0&&ex==0)return rect;
   return rect-(all-ex);
+ }
+ // Pixel (x,y) fuera del tramo central del recorte: pide sus subceldas salvo que
+ // este entero dentro del recorte (sus cuatro vertices dentro de cada curva, que
+ // es convexa) y ademas no toque la caja B o quede entero dentro de ella. Ahi la
+ // suma de sus 256 subceldas es la integral del pixel entero, la misma cantidad
+ // que da el camino de siempre salvo el redondeo, y el hueco por centros no
+ // cambia nada. Sin desenfoque todos piden subceldas (la figura S tambien va por
+ // centros). Lo usan el plan, el oraculo y los tramos.
+ template<class Clip> bool needs_cells(int x,int y,const Clip& clip) const noexcept {
+  if(sigma==0)return true;
+  const Box p{col_lo(x),row_lo(y),col_hi(x),row_hi(y)};
+  if(!(p.r>p.l&&p.b>p.t))return true;
+  if(!(clip.inside(p.l,p.t)&&clip.inside(p.r,p.t)&&clip.inside(p.l,p.b)&&clip.inside(p.r,p.b)))return true;
+  if(p.r<=b.l||p.l>=b.r||p.b<=b.t||p.t>=b.b)return false;
+  return !(shape_in(b,br,p.l,p.t)&&shape_in(b,br,p.r,p.t)&&shape_in(b,br,p.l,p.b)&&shape_in(b,br,p.r,p.b));
+ }
+ // Cobertura del pixel (x,y), no central al recorte clip: suma de sus subceldas
+ // con centro dentro del recorte y fuera de B. Sin desenfoque, las que ademas
+ // tienen el centro en S. La misma funcion para el oraculo y para los tramos.
+ template<class Clip> double clipped_cover(int x,int y,const Clip& clip) noexcept {
+  const Box p{col_lo(x),row_lo(y),col_hi(x),row_hi(y)};
+  if(!(p.r>p.l&&p.b>p.t))return 0;
+  if(sigma==0){
+   unsigned inside=0;
+   for(int sy=0;sy<16;++sy){
+    const double py=p.t+(sy+.5)*(p.b-p.t)/16;
+    const Row kept=clip.row(py),fig=shape_row(s,sr,py),hole=shape_row(b,br,py);
+    for(int sx=0;sx<16;++sx){
+     const double px=p.l+(sx+.5)*(p.r-p.l)/16;
+     const int k=kept.classify(px),f=fig.classify(px),h=hole.classify(px);
+     if((k>0||(k<0&&clip.inside(px,py)))&&(f>0||(f<0&&shape_in(s,sr,px,py)))&&(h==0||(h<0&&!shape_in(b,br,px,py))))++inside;
+    }
+   }
+   return (p.r-p.l)*(p.b-p.t)*inside/256;
+  }
+  if(wins.data()[win_count+row_slots+std::size_t(x-x0)]<0)return std::numeric_limits<double>::quiet_NaN();
+  return sampled_cover(x,y,p,arc(p,clip));
  }
  std::size_t node_count() const noexcept {return nodes;}
 private:
@@ -628,12 +756,20 @@ private:
   bool col[17]{},edge_row[17]{};
   int cols{},rows{},edges{},pieces{};
  };
- Arc arc(Box p) const noexcept {
+ Arc arc(Box p) const noexcept {return arc(p,NoClip{});}
+ template<class Clip> Arc arc(Box p,const Clip& clip) const noexcept {
   Arc a{};
   for(int sy=0;sy<16;++sy){
    int open=-1;
+   const double cy=p.t+(sy+.5)*(p.b-p.t)/16;
+   const Row hole=shape_row(b,br,cy),kept=clip.row(cy);
    for(int sx=0;sx<=16;++sx){
-    const bool out=sx<16&&!shape_in(b,br,p.l+(sx+.5)*(p.r-p.l)/16,p.t+(sy+.5)*(p.b-p.t)/16);
+    const double px=p.l+(sx+.5)*(p.r-p.l)/16,py=cy;
+    bool out=false;
+    if(sx<16){
+     const int h=hole.classify(px);
+     if(h==0||(h<0&&!shape_in(b,br,px,py))){const int k=kept.classify(px);out=k>0||(k<0&&clip.inside(px,py));}
+    }
     if(out&&open<0)open=sx;
     if(!out&&open>=0){
      int* r=a.run[sy]+2*a.runs[sy];r[0]=open;r[1]=sx;++a.runs[sy];open=-1;
@@ -692,8 +828,7 @@ private:
   const std::size_t n=e.at_h+(j-2-std::size_t(e.nv));
   return e.fx*weight[n]*edge_cdf((e.fx*t-pos[n])/sigma);
  }
- double sampled_cover(int x,int y,Box p) noexcept {
-  Arc a=arc(p);
+ double sampled_cover(int x,int y,Box p,const Arc& a) noexcept {
   if(!a.rows)return 0;
   double xl[17],yl[17];
   for(int i=0;i<=16;++i){xl[i]=i==16?p.r:p.l+i*(p.r-p.l)/16;yl[i]=i==16?p.b:p.t+i*(p.b-p.t)/16;}

@@ -19,6 +19,7 @@ enum class CostKind : unsigned {
  dash_band_pixels, // T4.2: interior de banda de un lado discontinuo en su tramo recto (16 evaluaciones)
  shadow_clip_lines, // T4.7: columnas y filas de una sombra bajo recorte redondeado (32 integrales cada una)
  shadow_clip_pixels, // T4.7: pixeles de sombra no centrales al recorte redondeado (256 celdas)
+ shadow_clip_tests, // T4.7: pixel de sombra en una caja de esquina de una curva del recorte (sus cuatro vertices)
  count
 };
 struct FrameCost {
