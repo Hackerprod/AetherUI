@@ -52,7 +52,7 @@ MUTATIONS = [
      "const int skip_a=row_excluded==row_all?shadow_skip[0]:x1,skip_b=row_excluded==row_all?shadow_skip[1]:x1;",
      "const int skip_a=shadow_skip[0],skip_b=shadow_skip[1];", 1),
     ("sombra: el tramo excluido se ensancha una columna", KERNEL,
-     "shadow_skip[1]=x0+int(j);", "shadow_skip[1]=x0+int(j)+1;", 1),
+     "skip[1]=x0+int(j);}", "skip[1]=x0+int(j)+1;}", 1),
     ("sombra: alfa del pixel mezclado con otro canal", KERNEL,
      "ink.c2[u]+mul(p[2],inv));p[3]=std::uint8_t(sa+mul(p[3],inv));", "ink.c2[u]+mul(p[2],inv));p[3]=std::uint8_t(sa+mul(p[2],inv));", 1),
     ("sombra: umbral de la integral profunda", SHADOW,

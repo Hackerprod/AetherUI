@@ -1,6 +1,7 @@
 #pragma once
 #include "software_renderer.h"
 #include "shadow_math.h"
+#include "shadow_axis_cache.h"
 #include "border_math.h"
 #ifdef AETHER_RESOLVED_SHADOW
 #include "resolved_shadow.h"
@@ -785,6 +786,61 @@ template<class ClipPolicy,class Storage> Result plan_frame(Storage& storage,cons
 }
 // Segunda pasada: pinta la lista de dibujo sobre la superficie candidata,
 // compone las capas de opacidad y confirma el cuadro.
+// Valores por columna y por fila de una sombra (total y parte bajo la caja
+// excluida) en scratch: [columnas, excluidas por columna, filas, excluidas por
+// fila]. Con la cache, un eje con la misma geometria bit a bit que en el cuadro
+// anterior copia sus valores; si no, los calcula y los guarda. Por tramos tambien
+// deja en skip el tramo de columnas mas largo cuya parte excluida es igual, bit a
+// bit, a su total: en una fila con la misma igualdad la cobertura de esas
+// columnas es a*r-a*r = 0 exacto, y el pixel no se pinta. Fuera de linea para no
+// cambiar como se compila el bucle de pintado.
+#if defined(_MSC_VER)
+#define AETHER_KERNEL_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define AETHER_KERNEL_NOINLINE __attribute__((noinline))
+#else
+#define AETHER_KERNEL_NOINLINE
+#endif
+AETHER_KERNEL_NOINLINE inline Status shadow_axes(Rect r,Rect source,Rect excl,double sigma,int x0,int x1,int y0,int y1,bool spans,
+ prep::Cancellation* cancel,ShadowAxisCache* cache,double* scratch,int* skip) noexcept {
+ const auto axis=[&](int first,int last,double low,double high,double a,double b,double el,double eh,double* values,double* excluded){
+  for(int i=first;i<last;++i) {
+   if(cancelled(cancel)) return Status::cancelled;
+   const double lo=std::max(double(i),low),hi=std::min(double(i)+1,high);
+   // Por tramos: muy dentro de la caja la integral vale lo mismo sin evaluar
+   // erfc, y si el pixel cae entero bajo la caja excluida, part es all.
+   const double plo=std::max(lo,el),phi=std::min(hi,eh);
+   const double all=spans?shadow_math::integral_deep(lo,hi,a,b,sigma):shadow_math::integral(lo,hi,a,b,sigma);
+   const double part=spans?(plo==lo&&phi==hi?all:shadow_math::integral_deep(plo,phi,a,b,sigma)):shadow_math::integral(plo,phi,a,b,sigma);
+   if(!shadow_math::bounded(all,hi-lo) || !shadow_math::bounded(part,all)) return Status::numeric_error;
+   values[i-first]=std::clamp(all,0.0,hi-lo);excluded[i-first]=std::clamp(part,0.0,values[i-first]);
+  }
+  return Status::ok;
+ };
+ const auto cached_axis=[&](int first,int last,double low,double high,double a,double b,double el,double eh,double* values,double* excluded){
+  if(!cache)return axis(first,last,low,high,a,b,el,eh,values,excluded);
+  const ShadowAxisKey key{first,last,low,high,a,b,el,eh,sigma};
+  const auto n=std::size_t(last-first);
+  if(const double* hit=cache->find(key)) {
+   std::copy(hit,hit+n,values);std::copy(hit+n,hit+2*n,excluded);
+   return Status::ok;
+  }
+  const Status s=axis(first,last,low,high,a,b,el,eh,values,excluded);
+  if(s==Status::ok)cache->store(key,values,excluded,n);
+  return s;
+ };
+ const auto nx=std::size_t(x1-x0),ny=std::size_t(y1-y0);
+ auto status=cached_axis(x0,x1,r.l,r.r,source.l,source.r,excl.l,excl.r,scratch,scratch+nx);
+ if(status==Status::ok)status=cached_axis(y0,y1,r.t,r.b,source.t,source.b,excl.t,excl.b,scratch+2*nx,scratch+2*nx+ny);
+ if(status!=Status::ok)return status;
+ if(spans) for(std::size_t i=0;i<nx;) {
+  if(scratch[nx+i]!=scratch[i]){++i;continue;}
+  std::size_t j=i;while(j<nx&&scratch[nx+j]==scratch[j])++j;
+  if(j-i>std::size_t(skip[1]-skip[0])){skip[0]=x0+int(i);skip[1]=x0+int(j);}
+  i=j;
+ }
+ return Status::ok;
+}
 template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typename Storage::Store& store,const typename Storage::PreparedFrame& frame,
  const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks, prep::Cancellation* cancel) noexcept {
  using Gradient=typename Storage::Gradient;
@@ -797,6 +853,9 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
  // FrameStore owns validation of viewport and its 64 MiB per-surface limit.
  std::uint64_t work=std::uint64_t(v.width)*std::uint64_t(v.height);
  if(work>max_work) return {Status::limit_exceeded};
+ // Integrales de borde de sombras guardadas entre cuadros (solo por tramos).
+ ShadowAxisCache* shadow_cache=nullptr;
+ if constexpr(std::is_same_v<std::remove_cvref_t<decltype(store)>,FrameStore>) if(spans) shadow_cache=begin_shadow_cache(store);
  std::size_t index=0;
  std::uint64_t sampled_pixels=0,inner_sampled_pixels=0,joint_sampled_pixels=0;
  try {
@@ -947,32 +1006,8 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     const auto nx=std::size_t(x1-x0),ny=std::size_t(y1-y0);
     if(draw.shadow) {
      scratch.resize(2*(nx+ny));
-     const auto axis=[&](int first,int last,double low,double high,double a,double b,double el,double eh,double* values,double* excluded){
-      for(int i=first;i<last;++i) {
-       if(cancelled(cancel)) return Status::cancelled;
-       const double lo=std::max(double(i),low),hi=std::min(double(i)+1,high);
-       // Por tramos: muy dentro de la caja la integral vale lo mismo sin evaluar
-       // erfc, y si el pixel cae entero bajo la caja excluida, part es all.
-       const double plo=std::max(lo,el),phi=std::min(hi,eh);
-       const double all=spans?shadow_math::integral_deep(lo,hi,a,b,draw.sigma):shadow_math::integral(lo,hi,a,b,draw.sigma);
-       const double part=spans?(plo==lo&&phi==hi?all:shadow_math::integral_deep(plo,phi,a,b,draw.sigma)):shadow_math::integral(plo,phi,a,b,draw.sigma);
-       if(!shadow_math::bounded(all,hi-lo) || !shadow_math::bounded(part,all)) return Status::numeric_error;
-       values[i-first]=std::clamp(all,0.0,hi-lo);excluded[i-first]=std::clamp(part,0.0,values[i-first]);
-      }
-      return Status::ok;
-     };
-     auto status=axis(x0,x1,r.l,r.r,draw.source.l,draw.source.r,draw.excluded.l,draw.excluded.r,scratch.data(),scratch.data()+nx);
-     if(status==Status::ok)status=axis(y0,y1,r.t,r.b,draw.source.t,draw.source.b,draw.excluded.t,draw.excluded.b,scratch.data()+2*nx,scratch.data()+2*nx+ny);
+     const Status status=shadow_axes(draw.rect,draw.source,draw.excluded,draw.sigma,x0,x1,y0,y1,spans,cancel,shadow_cache,scratch.data(),shadow_skip);
      if(status!=Status::ok)return {status,FrameStatus::ok,index,work};
-     // Por tramos: el tramo de columnas mas largo cuya parte excluida es igual,
-     // bit a bit, a su total. En una fila con la misma igualdad la cobertura de
-     // esas columnas es a*r-a*r = 0 exacto, y el pixel no se pinta.
-     if(spans) for(std::size_t i=0;i<nx;) {
-      if(scratch[nx+i]!=scratch[i]){++i;continue;}
-      std::size_t j=i;while(j<nx&&scratch[nx+j]==scratch[j])++j;
-      if(j-i>std::size_t(shadow_skip[1]-shadow_skip[0])){shadow_skip[0]=x0+int(i);shadow_skip[1]=x0+int(j);}
-      i=j;
-     }
     }
     const bool fractional_mask=std::is_same_v<ClipPolicy,FractionalRectA8Clip> && draw.mask && !integral_rect(draw.rect);
     const unsigned alpha=byte(draw.color.a);

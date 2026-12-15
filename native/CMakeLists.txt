@@ -949,6 +949,16 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_software_clear_skip_test PRIVATE Threads::Threads)
     add_test(NAME aether.b2-clear-skip COMMAND aether_software_clear_skip_test)
 
+    # Render propio (T4.3, coste): la cache de integrales de borde de sombras
+    # entre cuadros da los mismos bytes que un FrameStore nuevo.
+    add_executable(aether_software_shadow_cache_test tests/test_software_shadow_cache.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_software_shadow_cache_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_software_shadow_cache_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_software_shadow_cache_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_software_shadow_cache_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b2-shadow-cache COMMAND aether_software_shadow_cache_test)
+
     # Ciclo 09: box-shadow en B0. Copia verbatim del bloque b0-opacity
     # (ciclo 08): el test usa B0SourceSession + render_a8, que no se
     # exportan del .so, asi que enlaza $<TARGET_OBJECTS:aether_background_image_test_core>
@@ -2732,6 +2742,24 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
     add_test(NAME aether.native-surface-clear-skip COMMAND aether_native_surface_clear_skip_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+    # Render propio: la cache de integrales de borde de sombras entre cuadros da
+    # en la misma superficie los mismos bytes que una superficie nueva y que el
+    # oraculo (roadmap T4.3, coste).
+    add_executable(aether_native_surface_shadow_cache_test tests/test_native_surface_shadow_cache.c)
+    set_target_properties(aether_native_surface_shadow_cache_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_link_libraries(aether_native_surface_shadow_cache_test PRIVATE AetherUI::Core Threads::Threads)
+    if(NOT MSVC)
+        target_compile_options(aether_native_surface_shadow_cache_test PRIVATE -Werror)
+    endif()
+    add_test(NAME aether.native-surface-shadow-cache COMMAND aether_native_surface_shadow_cache_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+    add_executable(aether_shadow_axis_cache_test tests/test_shadow_axis_cache.cpp)
+    target_include_directories(aether_shadow_axis_cache_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(aether_shadow_axis_cache_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    endif()
+    add_test(NAME aether.shadow-axis-cache COMMAND aether_shadow_axis_cache_test)
     # Render propio: el rasterizado por tramos tiene que dar los mismos bytes que
     # el oraculo pixel a pixel (roadmap T0.6). La variante larga solo corre con
     # `ctest -C Nightly`.

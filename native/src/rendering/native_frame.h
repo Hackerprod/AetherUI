@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <thread>
 #include <span>
@@ -16,6 +17,10 @@ struct Frame {
     std::uint64_t sequence{};
     std::vector<std::uint8_t> pixels;
 };
+// Datos que el rasterizador conserva entre cuadros para una superficie (hoy,
+// las integrales de borde de las sombras). No forman parte del cuadro: perderlos
+// solo obliga a recalcular. Provisional hasta el gestor de recursos de T1.6.
+struct RasterCacheSlot { virtual ~RasterCacheSlot() = default; };
 // An owning copy of pixels in top-down premultiplied BGRA8. DPI does not
 // multiply the physical dimensions. The caller must preserve this format.
 class FrameStore {
@@ -53,6 +58,9 @@ public:
     // Borrowed pixels expire on the next successful prepare/resize/commit/
     // discard, or destruction. Never retain aliases after commit.
     FrameStatus candidate(Token token, std::span<std::uint8_t>& out) noexcept;
+    // Same thread as the store. Null until the rasterizer installs one.
+    RasterCacheSlot* raster_cache() noexcept { return raster_cache_.get(); }
+    void set_raster_cache(std::unique_ptr<RasterCacheSlot> cache) noexcept { raster_cache_ = std::move(cache); }
 private:
     friend struct FrameStoreTestAccess;
     FrameStatus thread_status() const noexcept;
@@ -67,5 +75,6 @@ private:
     std::uint64_t issued_{}, active_{};
     std::uint64_t sequence_{};
     AllocationHook before_allocation_;
+    std::unique_ptr<RasterCacheSlot> raster_cache_;
 };
 } // namespace aether::rendering
