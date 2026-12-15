@@ -19,6 +19,7 @@ enum class CostKind : unsigned {
 struct FrameCost {
  std::uint64_t counts[unsigned(CostKind::count)]{};
  CostKind exceeded{CostKind::count}; // tipo que agoto el presupuesto, o count
+ std::uint64_t limit{}; // tope de trabajo de la CPU para este cuadro (crece con el objetivo, T1.3)
  std::uint64_t operator[](CostKind k) const noexcept {return counts[unsigned(k)];}
 };
 struct Result {

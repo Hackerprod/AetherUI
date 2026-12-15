@@ -115,6 +115,26 @@ int main() {
     }
     require(converted(r.cost) <= 50000000u, "lo cobrado antes del rechazo cabe en el tope");
   }
-  std::puts("coste neutral: tabla de la CPU fijada, 1 escena y 4 rechazos");
+  // El tope crece con el objetivo (T1.3): nunca baja de 50 millones, y por
+  // encima de unos 2,08 millones de pixeles permite 24 unidades por pixel.
+  require(render({p::Fill{{0, 0, 200, 200}, {}, {1, 1, 1, 1}}}).cost.limit == 50000000u, "200x200: tope de 50 millones");
+  require(render({p::Fill{{0, 0, 1920, 1080}, {}, {1, 1, 1, 1}}}, 1920, 1080).cost.limit == 50000000u, "1080p: tope de 50 millones");
+  {
+    // 3000x3000: 9 millones de pixeles, tope 216 millones.
+    const std::uint64_t px = 3000u * 3000u;
+    std::vector<p::Command> ten(10, p::Fill{{0, 0, 3000, 3000}, {}, {0, 0, 1, 1}});
+    const auto big = render(std::move(ten), 3000, 3000);
+    require(big.cost.limit == px * 24, "3000x3000: tope de 24 unidades por pixel");
+    require(big.status == s::Status::ok && big.pixel_budget == 11 * px, "99 millones caben en un objetivo grande");
+    std::vector<p::Command> many(30, p::Fill{{0, 0, 3000, 3000}, {}, {0, 0, 1, 1}});
+    const auto over = render(std::move(many), 3000, 3000);
+    require(over.status == s::Status::limit_exceeded && over.cost.exceeded == K::fill_pixels, "279 millones no caben");
+    require(converted(over.cost) <= px * 24, "lo cobrado antes del rechazo cabe en el tope grande");
+    // El mismo trabajo en un objetivo de 1080p se rechaza, como antes.
+    std::vector<p::Command> small(30, p::Fill{{0, 0, 1920, 1080}, {}, {0, 0, 1, 1}});
+    const auto r = render(std::move(small), 1920, 1080);
+    require(r.status == s::Status::limit_exceeded && r.cost.limit == 50000000u, "1080p sigue con el tope fijo");
+  }
+  std::puts("coste neutral: tabla de la CPU fijada, 1 escena, 4 rechazos y tope que crece con el objetivo");
   return 0;
 }

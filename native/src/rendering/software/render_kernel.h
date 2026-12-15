@@ -24,6 +24,14 @@
 #include <type_traits>
 namespace aether::rendering::software::render_kernel {
 constexpr std::uint64_t max_work = 50000000;
+// T1.3: el tope crece con el objetivo. Nunca baja de max_work, asi que hasta
+// unos 2,08 millones de pixeles (1080p incluido) rechaza lo mismo que antes;
+// por encima permite 24 unidades por pixel del objetivo (4K: 199 millones).
+// El tope por superficie de 64 MiB del FrameStore lo acota a unos 403 millones.
+constexpr std::uint64_t work_per_target_pixel = 24;
+inline constexpr std::uint64_t work_limit(std::uint64_t target_pixels) noexcept {
+ return target_pixels>max_work/work_per_target_pixel?std::max(max_work,target_pixels*work_per_target_pixel):max_work;
+}
 using resolved::Refusal;
 // T1.2, paso 4: lo que esta CPU sabe pintar. El planificador lo consulta en
 // lugar de llevar los limites escritos en cada rama. Quien llama solo puede
@@ -170,8 +178,8 @@ inline std::uint64_t corner_bound(Rect original,Rect clipped,double radius) noex
  for(auto c:corners) sum+=pixel_count(intersect(clipped,c));
  return std::min(sum,pixel_count(clipped));
 }
-inline bool charge(std::uint64_t& total,std::uint64_t count,std::uint64_t factor) noexcept {
- if(count>(max_work-total)/factor) return false;
+inline bool charge(std::uint64_t& total,std::uint64_t count,std::uint64_t factor,std::uint64_t limit=max_work) noexcept {
+ if(total>limit || count>(limit-total)/factor) return false;
  total+=count*factor;return true;
 }
 // Presupuesto de la CPU (T1.3): unidades de trabajo por unidad de coste neutral.
@@ -204,7 +212,7 @@ inline constexpr std::uint64_t cpu_cost_factor(CostKind k) noexcept {
 // Cobra count unidades del tipo k: las anota en el coste neutral y las
 // convierte al presupuesto de la CPU. Si no caben, anota el tipo y no cobra.
 inline bool charge(std::uint64_t& total,FrameCost& cost,CostKind k,std::uint64_t count) noexcept {
- if(!charge(total,count,cpu_cost_factor(k))) {cost.exceeded=k;return false;}
+ if(!charge(total,count,cpu_cost_factor(k),cost.limit)) {cost.exceeded=k;return false;}
  cost.counts[unsigned(k)]+=count;return true;
 }
 inline bool translation(prep::Matrix m) noexcept {return m.m11==1 && m.m12==0 && m.m21==0 && m.m22==1 && std::isfinite(m.dx) && std::isfinite(m.dy);}
@@ -974,7 +982,8 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
  if(!v.width || !v.height) return failed(FrameStatus::suspended);
  // FrameStore owns validation of viewport and its 64 MiB per-surface limit.
  std::uint64_t work=std::uint64_t(v.width)*std::uint64_t(v.height);
- if(work>max_work) {Result r{Status::limit_exceeded};r.cost.exceeded=CostKind::target_pixels;return r;}
+ const std::uint64_t limit=work_limit(work);
+ if(work>limit) {Result r{Status::limit_exceeded};r.cost.exceeded=CostKind::target_pixels;r.cost.limit=limit;return r;}
  // Integrales de borde de sombras guardadas entre cuadros (solo por tramos).
  ShadowAxisCache* shadow_cache=nullptr;
  if constexpr(std::is_same_v<std::remove_cvref_t<decltype(store)>,FrameStore>) if(spans) shadow_cache=begin_shadow_cache(store);
@@ -984,6 +993,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
   if(cancelled(cancel)) return {Status::cancelled};
   FramePlan<Storage> plan_local(storage);
   plan_local.cost.counts[unsigned(CostKind::target_pixels)]=work; // borrar el objetivo: un pixel, una unidad
+  plan_local.cost.limit=limit;
   FramePlan<Storage>* plan_ptr=&plan_local;
   Result planned{};
   bool from_resolved=false,reused_plan=false;
