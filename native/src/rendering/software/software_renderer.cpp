@@ -36,11 +36,14 @@ struct GeneralRenderStorage : LegacyRenderStorage {
  std::uint64_t identity{};
  bool reference_raster()const noexcept{return reference;}
  std::uint64_t frame_identity()const noexcept{return identity;}
+ std::uint64_t previous{};
+ std::uint64_t previous_identity()const noexcept{return previous;}
 };
 }
 Result render_general(FrameStore& store,const prep::PreparedFrame& frame,
- std::span<const std::shared_ptr<const text::GlyphMaskA8>> masks,prep::Cancellation* cancel,bool reference,std::uint64_t frame_identity) noexcept {
- GeneralRenderStorage storage;storage.reference=reference;storage.identity=reference?0:frame_identity;
+ std::span<const std::shared_ptr<const text::GlyphMaskA8>> masks,prep::Cancellation* cancel,bool reference,std::uint64_t frame_identity,
+ std::uint64_t previous_identity) noexcept {
+ GeneralRenderStorage storage;storage.reference=reference;storage.identity=reference?0:frame_identity;storage.previous=reference?0:previous_identity;
  return render_kernel::render_impl<render_kernel::FractionalRectA8Clip>(storage,store,frame,&masks,cancel);
 }
 }

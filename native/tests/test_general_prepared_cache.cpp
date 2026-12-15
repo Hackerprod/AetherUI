@@ -15,6 +15,9 @@
 // la escala, las banderas, el texto o el color de un texto, o el color de un
 // relleno hace fallar esta prueba. Del plan: no comparar la identidad, el ancho,
 // el alto o la escala del objetivo, o no reutilizarlo nunca.
+// Desde el dano parcial (T2.5) el nucleo guarda el plan desde el primer render
+// de cada cuadro, asi que el plan se reutiliza en cuanto la preparacion se
+// reutiliza con el mismo objetivo.
 // T2.5, dano vacio: con el plan reutilizado y el cuadro confirmado pintado con
 // ese plan, el cuadro se copia del confirmado sin pintar (paint_repeated). Si
 // otra ruta confirma un cuadro en medio, hay que repintar. No comparar la
@@ -113,37 +116,37 @@ int main(int argc,char** argv) {
  struct Step { int scene; int width; int height; float dpi; float scale; std::uint32_t flags; bool alias; bool reused; bool plan; const char* what; bool other=false; };
  const Step steps[]={
   {0,W,H,1,1,0,false,false,false,"primer cuadro"},
-  {0,W,H,1,1,0,false,true,false,"misma lista"},
+  {0,W,H,1,1,0,false,true,true,"misma lista"},
   {1,W,H,1,1,0,false,true,true,"otra lista con el mismo contenido"},
   {2,W,H,1,1,0,false,false,false,"un cuarto de pixel"},
-  {2,W,H,1,1,0,false,true,false,"repite el cuarto de pixel"},
+  {2,W,H,1,1,0,false,true,true,"repite el cuarto de pixel"},
   {0,W,H,1,1,0,false,false,false,"vuelve la base: solo se guarda la ultima"},
   {3,W,H,1,1,0,false,false,false,"una letra"},
   {0,W,H,1,1,0,false,false,false,"base"},
   {5,W,H,1,1,0,false,false,false,"color de un texto"},
   {0,W,H,1,1,0,false,false,false,"base"},
   {4,W,H,1,1,0,false,false,false,"color de un fondo"},
-  {4,W,H,1,1,0,false,true,false,"repite el color"},
+  {4,W,H,1,1,0,false,true,true,"repite el color"},
   {4,W,H,1,1,0,false,true,true,"repite el color otra vez: plan reutilizado"},
   {4,W+9,H-5,1,1,0,false,true,false,"otro tamano de objetivo, misma lista"},
   {4,W+9,H-5,1,1,0,false,true,true,"repite el tamano"},
   {4,W+9,H-5,1.5f,1,0,false,true,false,"otra escala del objetivo, misma lista"},
   {4,W+9,H-5,1.5f,1,0,false,true,true,"repite la escala del objetivo"},
   {4,W+9,H-5,1.5f,1.5f,0,false,false,false,"otra escala"},
-  {4,W+9,H-5,1.5f,1.5f,0,false,true,false,"repite la escala"},
+  {4,W+9,H-5,1.5f,1.5f,0,false,true,true,"repite la escala"},
   {4,W+9,H-5,1.5f,1.5f,g::diagnostic_flag,false,false,false,"otras banderas"},
-  {4,W+9,H-5,1.5f,1.5f,g::diagnostic_flag,false,true,false,"repite las banderas"},
+  {4,W+9,H-5,1.5f,1.5f,g::diagnostic_flag,false,true,true,"repite las banderas"},
   {4,W+9,H-5,1.5f,1.5f,g::diagnostic_flag,true,false,false,"alias nuevo en el anfitrion"},
-  {4,W+9,H-5,1.5f,1.5f,g::diagnostic_flag,false,true,false,"repite tras el alias"},
+  {4,W+9,H-5,1.5f,1.5f,g::diagnostic_flag,false,true,true,"repite tras el alias"},
   {6,W,H,1,1,0,false,false,false,"sin texto"},
-  {6,W,H,1,1,0,false,true,false,"sin texto, repite"},
+  {6,W,H,1,1,0,false,true,true,"sin texto, repite"},
   {6,W,H,1,1,0,false,true,true,"sin texto, plan reutilizado"},
   {6,W,H,1,1,0,false,true,true,"otra ruta confirma un cuadro antes: hay que repintar",true},
   {6,W,H,1,1,0,false,true,true,"repite tras la otra ruta"},
   {7,W,H,1,1,0,false,false,false,"sin texto, otro relleno"},
-  {7,W,H,1,1,0,false,true,false,"sin texto, otro relleno repite: plan nuevo"},
+  {7,W,H,1,1,0,false,true,true,"sin texto, otro relleno repite: plan nuevo"},
   {0,W,H,1,1,0,false,false,false,"base al final"},
-  {0,W,H,1,1,0,false,true,false,"base repetida"},
+  {0,W,H,1,1,0,false,true,true,"base repetida"},
  };
  int index=0;
  for(const auto& s:steps) {

@@ -38,6 +38,10 @@ struct Result {
  std::uint64_t image_uses{}, image_bytes{}; // image tiles painted; unique decoded bytes
  bool plan_reused{}; // T2.2: el plan de dibujo salio del cuadro anterior (misma identidad)
  bool paint_repeated{}; // T2.5: cuadro igual al confirmado; se copiaron sus pixeles sin pintar
+ // T2.5, dano parcial: filas [damage_top, damage_bottom) que se pintaron; el resto
+ // se copio del cuadro confirmado. partial_paint falso: se pinto el cuadro entero.
+ bool partial_paint{};
+ int damage_top{},damage_bottom{};
  FrameCost cost{}; // T1.3: coste neutral cobrado hasta el final o hasta el rechazo
  resolved::Refusal refused{}; // T1.2 paso 4: capacidad que falto cuando status es unsupported
 };
@@ -65,7 +69,10 @@ Result render_a8(FrameStore&, const prep::PreparedFrame&,
 // son exactamente los de la ultima llamada con el mismo valor en este
 // FrameStore (mismo objeto, sin cambios): entonces el plan de dibujo de esa
 // llamada vale si el objetivo tiene el mismo tamano y escala (T2.2).
+// previous_identity distinto de 0 dice que el cuadro preparado de la llamada con
+// esa identidad sigue vivo y sin cambios durante esta llamada: el nucleo puede
+// comparar su plan con el nuevo y repintar solo las filas que cambian (T2.5).
 Result render_general(FrameStore&, const prep::PreparedFrame&,
  std::span<const std::shared_ptr<const text::GlyphMaskA8>>, prep::Cancellation* = nullptr,
- bool reference = false, std::uint64_t frame_identity = 0) noexcept;
+ bool reference = false, std::uint64_t frame_identity = 0, std::uint64_t previous_identity = 0) noexcept;
 }

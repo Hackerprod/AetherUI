@@ -10,7 +10,8 @@
  * cuadros de la misma escena: P50, P95, P99, minimo, maximo y media del render,
  * P50 de aether_surface_copy_frame, memoria residente y pico del proceso.
  * Es un repintado completo de una escena que no cambia, salvo "escala", que
- * cambia el tamano de letra en cada cuadro (ver scale_px). Todavia no hay etapas
+ * cambia el tamano de letra en cada cuadro (ver scale_px), y las "dano_*", que
+ * cambian una sola cosa por cuadro. Todavia no hay etapas
  * internas (preparacion, resolucion, rasterizado), ni cuenta de asignaciones,
  * ni escenas animadas; llegan con T1.2 y T2.3.
  *
@@ -103,6 +104,14 @@ static const BenchScene scenes[]={
     {"texto","texto abundante",1,SHELL("<h1>Registro completo</h1>","","<h2>Eventos</h2>" P4 P4 P4 P4 P4 P4),BASE ".grid{display:none}",NULL},
     {"escala","texto que cambia de tamano en cada cuadro (320 tamanos distintos)",1,SHELL("<h1>Registro completo</h1>","","<h2>Eventos</h2>" P4),BASE ".grid{display:none}",
         BASE ".grid{display:none}.log,h2{font-size:%.3fpx}"},
+    /* Dano parcial (T2.5): la interfaz con un solo cambio por cuadro, de menor a mayor
+     * superficie. El cuadro siguiente se reconstruye fuera del tiempo, como en "escala". */
+    {"dano_menu","interfaz; cada cuadro cambia el ancho de un elemento del menu lateral",1,SHELL("<h1>Panel de control</h1>",CARDS,"<h2>Registro de eventos</h2>" LOG),BASE,
+        BASE ".nav.on{width:%.3fpx}"},
+    {"dano_cabecera","interfaz; cada cuadro mueve el titulo de la cabecera",1,SHELL("<h1>Panel de control</h1>",CARDS,"<h2>Registro de eventos</h2>" LOG),BASE,
+        BASE ".top{padding-left:%.3fpx}"},
+    {"dano_total","interfaz; cada cuadro cambia el color de fondo de toda la pagina",1,SHELL("<h1>Panel de control</h1>",CARDS,"<h2>Registro de eventos</h2>" LOG),BASE,
+        BASE ".app{background:rgb(15,23,%.0f)}"},
 };
 typedef struct { const char* name; int css_width,css_height; unsigned quarters; } BenchSize;
 static const BenchSize sizes[]={{"720p",1280,720,4},{"1080p",1920,1080,4},{"4k",1920,1080,8}};

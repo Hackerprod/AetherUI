@@ -790,6 +790,11 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
   flatten(work,device_scale);
   normalize(work);
   auto masks=resolve_text(work,host);
+  // T2.5: el cuadro nuevo lleva identidad desde su primer render, para que el
+  // nucleo guarde su plan, y el guardado en la cache sigue vivo durante el
+  // render: su plan sirve para comparar y repintar solo lo que cambia.
+  const std::uint64_t fresh_identity=cache&&keyed?PreparedListCache::next_identity():0;
+  const std::uint64_t previous_identity=cache&&cache->valid&&cache->prepared?cache->identity:0;
   constexpr std::uint32_t max_retries=256;
   for(;;) {
    p::Snapshot snapshot;snapshot.commands=work.commands;snapshot.native_text_required=false;
@@ -803,7 +808,9 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
     if(cache)cache->drop();
     return {*error};
    }
-   const auto result=software::render_general(store,std::get<p::PreparedFrame>(prepared),masks,nullptr,(flags&reference_flag)!=0);
+   const bool first_try=report.retries==0;
+   const auto result=software::render_general(store,std::get<p::PreparedFrame>(prepared),masks,nullptr,(flags&reference_flag)!=0,
+    first_try?fresh_identity:0,first_try?previous_identity:0);
    report.raster_work=result.pixel_budget;
    if(result.status==software::Status::ok) {
     if(cache) {
@@ -814,7 +821,7 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
        cache->prepared.emplace(std::move(std::get<p::PreparedFrame>(prepared)));
        cache->masks=std::move(masks);
        cache->key.swap(cache->next);
-       cache->valid=true;++cache->stores;cache->identity=PreparedListCache::next_identity();
+       cache->valid=true;++cache->stores;cache->identity=fresh_identity;
       } catch(...) {cache->drop();}
      }
     }

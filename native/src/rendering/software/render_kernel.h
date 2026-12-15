@@ -945,7 +945,81 @@ public:
   return plan&&id==identity&&v.width==width&&v.height==height&&std::memcmp(&v.dpi,&dpi,sizeof dpi)==0&&m==masks&&n==mask_count&&c==caps;
  }
  void drop() noexcept {plan.reset();identity=0;painted_sequence=0;}
+ // T2.5, dano parcial: el plan del cuadro anterior, solo durante el render del
+ // siguiente. Sus punteros (degradados, bordes, imagenes) apuntan al cuadro
+ // preparado anterior, que quien llama garantiza vivo mientras dure la llamada
+ // (previous_identity). Se suelta siempre al salir de render_frame.
+ std::optional<FramePlan<Storage>> previous;
+ std::uint64_t previous_sequence{};
+ int previous_width{},previous_height{};
+ float previous_dpi{};
+ resolved::BackendCapabilities previous_caps{};
+ void keep_previous() noexcept {
+  try {
+   previous.emplace(std::move(*plan));previous_sequence=painted_sequence;previous_width=width;previous_height=height;previous_dpi=dpi;previous_caps=caps;
+  } catch(...) {previous.reset();}
+ }
 };
+// Igualdad de dos dibujos a efectos de pixeles (T2.5). Conservadora: lo que no
+// sabe comparar por contenido lo da por distinto, y eso solo agranda el dano.
+// El indice del comando no cuenta: solo sirve para informar errores.
+inline bool same_rect(const Rect& a,const Rect& b) noexcept {return a.l==b.l&&a.t==b.t&&a.r==b.r&&a.b==b.b;}
+inline bool same_prep_rect(const prep::Rect& a,const prep::Rect& b) noexcept {return a.x==b.x&&a.y==b.y&&a.width==b.width&&a.height==b.height;}
+inline bool same_radii(const prep::Radii& a,const prep::Radii& b) noexcept {
+ return a.top_left_x==b.top_left_x&&a.top_left_y==b.top_left_y&&a.top_right_x==b.top_right_x&&a.top_right_y==b.top_right_y&&
+        a.bottom_left_x==b.bottom_left_x&&a.bottom_left_y==b.bottom_left_y&&a.bottom_right_x==b.bottom_right_x&&a.bottom_right_y==b.bottom_right_y;
+}
+inline bool same_color(const prep::Color& a,const prep::Color& b) noexcept {return a.r==b.r&&a.g==b.g&&a.b==b.b&&a.a==b.a;}
+template<class G> bool same_gradient(const G* a,const G* b) noexcept {
+ if(a==b)return true;
+ if(!a||!b)return false;
+ if constexpr(std::is_same_v<G,prep::LinearGradientFill>) {
+  if(!same_prep_rect(a->rect,b->rect)||!same_prep_rect(a->gradient_rect,b->gradient_rect)||!same_radii(a->radii,b->radii)||
+     a->direction_x!=b->direction_x||a->direction_y!=b->direction_y||a->opacity!=b->opacity||a->stops.size()!=b->stops.size())return false;
+  for(std::size_t k=0;k<a->stops.size();++k)if(a->stops[k].offset!=b->stops[k].offset||!same_color(a->stops[k].color,b->stops[k].color))return false;
+  return true;
+ } else return false;
+}
+inline bool same_border(const prep::BorderGroup* a,const prep::BorderGroup* b) noexcept {
+ if(a==b)return true;
+ if(!a||!b)return false;
+ if(!same_prep_rect(a->outer,b->outer)||!same_prep_rect(a->inner,b->inner)||!same_radii(a->outer_radii,b->outer_radii)||!same_radii(a->inner_radii,b->inner_radii))return false;
+ for(std::size_t k=0;k<4;++k)if(a->sides[k].present!=b->sides[k].present||a->sides[k].style!=b->sides[k].style||!same_color(a->sides[k].color,b->sides[k].color))return false;
+ return true;
+}
+template<class Mask,class Gradient> bool same_draw(const DrawData<Mask,Gradient>& a,const DrawData<Mask,Gradient>& b) noexcept {
+ return same_rect(a.rect,b.rect)&&same_rect(a.inner,b.inner)&&same_color(a.color,b.color)&&same_rect(a.original,b.original)&&a.radius==b.radius&&
+  same_rect(a.inner_original,b.inner_original)&&a.inner_radius==b.inner_radius&&same_rect(a.clip.original,b.clip.original)&&a.clip.radius==b.clip.radius&&
+  a.shadow==b.shadow&&same_rect(a.source,b.source)&&same_rect(a.excluded,b.excluded)&&a.sigma==b.sigma&&same_border(a.border,b.border)&&
+  a.layer_event==b.layer_event&&a.layer_opacity==b.layer_opacity&&a.displacement_x==b.displacement_x&&a.displacement_y==b.displacement_y&&
+  a.mask==b.mask&&same_gradient(a.gradient,b.gradient)&&same_rect(a.gradient_rect,b.gradient_rect)&&a.image==b.image&&same_rect(a.image_src,b.image_src);
+}
+// Filas que cambian entre dos listas de dibujo (T2.5). Los dibujos iguales del
+// principio y del final se saltan; los del medio, de las dos listas, dan las
+// filas. El bucle de pintado de un dibujo recorre exactamente las filas
+// [floor(rect.t), ceil(rect.b)), asi que fuera de esas filas un dibujo no toca
+// nada. Si el medio tiene un evento de capa, devuelve false: repintado entero.
+template<class Draws> bool damaged_rows(const Draws& before,const Draws& after,int height,int& top,int& bottom) noexcept {
+ std::size_t head=0;
+ const std::size_t n=std::min(before.size(),after.size());
+ while(head<n&&same_draw(before[head],after[head]))++head;
+ std::size_t tail=0;
+ while(tail<n-head&&same_draw(before[before.size()-1-tail],after[after.size()-1-tail]))++tail;
+ double t=height,b=0;
+ const auto take=[&](const auto& list)->bool {
+  for(std::size_t k=head;k<list.size()-tail;++k) {
+   const auto& d=list[k];
+   if(d.layer_event!=0)return false;
+   if(empty(d.rect))continue;
+   t=std::min(t,std::floor(d.rect.t));b=std::max(b,std::ceil(d.rect.b));
+  }
+  return true;
+ };
+ if(!take(before)||!take(after))return false;
+ if(b<=t){top=0;bottom=0;return true;}
+ top=int(std::clamp(t,0.0,double(height)));bottom=int(std::clamp(b,double(top),double(height)));
+ return true;
+}
 template<class ClipPolicy,class Storage> AETHER_KERNEL_NOINLINE PlanCache<ClipPolicy,Storage>* begin_plan_cache(FrameStore& store) noexcept {
  if(!store.raster_cache(CacheSlot::frame_plan)) {
   try {store.set_raster_cache(CacheSlot::frame_plan,std::make_unique<PlanCache<ClipPolicy,Storage>>());} catch(...) {return nullptr;}
@@ -968,7 +1042,7 @@ template<class ClipPolicy,class Storage> AETHER_KERNEL_NOINLINE Result repeat_co
  ++cache.repeats;
  const auto now=std::chrono::steady_clock::now();
  r.preparation_ns=std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(now-started).count());r.composition_ns=0;
- r.plan_reused=true;r.paint_repeated=true;
+ r.plan_reused=true;r.paint_repeated=true;r.partial_paint=false;r.damage_top=0;r.damage_bottom=0;
  return r;
 }
 template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typename Storage::Store& store,const typename Storage::PreparedFrame& frame,
@@ -1001,6 +1075,9 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
   Result planned{};
   bool from_resolved=false,reused_plan=false;
   PlanCache<ClipPolicy,Storage>* plan_cache=nullptr;
+  // El plan anterior (T2.5) no sobrevive a esta llamada: sus punteros apuntan a
+  // un cuadro preparado que quien llama solo garantiza durante ella.
+  struct ReleasePrevious {PlanCache<ClipPolicy,Storage>** cache;~ReleasePrevious(){if(*cache)(*cache)->previous.reset();}} release_previous{&plan_cache};
   const void* mask_data=masks?static_cast<const void*>(masks->data()):nullptr;
   const std::size_t mask_count=masks?masks->size():0;
   std::uint64_t identity=0;
@@ -1011,7 +1088,14 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     plan_cache=begin_plan_cache<ClipPolicy,Storage>(store);
     if(plan_cache&&plan_cache->matches(identity,v,mask_data,mask_count,caps)) {
      plan_ptr=&*plan_cache->plan;index=plan_cache->index;work=plan_cache->work;reused_plan=true;++plan_cache->hits;
-    } else if(plan_cache) plan_cache->drop();
+    } else if(plan_cache) {
+     // T2.5: el plan anterior se guarda para comparar si su cuadro preparado
+     // sigue vivo (quien llama lo dice con previous_identity) y se pinto.
+     std::uint64_t previous_identity=0;
+     if constexpr(requires(const Storage& st){st.previous_identity();}) previous_identity=storage.previous_identity();
+     if(previous_identity&&plan_cache->plan&&plan_cache->identity==previous_identity&&plan_cache->painted_sequence)plan_cache->keep_previous();
+     plan_cache->drop();
+    }
    }
   }
 #endif
@@ -1063,6 +1147,24 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
      return repeat_confirmed(store,*plan_cache,started);
    }
   }
+  // T2.5, dano parcial: si el cuadro confirmado es el que se pinto con el plan
+  // anterior, mismo objetivo y mismas capacidades, solo se repintan las filas
+  // donde las dos listas de dibujo difieren; el resto se copia del confirmado.
+  int window_top=0,window_bottom=v.height;
+  std::span<const std::uint8_t> confirmed_pixels;
+  if constexpr(requires(std::span<const std::uint8_t> view,Viewport cv,std::uint64_t seq){store.confirmed_view(view,cv,seq);}) {
+   if(spans&&!reused_plan&&plan_cache&&plan_cache->previous&&plan_cache->previous_width==v.width&&plan_cache->previous_height==v.height&&
+      std::memcmp(&plan_cache->previous_dpi,&v.dpi,sizeof v.dpi)==0&&plan_cache->previous_caps==caps) {
+    std::span<const std::uint8_t> view;Viewport cv;std::uint64_t seq=0;
+    const std::size_t bytes=std::size_t(v.width)*4*std::size_t(v.height);
+    int top=0,bottom=0;
+    if(store.confirmed_view(view,cv,seq)==FrameStatus::ok&&seq==plan_cache->previous_sequence&&cv.width==v.width&&cv.height==v.height&&
+       std::memcmp(&cv.dpi,&v.dpi,sizeof v.dpi)==0&&view.size()==bytes&&damaged_rows(plan_cache->previous->draws,draws,v.height,top,bottom)) {
+     window_top=top;window_bottom=bottom;confirmed_pixels=view;
+    }
+   }
+  }
+  const bool partial=!confirmed_pixels.empty();
   auto layers=storage.layers(max_layer_depth);
   for(auto& layer:layers) {
    if(cancelled(cancel))return {Status::cancelled,FrameStatus::ok,index,work};
@@ -1106,7 +1208,12 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
      if(area>best){best=area;keep[0]=bx0;keep[1]=by0;keep[2]=bx1;keep[3]=by1;}
     }
    }
-   for(int y=0;y<v.height;++y) {
+   if(partial) {
+    // El confirmado y el candidato son buferes distintos del FrameStore.
+    if(window_top>0)std::memcpy(pixels.data(),confirmed_pixels.data(),std::size_t(window_top)*stride);
+    if(window_bottom<v.height)std::memcpy(pixels.data()+std::size_t(window_bottom)*stride,confirmed_pixels.data()+std::size_t(window_bottom)*stride,std::size_t(v.height-window_bottom)*stride);
+   }
+   for(int y=window_top;y<window_bottom;++y) {
     if(cancelled(cancel)) return {Status::cancelled,FrameStatus::ok,index,work};
     auto* const row=pixels.data()+std::size_t(y)*stride;
     if(y>=keep[1]&&y<keep[3]) {
@@ -1150,6 +1257,8 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
       box[0]=std::clamp(int(std::floor(l)),0,int(v.width));box[1]=std::clamp(int(std::floor(t)),0,int(v.height));
       box[2]=std::clamp(int(std::ceil(right)),box[0],int(v.width));box[3]=std::clamp(int(std::ceil(bottom)),box[1],int(v.height));
      }
+     // Fuera de la ventana de dano no se pinta nada, asi que la capa tampoco.
+     box[1]=std::clamp(box[1],window_top,window_bottom);box[3]=std::clamp(box[3],box[1],window_bottom);
      pixels=layers[alphas.size()];alphas.push_back(byte(draw.layer_opacity));
      for(int y=box[1];y<box[3];++y){
       if(cancelled(cancel))return {Status::cancelled,FrameStatus::ok,index,work};
@@ -1315,7 +1424,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     unsigned column_color[column_capacity][4];unsigned char column_known[column_capacity];
     const bool by_column=spans&&draw.gradient&&draw.gradient->direction_y==0;
     if(by_column)std::memset(column_known,0,sizeof column_known);
-    for(int y=y0;y<y1;++y) {
+    for(int y=std::max(y0,window_top),y_end=std::min(y1,window_bottom);y<y_end;++y) {
      if(cancelled(cancel)) return {Status::cancelled,FrameStatus::ok,index,work};
      int x=x0;
      auto* const row=pixels.data()+std::size_t(y)*stride;
@@ -1513,6 +1622,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
    std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(prepared_at-started).count()),
    std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-prepared_at).count()),image_uses,image_bytes,reused_plan};
   painted.cost=plan.cost;
+  painted.partial_paint=partial;painted.damage_top=window_top;painted.damage_bottom=window_bottom;
   if constexpr(requires(std::span<const std::uint8_t> view,Viewport cv,std::uint64_t seq){store.confirmed_view(view,cv,seq);}) {
    if(plan_cache&&plan_cache->plan&&plan_ptr==&*plan_cache->plan) {
     std::span<const std::uint8_t> view;Viewport cv;std::uint64_t seq=0;
