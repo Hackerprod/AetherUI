@@ -152,6 +152,39 @@ inline bool charge(std::uint64_t& total,std::uint64_t count,std::uint64_t factor
  if(count>(max_work-total)/factor) return false;
  total+=count*factor;return true;
 }
+// Presupuesto de la CPU (T1.3): unidades de trabajo por unidad de coste neutral.
+// Son los factores que el nucleo cobraba antes de separar el coste, asi que la
+// CPU rechaza exactamente lo mismo. Otro backend tendra su propia tabla.
+inline constexpr std::uint64_t cpu_cost_factor(CostKind k) noexcept {
+ switch(k) {
+  case CostKind::target_pixels: return 1;
+  case CostKind::layer_pixels: return 2;
+  case CostKind::fill_pixels: return 1;
+  case CostKind::rounded_fill_pixels: return 2;
+  case CostKind::stroke_pixels: return 2;
+  case CostKind::rounded_stroke_pixels: return 4;
+  case CostKind::corner_samples: return 256;
+  case CostKind::gradient_pixels: return 1;
+  case CostKind::gradient_edge_pixels: return 256*8;
+  case CostKind::border_pixels: return 1;
+  case CostKind::border_edge_pixels: return 1024;
+  case CostKind::shadow_lines: return 256;
+  case CostKind::shadow_pixels: return 2;
+  case CostKind::glyph_pixels: return 1;
+  case CostKind::filtered_glyph_pixels: return 9;
+  case CostKind::image_pixels: return 4;
+  case CostKind::clip_pixels: return 2;
+  case CostKind::clip_corner_samples: return 768;
+  case CostKind::count: break;
+ }
+ return 1;
+}
+// Cobra count unidades del tipo k: las anota en el coste neutral y las
+// convierte al presupuesto de la CPU. Si no caben, anota el tipo y no cobra.
+inline bool charge(std::uint64_t& total,FrameCost& cost,CostKind k,std::uint64_t count) noexcept {
+ if(!charge(total,count,cpu_cost_factor(k))) {cost.exceeded=k;return false;}
+ cost.counts[unsigned(k)]+=count;return true;
+}
 inline bool translation(prep::Matrix m) noexcept {return m.m11==1 && m.m12==0 && m.m21==0 && m.m22==1 && std::isfinite(m.dx) && std::isfinite(m.dy);}
 inline bool bounded_offset(double n) noexcept {return std::isfinite(n) && std::abs(n)<=65536;}
 inline bool cancelled(prep::Cancellation* c) noexcept {return c && c->cancelled();}
@@ -360,6 +393,7 @@ template<class Storage> struct FramePlan {
  std::uint64_t surface_bytes{};
  std::uint64_t mask_bytes{},glyph_uses{},mask_pixels{},image_bytes{},image_uses{};
  std::uint64_t corner_pixels{},inner_corner_pixels{},clip_corner_pixels{};
+ FrameCost cost{};
  explicit FramePlan(Storage& storage):lookup(storage.template vector<std::pair<Key,std::shared_ptr<const Mask>>>()),draws(storage.template vector<Draw>()){}
 };
 // En los eventos preparados el indice del comando es su posicion; el lector
@@ -474,7 +508,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
    if(displaced && !translated_ok)return {Status::unsupported,FrameStatus::ok,index,work};
    if(const auto* begin=std::get_if<prep::BeginOpacity>(&command)) {
     ++layer_depth;max_layer_depth=std::max(layer_depth,max_layer_depth);
-    if(layer_depth>8 || surface_bytes*(layer_depth+(masks?1:0))+mask_bytes+metadata_bytes>64u*1024u*1024u || !charge(work,surface_bytes/4,2))
+    if(layer_depth>8 || surface_bytes*(layer_depth+(masks?1:0))+mask_bytes+metadata_bytes>64u*1024u*1024u || !charge(work,plan.cost,CostKind::layer_pixels,surface_bytes/4))
      return {Status::limit_exceeded,FrameStatus::ok,index,work};
     Draw d{};d.index=index;d.layer_event=1;d.layer_opacity=begin->opacity;draws.push_back(d);
    } else if(std::holds_alternative<prep::EndOpacity>(command)) {
@@ -514,7 +548,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
       }
      }
     }
-    if(!charge(work,interior,1)||!charge(work,border,256*8))return {Status::limit_exceeded,FrameStatus::ok,index,work};
+    if(!charge(work,plan.cost,CostKind::gradient_pixels,interior)||!charge(work,plan.cost,CostKind::gradient_edge_pixels,border))return {Status::limit_exceeded,FrameStatus::ok,index,work};
     if(!empty(r)) {
      Draw d{};d.rect=r;d.index=index;d.original=original;d.radius=radius;d.clip=curve;
      d.gradient=fill;d.gradient_rect=gradient_rect;draws.push_back(d);
@@ -530,11 +564,11 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      const auto count=pixel_count(r);
      if(radius>0) {
       const auto corners=corner_bound(translated(fill->rect),r,radius);
-      if(!charge(work,count,2) || !charge(work,corners,256))
+      if(!charge(work,plan.cost,CostKind::rounded_fill_pixels,count) || !charge(work,plan.cost,CostKind::corner_samples,corners))
        return {Status::limit_exceeded,FrameStatus::ok,index,work};
       // Bounded by total charged work, so this addition cannot overflow.
       corner_pixels+=corners;
-     } else if(!charge(work,count,1)) return {Status::limit_exceeded,FrameStatus::ok,index,work};
+     } else if(!charge(work,plan.cost,CostKind::fill_pixels,count)) return {Status::limit_exceeded,FrameStatus::ok,index,work};
      draws.push_back({r,{},fill->color,index,translated(fill->rect),radius,{},0,curve});
     }
    } else if(const auto* stroke=std::get_if<prep::Stroke>(&command)) {
@@ -563,14 +597,14 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
        const auto outer_corners=corner_bound(original,outer,outer_radius);
        const auto inner_corners=inner_radius>0 && !empty(inner)?
         corner_bound(inner_original,inner,inner_radius):0;
-       if(!charge(work,count,4) || !charge(work,outer_corners,256) ||
-          !charge(work,inner_corners,256))
+       if(!charge(work,plan.cost,CostKind::rounded_stroke_pixels,count) || !charge(work,plan.cost,CostKind::corner_samples,outer_corners) ||
+          !charge(work,plan.cost,CostKind::corner_samples,inner_corners))
         return {Status::limit_exceeded,FrameStatus::ok,index,work};
        corner_pixels+=outer_corners;
        inner_corner_pixels+=inner_corners;
        draws.push_back({outer,inner,stroke->color,index,original,outer_radius,inner_original,inner_radius,curve});
       } else {
-       if(!charge(work,count,2))
+       if(!charge(work,plan.cost,CostKind::stroke_pixels,count))
         return {Status::limit_exceeded,FrameStatus::ok,index,work};
        draws.push_back({outer,inner,stroke->color,index,original,0,inner_original,0,curve});
       }
@@ -598,7 +632,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      const auto whole_width=std::max(0.0,std::floor(clipped_inner.r)-std::ceil(clipped_inner.l));
      const auto whole_height=std::max(0.0,std::floor(clipped_inner.b)-std::ceil(clipped_inner.t));
      const auto n=pixel_count(r),inside=std::uint64_t(whole_width)*std::uint64_t(whole_height);
-     if(!charge(work,n,1) || !charge(work,n-inside,1024))return {Status::limit_exceeded,FrameStatus::ok,index,work};
+     if(!charge(work,plan.cost,CostKind::border_pixels,n) || !charge(work,plan.cost,CostKind::border_edge_pixels,n-inside))return {Status::limit_exceeded,FrameStatus::ok,index,work};
      Draw d{r,intersect(current,in),{},index};d.original=o;d.inner_original=in;d.border=group;d.displacement_x=displacement_x;d.displacement_y=displacement_y;draws.push_back(d);
     }
    } else if(const auto* shadow=std::get_if<prep::BoxShadow>(&command)) {
@@ -619,7 +653,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      if(!empty(r)) {
       const auto columns=std::uint64_t(std::ceil(r.r)-std::floor(r.l));
       const auto rows=std::uint64_t(std::ceil(r.b)-std::floor(r.t));
-      if(!charge(work,columns+rows,256) || !charge(work,pixel_count(r),2))
+      if(!charge(work,plan.cost,CostKind::shadow_lines,columns+rows) || !charge(work,plan.cost,CostKind::shadow_pixels,pixel_count(r)))
        return {Status::limit_exceeded,FrameStatus::ok,index,work};
       Draw d{r,{},s.color,index};d.shadow=true;d.source=source;d.excluded=box;d.sigma=sigma;draws.push_back(d);
      }
@@ -661,8 +695,8 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      const auto r=intersect(current,original);
      const auto count=pixel_count(r);
      // Logical work model: old visit1 plus8 filter arithmetic units, not CPU time.
-     const auto cost=std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(r)?9u:1u;
-     if(count>text::max_mask_operations-mask_pixels || !charge(work,count,cost))
+     const auto kind=std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(r)?CostKind::filtered_glyph_pixels:CostKind::glyph_pixels;
+     if(count>text::max_mask_operations-mask_pixels || !charge(work,plan.cost,kind,count))
       return {Status::limit_exceeded,FrameStatus::ok,index,work};
      mask_pixels+=count;
      if(!empty(r)){Draw d{r,{},t->color,index};d.original=original;d.mask=m;if constexpr(GeneralTextStorage<Storage>)d.clip=curve;draws.push_back(std::move(d));}
@@ -722,8 +756,8 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      if(displaced && !bounded(original))return {Status::unsupported,FrameStatus::ok,index,work};
      const auto r=intersect(current,original);
      const auto count=pixel_count(r);
-     const auto cost=std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(r)?9u:1u;
-     if(count>text::max_mask_operations-mask_pixels || !charge(work,count,cost))
+     const auto kind=std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(r)?CostKind::filtered_glyph_pixels:CostKind::glyph_pixels;
+     if(count>text::max_mask_operations-mask_pixels || !charge(work,plan.cost,kind,count))
       return {Status::limit_exceeded,FrameStatus::ok,index,work};
      mask_pixels+=count;
      if(!empty(r)){Draw d{r,{},s.color,index};d.original=original;d.mask=m;if constexpr(GeneralTextStorage<Storage>)d.clip=curve;draws.push_back(std::move(d));}
@@ -739,7 +773,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     // muestrea la porción correcta automáticamente.
     const auto original=translated(img->destination),r=intersect(current,original);
     if(!empty(r)) {
-     if(!charge(work,pixel_count(r),4))return {Status::limit_exceeded,FrameStatus::ok,index,work};
+     if(!charge(work,plan.cost,CostKind::image_pixels,pixel_count(r)))return {Status::limit_exceeded,FrameStatus::ok,index,work};
      Draw d{};d.rect=r;d.index=index;d.original=original;d.radius=0;d.clip=curve;d.image=img;draws.push_back(d);
     }
    } else if(const auto* clip=std::get_if<prep::PushClip>(&command)) {
@@ -772,7 +806,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
   // Charge clip work for each retained draw before any candidate is allocated.
   for(const auto& d:draws) if(d.clip.radius>0) {
    const auto bound=corner_bound(d.clip.original,d.rect,d.clip.radius);
-   if(!charge(work,pixel_count(d.rect),2) || !charge(work,bound,768))
+   if(!charge(work,plan.cost,CostKind::clip_pixels,pixel_count(d.rect)) || !charge(work,plan.cost,CostKind::clip_corner_samples,bound))
     return {Status::limit_exceeded,FrameStatus::ok,d.index,work};
    clip_corner_pixels+=bound;
   }
@@ -901,7 +935,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
  if(!v.width || !v.height) return failed(FrameStatus::suspended);
  // FrameStore owns validation of viewport and its 64 MiB per-surface limit.
  std::uint64_t work=std::uint64_t(v.width)*std::uint64_t(v.height);
- if(work>max_work) return {Status::limit_exceeded};
+ if(work>max_work) {Result r{Status::limit_exceeded};r.cost.exceeded=CostKind::target_pixels;return r;}
  // Integrales de borde de sombras guardadas entre cuadros (solo por tramos).
  ShadowAxisCache* shadow_cache=nullptr;
  if constexpr(std::is_same_v<std::remove_cvref_t<decltype(store)>,FrameStore>) if(spans) shadow_cache=begin_shadow_cache(store);
@@ -910,6 +944,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
  try {
   if(cancelled(cancel)) return {Status::cancelled};
   FramePlan<Storage> plan_local(storage);
+  plan_local.cost.counts[unsigned(CostKind::target_pixels)]=work; // borrar el objetivo: un pixel, una unidad
   FramePlan<Storage>* plan_ptr=&plan_local;
   Result planned{};
   bool from_resolved=false,reused_plan=false;
@@ -948,7 +983,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
 #ifdef AETHER_RESOLVED_SHADOW
   resolved_shadow::note_plan(frame,plan_local,planned,index,work,from_resolved);
 #endif
-  if(planned.status!=Status::ok) return planned;
+  if(planned.status!=Status::ok) {planned.cost=plan_local.cost;return planned;}
   if(plan_cache&&!reused_plan) {
    // Se guarda antes de pintar: el plan no depende de como acabe el pintado.
    try {
@@ -1422,9 +1457,10 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
   if(cancelled(cancel)) return {Status::cancelled,FrameStatus::ok,index,work};
   if(auto s=store.commit(token);s!=FrameStatus::ok) return failed(s);
   guard.active=false;
-  const Result painted{Status::ok,FrameStatus::ok,0,work,corner_pixels,sampled_pixels,inner_corner_pixels,inner_sampled_pixels,clip_corner_pixels,joint_sampled_pixels,lookup.size(),mask_bytes,glyph_uses,mask_pixels,
+  Result painted{Status::ok,FrameStatus::ok,0,work,corner_pixels,sampled_pixels,inner_corner_pixels,inner_sampled_pixels,clip_corner_pixels,joint_sampled_pixels,lookup.size(),mask_bytes,glyph_uses,mask_pixels,
    std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(prepared_at-started).count()),
    std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-prepared_at).count()),image_uses,image_bytes,reused_plan};
+  painted.cost=plan.cost;
   if constexpr(requires(std::span<const std::uint8_t> view,Viewport cv,std::uint64_t seq){store.confirmed_view(view,cv,seq);}) {
    if(plan_cache&&plan_cache->plan&&plan_ptr==&*plan_cache->plan) {
     std::span<const std::uint8_t> view;Viewport cv;std::uint64_t seq=0;

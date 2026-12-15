@@ -1,0 +1,120 @@
+// Render propio, T1.3: el nucleo cuenta un coste neutral por tipo de operacion
+// (Result::cost) y la CPU lo convierte a su presupuesto con una tabla de
+// factores. Esta prueba fija esa tabla: la suma de cuentas por factor tiene que
+// ser exactamente el trabajo cobrado (pixel_budget) en escenas que usan todos
+// los tipos, y un rechazo por limite tiene que nombrar el tipo que lo agoto.
+// Si alguien cambia un factor, cambian los rechazos de la CPU y esta prueba
+// falla: subir o bajar un limite es una decision aparte (T4.13).
+// Mutaciones comprobadas a mano: cambiar un factor de la tabla del nucleo, o no
+// anotar las cuentas de un tipo, hace fallar esta prueba.
+#include "../src/rendering/software/software_renderer.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+using namespace aether::rendering;
+namespace p = aether::rendering::preparation;
+namespace s = aether::rendering::software;
+using K = s::CostKind;
+
+namespace {
+void require(bool ok, const char* what) {
+  if (!ok) { std::fprintf(stderr, "FAIL: %s\n", what); std::exit(1); }
+}
+// Copia de la tabla de la CPU: es la que decide que se rechaza.
+std::uint64_t factor(K k) {
+  switch (k) {
+    case K::target_pixels: return 1;        case K::layer_pixels: return 2;
+    case K::fill_pixels: return 1;          case K::rounded_fill_pixels: return 2;
+    case K::stroke_pixels: return 2;        case K::rounded_stroke_pixels: return 4;
+    case K::corner_samples: return 256;     case K::gradient_pixels: return 1;
+    case K::gradient_edge_pixels: return 2048; case K::border_pixels: return 1;
+    case K::border_edge_pixels: return 1024; case K::shadow_lines: return 256;
+    case K::shadow_pixels: return 2;        case K::glyph_pixels: return 1;
+    case K::filtered_glyph_pixels: return 9; case K::image_pixels: return 4;
+    case K::clip_pixels: return 2;          case K::clip_corner_samples: return 768;
+    case K::count: break;
+  }
+  return 0;
+}
+std::uint64_t converted(const s::FrameCost& c) {
+  std::uint64_t sum = 0;
+  for (unsigned k = 0; k < unsigned(K::count); ++k) sum += c.counts[k] * factor(K(k));
+  return sum;
+}
+p::Radii radii(float r) { return {r, r, r, r, r, r, r, r}; }
+p::PreparedFrame prepare(std::vector<p::Command> commands) {
+  auto r = p::prepare(p::Snapshot{std::move(commands)});
+  require(std::holds_alternative<p::PreparedFrame>(r), "prepare");
+  return std::move(std::get<p::PreparedFrame>(r));
+}
+p::LinearGradientFill gradient(float x, float y, float w, float h, float radius) {
+  p::LinearGradientFill g{};
+  g.rect = {x, y, w, h}; g.gradient_rect = g.rect; g.radii = radii(radius);
+  g.direction_x = 1; g.direction_y = 0; g.opacity = 1;
+  g.stops = {{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}};
+  return g;
+}
+p::BorderGroup border(float x, float y, float w, float h, float width) {
+  p::BorderGroup b{};
+  b.outer = {x, y, w, h}; b.inner = {x + width, y + width, w - 2 * width, h - 2 * width};
+  for (auto& side : b.sides) side = {true, AETHER_BORDER_STYLE_SOLID, {.2f, .3f, .4f, 1}};
+  return b;
+}
+p::BoxShadow shadow(float x, float y, float w, float h) {
+  return {{x, y, w, h}, {}, aether_shadow{3, 4, 6, 1, {.1f, .2f, .6f, .8f}, 0}};
+}
+s::Result render(std::vector<p::Command> commands, int w = 200, int h = 200) {
+  FrameStore store;
+  require(store.resize({w, h, 1}) == FrameStatus::ok, "resize");
+  return s::render(store, prepare(std::move(commands)));
+}
+}  // namespace
+
+int main() {
+  // Todos los tipos menos texto e imagen, que no pasan por esta entrada.
+  const auto all = render({
+      p::Fill{{0, 0, 200, 200}, {}, {1, 1, 1, 1}},
+      p::Fill{{10, 10, 50, 40}, radii(8), {.5f, .2f, .1f, 1}},
+      p::Stroke{{70, 10, 50, 40}, {}, 3, {0, 0, 0, 1}},
+      p::Stroke{{130, 10, 50, 40}, radii(6), 2, {0, .4f, 0, 1}},
+      gradient(10, 60, 80, 30, 6),
+      border(100, 60, 80, 40, 4),
+      shadow(20, 110, 60, 40),
+      p::BeginOpacity{1, 0, .5f},
+      p::Fill{{100, 110, 60, 40}, {}, {.3f, .3f, .9f, 1}},
+      p::EndOpacity{1},
+      p::PushClip{{120, 150, 60, 40}, radii(10)},
+      p::Fill{{110, 140, 80, 60}, {}, {.9f, .6f, .1f, 1}},
+      p::PopClip{},
+  });
+  require(all.status == s::Status::ok, "escena con todos los tipos se pinta");
+  require(all.cost.exceeded == K::count, "sin rechazo no hay tipo agotado");
+  require(converted(all.cost) == all.pixel_budget, "cuentas por factor = trabajo cobrado");
+  const K used[] = {K::target_pixels, K::layer_pixels, K::fill_pixels, K::rounded_fill_pixels,
+                    K::stroke_pixels, K::rounded_stroke_pixels, K::corner_samples,
+                    K::gradient_pixels, K::gradient_edge_pixels, K::border_pixels,
+                    K::border_edge_pixels, K::shadow_lines, K::shadow_pixels, K::clip_pixels,
+                    K::clip_corner_samples};
+  for (auto k : used) if (all.cost[k] == 0) { std::fprintf(stderr, "FAIL: tipo %u sin cuentas\n", unsigned(k)); return 1; }
+  require(all.cost[K::target_pixels] == 200u * 200u, "el objetivo cuenta un pixel por pixel");
+
+  // Rechazos: el tipo que agota el presupuesto y la parte cobrada antes.
+  struct Case { const char* what; std::vector<p::Command> commands; K kind; };
+  std::vector<Case> cases;
+  cases.push_back({"rellenos", std::vector<p::Command>(1300, p::Fill{{0, 0, 200, 200}, {}, {1, 0, 0, 1}}), K::fill_pixels});
+  cases.push_back({"sombras", std::vector<p::Command>(20000, shadow(10, 10, 150, 150)), K::shadow_lines});
+  cases.push_back({"bordes", std::vector<p::Command>(2000, border(0, 0, 200, 200, 10)), K::border_edge_pixels});
+  cases.push_back({"esquinas", std::vector<p::Command>(4000, p::Fill{{0, 0, 200, 200}, radii(60), {1, 0, 0, 1}}), K::corner_samples});
+  for (auto& c : cases) {
+    const auto r = render(std::move(c.commands));
+    if (r.status != s::Status::limit_exceeded || r.cost.exceeded != c.kind) {
+      std::fprintf(stderr, "FAIL %s: estado %d, tipo %u\n", c.what, int(r.status), unsigned(r.cost.exceeded));
+      return 1;
+    }
+    require(converted(r.cost) <= 50000000u, "lo cobrado antes del rechazo cabe en el tope");
+  }
+  std::puts("coste neutral: tabla de la CPU fijada, 1 escena y 4 rechazos");
+  return 0;
+}

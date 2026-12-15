@@ -5,6 +5,21 @@
 namespace aether::rendering::software {
 namespace prep = aether::rendering::preparation;
 enum class Status { ok, unsupported, limit_exceeded, cancelled, allocation_failed, frame_failed, numeric_error, missing_mask, invalid_mask };
+// T1.3: coste neutral de un cuadro. El planificador cuenta, por tipo de
+// operacion, cuantas unidades necesita (pixeles, muestras de esquina, lineas
+// de sombra); cada backend convierte esas cuentas a su presupuesto. La CPU lo
+// hace con cpu_cost_factor (render_kernel.h) y el tope max_work.
+enum class CostKind : unsigned {
+ target_pixels, layer_pixels, fill_pixels, rounded_fill_pixels, stroke_pixels, rounded_stroke_pixels,
+ corner_samples, gradient_pixels, gradient_edge_pixels, border_pixels, border_edge_pixels,
+ shadow_lines, shadow_pixels, glyph_pixels, filtered_glyph_pixels, image_pixels, clip_pixels, clip_corner_samples,
+ count
+};
+struct FrameCost {
+ std::uint64_t counts[unsigned(CostKind::count)]{};
+ CostKind exceeded{CostKind::count}; // tipo que agoto el presupuesto, o count
+ std::uint64_t operator[](CostKind k) const noexcept {return counts[unsigned(k)];}
+};
 struct Result {
  Status status{Status::ok};
  FrameStatus frame_status{FrameStatus::ok};
@@ -21,6 +36,7 @@ struct Result {
  std::uint64_t image_uses{}, image_bytes{}; // image tiles painted; unique decoded bytes
  bool plan_reused{}; // T2.2: el plan de dibujo salio del cuadro anterior (misma identidad)
  bool paint_repeated{}; // T2.5: cuadro igual al confirmado; se copiaron sus pixeles sin pintar
+ FrameCost cost{}; // T1.3: coste neutral cobrado hasta el final o hasta el rechazo
 };
 // R11: uniform circular rounded fills (central bands + grid16x16), uniform rounded strokes, one active uniform rounded clip plus rectangle clips; DPI=1.
 // Owner-thread synchronous call. No reentry or store mutation by callbacks.
