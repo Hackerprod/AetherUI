@@ -57,7 +57,10 @@ int main(){FrameStore store;assert(store.resize({14,14,1})==FrameStatus::ok);dou
  p::Fill last{{12,12,2,2},{},{0,1,0,1}};
  auto f=prep({clip,fill,p::PushClip{{4,4,1,1},{}},fill,p::PopClip{},fill,p::PopClip{},last});
  assert(s::render(store,f).status==s::Status::ok);assert(get(store).pixels[13*get(store).stride+13*4+3]==255);
- auto saved=get(store);assert(s::render(store,prep({fill,clip,clip,fill,p::PopClip{},p::PopClip{}})).status==s::Status::unsupported);assert(get(store).pixels==saved.pixels);
+ // T4.7: un recorte redondeado dentro de otro ya se aplica; dos recortes iguales recortan lo mismo que uno.
+ assert(s::render(store,prep({fill,clip,fill,p::PopClip{}})).status==s::Status::ok);auto once=get(store);
+ assert(s::render(store,prep({fill,clip,clip,fill,p::PopClip{},p::PopClip{}})).status==s::Status::ok);assert(get(store).pixels==once.pixels);
+ auto saved=once;
  // T4.2, segundo paso: un recorte con radios desiguales ya se aplica; uno cuyos radios no caben se rechaza.
  auto bad=clip;bad.radii.top_left_y=2;assert(s::render(store,prep({fill,bad,fill,p::PopClip{}})).status==s::Status::ok);saved=get(store);
  auto wide=clip;wide.radii.top_left_x=9;assert(s::render(store,prep({fill,wide,fill,p::PopClip{}})).status==s::Status::unsupported);assert(get(store).pixels==saved.pixels);

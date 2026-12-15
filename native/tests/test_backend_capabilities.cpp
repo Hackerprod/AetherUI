@@ -92,8 +92,9 @@ int main() {
   require(cpu.text_shadow_max_offset == 8192, "desplazamiento de sombra de texto");
   require(cpu.rounded_borders, "bordes por lado solidos con radios (T4.2)");
   require(cpu.rounded_shadows, "sombras exteriores con radios (T4.2)");
-  require(!cpu.affine_transforms && !cpu.non_uniform_radii && !cpu.nested_rounded_clips &&
-          !cpu.borders_in_rounded_clip && !cpu.inset_shadows && !cpu.shadows_in_rounded_clip &&
+  require(cpu.nested_rounded_clips && cpu.borders_in_rounded_clip, "recortes redondeados anidados y bordes bajo ellos (T4.7)");
+  require(!cpu.affine_transforms && !cpu.non_uniform_radii &&
+          !cpu.inset_shadows && !cpu.shadows_in_rounded_clip &&
           !cpu.blurred_text_shadows && !cpu.spread_text_shadows, "lo que la CPU no pinta no figura");
   require(resolved::narrow(cpu, cpu) == cpu, "estrechar con ella misma no cambia nada");
 
@@ -124,7 +125,8 @@ int main() {
     require(under.status == s::Status::ok && under.refused == R::none, "radios desiguales bajo recorte redondeado pintados");
   }
   // Un recorte con radios desiguales se aplica (T4.2, segundo paso); sin esa
-  // capacidad, con radios que no caben o dentro de otro recorte curvo, se rechaza.
+  // capacidad o con radios que no caben, se rechaza. Dentro de otro recorte curvo
+  // se aplica desde T4.7 (primer paso); sin esa capacidad, se rechaza.
   {
     const p::Fill fill{{10, 10, 50, 40}, radii(4), {1, 0, 0, 1}};
     const auto r = render({background, p::PushClip{{5, 5, 80, 60}, uneven}, fill, p::PopClip{}}).result;
@@ -133,10 +135,13 @@ int main() {
     refused("recorte desigual sin la capacidad", {p::PushClip{{5, 5, 80, 60}, uneven}, fill, p::PopClip{}}, R::radii, &without);
     p::Radii wide = uneven; wide.top_right_x = 80;
     refused("recorte desigual que no cabe", {p::PushClip{{5, 5, 80, 60}, wide}, fill, p::PopClip{}}, R::radii);
-    refused("recorte desigual anidado", {p::PushClip{{0, 0, 150, 150}, radii(10)}, p::PushClip{{5, 5, 80, 60}, uneven},
-                                         p::PopClip{}, p::PopClip{}}, R::nested_rounded_clip, nullptr, 2);
-    refused("recorte redondeado dentro de uno desigual", {p::PushClip{{5, 5, 80, 60}, uneven}, p::PushClip{{10, 10, 50, 40}, radii(5)},
-                                         p::PopClip{}, p::PopClip{}}, R::nested_rounded_clip, nullptr, 2);
+    painted("recorte desigual anidado", {p::PushClip{{0, 0, 150, 150}, radii(10)}, p::PushClip{{5, 5, 80, 60}, uneven},
+                                         fill, p::PopClip{}, p::PopClip{}}, &cpu);
+    painted("recorte redondeado dentro de uno desigual", {p::PushClip{{5, 5, 80, 60}, uneven}, p::PushClip{{10, 10, 50, 40}, radii(5)},
+                                         fill, p::PopClip{}, p::PopClip{}}, &cpu);
+    auto flat = cpu; flat.nested_rounded_clips = false;
+    refused("recorte desigual anidado sin la capacidad", {p::PushClip{{0, 0, 150, 150}, radii(10)}, p::PushClip{{5, 5, 80, 60}, uneven},
+                                         p::PopClip{}, p::PopClip{}}, R::nested_rounded_clip, &flat, 2);
   }
   // Un degradado con radios desiguales se pinta (T4.2, tercer paso); sin esa
   // capacidad o con radios que no caben, se rechaza.
@@ -155,8 +160,8 @@ int main() {
     refused("degradado desigual que no cabe", {wide}, R::radii);
   }
   refused("radio mayor que media caja", {p::Fill{{10, 10, 50, 40}, radii(30), {1, 0, 0, 1}}}, R::radii);
-  refused("recorte redondeado anidado", {p::PushClip{{10, 10, 100, 100}, radii(10)}, p::PushClip{{20, 20, 50, 50}, radii(5)},
-                                         p::PopClip{}, p::PopClip{}}, R::nested_rounded_clip, nullptr, 2);
+  painted("recorte redondeado anidado", {p::PushClip{{10, 10, 100, 100}, radii(10)}, p::PushClip{{20, 20, 50, 50}, radii(5)},
+                                         p::Fill{{0, 0, 120, 120}, {}, {1, 0, 0, 1}}, p::PopClip{}, p::PopClip{}}, &cpu);
   refused("trazo sin area", {p::Stroke{{10, 10, 0, 40}, {}, 3, {0, 0, 0, 1}}}, R::degenerate_stroke);
   refused("borde punteado", {border(AETHER_BORDER_STYLE_DOTTED, 4)}, R::border_style);
   refused("borde discontinuo finisimo", {border(AETHER_BORDER_STYLE_DASHED, 1.0f / 128)}, R::dashed_border);
@@ -171,8 +176,14 @@ int main() {
     auto wide = b; wide.outer_radii.top_right_x = 1000;
     refused("borde con radios que no caben", {wide}, R::border_radii);
   }
-  refused("borde bajo recorte redondeado", {p::PushClip{{0, 0, 150, 150}, radii(10)}, border(AETHER_BORDER_STYLE_SOLID, 4), p::PopClip{}},
-          R::nested_rounded_clip, nullptr, 2);
+  // Bordes bajo un recorte redondeado (T4.7, primer paso): se pintan; sin la
+  // capacidad, se rechazan.
+  painted("borde bajo recorte redondeado", {p::PushClip{{0, 0, 150, 150}, radii(10)}, border(AETHER_BORDER_STYLE_SOLID, 4), p::PopClip{}}, &cpu);
+  {
+    auto c = cpu; c.borders_in_rounded_clip = false;
+    refused("borde bajo recorte redondeado sin la capacidad", {p::PushClip{{0, 0, 150, 150}, radii(10)}, border(AETHER_BORDER_STYLE_SOLID, 4), p::PopClip{}},
+            R::nested_rounded_clip, &c, 2);
+  }
   {
     auto sh = blur(6); sh.inset = 1;
     refused("sombra interior", {shadow(sh)}, R::shadow_shape);
@@ -257,7 +268,7 @@ int main() {
   // 5. Capacidades mas amplias no amplian la CPU.
   {
     auto c = cpu; c.affine_transforms = true; c.shadow_max_blur = 1000; c.inset_shadows = true;
-    c.border_styles = ~0u; c.nested_rounded_clips = true; c.dpi_mask = 0xff;
+    c.border_styles = ~0u; c.shadows_in_rounded_clip = true; c.dpi_mask = 0xff;
     require(resolved::narrow(cpu, c) == cpu, "la interseccion con algo mas amplio es la CPU");
     refused("transformacion con tabla amplia", {p::PushTransform{{2, 0, 0, 2, 0, 0}}, p::PopTransform{}}, R::transform, &c);
     refused("desenfoque 100 con tabla amplia", {shadow(blur(100))}, R::shadow_blur, &c);

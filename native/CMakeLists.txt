@@ -651,6 +651,21 @@ if(AETHERUI_BUILD_TESTS)
     set_target_properties(aether_elliptic_fill_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.b2-elliptic-fill COMMAND aether_elliptic_fill_test)
 
+    # T4.7: recortes redondeados anidados y bordes bajo un recorte redondeado;
+    # cobertura igual a las muestras del nucleo, sin fugas, tramos = oraculo.
+    add_executable(aether_nested_rounded_clip_test tests/test_nested_rounded_clip.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_nested_rounded_clip_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_nested_rounded_clip_test PRIVATE cxx_std_20)
+    set_target_properties(aether_nested_rounded_clip_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.nested-rounded-clip COMMAND aether_nested_rounded_clip_test)
+
     # T2.3: la tabla plana de mascaras del cuadro devuelve los mismos estados
     # que el arbol al que sustituye (repetidas, limites, cancelacion).
     add_executable(aether_mask_lookup_test tests/test_mask_lookup.cpp
@@ -2848,7 +2863,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
     # `ctest -C Nightly`.
     add_executable(aether_native_surface_span_equivalence_test tests/test_native_surface_span_equivalence.c)
     set_target_properties(aether_native_surface_span_equivalence_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
-    target_compile_definitions(aether_native_surface_span_equivalence_test PRIVATE EXPECTED_STRICT_SCENES=47)
+    target_compile_definitions(aether_native_surface_span_equivalence_test PRIVATE EXPECTED_STRICT_SCENES=48)
     target_link_libraries(aether_native_surface_span_equivalence_test PRIVATE AetherUI::Core Threads::Threads)
     if(NOT MSVC)
         target_compile_options(aether_native_surface_span_equivalence_test PRIVATE -Werror)

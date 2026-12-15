@@ -91,6 +91,10 @@ MUTATIONS = [
      "if(some(hole)&&x>=hole.a&&x<hole.b){x=hole.b;continue;}", "if(some(hole)&&x>=hole.a-1&&x<hole.b){x=hole.b;continue;}", 1),
     ("bordes por lado: pixel mixto tratado como vacio", KERNEL, "if(!all_out)return -2;", "if(!all_out)return -1;", 1),
     ("bordes por lado: lado equivocado", KERNEL, "if(all_in)return s;", "if(all_in)return (s+1)%4;", 1),
+    ("bordes bajo recorte redondeado: el tramo ignora el recorte", KERNEL,
+     "const Span inside=rounded(draw.clip)?clip_central_pixels(draw.clip,y,f):f;", "const Span inside=f;", 1),
+    ("recortes anidados: la banda central solo mira el recorte propio", KERNEL,
+     "for(const CurvedClip* k=&c;k&&some(within);k=k->outer)", "for(const CurvedClip* k=&c;k&&some(within);k=nullptr)", 1),
 ]
 
 # Mutaciones que esta prueba no puede detectar, con su motivo. Se ejecutan igual

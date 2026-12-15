@@ -176,6 +176,14 @@ static const Directed directed[]={
     {"glifos con sombra de texto y recorte",TEXTS,"body{background:#111;color:#fff;font-family:sans-serif;font-size:17px}.o{padding:8px}.a{padding:6px;text-shadow:1px 2px 0 #36c}.b{width:120px;height:20px;overflow:hidden;background:#333;color:#fc0}"},
     {"recorte redondeado sobre relleno, gradiente y glifos","<body><div class='o'><div class='a'><div class='b'></div></div><div class='c'><p>Texto pegado a la esquina del recorte redondeado</p></div><div class='d'></div></div></body>",
         "body{background:#fff;color:#123;font-family:sans-serif;font-size:19px}.o{padding:8px}.a{height:40px;border-radius:14px;overflow:hidden}.b{height:60px;background:#36c}.c{margin-top:6.5px;height:30px;border-radius:15px;overflow:hidden;background:#fc0;line-height:15px}.d{margin-top:6px;height:34.5px;border-radius:12.5px;background:linear-gradient(180deg,#123,#9cf)}"},
+    /* T4.7: recortes redondeados anidados (uniforme dentro de eliptico), borde
+     * solido y discontinuo bajo ellos, texto bajo los dos. El arco inferior
+     * derecho del exterior corta la banda central del interior. */
+    {"recortes redondeados anidados y bordes bajo recorte",
+        "<body><div class='o'><div class='a'><div class='b'><div class='c'><p>Texto bajo dos recortes</p></div><div class='d'></div></div></div></div></body>",
+        "body{background:#fff;color:#123;font-family:sans-serif;font-size:17px}.o{padding:7.5px}.a{height:110px;overflow:hidden;border-radius:30px 8px 60px 4px/18px 26px 70px 12px;background:#eef}"
+        ".b{margin:4.25px 9.5px;height:96px;overflow:hidden;border-radius:14.5px;background:rgba(0,80,200,.25)}.c{height:40px;border:3.5px solid rgba(200,30,30,.8);background:#fc0}"
+        ".d{margin-top:5px;height:30px;border-style:dashed solid;border-width:2.5px 6px;border-color:#090 #36c}"},
     {"traslacion fraccionaria",BOXES,"body{background:#fff}.o{padding:12px}.a{height:20px;background:#36c;transform:translate(3.5px,2.25px)}.b{margin-top:6px;height:20px;border:2px solid #c30;transform:translate(-4.25px,1px)}.c{margin-top:6px;height:22px;background:linear-gradient(90deg,#fc0,#090);transform:translate(.5px,.5px)}.d{margin-top:6px;height:16px;border-style:solid;border-width:2px 5px 3px 7px;border-color:red green blue orange;transform:translate(1.75px,-.75px)}"},
 };
 

@@ -159,7 +159,7 @@ template<class Frame,class Plan> void note_plan(const Frame&,const Plan& plan,co
    h.u(plan.image_bytes);h.u(plan.image_uses);h.u(plan.corner_pixels);h.u(plan.inner_corner_pixels);h.u(plan.clip_corner_pixels);h.u(plan.draws.size());
    for(const auto& d:plan.draws) {
     h.pod(d.rect);h.pod(d.inner);h.pod(d.color);h.u(d.index);h.pod(d.original);h.pod(d.radius);h.pod(d.inner_original);h.pod(d.inner_radius);
-    h.pod(d.clip.original);h.pod(d.clip.radius);h.u(d.clip.elliptic?1:0);if(d.clip.elliptic)h.pod(d.clip.corners);h.u(d.elliptic?1:0);if(d.elliptic)h.pod(d.corners);h.u(d.inner_elliptic?1:0);if(d.inner_elliptic)h.pod(d.inner_corners);h.u(d.shadow?1:0);h.pod(d.source);h.pod(d.excluded);h.pod(d.sigma);
+    for(const auto* k=&d.clip;k;k=k->outer){h.pod(k->original);h.pod(k->radius);h.u(k->elliptic?1:0);if(k->elliptic)h.pod(k->corners);h.u(k->outer?1:0);}h.u(d.elliptic?1:0);if(d.elliptic)h.pod(d.corners);h.u(d.inner_elliptic?1:0);if(d.inner_elliptic)h.pod(d.inner_corners);h.u(d.shadow?1:0);h.pod(d.source);h.pod(d.excluded);h.pod(d.sigma);
     h.u(std::uint64_t(std::int64_t(d.layer_event)));h.pod(d.layer_opacity);h.pod(d.displacement_x);h.pod(d.displacement_y);h.pod(d.gradient_rect);h.pod(d.image_src);
     h.u(d.border?1:0);
     if(d.border) {

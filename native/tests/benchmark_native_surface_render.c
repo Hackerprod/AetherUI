@@ -140,6 +140,10 @@ static const BenchScene scenes[]={
      * cajas de "radios" y "radios_esquina". */
     {"sombras_radio","cajas con sombra desenfocada, sin texto, radio uniforme",0,PLAIN,BASE RADIUS("16px") SHADOWS,NULL},
     {"sombras_esquina","cajas con sombra desenfocada, sin texto, radios distintos por esquina y elipticos",0,PLAIN,BASE RADIUS("24px 6px 16px 2px / 12px 18px 6px 24px") SHADOWS,NULL},
+    /* T4.7: la ventana recorta con radios y, dentro, el panel con los suyos
+     * (texto bajo dos recortes redondeados); las tarjetas llevan borde bajo el
+     * recorte de la ventana. Antes de T4.7 la CPU rechazaba esta escena. */
+    {"recortes_anidados","interfaz con texto, ventana y panel que recortan con radios, tarjetas con borde",1,SHELL("<h1>Panel de control</h1>",CARDS,"<h2>Registro de eventos</h2>" LOG),BASE RADIUS("12px") ".app{overflow:hidden;border-radius:20px}.card{border:1px solid #334155}",NULL},
 };
 typedef struct { const char* name; int css_width,css_height; unsigned quarters; } BenchSize;
 static const BenchSize sizes[]={{"720p",1280,720,4},{"1080p",1920,1080,4},{"4k",1920,1080,8}};

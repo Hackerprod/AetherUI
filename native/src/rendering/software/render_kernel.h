@@ -22,6 +22,7 @@
 #include <cstring>
 #include <array>
 #include <optional>
+#include <deque>
 #include <concepts>
 #include <type_traits>
 namespace aether::rendering::software::render_kernel {
@@ -48,6 +49,8 @@ inline constexpr resolved::BackendCapabilities cpu_capabilities=[]{
  c.non_uniform_strokes=true;        // T4.2, cuarto paso: trazos
  c.rounded_borders=true;            // T4.2, quinto paso: bordes por lado solidos con radios
  c.rounded_shadows=true;            // T4.2, septimo paso: sombras exteriores con radios
+ c.nested_rounded_clips=true;       // T4.7, primer paso: recortes redondeados anidados
+ c.borders_in_rounded_clip=true;    // T4.7, primer paso: bordes bajo recorte redondeado
  c.border_styles=(1u<<AETHER_BORDER_STYLE_SOLID)|(1u<<AETHER_BORDER_STYLE_DASHED);
  c.dashed_min_thickness=1.0/64;c.dashed_max_thickness=8192;c.dashed_max_segments=4096;
  c.shadow_max_extent=8192;c.shadow_max_blur=64;c.shadow_min_blur=1;
@@ -58,8 +61,7 @@ inline constexpr resolved::BackendCapabilities cpu_capabilities=[]{
 // activa sin escribir el rasterizado, la compilacion falla en vez de pintar
 // una aproximacion.
 static_assert(!cpu_capabilities.affine_transforms && !cpu_capabilities.non_uniform_radii &&
- !cpu_capabilities.nested_rounded_clips && !cpu_capabilities.borders_in_rounded_clip &&
- !cpu_capabilities.inset_shadows && !cpu_capabilities.shadows_in_rounded_clip &&
+  !cpu_capabilities.inset_shadows && !cpu_capabilities.shadows_in_rounded_clip &&
  !cpu_capabilities.blurred_text_shadows && !cpu_capabilities.spread_text_shadows,
  "capacidad declarada sin rasterizado en la CPU");
 struct Rect { double l, t, r, b; };
@@ -68,7 +70,12 @@ struct Rect { double l, t, r, b; };
 struct Corners { double x[4]{},y[4]{}; };
 // Recorte curvo: radio circular unico (radius>0) o, desde T4.2, radios por
 // esquina y elipticos (elliptic, corners). Nunca los dos a la vez.
-struct CurvedClip { Rect original{}; double radius{}; bool elliptic{}; Corners corners{}; };
+// T4.7: un recorte redondeado dentro de otro guarda en outer el que lo
+// contiene (con su propia cadena). El recorte efectivo es la interseccion de
+// toda la cadena: un punto esta dentro si esta dentro de cada curva, y un
+// pixel es central si lo es para cada una. outer apunta a FramePlan::curves,
+// que no mueve sus elementos mientras viva el plan.
+struct CurvedClip { Rect original{}; double radius{}; bool elliptic{}; Corners corners{}; const CurvedClip* outer{}; };
 struct ClipState { Rect bounds; CurvedClip curve; };
 template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; prep::Radii inner_corners{}; bool inner_elliptic{}; bool round_shadow{}; rounded_shadow::Radii shadow_radii{}; rounded_shadow::Radii hole_radii{}; };
 inline Rect intersect(Rect a, Rect b) noexcept {
@@ -155,10 +162,13 @@ inline double corners_area(Rect clipped,Rect original,const Corners& c,int x,int
  }
  return (b.r-b.l)*(b.b-b.t)*inside/256;
 }
-inline bool rounded(const CurvedClip& c) noexcept {return c.radius>0||c.elliptic;}
+inline bool rounded(const CurvedClip& c) noexcept {return c.radius>0||c.elliptic||c.outer;}
 inline bool clip_contains(const CurvedClip& c,double x,double y) noexcept {
- if(!c.elliptic) return contains(c.original,c.radius,x,y);
- return contains(c.original,0,x,y) && corner_inside(c.original,c.corners,x,y);
+ for(const CurvedClip* k=&c;k;k=k->outer) {
+  if(!k->elliptic){if(!contains(k->original,k->radius,x,y))return false;}
+  else if(!(contains(k->original,0,x,y) && corner_inside(k->original,k->corners,x,y)))return false;
+ }
+ return true;
 }
 // Figura de un trazo como CurvedClip: radio uniforme o radios por esquina.
 template<class Draw> CurvedClip draw_shape(const Draw& d) noexcept {
@@ -182,9 +192,12 @@ template<class Gradient> void gradient_sample(const Gradient& g,Rect r,double x,
  out[3]=(aa+(ba-aa)*u)*g.opacity;
 }
 inline bool central(Rect b,const CurvedClip& c) noexcept {
- if(c.elliptic) return outside_corners(b,c.original,c.corners);
- return (b.l>=c.original.l+c.radius && b.r<=c.original.r-c.radius) ||
-        (b.t>=c.original.t+c.radius && b.b<=c.original.b-c.radius);
+ for(const CurvedClip* k=&c;k;k=k->outer) {
+  if(k->elliptic){if(!outside_corners(b,k->original,k->corners))return false;}
+  else if(!((b.l>=k->original.l+k->radius && b.r<=k->original.r-k->radius) ||
+            (b.t>=k->original.t+k->radius && b.b<=k->original.b-k->radius)))return false;
+ }
+ return true;
 }
 template<class Draw> double joint_area(const Draw& d,Rect b,std::uint64_t& sampled) noexcept {
  ++sampled;unsigned count=0;
@@ -404,7 +417,9 @@ inline Span corners_central(Rect o,const Corners& c,int y,Span within) noexcept 
  return meet(within,std::ceil(left),std::floor(right));
 }
 inline Span clip_central_pixels(const CurvedClip& c,int y,Span within) noexcept {
- return c.elliptic?corners_central(c.original,c.corners,y,within):central_pixels(c.original,c.radius,y,within);
+ for(const CurvedClip* k=&c;k&&some(within);k=k->outer)
+  within=k->elliptic?corners_central(k->original,k->corners,y,within):central_pixels(k->original,k->radius,y,within);
+ return within;
 }
 // p = src + p*(255-sa), con src ya premultiplicado y src[c] <= sa.
 inline void blend_pixel(std::uint8_t* p,unsigned c0,unsigned c1,unsigned c2,unsigned sa) noexcept {
@@ -546,7 +561,10 @@ inline int band_side(Rect o,Rect in,int x,int y) noexcept {
 // (el oraculo nunca ve un pixel que no se cobro) y deja de tratar el anillo
 // entero como muestreado. El oraculo usa el mismo atajo (band_side), asi
 // que el recuento no depende de la pasada.
-inline std::uint64_t quick_border_pixels(const prep::BorderGroup& g,Rect o,Rect in,Rect r,bool curved) noexcept {
+// T4.7: bajo un recorte redondeado, el interior de banda cuenta solo donde el
+// pixel es central al recorte (clip_central_pixels); el resto pasa al
+// oraculo, que prueba el recorte en cada muestra.
+inline std::uint64_t quick_border_pixels(const prep::BorderGroup& g,Rect o,Rect in,Rect r,bool curved,const CurvedClip& clip=CurvedClip{}) noexcept {
  if(empty(r))return 0;
  const auto oc=corners_of(g.outer_radii),ic=corners_of(g.inner_radii);
  const auto plain=[&](int s){const auto& d=g.sides[s];return !d.present || d.style==AETHER_BORDER_STYLE_SOLID;};
@@ -560,7 +578,8 @@ inline std::uint64_t quick_border_pixels(const prep::BorderGroup& g,Rect o,Rect 
   Span hole=full_pixels(in,y,f);
   if(curved && some(hole))hole=corners_central(in,ic,y,hole);
   quick+=length(hole);
-  const Span band=curved?corners_central(o,oc,y,f):f;
+  Span band=curved?corners_central(o,oc,y,f):f;
+  if(some(band)&&rounded(clip))band=clip_central_pixels(clip,y,band);
   if(!some(band))continue;
   const double top=y,bottom=double(y)+1;
   if(top>=o.t && bottom<=in.t){if(plain(0))quick+=length(meet(band,xl,xr));}
@@ -606,6 +625,10 @@ template<class Storage> struct FramePlan {
  std::uint64_t surface_bytes{};
  std::uint64_t mask_bytes{},glyph_uses{},mask_pixels{},image_bytes{},image_uses{};
  std::uint64_t corner_pixels{},inner_corner_pixels{},clip_corner_pixels{};
+ // T4.7: los recortes redondeados que contienen a otro; CurvedClip::outer
+ // apunta aqui. std::deque no mueve sus elementos al crecer ni al moverse el
+ // plan (la cache y el plan anterior de T2.5 lo mueven, no lo copian).
+ std::deque<CurvedClip> curves;
  FrameCost cost{};
  explicit FramePlan(Storage& storage):lookup(storage.template vector<std::pair<Key,std::shared_ptr<const Mask>>>()),draws(storage.template vector<Draw>()){}
 };
@@ -903,7 +926,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
    } else if(const auto* group=std::get_if<prep::BorderGroup>(&command)) {
     const auto o=translated(group->outer),in=translated(group->inner);
     const auto range=[](Rect r){return std::abs(r.l)<=65536 && std::abs(r.r)<=65536 && std::abs(r.t)<=65536 && std::abs(r.b)<=65536;};
-    if(rounded(curve)) return refuse(Refusal::nested_rounded_clip);
+    if(rounded(curve) && !caps.borders_in_rounded_clip) return refuse(Refusal::nested_rounded_clip);
     const bool curved=!uniform(group->outer_radii) || group->outer_radii.top_left_x!=0 ||
        !uniform(group->inner_radii) || group->inner_radii.top_left_x!=0;
     if(curved) {
@@ -926,9 +949,9 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     }
     const auto r=intersect(current,o);
     if(!empty(r)) {
-     const auto n=pixel_count(r),quick=quick_border_pixels(*group,o,in,r,curved);
+     const auto n=pixel_count(r),quick=quick_border_pixels(*group,o,in,r,curved,curve);
      if(!charge(work,plan.cost,CostKind::border_pixels,n) || !charge(work,plan.cost,CostKind::border_edge_pixels,n-quick))return {Status::limit_exceeded,FrameStatus::ok,index,work};
-     Draw d{r,intersect(current,in),{},index};d.original=o;d.inner_original=in;d.border=group;d.displacement_x=displacement_x;d.displacement_y=displacement_y;
+     Draw d{r,intersect(current,in),{},index};d.original=o;d.inner_original=in;d.border=group;d.displacement_x=displacement_x;d.displacement_y=displacement_y;d.clip=curve;
      if(curved) {
       const auto outer_corners=corners_bound(o,r,corners_of(group->outer_radii));
       const auto inner_corners=empty(d.inner)?0:corners_bound(in,d.inner,corners_of(group->inner_radii));
@@ -1121,7 +1144,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
         (!std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(r)))
       return refuse(Refusal::text_clip);
     }
-    if(curved && rounded(curve)) return refuse(Refusal::nested_rounded_clip);
+    if(curved && rounded(curve) && !caps.nested_rounded_clips) return refuse(Refusal::nested_rounded_clip);
     if(!even) {
      if(!caps.non_uniform_clips || !caps.rounded_clips || !radii_fit(corners_of(clip->radii),clip->rect.width,clip->rect.height))
       return refuse(Refusal::radii);
@@ -1130,8 +1153,12 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
        2*radius>std::min(clip->rect.width,clip->rect.height)))
      return refuse(Refusal::radii);
     clips.push_back({current,curve}); current=intersect(current,translated(clip->rect));
-    if(radius>0) curve={translated(clip->rect),radius};
-    else if(!even) {curve={};curve.original=translated(clip->rect);curve.elliptic=true;curve.corners=corners_of(clip->radii);}
+    // T4.7: dentro de otro recorte redondeado, el nuevo guarda el anterior
+    // (con su cadena) en outer; el plan conserva la copia.
+    const CurvedClip* outer=nullptr;
+    if(curved && rounded(curve)) {plan.curves.push_back(curve);outer=&plan.curves.back();}
+    if(radius>0) {curve={translated(clip->rect),radius};curve.outer=outer;}
+    else if(!even) {curve={};curve.original=translated(clip->rect);curve.elliptic=true;curve.corners=corners_of(clip->radii);curve.outer=outer;}
    } else if(std::holds_alternative<prep::PopClip>(command)) {
     // PreparedFrame guarantees balanced scopes and validated finite payloads.
     current=clips.back().bounds;curve=clips.back().curve;clips.pop_back();
@@ -1147,7 +1174,11 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
   }
   // Charge clip work for each retained draw before any candidate is allocated.
   for(const auto& d:draws) if(rounded(d.clip)) {
-   const auto bound=d.clip.elliptic?corners_bound(d.clip.original,d.rect,d.clip.corners):corner_bound(d.clip.original,d.rect,d.clip.radius);
+   // T4.7: cada curva de la cadena cobra sus cajas de esquina; la suma acota
+   // los pixeles que el oraculo muestrea y el coste de probar cada curva.
+   std::uint64_t bound=0;
+   for(const CurvedClip* k=&d.clip;k;k=k->outer)
+    bound+=k->elliptic?corners_bound(k->original,d.rect,k->corners):corner_bound(k->original,d.rect,k->radius);
    if(!charge(work,plan.cost,CostKind::clip_pixels,pixel_count(d.rect)) || !charge(work,plan.cost,CostKind::clip_corner_samples,bound))
     return {Status::limit_exceeded,FrameStatus::ok,d.index,work};
    clip_corner_pixels+=bound;
@@ -1288,13 +1319,19 @@ inline bool same_border(const prep::BorderGroup* a,const prep::BorderGroup* b) n
  for(std::size_t k=0;k<4;++k)if(a->sides[k].present!=b->sides[k].present||a->sides[k].style!=b->sides[k].style||!same_color(a->sides[k].color,b->sides[k].color))return false;
  return true;
 }
+// T4.7: dos recortes iguales si lo son a lo largo de toda la cadena.
+inline bool same_clip(const CurvedClip* a,const CurvedClip* b) noexcept {
+ for(;a&&b;a=a->outer,b=b->outer)
+  if(!same_rect(a->original,b->original)||a->radius!=b->radius||a->elliptic!=b->elliptic||(a->elliptic&&!same_corners(a->corners,b->corners)))return false;
+ return !a&&!b;
+}
 inline bool same_shadow_radii(const rounded_shadow::Radii& a,const rounded_shadow::Radii& b) noexcept {
  for(int k=0;k<4;++k)if(a.x[k]!=b.x[k]||a.y[k]!=b.y[k])return false;
  return true;
 }
 template<class Mask,class Gradient> bool same_draw(const DrawData<Mask,Gradient>& a,const DrawData<Mask,Gradient>& b) noexcept {
  return same_rect(a.rect,b.rect)&&same_rect(a.inner,b.inner)&&same_color(a.color,b.color)&&same_rect(a.original,b.original)&&a.radius==b.radius&&
-  same_rect(a.inner_original,b.inner_original)&&a.inner_radius==b.inner_radius&&same_rect(a.clip.original,b.clip.original)&&a.clip.radius==b.clip.radius&&a.clip.elliptic==b.clip.elliptic&&(!a.clip.elliptic||same_corners(a.clip.corners,b.clip.corners))&&
+  same_rect(a.inner_original,b.inner_original)&&a.inner_radius==b.inner_radius&&same_clip(&a.clip,&b.clip)&&
   a.shadow==b.shadow&&same_rect(a.source,b.source)&&same_rect(a.excluded,b.excluded)&&a.sigma==b.sigma&&same_border(a.border,b.border)&&
   a.layer_event==b.layer_event&&a.layer_opacity==b.layer_opacity&&a.displacement_x==b.displacement_x&&a.displacement_y==b.displacement_y&&
   a.mask==b.mask&&same_gradient(a.gradient,b.gradient)&&same_rect(a.gradient_rect,b.gradient_rect)&&a.image==b.image&&same_rect(a.image_src,b.image_src)&&
@@ -1669,7 +1706,10 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        // Interior de banda de un lado solido (el mismo predicado que cobra
        // quick_border_pixels): las 256 muestras son de ese lado, asi que se suma
        // su color 256 veces sin buscar el lado de cada muestra.
-       const int band=b.l==x && b.r==double(x)+1 && b.t==y && b.b==double(y)+1 &&
+       // T4.7: un pixel que no es central al recorte redondeado se muestrea
+       // entero y cada muestra prueba el recorte.
+       const bool clipped=rounded(draw.clip) && !central(b,draw.clip);
+       const int band=!clipped && b.l==x && b.r==double(x)+1 && b.t==y && b.b==double(y)+1 &&
           (!curved || some(corners_central(draw.original,outer_corners,y,{x,x+1})))?band_side(draw.original,draw.inner_original,x,y):-1;
        if(band>=0 && (!draw.border->sides[band].present || draw.border->sides[band].style==AETHER_BORDER_STYLE_SOLID)) {
         if(!draw.border->sides[band].present)return Status::ok;
@@ -1678,6 +1718,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        } else
        for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
         const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
+        if(clipped && !clip_contains(draw.clip,px,py))continue;
         int side;
         if(curved) {
          if(!corner_inside(draw.original,outer_corners,px,py))continue;
@@ -1937,8 +1978,11 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         if(curved && some(hole))hole=corners_central(draw.inner_original,corners_of(draw.inner_corners),y,hole);
         const auto& io=draw.inner_original;
         const double sy0=double(y)+(0+.5)*1.0/16,sy1=double(y)+(15+.5)*1.0/16;
+        // T4.7: fuera del tramo central del recorte redondeado, el oraculo.
+        const Span inside=rounded(draw.clip)?clip_central_pixels(draw.clip,y,f):f;
         while(x<f.b) {
          if(some(hole)&&x>=hole.a&&x<hole.b){x=hole.b;continue;}
+         if(!(some(inside)&&x>=inside.a&&x<inside.b)){failure=pixel(x,y);if(failure!=Status::ok)break;++x;continue;}
          const double sx0=double(x)+(0+.5)*1.0/16,sx1=double(x)+(15+.5)*1.0/16;
          int side=-2;
          if((empty(io)||sx1<io.l||sx0>io.r||sy1<io.t||sy0>io.b) &&
