@@ -1,5 +1,6 @@
 #include "general_render.h"
 #include "../display_list_types.h"
+#include "aether/rendering/preparation/public_geometry.hpp"
 #include "../text/shaped_run.h"
 #include "../text/glyph_mask_a8.h"
 #include <algorithm>
@@ -128,16 +129,11 @@ std::optional<p::Error> capture(aether_display_list_t list,Work& w) {
  for(std::size_t i=0;i<source.size();++i) {
   const auto& c=source[i];const auto index=std::int32_t(i),tag=std::int32_t(c.tag);
   std::optional<Command> made;float spacing=0;Reason approximated=Reason::none;
+  // Geometria publica comun a los dos traductores (T1.4).
   switch(c.tag) {
-  case AETHER_PAINT_FILL_ROUNDED_RECT: {const auto& d=c.data.fill_rounded_rect;made=p::Fill{d.rect,d.radii,d.color};break;}
-  case AETHER_PAINT_STROKE_ROUNDED_RECT: {const auto& d=c.data.stroke_rounded_rect;made=p::Stroke{d.rect,d.radii,d.stroke_width,d.color};break;}
-  case AETHER_PAINT_DRAW_BOX_SHADOW: {const auto& d=c.data.draw_box_shadow;made=p::BoxShadow{d.rect,d.radii,d.shadow};break;}
-  case AETHER_PAINT_PUSH_CLIP: {const auto& d=c.data.push_clip;made=p::PushClip{d.rect,d.radii};break;}
-  case AETHER_PAINT_POP_CLIP: made=p::PopClip{};break;
-  case AETHER_PAINT_PUSH_TRANSFORM: made=p::PushTransform{c.data.push_transform.matrix};break;
-  case AETHER_PAINT_POP_TRANSFORM: made=p::PopTransform{};break;
-  case AETHER_PAINT_BEGIN_PAINT_CHUNK: made=p::BeginChunk{c.data.paint_chunk.style_node_id};break;
-  case AETHER_PAINT_END_PAINT_CHUNK: made=p::EndChunk{c.data.paint_chunk.style_node_id};break;
+  AETHER_PUBLIC_GEOMETRY_CASES:
+   p::translate_public_geometry(c,[&made](auto&& command){made=std::move(command);});
+   break;
   case AETHER_PAINT_DRAW_TEXT:
   case AETHER_PAINT_DRAW_TEXT_SHADOW:
   case AETHER_PAINT_DRAW_TEXT_GRADIENT: {

@@ -1,4 +1,5 @@
 #include "aether/rendering/preparation/aether_command_source.hpp"
+#include "aether/rendering/preparation/public_geometry.hpp"
 #include <new>
 #include <utility>
 #include <span>
@@ -33,14 +34,12 @@ CopyResult copy_command(const aether_paint_command_t& source, std::size_t string
   const auto it=std::lower_bound(scroll.begin(),scroll.end(),id,[](const auto& a,auto key){return a.id<key;});
   return it!=scroll.end()&&it->id==id?&*it:nullptr;
  };
+ // Geometria publica comun a los dos traductores (T1.4).
  switch (source.tag) {
- case AETHER_PAINT_FILL_ROUNDED_RECT: {
-  const auto& p = source.data.fill_rounded_rect;
-  return Command{Fill{p.rect, p.radii, p.color}};
- }
- case AETHER_PAINT_STROKE_ROUNDED_RECT: {
-  const auto& p = source.data.stroke_rounded_rect;
-  return Command{Stroke{p.rect, p.radii, p.stroke_width, p.color}};
+ AETHER_PUBLIC_GEOMETRY_CASES: {
+  std::optional<Command> plain;
+  translate_public_geometry(source, [&](auto&& command) { plain.emplace(std::move(command)); });
+  return std::move(*plain);
  }
  case AETHER_PAINT_DRAW_TEXT: {
   const auto& p = source.data.draw_text;
@@ -70,22 +69,6 @@ CopyResult copy_command(const aether_paint_command_t& source, std::size_t string
   return Command{TextShadow{std::string(p.text, *text_length), p.rect,
    std::string(p.font_family, *family_length), p.font_size, p.font_weight,
    p.text_align, p.shadow, p.wrap, std::nullopt}};
- }
- case AETHER_PAINT_PUSH_CLIP: {
-  const auto& p = source.data.push_clip;
-  return Command{PushClip{p.rect, p.radii}};
- }
- case AETHER_PAINT_POP_CLIP: return Command{PopClip{}};
- case AETHER_PAINT_PUSH_TRANSFORM:
-  return Command{PushTransform{source.data.push_transform.matrix}};
- case AETHER_PAINT_POP_TRANSFORM: return Command{PopTransform{}};
- case AETHER_PAINT_BEGIN_PAINT_CHUNK:
-  return Command{BeginChunk{source.data.paint_chunk.style_node_id}};
- case AETHER_PAINT_END_PAINT_CHUNK:
-  return Command{EndChunk{source.data.paint_chunk.style_node_id}};
- case AETHER_PAINT_DRAW_BOX_SHADOW: {
-  const auto& p = source.data.draw_box_shadow;
-  return Command{BoxShadow{p.rect,p.radii,p.shadow}};
  }
  case AETHER_PAINT_FILL_ROUNDED_RECT_GRADIENT: {
   if(!trusted_gradient)return ErrorCode::UNSUPPORTED_TAG;
