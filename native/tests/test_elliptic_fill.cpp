@@ -32,10 +32,17 @@
 //     pintados por separado suman el anillo entero (ni huecos ni solapes en el
 //     reparto), y que en una esquina curva el reparto sigue la diagonal de la
 //     esquina exterior a la interior.
+//  9. (T4.2, sexto paso) que el coste de un borde por lado cobra como muestreados
+//     solo los pixeles que lo son: quick_border_pixels cuenta exactamente los
+//     pixeles enteros que el hueco salta o que son interior de banda de un lado
+//     solido o ausente (contados uno a uno), y en cada uno de esos las 256
+//     muestras son de ese lado, tanto para la pasada por tramos
+//     (uniform_border_owner) como para el oraculo (owner y rounded_border_owner).
 // Mutaciones comprobadas a mano: cambiar el orden de las esquinas, usar el radio
 // horizontal en el eje vertical, o recortar mal el tramo central hacen fallar
 // esta prueba.
 #include "../src/rendering/software/software_renderer.h"
+#include "../src/rendering/software/render_kernel.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -521,6 +528,71 @@ int main() {
       require(result.status == s::Status::unsupported && result.refused == resolved::Refusal::border_radii, "discontinuo con radios rechazado");
     }
     std::printf("bordes por lado: %d grupos y %d rechazados, %d pixeles contra la verdad, error maximo %d de 255, reparto %d\n", groups, group_refused, border_checked, border_worst, partition_worst);
+  }
+  // 9. Coste de los bordes por lado.
+  {
+    namespace k = aether::rendering::software::render_kernel;
+    namespace bm = aether::rendering::software::border_math;
+    int cases = 0; std::uint64_t band_total = 0, hole_total = 0, samples = 0;
+    for (int n = 0; n < 600; ++n) {
+      const bool curved = n % 2 == 1;
+      // Coordenadas en octavos o arbitrarias, grosores a 0, enteros o fraccionarios.
+      const auto coord = [&](float scale) { return n % 3 == 0 ? u(rng) * scale : std::floor(u(rng) * scale * 8) / 8; };
+      const p::Rect outer{coord(300) - 20, coord(200) - 20, 6 + coord(140), 6 + coord(100)};
+      double t[4];
+      for (double& v : t) v = u(rng) < .2f ? 0 : (n % 3 == 0 ? u(rng) * 14 : std::floor(u(rng) * 112) / 8);
+      if (t[1] + t[3] >= outer.width - 1 || t[0] + t[2] >= outer.height - 1) continue;
+      const p::Rect inner{float(outer.x + t[3]), float(outer.y + t[0]), float(outer.width - t[1] - t[3]), float(outer.height - t[0] - t[2])};
+      p::Radii q{};
+      if (curved) {
+        for (float* v : {&q.top_left_x, &q.top_left_y, &q.top_right_x, &q.top_right_y, &q.bottom_right_x, &q.bottom_right_y, &q.bottom_left_x, &q.bottom_left_y})
+          *v = u(rng) < .15f ? 0.f : u(rng) * 50;
+        fit(q, outer.width, outer.height);
+      }
+      const auto less = [](float r, double w) { return float(std::max(0.0, double(r) - w)); };
+      const p::Radii iq{less(q.top_left_x, t[3]), less(q.top_left_y, t[0]), less(q.top_right_x, t[1]), less(q.top_right_y, t[0]),
+                        less(q.bottom_right_x, t[1]), less(q.bottom_right_y, t[2]), less(q.bottom_left_x, t[3]), less(q.bottom_left_y, t[2])};
+      p::BorderGroup g{outer, inner, q, iq, {}};
+      for (auto& side : g.sides)
+        side = {u(rng) < .9f, u(rng) < .2f ? AETHER_BORDER_STYLE_DASHED : AETHER_BORDER_STYLE_SOLID, {u(rng), u(rng), u(rng), .5f + u(rng) / 2}};
+      const k::Rect o = k::rect(g.outer), in = k::rect(g.inner);
+      const auto oc = k::corners_of(q), ic = k::corners_of(iq);
+      if (curved && !k::radii_fit(ic, in.r - in.l, in.b - in.t)) continue; // el plan lo rechaza
+      const k::Rect clip{coord(300) - 30, coord(200) - 30, coord(300) + 60, coord(200) + 60};
+      const auto r = n % 4 == 0 ? o : k::intersect(clip, o);
+      if (k::empty(r)) continue;
+      ++cases;
+      std::uint64_t want = 0;
+      for (int y = int(std::floor(r.t)); y < int(std::ceil(r.b)); ++y)
+        for (int x = int(std::floor(r.l)); x < int(std::ceil(r.r)); ++x) {
+          if (!(x >= r.l && x + 1 <= r.r && y >= r.t && y + 1 <= r.b)) continue;
+          const k::Rect px{double(x), double(y), double(x) + 1, double(y) + 1};
+          if (x >= in.l && x + 1 <= in.r && y >= in.t && y + 1 <= in.b && (!curved || k::outside_corners(px, in, ic))) { ++want; ++hole_total; continue; }
+          const int side = k::band_side(o, in, x, y);
+          if (side < 0 || (curved && !k::outside_corners(px, o, oc))) continue;
+          if (g.sides[side].present && g.sides[side].style != AETHER_BORDER_STYLE_SOLID) continue;
+          ++want; ++band_total;
+          const double sx0 = x + .5 / 16, sx1 = x + 15.5 / 16, sy0 = y + .5 / 16, sy1 = y + 15.5 / 16;
+          require(sx1 < in.l || sx0 > in.r || sy1 < in.t || sy0 > in.b, "interior de banda fuera de la caja interior");
+          require(k::uniform_border_owner(g, sx0, sx1, sy0, sy1) == side, "tramos: las 256 muestras son del lado de la banda");
+          for (int a = 0; a < 16; ++a)
+            for (int b = 0; b < 16; ++b) {
+              const double sx = x + (b + .5) / 16, sy = y + (a + .5) / 16;
+              ++samples;
+              if (curved) {
+                require(k::corner_inside(o, oc, sx, sy), "oraculo: la muestra esta dentro de la figura exterior");
+                require(k::rounded_border_owner(g, ic, sx, sy) == side, "oraculo: la muestra es del lado de la banda");
+              } else require(bm::owner(g, sx, sy) == side, "oraculo: la muestra es del lado de la banda");
+            }
+        }
+      if (k::quick_border_pixels(g, o, in, r, curved) != want) {
+        std::fprintf(stderr, "FAIL coste de borde %d: cuenta %llu, uno a uno %llu\n", n, (unsigned long long)k::quick_border_pixels(g, o, in, r, curved), (unsigned long long)want);
+        ++failures;
+      }
+    }
+    require(cases > 200 && band_total > 10000 && hole_total > 10000, "hay bandas y huecos de sobra");
+    std::printf("coste de bordes por lado: %d grupos, %llu pixeles de banda y %llu de hueco contados uno a uno, %llu muestras del lado esperado\n",
+                cases, (unsigned long long)band_total, (unsigned long long)hole_total, (unsigned long long)samples);
   }
   if (failures) { std::fprintf(stderr, "%d fallos\n", failures); return 1; }
   std::printf("ok relleno eliptico\n");

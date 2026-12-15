@@ -95,10 +95,13 @@ static double scale_px(int frame) {return 8.0+0.125*(double)(((frame%SCALE_STEPS
 #define RADIUS(r) ".logo,.nav,.top,.card,.panel{border-radius:" r "}.bar{border-radius:4px}" /* el panel recorta (overflow:hidden) con esos radios */
 #define GRADIENTS ".top,.card{background:linear-gradient(90deg,#4f46e5,#06b6d4)}.logo,.nav,.panel{background:linear-gradient(160deg,#818cf8,#4f46e5 60%,#0f172a)}"
 #define BORDERS ".logo,.nav,.top,.card,.panel{border:2px solid #334155}"
-/* Solo logo, menu y tarjetas: con la cabecera y el panel el modelo de coste de
- * los bordes por lado (1024 por pixel del anillo) pasa del tope a 1080p, tambien
- * con esquinas rectas. */
-#define SIDES ".logo,.nav,.card{border-top:4px solid #4f46e5;border-right:1px solid #94a3b8;border-bottom:3px solid #0f172a;border-left:2px solid #06b6d4}"
+/* Solo logo, menu y tarjetas: cuando se escribio, con la cabecera y el panel el
+ * modelo de coste de los bordes por lado (1024 por pixel del anillo) pasaba del
+ * tope a 1080p, tambien con esquinas rectas. SIDES_ALL pone los mismos bordes en
+ * las cinco clases; se pinta desde que solo se cobran los pixeles muestreados. */
+#define SIDE_RULE "{border-top:4px solid #4f46e5;border-right:1px solid #94a3b8;border-bottom:3px solid #0f172a;border-left:2px solid #06b6d4}"
+#define SIDES ".logo,.nav,.card" SIDE_RULE
+#define SIDES_ALL ".logo,.nav,.top,.card,.panel" SIDE_RULE
 static const BenchScene scenes[]={
     {"planos","cajas de color sin texto",0,
         "<body><div class='app'><div class='side'><div class='logo'></div><div class='nav'></div><div class='nav'></div><div class='nav on'></div><div class='nav'></div></div><div class='main'><div class='top'></div><div class='grid'><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div></div><div class='panel'></div></div></div></body>",
@@ -130,6 +133,8 @@ static const BenchScene scenes[]={
     {"bordes_esquina","bordes de un color sin texto, radios distintos por esquina y elipticos",0,PLAIN,BASE RADIUS("24px 6px 16px 2px / 12px 18px 6px 24px") BORDERS,NULL},
     {"bordes_lados","bordes de color y grosor distintos por lado sin texto, esquinas rectas",0,PLAIN,BASE SIDES,NULL},
     {"bordes_lados_esquina","bordes de color y grosor distintos por lado sin texto, radios distintos por esquina y elipticos",0,PLAIN,BASE RADIUS("24px 6px 16px 2px / 12px 18px 6px 24px") SIDES,NULL},
+    {"bordes_lados_todas","bordes de color y grosor distintos por lado en las cinco clases de caja, sin texto, esquinas rectas",0,PLAIN,BASE SIDES_ALL,NULL},
+    {"bordes_lados_todas_esquina","bordes por lado en las cinco clases de caja, sin texto, radios distintos por esquina y elipticos",0,PLAIN,BASE RADIUS("24px 6px 16px 2px / 12px 18px 6px 24px") SIDES_ALL,NULL},
 };
 typedef struct { const char* name; int css_width,css_height; unsigned quarters; } BenchSize;
 static const BenchSize sizes[]={{"720p",1280,720,4},{"1080p",1920,1080,4},{"4k",1920,1080,8}};

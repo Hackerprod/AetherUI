@@ -515,6 +515,58 @@ inline int rounded_border_owner(const prep::BorderGroup& g,const Corners& inner,
  if(next<previous)return border_math::edge(b[k],a[k],x,y)>=0?next:previous;
  return border_math::edge(a[k],b[k],x,y)>=0?previous:next;
 }
+// Lado cuyo interior de banda contiene el pixel entero [x,x+1)x[y,y+1), o -1:
+// banda superior o inferior entre las verticales de la caja interior, banda
+// izquierda o derecha entre sus horizontales. Ahi las diagonales de las
+// esquinas no cortan, asi que las 256 muestras son de ese lado.
+inline int band_side(Rect o,Rect in,int x,int y) noexcept {
+ const double l=x,r=double(x)+1,t=y,b=double(y)+1;
+ if(l>=in.l && r<=in.r) {
+  if(t>=o.t && b<=in.t)return 0;
+  if(t>=in.b && b<=o.b)return 2;
+ }
+ if(t>=in.t && b<=in.b) {
+  if(l>=o.l && r<=in.l)return 3;
+  if(l>=in.r && r<=o.r)return 1;
+ }
+ return -1;
+}
+// Pixeles de r que la pasada de pintado de un BorderGroup resuelve sin el
+// oraculo: los del hueco que salta y los del interior de la banda de un lado
+// solido (o ausente). Interior de banda: fuera de la caja interior en sentido
+// estricto, sin tocar las cajas de esquina exteriores si hay radios, y entre
+// las prolongaciones de la caja interior, donde las diagonales de las
+// esquinas no cortan; ahi uniform_border_owner da ese lado para las 256
+// muestras. Cobrar solo el resto como border_edge_pixels mantiene la cota
+// (el oraculo nunca ve un pixel que no se cobro) y deja de tratar el anillo
+// entero como muestreado. El oraculo usa el mismo atajo (band_side), asi
+// que el recuento no depende de la pasada.
+inline std::uint64_t quick_border_pixels(const prep::BorderGroup& g,Rect o,Rect in,Rect r,bool curved) noexcept {
+ if(empty(r))return 0;
+ const auto oc=corners_of(g.outer_radii),ic=corners_of(g.inner_radii);
+ const auto plain=[&](int s){const auto& d=g.sides[s];return !d.present || d.style==AETHER_BORDER_STYLE_SOLID;};
+ const auto length=[](Span s){return some(s)?std::uint64_t(s.b-s.a):std::uint64_t(0);};
+ const Span whole{int(std::floor(r.l)),int(std::ceil(r.r))};
+ const double xl=std::ceil(in.l),xr=std::floor(in.r);
+ std::uint64_t quick=0;
+ for(int y=int(std::floor(r.t)),end=int(std::ceil(r.b));y<end;++y) {
+  const Span f=full_pixels(r,y,whole);
+  if(!some(f))continue;
+  Span hole=full_pixels(in,y,f);
+  if(curved && some(hole))hole=corners_central(in,ic,y,hole);
+  quick+=length(hole);
+  const Span band=curved?corners_central(o,oc,y,f):f;
+  if(!some(band))continue;
+  const double top=y,bottom=double(y)+1;
+  if(top>=o.t && bottom<=in.t){if(plain(0))quick+=length(meet(band,xl,xr));}
+  else if(top>=in.b && bottom<=o.b){if(plain(2))quick+=length(meet(band,xl,xr));}
+  else if(top>=in.t && bottom<=in.b) {
+   if(plain(3))quick+=length(meet(band,std::ceil(o.l),std::floor(in.l)));
+   if(plain(1))quick+=length(meet(band,std::ceil(in.r),std::floor(o.r)));
+  }
+ }
+ return quick;
+}
 // Lo que la primera pasada deja listo para pintar. `draws` es la lista de
 // dibujo del backend de software: geometria ya recortada, en pixeles de
 // dispositivo y en orden de pintado. El resto son las cuentas del cuadro.
@@ -869,11 +921,8 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     }
     const auto r=intersect(current,o);
     if(!empty(r)) {
-     const auto clipped_inner=intersect(r,in);
-     const auto whole_width=std::max(0.0,std::floor(clipped_inner.r)-std::ceil(clipped_inner.l));
-     const auto whole_height=std::max(0.0,std::floor(clipped_inner.b)-std::ceil(clipped_inner.t));
-     const auto n=pixel_count(r),inside=std::uint64_t(whole_width)*std::uint64_t(whole_height);
-     if(!charge(work,plan.cost,CostKind::border_pixels,n) || !charge(work,plan.cost,CostKind::border_edge_pixels,n-inside))return {Status::limit_exceeded,FrameStatus::ok,index,work};
+     const auto n=pixel_count(r),quick=quick_border_pixels(*group,o,in,r,curved);
+     if(!charge(work,plan.cost,CostKind::border_pixels,n) || !charge(work,plan.cost,CostKind::border_edge_pixels,n-quick))return {Status::limit_exceeded,FrameStatus::ok,index,work};
      Draw d{r,intersect(current,in),{},index};d.original=o;d.inner_original=in;d.border=group;d.displacement_x=displacement_x;d.displacement_y=displacement_y;
      if(curved) {
       const auto outer_corners=corners_bound(o,r,corners_of(group->outer_radii));
@@ -1573,6 +1622,16 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        if(b.l>=draw.inner_original.l && b.r<=draw.inner_original.r && b.t>=draw.inner_original.t && b.b<=draw.inner_original.b &&
           (!curved || outside_corners(b,draw.inner_original,inner_corners)))return Status::ok;
        double sums[4]{};
+       // Interior de banda de un lado solido (el mismo predicado que cobra
+       // quick_border_pixels): las 256 muestras son de ese lado, asi que se suma
+       // su color 256 veces sin buscar el lado de cada muestra.
+       const int band=b.l==x && b.r==double(x)+1 && b.t==y && b.b==double(y)+1 &&
+          (!curved || some(corners_central(draw.original,outer_corners,y,{x,x+1})))?band_side(draw.original,draw.inner_original,x,y):-1;
+       if(band>=0 && (!draw.border->sides[band].present || draw.border->sides[band].style==AETHER_BORDER_STYLE_SOLID)) {
+        if(!draw.border->sides[band].present)return Status::ok;
+        const auto& s=draw.border->sides[band];
+        for(int k=0;k<256;++k){const double a=s.color.a;sums[0]+=s.color.b*a;sums[1]+=s.color.g*a;sums[2]+=s.color.r*a;sums[3]+=a;}
+       } else
        for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
         const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
         int side;

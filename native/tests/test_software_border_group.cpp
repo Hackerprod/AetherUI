@@ -41,7 +41,9 @@ int main(){FrameStore store;assert(store.resize({14,14,1})==FrameStatus::ok);dou
  auto tiny=g;tiny.inner.y=tiny.outer.y;assert(s::render(store,prep({tiny})).status==s::Status::ok);
  Cancel total(99999);assert(s::render(store,f,&total).status==s::Status::ok);saved=get(store);for(int j=1;j<=total.count;++j){Cancel c(j);assert(s::render(store,f,&c).status==s::Status::cancelled);assert(get(store).pixels==saved.pixels);}
  bool fail=false;FrameStore oom([&]{if(fail)throw std::bad_alloc{};});assert(oom.resize({14,14,1})==FrameStatus::ok);assert(s::render(oom,f).status==s::Status::ok);saved=get(oom);fail=true;assert(s::render(oom,f).status==s::Status::allocation_failed);fail=false;assert(get(oom).pixels==saved.pixels);
- assert(s::render(store,prep(std::vector<p::Command>(2000,g))).status==s::Status::limit_exceeded);
+ // Desde que solo se cobran como muestreados los pixeles que lo son, cada copia
+ // cuesta unas 20.600 unidades: 4000 copias pasan de los 50 millones.
+ assert(s::render(store,prep(std::vector<p::Command>(4000,g))).status==s::Status::limit_exceeded);
  auto sub=g;sub.inner.y=std::nextafter(sub.outer.y,2.f);sub.sides[0].style=AETHER_BORDER_STYLE_DASHED;assert(s::render(store,prep({sub})).status==s::Status::unsupported);
  auto limit=g;limit.outer={0,0,100,9000};limit.inner={2,8192,96,800};limit.sides[0].style=AETHER_BORDER_STYLE_DASHED;
  assert(s::render(store,prep({limit})).status==s::Status::ok);limit.inner.y=8193;assert(s::render(store,prep({limit})).status==s::Status::unsupported);
