@@ -42,6 +42,7 @@ inline constexpr resolved::BackendCapabilities cpu_capabilities=[]{
  c.rounded_shapes=true;c.rounded_clips=true;
  c.non_uniform_fills=true;          // T4.2, primer paso: rellenos de color
  c.non_uniform_clips=true;          // T4.2, segundo paso: recortes
+ c.non_uniform_gradients=true;      // T4.2, tercer paso: degradados
  c.border_styles=(1u<<AETHER_BORDER_STYLE_SOLID)|(1u<<AETHER_BORDER_STYLE_DASHED);
  c.dashed_min_thickness=1.0/64;c.dashed_max_thickness=8192;c.dashed_max_segments=4096;
  c.shadow_max_extent=8192;c.shadow_max_blur=64;c.shadow_min_blur=1;
@@ -154,6 +155,12 @@ inline bool clip_contains(const CurvedClip& c,double x,double y) noexcept {
  if(!c.elliptic) return contains(c.original,c.radius,x,y);
  return contains(c.original,0,x,y) && corner_inside(c.original,c.corners,x,y);
 }
+// Figura de un trazo como CurvedClip: radio uniforme o radios por esquina.
+template<class Draw> CurvedClip draw_shape(const Draw& d) noexcept {
+ CurvedClip c{d.original,d.radius};
+ if(d.elliptic){c.radius=0;c.elliptic=true;c.corners=corners_of(d.corners);}
+ return c;
+}
 // Evaluate the immutable ramp in its own coordinate system, not the clipped
 // coverage rectangle. upper_bound picks the LAST coincident stop at a hard edge.
 template<class Gradient> void gradient_sample(const Gradient& g,Rect r,double x,double y,double* out) noexcept {
@@ -215,13 +222,13 @@ template<class Gradient> struct GradientAxis {
 // rango-t del píxel. El color es afín sobre el píxel en ese caso, así que
 // una muestra en el centro iguala la media de 256 (salvo ~1e-14).
 template<class Gradient> bool gradient_pixel_interior(
-    Rect r,Rect original,double radius,const CurvedClip& clip,
+    Rect r,const CurvedClip& shape,const CurvedClip& clip,
     const Gradient& g,Rect gradient_rect,int x,int y) noexcept {
  // (1) Píxel totalmente dentro de r.
  if(double(x)<r.l || double(x)+1>r.r || double(y)<r.t || double(y)+1>r.b) return false;
  // (2) Radio 0 o banda central de o; clip 0 o banda central del clip.
  const Rect b{double(x),double(y),double(x)+1,double(y)+1};
- if(radius!=0 && !central(b,CurvedClip{original,radius})) return false;
+ if(rounded(shape) && !central(b,shape)) return false;
  if(rounded(clip) && !central(b,clip)) return false;
  // (3) Ninguna parada estrictamente dentro del rango-t del píxel.
  // t es afín: el rango sobre el píxel está en dos esquinas opuestas.
@@ -442,9 +449,11 @@ template<class Gradient> int gradient_blocked(const GradientAxis<Gradient>& axis
  return m;
 }
 // Tramo de la fila y que cumple las partes (1) y (2) del predicado de gradiente.
-inline Span gradient_span(Rect r,Rect original,double radius,const CurvedClip& clip,int y,Span within) noexcept {
+// La figura del degradado va como un CurvedClip: radio uniforme o, con
+// elliptic, radios por esquina (T4.2, tercer paso).
+inline Span gradient_span(Rect r,const CurvedClip& shape,const CurvedClip& clip,int y,Span within) noexcept {
  Span s=full_pixels(r,y,within);
- if(some(s)&&radius!=0)s=central_pixels(original,radius,y,s);
+ if(some(s)&&rounded(shape))s=clip_central_pixels(shape,y,s);
  if(some(s)&&rounded(clip))s=clip_central_pixels(clip,y,s);
  return s;
 }
@@ -635,11 +644,18 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
    } else if(std::holds_alternative<prep::EndOpacity>(command)) {
     --layer_depth;Draw d{};d.index=index;d.layer_event=-1;draws.push_back(d);
    } else if(const auto* fill=std::get_if<Gradient>(&command)) {
-    const double radius=fill->radii.top_left_x;
-    if(!uniform(fill->radii) || (radius>0 &&
-       (!caps.rounded_shapes || fill->rect.width<=0 || fill->rect.height<=0 || 2*radius>std::min(fill->rect.width,fill->rect.height))))
+    const bool even=uniform(fill->radii);
+    const double radius=even?fill->radii.top_left_x:0;
+    if(!even) {
+     // T4.2, tercer paso: degradado con radios por esquina o elipticos.
+     if(!caps.non_uniform_gradients || !caps.rounded_shapes || !radii_fit(corners_of(fill->radii),fill->rect.width,fill->rect.height))
+      return refuse(Refusal::radii);
+    } else if(radius>0 &&
+       (!caps.rounded_shapes || fill->rect.width<=0 || fill->rect.height<=0 || 2*radius>std::min(fill->rect.width,fill->rect.height)))
      return refuse(Refusal::radii);
     const auto original=translated(fill->rect),r=intersect(current,original);
+    CurvedClip shape{original,radius};
+    if(!even){shape.elliptic=true;shape.corners=corners_of(fill->radii);}
     // Ciclo 03 (§2.2, §2.6): interior 1 muestra, borde 256. El cargo usa
     // el mismo predicado que el bucle raster y se calcula antes de la
     // asignación del candidato, como hoy: interior×1 + borde×2048.
@@ -650,7 +666,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      const int y0=int(std::floor(r.t)),y1=int(std::ceil(r.b));
      if(!spans) {
       for(int y=y0;y<y1;++y) for(int x=x0;x<x1;++x)
-       if(gradient_pixel_interior(r,original,radius,curve,*fill,gradient_rect,x,y))++interior;
+       if(gradient_pixel_interior(r,shape,curve,*fill,gradient_rect,x,y))++interior;
        else ++border;
      } else {
       // Mismo recuento que el oraculo, por tramos: interior = tramo (1)(2) menos
@@ -659,7 +675,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
       const std::uint64_t columns=x1>x0?std::uint64_t(x1-x0):0;
       for(int y=y0;y<y1;++y) {
        std::uint64_t row=0;
-       const Span s=gradient_span(r,original,radius,curve,y,{x0,x1});
+       const Span s=gradient_span(r,shape,curve,y,{x0,x1});
        if(some(s)) {
         Span blocked[16];const int n=gradient_blocked(axis,y,s,blocked,16);
         if(n<0){for(int x=s.a;x<s.b;++x)if(axis.stop_free(x,y))++row;}
@@ -672,6 +688,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     if(!charge(work,plan.cost,CostKind::gradient_pixels,interior)||!charge(work,plan.cost,CostKind::gradient_edge_pixels,border))return {Status::limit_exceeded,FrameStatus::ok,index,work};
     if(!empty(r)) {
      Draw d{};d.rect=r;d.index=index;d.original=original;d.radius=radius;d.clip=curve;
+     if(!even){d.corners=fill->radii;d.elliptic=true;}
      d.gradient=fill;d.gradient_rect=gradient_rect;draws.push_back(d);
     }
    } else if(const auto* fill=std::get_if<prep::Fill>(&command); fill && !uniform(fill->radii)) {
@@ -1417,13 +1434,14 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        // píxel, así que una muestra en el centro iguala la media de 256.
        // El mismo predicado que el pre-paso de cargo. El píxel interior
        // es 1x1 completo, así que scale es 1/256 y sums*scale es la muestra.
-       if(gradient_pixel_interior(draw.rect,draw.original,draw.radius,draw.clip,
+       const CurvedClip shape=draw_shape(draw);
+       if(gradient_pixel_interior(draw.rect,shape,draw.clip,
                                   *draw.gradient,draw.gradient_rect,x,y)) {
         double sample[4];gradient_sample(*draw.gradient,draw.gradient_rect,x+.5,y+.5,sample);
         for(int c=0;c<4;++c)sums[c]=sample[c]*256;
        } else for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx) {
         const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
-        if(!contains(draw.original,draw.radius,px,py) ||
+        if(!clip_contains(shape,px,py) ||
            (rounded(draw.clip)&&!clip_contains(draw.clip,px,py)))continue;
         double sample[4];gradient_sample(*draw.gradient,draw.gradient_rect,px,py,sample);
         for(int c=0;c<4;++c)sums[c]+=sample[c];
@@ -1622,7 +1640,8 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        }
       } else if(draw.gradient) {
        // Gradiente: pixeles interiores (una muestra en el centro) por tramos.
-       const Span s=gradient_span(r,draw.original,draw.radius,draw.clip,y,whole);
+       const CurvedClip shape=draw_shape(draw);
+       const Span s=gradient_span(r,shape,draw.clip,y,whole);
        const GradientAxis<Gradient> axis(*draw.gradient,draw.gradient_rect);
        Span blocked[17];const int n=some(s)?gradient_blocked(axis,y,s,blocked,16):0;
        // Pixel de borde (esquina, canto fraccionario o parada dentro del pixel):
@@ -1637,7 +1656,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         double column_sample[16][4];unsigned column_known_bits=0;
         for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx) {
          const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
-         if(!contains(draw.original,draw.radius,px,py) ||
+         if(!clip_contains(shape,px,py) ||
             (rounded(draw.clip)&&!clip_contains(draw.clip,px,py)))continue;
          const double* sample;
          if(vertical) {

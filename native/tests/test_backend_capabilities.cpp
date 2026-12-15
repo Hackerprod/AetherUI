@@ -84,6 +84,7 @@ int main() {
   require(cpu.rounded_shapes && cpu.rounded_clips, "figuras y recortes redondeados");
   require(cpu.non_uniform_fills, "rellenos de color con radios por esquina o elipticos (T4.2)");
   require(cpu.non_uniform_clips, "recortes con radios por esquina o elipticos (T4.2)");
+  require(cpu.non_uniform_gradients, "degradados con radios por esquina o elipticos (T4.2)");
   require(cpu.border_styles == ((1u << AETHER_BORDER_STYLE_SOLID) | (1u << AETHER_BORDER_STYLE_DASHED)), "bordes solido y discontinuo");
   require(cpu.dashed_min_thickness == 1.0 / 64 && cpu.dashed_max_thickness == 8192 && cpu.dashed_max_segments == 4096, "limites del discontinuo");
   require(cpu.shadow_max_extent == 8192 && cpu.shadow_max_blur == 64 && cpu.shadow_min_blur == 1, "limites de sombra");
@@ -125,6 +126,22 @@ int main() {
                                          p::PopClip{}, p::PopClip{}}, R::nested_rounded_clip, nullptr, 2);
     refused("recorte redondeado dentro de uno desigual", {p::PushClip{{5, 5, 80, 60}, uneven}, p::PushClip{{10, 10, 50, 40}, radii(5)},
                                          p::PopClip{}, p::PopClip{}}, R::nested_rounded_clip, nullptr, 2);
+  }
+  // Un degradado con radios desiguales se pinta (T4.2, tercer paso); sin esa
+  // capacidad o con radios que no caben, se rechaza.
+  {
+    p::LinearGradientFill g{};
+    g.rect = {10, 10, 50, 40}; g.gradient_rect = g.rect; g.radii = uneven;
+    g.direction_x = 0; g.direction_y = 1; g.opacity = 1;
+    g.stops = {{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}};
+    const auto r = render({background, g}).result;
+    require(r.status == s::Status::ok && r.refused == R::none, "degradado con radios desiguales pintado");
+    const auto under = render({background, p::PushClip{{5, 5, 80, 60}, uneven}, g, p::PopClip{}}).result;
+    require(under.status == s::Status::ok && under.refused == R::none, "degradado desigual bajo recorte desigual pintado");
+    auto without = cpu; without.non_uniform_gradients = false;
+    refused("degradado desigual sin la capacidad", {g}, R::radii, &without);
+    auto wide = g; wide.radii.top_right_x = 45;
+    refused("degradado desigual que no cabe", {wide}, R::radii);
   }
   refused("radio mayor que media caja", {p::Fill{{10, 10, 50, 40}, radii(30), {1, 0, 0, 1}}}, R::radii);
   refused("recorte redondeado anidado", {p::PushClip{{10, 10, 100, 100}, radii(10)}, p::PushClip{{20, 20, 50, 50}, radii(5)},

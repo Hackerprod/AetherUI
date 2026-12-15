@@ -15,6 +15,11 @@
 //     uniforme, uniforme bajo eliptico, eliptico bajo eliptico, degradado y
 //     sombra rectangular bajo eliptico) dan los mismos bytes por tramos y por
 //     oraculo, y la cobertura de la interseccion contra la verdad.
+//  6. (T4.2, tercer paso) que un degradado con radios por esquina da los mismos
+//     bytes por tramos y por oraculo en 200 degradados al azar (direccion,
+//     paradas duras, transparencia, solo o bajo un recorte uniforme o
+//     eliptico), y que su cobertura es la de la forma: un degradado de un solo
+//     color opaco contra la verdad.
 // Mutaciones comprobadas a mano: cambiar el orden de las esquinas, usar el radio
 // horizontal en el eje vertical, o recortar mal el tramo central hacen fallar
 // esta prueba.
@@ -216,6 +221,83 @@ int main() {
       require(img[(std::size_t(10) * W + 14) * 4] == 255 && img[(std::size_t(10) * W + 14) * 4 + 1] == 255, "degradado recortado en la esquina");
     }
     std::printf("recortes: 200 recortes y %d figuras dentro, %d pixeles contra la verdad, error maximo %d de 255\n", mixed, clip_checked, clip_worst);
+  }
+  // 6. Degradados con radios por esquina.
+  {
+    const auto radii_for = [&](const p::Rect& rect) {
+      p::Radii q{};
+      for (float* v : {&q.top_left_x, &q.top_left_y, &q.top_right_x, &q.top_right_y, &q.bottom_right_x, &q.bottom_right_y, &q.bottom_left_x, &q.bottom_left_y})
+        *v = u(rng) < .2f ? 0.f : u(rng) * 60;
+      fit(q, rect.width, rect.height);
+      if (q.top_left_x == q.top_right_x && q.top_left_x == q.bottom_left_x && q.top_left_y == q.top_left_x) q.top_left_x *= .5f;
+      return q;
+    };
+    const auto rect_for = [&] {
+      return p::Rect{float(std::floor(u(rng) * 400) / 8 - 10), float(std::floor(u(rng) * 300) / 8 - 8), 20 + u(rng) * 110, 16 + u(rng) * 90};
+    };
+    const auto gradient_for = [&](const p::Rect& rect, const p::Radii& q, int n) {
+      p::LinearGradientFill g{};
+      g.rect = rect; g.radii = q; g.opacity = n % 5 == 0 ? .7f : 1;
+      g.gradient_rect = rect;
+      // Direcciones alineadas (vertical, horizontal) y oblicuas.
+      const int kind = n % 4;
+      double dx = kind == 0 ? 0 : kind == 1 ? 1 : u(rng) * 2 - 1, dy = kind == 0 ? 1 : kind == 1 ? 0 : u(rng) * 2 - 1;
+      if (kind >= 2 && std::abs(dx) + std::abs(dy) < .1) dx = .6, dy = .8;
+      const double len = std::sqrt(dx * dx + dy * dy);
+      g.direction_x = float(dx / len); g.direction_y = float(dy / len);
+      const float mid = .2f + .6f * u(rng);
+      g.stops = {{0, {u(rng), u(rng), u(rng), 1}}, {mid, {u(rng), u(rng), u(rng), n % 3 ? 1.f : .4f}}};
+      if (n % 2) g.stops.push_back({mid, {u(rng), u(rng), u(rng), 1}});  // parada dura
+      g.stops.push_back({1, {u(rng), u(rng), u(rng), 1}});
+      return g;
+    };
+    int grads = 0, grad_checked = 0, grad_worst = 0;
+    for (int n = 0; n < 200; ++n) {
+      const p::Rect rect = rect_for();
+      const p::Radii q = radii_for(rect);
+      const auto g = gradient_for(rect, q, n);
+      std::vector<p::Command> list{white};
+      const int under = n % 3;  // 0 solo, 1 bajo recorte uniforme, 2 bajo recorte eliptico
+      if (under) {
+        const p::Rect c = rect_for();
+        p::Radii cq = radii_for(c);
+        if (under == 1) { const float r = std::min(c.width, c.height) * .5f * u(rng); cq = {r, r, r, r, r, r, r, r}; }
+        list.push_back(p::PushClip{c, cq});
+      }
+      list.push_back(g);
+      if (under) list.push_back(p::PopClip{});
+      if (paint(list, false) != paint(list, true)) { std::fprintf(stderr, "FAIL degradado %d (recorte %d): tramos y oraculo difieren\n", n, under); ++failures; }
+      ++grads;
+      if (n % 5 == 0) {
+        // Un solo color negro opaco: la cobertura es la de la forma.
+        p::LinearGradientFill black = g;
+        black.opacity = 1; black.stops = {{0, {0, 0, 0, 1}}, {1, {0, 0, 0, 1}}};
+        const auto img = paint({white, black}, false);
+        const Shape truth_shape(rect, q);
+        const int x0 = std::max(0, int(std::floor(rect.x))), x1 = std::min(W, int(std::ceil(rect.x + rect.width)));
+        const int y0 = std::max(0, int(std::floor(rect.y))), y1 = std::min(H, int(std::ceil(rect.y + rect.height)));
+        for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) {
+          const double expect = 255 * (1 - truth(truth_shape, x, y, nullptr, 64));
+          const int got = img[(std::size_t(y) * W + x) * 4];
+          const int e = int(std::lround(std::abs(got - expect)));
+          grad_worst = std::max(grad_worst, e);
+          if (e > 25) { std::fprintf(stderr, "FAIL degradado %d pixel %d,%d: %d frente a %.1f\n", n, x, y, got, expect); ++failures; }
+          ++grad_checked;
+        }
+      }
+    }
+    // Fuera de la esquina recortada no se pinta: con radio 40 arriba a la izquierda
+    // el pixel 1,1 del degradado queda blanco y el centro no.
+    {
+      p::LinearGradientFill g{};
+      g.rect = {0, 0, 100, 80}; g.gradient_rect = g.rect; g.radii = {40, 30, 4, 4, 0, 0, 10, 20};
+      g.direction_x = 0; g.direction_y = 1; g.opacity = 1;
+      g.stops = {{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}};
+      const auto img = paint({white, g}, false);
+      require(img[(std::size_t(1) * W + 1) * 4] == 255 && img[(std::size_t(1) * W + 1) * 4 + 1] == 255, "degradado eliptico: esquina sin pintar");
+      require(img[(std::size_t(40) * W + 50) * 4 + 1] == 0, "degradado eliptico: centro pintado");
+    }
+    std::printf("degradados: %d degradados, %d pixeles contra la verdad, error maximo %d de 255\n", grads, grad_checked, grad_worst);
   }
   if (failures) { std::fprintf(stderr, "%d fallos\n", failures); return 1; }
   std::printf("ok relleno eliptico\n");

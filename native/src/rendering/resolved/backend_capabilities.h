@@ -80,6 +80,7 @@ struct BackendCapabilities {
  bool non_uniform_radii{};          // false: un solo radio circular por figura
  bool non_uniform_fills{};          // rellenos de color con radios por esquina o elipticos (T4.2)
  bool non_uniform_clips{};          // recortes con radios por esquina o elipticos (T4.2)
+ bool non_uniform_gradients{};      // degradados con radios por esquina o elipticos (T4.2)
  bool nested_rounded_clips{};       // false: un recorte redondeado activo como mucho
  bool rounded_borders{};            // grupos de bordes con esquinas redondeadas
  bool borders_in_rounded_clip{};
@@ -115,6 +116,7 @@ inline constexpr BackendCapabilities narrow(const BackendCapabilities& a,const B
  r.non_uniform_radii=a.non_uniform_radii&&b.non_uniform_radii;
  r.non_uniform_fills=a.non_uniform_fills&&b.non_uniform_fills;
  r.non_uniform_clips=a.non_uniform_clips&&b.non_uniform_clips;
+ r.non_uniform_gradients=a.non_uniform_gradients&&b.non_uniform_gradients;
  r.nested_rounded_clips=a.nested_rounded_clips&&b.nested_rounded_clips;
  r.rounded_borders=a.rounded_borders&&b.rounded_borders;
  r.borders_in_rounded_clip=a.borders_in_rounded_clip&&b.borders_in_rounded_clip;
@@ -135,7 +137,7 @@ inline constexpr BackendCapabilities narrow(const BackendCapabilities& a,const B
 }
 
 inline constexpr bool operator==(const BackendCapabilities& a,const BackendCapabilities& b) noexcept {
- return a.dpi_mask==b.dpi_mask && a.affine_transforms==b.affine_transforms && a.non_uniform_radii==b.non_uniform_radii && a.non_uniform_fills==b.non_uniform_fills && a.non_uniform_clips==b.non_uniform_clips &&
+ return a.dpi_mask==b.dpi_mask && a.affine_transforms==b.affine_transforms && a.non_uniform_radii==b.non_uniform_radii && a.non_uniform_fills==b.non_uniform_fills && a.non_uniform_clips==b.non_uniform_clips && a.non_uniform_gradients==b.non_uniform_gradients &&
   a.rounded_shapes==b.rounded_shapes && a.rounded_clips==b.rounded_clips &&
   a.nested_rounded_clips==b.nested_rounded_clips && a.rounded_borders==b.rounded_borders &&
   a.borders_in_rounded_clip==b.borders_in_rounded_clip && a.border_styles==b.border_styles &&

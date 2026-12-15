@@ -62,6 +62,8 @@ static const Case CASES[]={
     {"degradado_inverso",BOX ".a{background:linear-gradient(to left,#c03,#06c)}.b{background:linear-gradient(to top,#393,#fff)}",U,0},
     {"degradado_angulo",BOX ".a{background:linear-gradient(30deg,#c03,#06c 40%,#393)}",U,0},
     {"degradado_radio",BOX ".a{background:linear-gradient(to right,#c03,#06c);border-radius:10px}",U,0},
+    /* Degradado con radios por esquina (T4.2, tercer paso): la ruta general lo pinta. */
+    {"degradado_por_esquina",BOX ".a{background:linear-gradient(to right,#c03,#06c);border-radius:14px 3px 20px 0/8px 12px 16px 0}",U,0},
     {"opacidad",BOX ".a{background:#c03;opacity:.5}.b{background:#06c;opacity:.7}",0,0},
     {"recorte",BOX ".b{background:#06c;overflow:hidden;border-radius:10px}.c{width:300px;background:#fff}",U,0},
     /* Recorte con radios por esquina (T4.2): el unico radio desigual de la lista es el del recorte. */

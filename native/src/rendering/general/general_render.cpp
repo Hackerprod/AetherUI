@@ -385,7 +385,7 @@ void normalize(Work& w) {
    else if(auto* gradient=std::get_if<p::LinearGradientFill>(&command);gradient&&far(gradient->rect)&&!far(gradient->gradient_rect)){gradient->rect=near(gradient->rect);if(min_radius(gradient->radii)!=0||!uniform(gradient->radii)){gradient->radii=all(0);w.degraded(i,Reason::geometry_range);}}
   }
   if(auto* fill=std::get_if<p::Fill>(&command)) {if(fit_radii(fill->radii,fill->rect,w.diagnostic,software::capabilities().non_uniform_fills))w.degraded(i,Reason::nonuniform_radii);}
-  else if(auto* gradient=std::get_if<p::LinearGradientFill>(&command)) {if(fit_radii(gradient->radii,gradient->rect,w.diagnostic))w.degraded(i,Reason::nonuniform_radii);}
+  else if(auto* gradient=std::get_if<p::LinearGradientFill>(&command)) {if(fit_radii(gradient->radii,gradient->rect,w.diagnostic,software::capabilities().non_uniform_gradients))w.degraded(i,Reason::nonuniform_radii);}
   else if(auto* stroke=std::get_if<p::Stroke>(&command)) {
    if(w.diagnostic&&stroke->stroke_width>0&&(stroke->rect.width==0||stroke->rect.height==0)) {
     // Linea central degenerada: el kernel la rechaza. Se pinta como relleno del grosor.

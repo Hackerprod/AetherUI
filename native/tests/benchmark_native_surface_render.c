@@ -93,6 +93,7 @@ typedef struct { const char* name; const char* what; int text; const char* html;
 static double scale_px(int frame) {return 8.0+0.125*(double)(((frame%SCALE_STEPS)*97)%SCALE_STEPS);}
 #define PLAIN "<body><div class='app'><div class='side'><div class='logo'></div><div class='nav'></div><div class='nav'></div><div class='nav on'></div><div class='nav'></div></div><div class='main'><div class='top'></div><div class='grid'><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div></div><div class='panel'></div></div></div></body>"
 #define RADIUS(r) ".logo,.nav,.top,.card,.panel{border-radius:" r "}.bar{border-radius:4px}" /* el panel recorta (overflow:hidden) con esos radios */
+#define GRADIENTS ".top,.card{background:linear-gradient(90deg,#4f46e5,#06b6d4)}.logo,.nav,.panel{background:linear-gradient(160deg,#818cf8,#4f46e5 60%,#0f172a)}"
 static const BenchScene scenes[]={
     {"planos","cajas de color sin texto",0,
         "<body><div class='app'><div class='side'><div class='logo'></div><div class='nav'></div><div class='nav'></div><div class='nav on'></div><div class='nav'></div></div><div class='main'><div class='top'></div><div class='grid'><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div></div><div class='panel'></div></div></div></body>",
@@ -118,6 +119,8 @@ static const BenchScene scenes[]={
      * distintos por esquina y elipticos, para medir lo que cuesta cada forma. */
     {"radios","cajas de color sin texto, radio uniforme",0,PLAIN,BASE RADIUS("16px"),NULL},
     {"radios_esquina","cajas de color sin texto, radios distintos por esquina y elipticos",0,PLAIN,BASE RADIUS("24px 6px 16px 2px / 12px 18px 6px 24px"),NULL},
+    {"degradados_radio","degradados sin texto, radio uniforme",0,PLAIN,BASE RADIUS("16px") GRADIENTS,NULL},
+    {"degradados_esquina","degradados sin texto, radios distintos por esquina y elipticos",0,PLAIN,BASE RADIUS("24px 6px 16px 2px / 12px 18px 6px 24px") GRADIENTS,NULL},
 };
 typedef struct { const char* name; int css_width,css_height; unsigned quarters; } BenchSize;
 static const BenchSize sizes[]={{"720p",1280,720,4},{"1080p",1920,1080,4},{"4k",1920,1080,8}};
