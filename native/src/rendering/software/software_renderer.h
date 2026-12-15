@@ -20,6 +20,7 @@ struct Result {
  std::uint64_t preparation_ns{}, composition_ns{}; // measured only for successful render
  std::uint64_t image_uses{}, image_bytes{}; // image tiles painted; unique decoded bytes
  bool plan_reused{}; // T2.2: el plan de dibujo salio del cuadro anterior (misma identidad)
+ bool paint_repeated{}; // T2.5: cuadro igual al confirmado; se copiaron sus pixeles sin pintar
 };
 // R11: uniform circular rounded fills (central bands + grid16x16), uniform rounded strokes, one active uniform rounded clip plus rectangle clips; DPI=1.
 // Owner-thread synchronous call. No reentry or store mutation by callbacks.

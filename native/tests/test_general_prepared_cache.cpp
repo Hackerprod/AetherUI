@@ -15,6 +15,10 @@
 // la escala, las banderas, el texto o el color de un texto, o el color de un
 // relleno hace fallar esta prueba. Del plan: no comparar la identidad, el ancho,
 // el alto o la escala del objetivo, o no reutilizarlo nunca.
+// T2.5, dano vacio: con el plan reutilizado y el cuadro confirmado pintado con
+// ese plan, el cuadro se copia del confirmado sin pintar (paint_repeated). Si
+// otra ruta confirma un cuadro en medio, hay que repintar. No comparar la
+// secuencia del confirmado hace fallar esta prueba (copia los bytes ajenos).
 // argv[1] = DejaVuSans.ttf, argv[2] = DejaVuSans-Bold.ttf (fixtures del repo).
 #include <aether/aether.h>
 #include <aether/aether_contextual_layout.h>
@@ -28,6 +32,7 @@
 #include <iostream>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 namespace r=aether::rendering;
@@ -105,7 +110,7 @@ int main(int argc,char** argv) {
  // mismo objetivo).
  // dpi es la escala del objetivo y scale la que se pasa al render; la superficie
  // siempre pasa la misma, aqui se separan para probar el plan solo.
- struct Step { int scene; int width; int height; float dpi; float scale; std::uint32_t flags; bool alias; bool reused; bool plan; const char* what; };
+ struct Step { int scene; int width; int height; float dpi; float scale; std::uint32_t flags; bool alias; bool reused; bool plan; const char* what; bool other=false; };
  const Step steps[]={
   {0,W,H,1,1,0,false,false,false,"primer cuadro"},
   {0,W,H,1,1,0,false,true,false,"misma lista"},
@@ -133,6 +138,8 @@ int main(int argc,char** argv) {
   {6,W,H,1,1,0,false,false,false,"sin texto"},
   {6,W,H,1,1,0,false,true,false,"sin texto, repite"},
   {6,W,H,1,1,0,false,true,true,"sin texto, plan reutilizado"},
+  {6,W,H,1,1,0,false,true,true,"otra ruta confirma un cuadro antes: hay que repintar",true},
+  {6,W,H,1,1,0,false,true,true,"repite tras la otra ruta"},
   {7,W,H,1,1,0,false,false,false,"sin texto, otro relleno"},
   {7,W,H,1,1,0,false,true,false,"sin texto, otro relleno repite: plan nuevo"},
   {0,W,H,1,1,0,false,false,false,"base al final"},
@@ -144,6 +151,11 @@ int main(int argc,char** argv) {
   if(s.alias)CHECK(th->add_alias("alias-de-prueba-"+std::to_string(index),"DejaVu Sans"));
   const r::Viewport viewport{s.width,s.height,s.dpi};
   CHECK(used.resize(viewport)==r::FrameStatus::ok);
+  if(s.other) {
+   r::FrameStore::Token token;std::span<std::uint8_t> view;
+   CHECK(used.prepare(token)==r::FrameStatus::ok&&used.candidate(token,view)==r::FrameStatus::ok);
+   std::memset(view.data(),0x5a,view.size());CHECK(used.commit(token)==r::FrameStatus::ok);
+  }
   g::Report a,b,c;
   const auto oa=g::render_display_list(used,scenes[s.scene].list,th,s.flags,s.scale,a);
   r::FrameStore fresh;CHECK(fresh.resize(viewport)==r::FrameStatus::ok);
@@ -156,6 +168,8 @@ int main(int argc,char** argv) {
   CHECK(!b.reused_preparation&&!c.reused_preparation);
   if(oa.render.plan_reused!=(s.plan&&plan_cache_enabled)){std::cerr<<"FAIL paso "<<index<<" ("<<s.what<<"): plan reutilizado="<<oa.render.plan_reused<<"\n";return 1;}
   CHECK(!ob.render.plan_reused&&!oc.render.plan_reused);
+  if(oa.render.paint_repeated!=(s.plan&&plan_cache_enabled&&!s.other)){std::cerr<<"FAIL paso "<<index<<" ("<<s.what<<"): cuadro copiado="<<oa.render.paint_repeated<<"\n";return 1;}
+  CHECK(!ob.render.paint_repeated&&!oc.render.paint_repeated);
   if(!same_report(a,b)){std::cerr<<"FAIL paso "<<index<<" ("<<s.what<<"): informe distinto\n";return 1;}
   if((a.glyphs==0)!=(s.scene>=6)){std::cerr<<"FAIL paso "<<index<<": texto inesperado\n";return 1;}
   const auto pa=pixels(used),pb=pixels(fresh),pc=pixels(oracle);

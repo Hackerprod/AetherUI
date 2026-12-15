@@ -76,6 +76,12 @@ FrameStatus FrameStore::discard(Token token) noexcept {
     spare_ = std::move(candidate_->pixels);
     candidate_.reset(); active_ = 0; return FrameStatus::ok;
 }
+FrameStatus FrameStore::confirmed_view(std::span<const std::uint8_t>& pixels, Viewport& viewport, std::uint64_t& sequence) const noexcept {
+    if (thread_status() != FrameStatus::ok) return FrameStatus::wrong_thread;
+    if (!confirmed_) { pixels = {}; viewport = {}; sequence = 0; return FrameStatus::ok; }
+    pixels = confirmed_->pixels; viewport = confirmed_->viewport; sequence = confirmed_->sequence;
+    return FrameStatus::ok;
+}
 FrameStatus FrameStore::copy_confirmed(std::optional<Frame>& out) const noexcept {
     if (thread_status() != FrameStatus::ok) return FrameStatus::wrong_thread;
     try {

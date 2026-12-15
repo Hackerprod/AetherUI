@@ -856,16 +856,39 @@ public:
  std::size_t mask_count{},index{};
  std::uint64_t work{},hits{};
  std::optional<FramePlan<Storage>> plan;
+ // Secuencia del cuadro confirmado que se pinto (o se repitio) con este plan, y
+ // los contadores de ese pintado. 0: ninguno.
+ std::uint64_t painted_sequence{},repeats{};
+ Result painted{};
  bool matches(std::uint64_t id,const Viewport& v,const void* m,std::size_t n)const noexcept {
   return plan&&id==identity&&v.width==width&&v.height==height&&std::memcmp(&v.dpi,&dpi,sizeof dpi)==0&&m==masks&&n==mask_count;
  }
- void drop() noexcept {plan.reset();identity=0;}
+ void drop() noexcept {plan.reset();identity=0;painted_sequence=0;}
 };
 template<class ClipPolicy,class Storage> AETHER_KERNEL_NOINLINE PlanCache<ClipPolicy,Storage>* begin_plan_cache(FrameStore& store) noexcept {
  if(!store.raster_cache(CacheSlot::frame_plan)) {
   try {store.set_raster_cache(CacheSlot::frame_plan,std::make_unique<PlanCache<ClipPolicy,Storage>>());} catch(...) {return nullptr;}
  }
  return dynamic_cast<PlanCache<ClipPolicy,Storage>*>(store.raster_cache(CacheSlot::frame_plan));
+}
+// Publica como cuadro nuevo una copia exacta del confirmado, que se pinto con
+// el mismo plan. Devuelve los contadores de aquel pintado.
+template<class ClipPolicy,class Storage> AETHER_KERNEL_NOINLINE Result repeat_confirmed(FrameStore& store,PlanCache<ClipPolicy,Storage>& cache,std::chrono::steady_clock::time_point started) noexcept {
+ FrameStore::Token token;
+ if(auto s=store.prepare_for_overwrite(token);s!=FrameStatus::ok) return failed(s);
+ std::span<std::uint8_t> pixels;std::span<const std::uint8_t> view;Viewport cv;std::uint64_t seq=0;
+ if(store.candidate(token,pixels)!=FrameStatus::ok||store.confirmed_view(view,cv,seq)!=FrameStatus::ok||view.size()!=pixels.size()) {
+  (void)store.discard(token);cache.painted_sequence=0;return failed(FrameStatus::stale_token);
+ }
+ std::memcpy(pixels.data(),view.data(),pixels.size());
+ if(auto s=store.commit(token);s!=FrameStatus::ok) {(void)store.discard(token);return failed(s);}
+ Result r=cache.painted;
+ if(store.confirmed_view(view,cv,seq)==FrameStatus::ok) cache.painted_sequence=seq; else cache.painted_sequence=0;
+ ++cache.repeats;
+ const auto now=std::chrono::steady_clock::now();
+ r.preparation_ns=std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(now-started).count());r.composition_ns=0;
+ r.plan_reused=true;r.paint_repeated=true;
+ return r;
 }
 template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typename Storage::Store& store,const typename Storage::PreparedFrame& frame,
  const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks, prep::Cancellation* cancel) noexcept {
@@ -931,7 +954,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
    try {
     plan_cache->plan.emplace(std::move(plan_local));
     plan_cache->identity=identity;plan_cache->width=v.width;plan_cache->height=v.height;plan_cache->dpi=v.dpi;
-    plan_cache->masks=mask_data;plan_cache->mask_count=mask_count;plan_cache->index=index;plan_cache->work=work;
+    plan_cache->masks=mask_data;plan_cache->mask_count=mask_count;plan_cache->index=index;plan_cache->work=work;plan_cache->painted_sequence=0;
     plan_ptr=&*plan_cache->plan;
    } catch(...) {plan_cache->drop();plan_ptr=&plan_local;}
   }
@@ -941,6 +964,18 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
   const auto mask_bytes=plan.mask_bytes,glyph_uses=plan.glyph_uses,mask_pixels=plan.mask_pixels,image_bytes=plan.image_bytes,image_uses=plan.image_uses;
   const auto corner_pixels=plan.corner_pixels,inner_corner_pixels=plan.inner_corner_pixels,clip_corner_pixels=plan.clip_corner_pixels;
   if(cancelled(cancel)) return {Status::cancelled,FrameStatus::ok,index,work};
+  // Cuadro igual al confirmado (T2.5, dano vacio): el plan es el mismo y el
+  // cuadro confirmado es el que se pinto con el. Pintar es determinista dado el
+  // plan, asi que se copian sus pixeles en lugar de repintar.
+  if constexpr(requires(std::span<const std::uint8_t> view,Viewport cv,std::uint64_t seq){store.confirmed_view(view,cv,seq);}) {
+   if(reused_plan&&plan_cache&&plan_cache->painted_sequence) {
+    std::span<const std::uint8_t> view;Viewport cv;std::uint64_t seq=0;
+    const std::size_t bytes=std::size_t(v.width)*4*std::size_t(v.height);
+    if(store.confirmed_view(view,cv,seq)==FrameStatus::ok&&seq==plan_cache->painted_sequence&&cv.width==v.width&&cv.height==v.height
+       &&std::memcmp(&cv.dpi,&v.dpi,sizeof v.dpi)==0&&view.size()==bytes)
+     return repeat_confirmed(store,*plan_cache,started);
+   }
+  }
   auto layers=storage.layers(max_layer_depth);
   for(auto& layer:layers) {
    if(cancelled(cancel))return {Status::cancelled,FrameStatus::ok,index,work};
@@ -1387,9 +1422,17 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
   if(cancelled(cancel)) return {Status::cancelled,FrameStatus::ok,index,work};
   if(auto s=store.commit(token);s!=FrameStatus::ok) return failed(s);
   guard.active=false;
-  return {Status::ok,FrameStatus::ok,0,work,corner_pixels,sampled_pixels,inner_corner_pixels,inner_sampled_pixels,clip_corner_pixels,joint_sampled_pixels,lookup.size(),mask_bytes,glyph_uses,mask_pixels,
+  const Result painted{Status::ok,FrameStatus::ok,0,work,corner_pixels,sampled_pixels,inner_corner_pixels,inner_sampled_pixels,clip_corner_pixels,joint_sampled_pixels,lookup.size(),mask_bytes,glyph_uses,mask_pixels,
    std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(prepared_at-started).count()),
    std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-prepared_at).count()),image_uses,image_bytes,reused_plan};
+  if constexpr(requires(std::span<const std::uint8_t> view,Viewport cv,std::uint64_t seq){store.confirmed_view(view,cv,seq);}) {
+   if(plan_cache&&plan_cache->plan&&plan_ptr==&*plan_cache->plan) {
+    std::span<const std::uint8_t> view;Viewport cv;std::uint64_t seq=0;
+    plan_cache->painted_sequence=store.confirmed_view(view,cv,seq)==FrameStatus::ok?seq:0;
+    plan_cache->painted=painted;
+   }
+  }
+  return painted;
  } catch(const std::bad_alloc&) {return {Status::allocation_failed,FrameStatus::ok,index,work};} catch(...) {return storage.unexpected(index,work);}
 }
 // Entrada unica del nucleo para todas las rutas.

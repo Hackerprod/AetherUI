@@ -56,6 +56,9 @@ public:
     FrameStatus commit(Token token) noexcept;
     FrameStatus discard(Token token) noexcept;
     FrameStatus copy_confirmed(std::optional<Frame>& out) const noexcept;
+    // Vista sin copia del cuadro confirmado (vacia si no hay). Caduca como los
+    // pixeles prestados: en el siguiente prepare/resize/commit/discard.
+    FrameStatus confirmed_view(std::span<const std::uint8_t>& pixels, Viewport& viewport, std::uint64_t& sequence) const noexcept;
     // Tokens are scoped to this store and its lifetime. Do not use after
     // destruction (including address reuse). Foreign live-store tokens reject.
     // Borrowed pixels expire on the next successful prepare/resize/commit/
