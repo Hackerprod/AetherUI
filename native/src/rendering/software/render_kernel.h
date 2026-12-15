@@ -41,6 +41,7 @@ inline constexpr resolved::BackendCapabilities cpu_capabilities=[]{
  c.dpi_mask=1|2|4|8;                 // 1, 1.25, 1.5 y 2
  c.rounded_shapes=true;c.rounded_clips=true;
  c.non_uniform_fills=true;          // T4.2, primer paso: rellenos de color
+ c.non_uniform_clips=true;          // T4.2, segundo paso: recortes
  c.border_styles=(1u<<AETHER_BORDER_STYLE_SOLID)|(1u<<AETHER_BORDER_STYLE_DASHED);
  c.dashed_min_thickness=1.0/64;c.dashed_max_thickness=8192;c.dashed_max_segments=4096;
  c.shadow_max_extent=8192;c.shadow_max_blur=64;c.shadow_min_blur=1;
@@ -56,7 +57,12 @@ static_assert(!cpu_capabilities.affine_transforms && !cpu_capabilities.non_unifo
  !cpu_capabilities.blurred_text_shadows && !cpu_capabilities.spread_text_shadows,
  "capacidad declarada sin rasterizado en la CPU");
 struct Rect { double l, t, r, b; };
-struct CurvedClip { Rect original{}; double radius{}; };
+// Radios por esquina (T4.2). Orden: arriba izquierda, arriba derecha, abajo
+// derecha, abajo izquierda; x es el radio horizontal e y el vertical.
+struct Corners { double x[4]{},y[4]{}; };
+// Recorte curvo: radio circular unico (radius>0) o, desde T4.2, radios por
+// esquina y elipticos (elliptic, corners). Nunca los dos a la vez.
+struct CurvedClip { Rect original{}; double radius{}; bool elliptic{}; Corners corners{}; };
 struct ClipState { Rect bounds; CurvedClip curve; };
 template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; };
 inline Rect intersect(Rect a, Rect b) noexcept {
@@ -101,7 +107,6 @@ inline bool contains(Rect o,double r,double x,double y) noexcept {
 // contiene, cae dentro de la elipse de esa esquina. Fuera de las cajas el
 // rectangulo esta entero. Con un solo radio circular este predicado coincide
 // con contains(); la CPU sigue usando contains() en ese caso.
-struct Corners { double x[4],y[4]; };
 inline Corners corners_of(const prep::Radii& r) noexcept {
  return {{r.top_left_x,r.top_right_x,r.bottom_right_x,r.bottom_left_x},{r.top_left_y,r.top_right_y,r.bottom_right_y,r.bottom_left_y}};
 }
@@ -122,6 +127,15 @@ inline bool outside_corners(Rect b,Rect o,const Corners& c) noexcept {
  return !(b.l<o.l+c.x[0] && b.t<o.t+c.y[0]) && !(b.r>o.r-c.x[1] && b.t<o.t+c.y[1]) &&
         !(b.r>o.r-c.x[2] && b.b>o.b-c.y[2]) && !(b.l<o.l+c.x[3] && b.b>o.b-c.y[3]);
 }
+// Caja con lados positivos y radios finitos, no negativos y ya reducidos por la
+// regla de CSS (lo hace el motor): se admite el error de redondeo de esa
+// reduccion en float, nada mas.
+inline bool radii_fit(const Corners& c,double w,double h) noexcept {
+ if(!(w>0 && h>0)) return false;
+ for(int k=0;k<4;++k) if(!(c.x[k]>=0 && c.y[k]>=0 && std::isfinite(c.x[k]) && std::isfinite(c.y[k]))) return false;
+ const double slack=1+1e-5;
+ return !(c.x[0]+c.x[1]>w*slack || c.x[3]+c.x[2]>w*slack || c.y[0]+c.y[3]>h*slack || c.y[1]+c.y[2]>h*slack);
+}
 inline double corners_area(Rect clipped,Rect original,const Corners& c,int x,int y,std::uint64_t& sampled) noexcept {
  const auto b=intersect(clipped,{double(x),double(y),double(x)+1,double(y)+1});
  if(empty(b)) return 0;
@@ -134,6 +148,11 @@ inline double corners_area(Rect clipped,Rect original,const Corners& c,int x,int
   if(corner_inside(original,c,px,py)) ++inside;
  }
  return (b.r-b.l)*(b.b-b.t)*inside/256;
+}
+inline bool rounded(const CurvedClip& c) noexcept {return c.radius>0||c.elliptic;}
+inline bool clip_contains(const CurvedClip& c,double x,double y) noexcept {
+ if(!c.elliptic) return contains(c.original,c.radius,x,y);
+ return contains(c.original,0,x,y) && corner_inside(c.original,c.corners,x,y);
 }
 // Evaluate the immutable ramp in its own coordinate system, not the clipped
 // coverage rectangle. upper_bound picks the LAST coincident stop at a hard edge.
@@ -150,7 +169,8 @@ template<class Gradient> void gradient_sample(const Gradient& g,Rect r,double x,
  out[2]=(a.color.r*aa+(b.color.r*ba-a.color.r*aa)*u)*g.opacity;
  out[3]=(aa+(ba-aa)*u)*g.opacity;
 }
-inline bool central(Rect b,CurvedClip c) noexcept {
+inline bool central(Rect b,const CurvedClip& c) noexcept {
+ if(c.elliptic) return outside_corners(b,c.original,c.corners);
  return (b.l>=c.original.l+c.radius && b.r<=c.original.r-c.radius) ||
         (b.t>=c.original.t+c.radius && b.b<=c.original.b-c.radius);
 }
@@ -158,8 +178,9 @@ template<class Draw> double joint_area(const Draw& d,Rect b,std::uint64_t& sampl
  ++sampled;unsigned count=0;
  for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
   const double x=b.l+(sx+.5)*(b.r-b.l)/16,y=b.t+(sy+.5)*(b.b-b.t)/16;
-  if(contains(d.original,d.radius,x,y) && !contains(d.inner_original,d.inner_radius,x,y) &&
-     contains(d.clip.original,d.clip.radius,x,y)) ++count;
+  const bool shape=d.elliptic?contains(d.original,0,x,y)&&corner_inside(d.original,corners_of(d.corners),x,y):contains(d.original,d.radius,x,y);
+  if(shape && !contains(d.inner_original,d.inner_radius,x,y) &&
+     clip_contains(d.clip,x,y)) ++count;
  }
  return (b.r-b.l)*(b.b-b.t)*count/256;
 }
@@ -194,14 +215,14 @@ template<class Gradient> struct GradientAxis {
 // rango-t del píxel. El color es afín sobre el píxel en ese caso, así que
 // una muestra en el centro iguala la media de 256 (salvo ~1e-14).
 template<class Gradient> bool gradient_pixel_interior(
-    Rect r,Rect original,double radius,CurvedClip clip,
+    Rect r,Rect original,double radius,const CurvedClip& clip,
     const Gradient& g,Rect gradient_rect,int x,int y) noexcept {
  // (1) Píxel totalmente dentro de r.
  if(double(x)<r.l || double(x)+1>r.r || double(y)<r.t || double(y)+1>r.b) return false;
  // (2) Radio 0 o banda central de o; clip 0 o banda central del clip.
  const Rect b{double(x),double(y),double(x)+1,double(y)+1};
  if(radius!=0 && !central(b,CurvedClip{original,radius})) return false;
- if(clip.radius!=0 && !central(b,clip)) return false;
+ if(rounded(clip) && !central(b,clip)) return false;
  // (3) Ninguna parada estrictamente dentro del rango-t del píxel.
  // t es afín: el rango sobre el píxel está en dos esquinas opuestas.
  return GradientAxis<Gradient>(g,gradient_rect).stop_free(x,y);
@@ -367,6 +388,9 @@ inline Span corners_central(Rect o,const Corners& c,int y,Span within) noexcept 
  if(bottom>o.b-c.y[2])right=std::min(right,o.r-c.x[2]);
  return meet(within,std::ceil(left),std::floor(right));
 }
+inline Span clip_central_pixels(const CurvedClip& c,int y,Span within) noexcept {
+ return c.elliptic?corners_central(c.original,c.corners,y,within):central_pixels(c.original,c.radius,y,within);
+}
 // p = src + p*(255-sa), con src ya premultiplicado y src[c] <= sa.
 inline void blend_pixel(std::uint8_t* p,unsigned c0,unsigned c1,unsigned c2,unsigned sa) noexcept {
  const unsigned inv=255-sa;
@@ -418,10 +442,10 @@ template<class Gradient> int gradient_blocked(const GradientAxis<Gradient>& axis
  return m;
 }
 // Tramo de la fila y que cumple las partes (1) y (2) del predicado de gradiente.
-inline Span gradient_span(Rect r,Rect original,double radius,CurvedClip clip,int y,Span within) noexcept {
+inline Span gradient_span(Rect r,Rect original,double radius,const CurvedClip& clip,int y,Span within) noexcept {
  Span s=full_pixels(r,y,within);
  if(some(s)&&radius!=0)s=central_pixels(original,radius,y,s);
- if(some(s)&&clip.radius!=0)s=central_pixels(clip.original,clip.radius,y,s);
+ if(some(s)&&rounded(clip))s=clip_central_pixels(clip,y,s);
  return s;
 }
 // Lado unico que posee las 256 muestras de un pixel entero de un BorderGroup.
@@ -653,15 +677,9 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
    } else if(const auto* fill=std::get_if<prep::Fill>(&command); fill && !uniform(fill->radii)) {
     // T4.2: relleno de color con radios por esquina o elipticos.
     if(!caps.non_uniform_fills || !caps.rounded_shapes) return refuse(Refusal::radii);
-    if(curve.radius>0) return refuse(Refusal::nested_rounded_clip);
+    // Bajo otro recorte curvo la cobertura combinada sale de joint_area.
     const auto& q=fill->radii;const Corners c=corners_of(q);
-    const double w=fill->rect.width,h=fill->rect.height;
-    if(!(w>0 && h>0)) return refuse(Refusal::radii);
-    for(int k=0;k<4;++k) if(!(c.x[k]>=0 && c.y[k]>=0 && std::isfinite(c.x[k]) && std::isfinite(c.y[k]))) return refuse(Refusal::radii);
-    // Radios ya reducidos por la regla de CSS (el motor lo hace); se admite el
-    // error de redondeo de esa reduccion en float, nada mas.
-    const double slack=1+1e-5;
-    if(c.x[0]+c.x[1]>w*slack || c.x[3]+c.x[2]>w*slack || c.y[0]+c.y[3]>h*slack || c.y[1]+c.y[2]>h*slack) return refuse(Refusal::radii);
+    if(!radii_fit(c,fill->rect.width,fill->rect.height)) return refuse(Refusal::radii);
     const auto original=translated(fill->rect);
     const auto r=intersect(current,original);
     if(!empty(r)) {
@@ -733,7 +751,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
    } else if(const auto* group=std::get_if<prep::BorderGroup>(&command)) {
     const auto o=translated(group->outer),in=translated(group->inner);
     const auto range=[](Rect r){return std::abs(r.l)<=65536 && std::abs(r.r)<=65536 && std::abs(r.t)<=65536 && std::abs(r.b)<=65536;};
-    if(curve.radius>0) return refuse(Refusal::nested_rounded_clip);
+    if(rounded(curve)) return refuse(Refusal::nested_rounded_clip);
     if(!uniform(group->outer_radii) || group->outer_radii.top_left_x!=0 ||
        !uniform(group->inner_radii) || group->inner_radii.top_left_x!=0)
      return refuse(Refusal::border_radii);
@@ -762,7 +780,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     const auto box=translated(shadow->rect);
     const auto in_range=[](Rect r){return std::abs(r.l)<=65536 && std::abs(r.r)<=65536 && std::abs(r.t)<=65536 && std::abs(r.b)<=65536;};
     if(!uniform(shadow->radii) || shadow->radii.top_left_x!=0 || s.inset) return refuse(Refusal::shadow_shape);
-    if(curve.radius>0) return refuse(Refusal::nested_rounded_clip);
+    if(rounded(curve)) return refuse(Refusal::nested_rounded_clip);
     const double extent=caps.shadow_max_extent;
     if(shadow->rect.width>extent || shadow->rect.height>extent ||
        std::abs(s.offset_x)>extent || std::abs(s.offset_y)>extent || std::abs(s.spread_radius)>extent)
@@ -786,7 +804,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     }
    } else if(const auto* t=std::get_if<Text>(&command)) {
     if(!masks || !t->native || !t->native->run) return refuse(Refusal::resource);
-    if((curve.radius!=0 && !GeneralTextStorage<Storage>) || (!std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(current)))
+    if((rounded(curve) && !GeneralTextStorage<Storage>) || (!std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(current)))
      return refuse(Refusal::text_clip);
     const auto& run=*t->native->run;
     // Reject off-grid inputs instead of silently quantizing. This also bounds
@@ -845,7 +863,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     } else {
     const auto& s=sh->shadow;
     if(!masks || !sh->native || !sh->native->run) return refuse(Refusal::resource);
-    if((curve.radius!=0 && !GeneralTextStorage<Storage>) || (!std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(current)))
+    if((rounded(curve) && !GeneralTextStorage<Storage>) || (!std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(current)))
      return refuse(Refusal::text_clip);
     if(s.inset || (s.spread_radius!=0 && !caps.spread_text_shadows) || (s.blur_radius!=0 && !caps.blurred_text_shadows) ||
        std::abs(s.offset_x)>caps.text_shadow_max_offset || std::abs(s.offset_y)>caps.text_shadow_max_offset)
@@ -903,21 +921,28 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      Draw d{};d.rect=r;d.index=index;d.original=original;d.radius=0;d.clip=curve;d.image=img;draws.push_back(d);
     }
    } else if(const auto* clip=std::get_if<prep::PushClip>(&command)) {
-    const double radius=clip->radii.top_left_x;
+    // T4.2, segundo paso: recorte con radios por esquina o elipticos.
+    const bool even=uniform(clip->radii);
+    const double radius=even?clip->radii.top_left_x:0;
+    const bool curved=radius>0||!even;
     if(masks) {
      const auto r=translated(clip->rect);
-     if(!uniform(clip->radii)) return refuse(Refusal::radii);
-     if((radius!=0 && !GeneralTextStorage<Storage>) ||
+     if(!even && !caps.non_uniform_clips) return refuse(Refusal::radii);
+     if((curved && !GeneralTextStorage<Storage>) ||
         (!std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(r)))
       return refuse(Refusal::text_clip);
     }
-    if(radius>0 && curve.radius>0) return refuse(Refusal::nested_rounded_clip);
-    if(!uniform(clip->radii) || (radius>0 && (!caps.rounded_clips ||
+    if(curved && rounded(curve)) return refuse(Refusal::nested_rounded_clip);
+    if(!even) {
+     if(!caps.non_uniform_clips || !caps.rounded_clips || !radii_fit(corners_of(clip->radii),clip->rect.width,clip->rect.height))
+      return refuse(Refusal::radii);
+    } else if(radius>0 && (!caps.rounded_clips ||
        clip->rect.width<=0 || clip->rect.height<=0 ||
-       2*radius>std::min(clip->rect.width,clip->rect.height))))
+       2*radius>std::min(clip->rect.width,clip->rect.height)))
      return refuse(Refusal::radii);
     clips.push_back({current,curve}); current=intersect(current,translated(clip->rect));
     if(radius>0) curve={translated(clip->rect),radius};
+    else if(!even) {curve={};curve.original=translated(clip->rect);curve.elliptic=true;curve.corners=corners_of(clip->radii);}
    } else if(std::holds_alternative<prep::PopClip>(command)) {
     // PreparedFrame guarantees balanced scopes and validated finite payloads.
     current=clips.back().bounds;curve=clips.back().curve;clips.pop_back();
@@ -932,8 +957,8 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
    ++index;
   }
   // Charge clip work for each retained draw before any candidate is allocated.
-  for(const auto& d:draws) if(d.clip.radius>0) {
-   const auto bound=corner_bound(d.clip.original,d.rect,d.clip.radius);
+  for(const auto& d:draws) if(rounded(d.clip)) {
+   const auto bound=d.clip.elliptic?corners_bound(d.clip.original,d.rect,d.clip.corners):corner_bound(d.clip.original,d.rect,d.clip.radius);
    if(!charge(work,plan.cost,CostKind::clip_pixels,pixel_count(d.rect)) || !charge(work,plan.cost,CostKind::clip_corner_samples,bound))
     return {Status::limit_exceeded,FrameStatus::ok,d.index,work};
    clip_corner_pixels+=bound;
@@ -1048,6 +1073,10 @@ public:
 // El indice del comando no cuenta: solo sirve para informar errores.
 inline bool same_rect(const Rect& a,const Rect& b) noexcept {return a.l==b.l&&a.t==b.t&&a.r==b.r&&a.b==b.b;}
 inline bool same_prep_rect(const prep::Rect& a,const prep::Rect& b) noexcept {return a.x==b.x&&a.y==b.y&&a.width==b.width&&a.height==b.height;}
+inline bool same_corners(const Corners& a,const Corners& b) noexcept {
+ for(int k=0;k<4;++k) if(a.x[k]!=b.x[k]||a.y[k]!=b.y[k]) return false;
+ return true;
+}
 inline bool same_radii(const prep::Radii& a,const prep::Radii& b) noexcept {
  return a.top_left_x==b.top_left_x&&a.top_left_y==b.top_left_y&&a.top_right_x==b.top_right_x&&a.top_right_y==b.top_right_y&&
         a.bottom_left_x==b.bottom_left_x&&a.bottom_left_y==b.bottom_left_y&&a.bottom_right_x==b.bottom_right_x&&a.bottom_right_y==b.bottom_right_y;
@@ -1072,7 +1101,7 @@ inline bool same_border(const prep::BorderGroup* a,const prep::BorderGroup* b) n
 }
 template<class Mask,class Gradient> bool same_draw(const DrawData<Mask,Gradient>& a,const DrawData<Mask,Gradient>& b) noexcept {
  return same_rect(a.rect,b.rect)&&same_rect(a.inner,b.inner)&&same_color(a.color,b.color)&&same_rect(a.original,b.original)&&a.radius==b.radius&&
-  same_rect(a.inner_original,b.inner_original)&&a.inner_radius==b.inner_radius&&same_rect(a.clip.original,b.clip.original)&&a.clip.radius==b.clip.radius&&
+  same_rect(a.inner_original,b.inner_original)&&a.inner_radius==b.inner_radius&&same_rect(a.clip.original,b.clip.original)&&a.clip.radius==b.clip.radius&&a.clip.elliptic==b.clip.elliptic&&(!a.clip.elliptic||same_corners(a.clip.corners,b.clip.corners))&&
   a.shadow==b.shadow&&same_rect(a.source,b.source)&&same_rect(a.excluded,b.excluded)&&a.sigma==b.sigma&&same_border(a.border,b.border)&&
   a.layer_event==b.layer_event&&a.layer_opacity==b.layer_opacity&&a.displacement_x==b.displacement_x&&a.displacement_y==b.displacement_y&&
   a.mask==b.mask&&same_gradient(a.gradient,b.gradient)&&same_rect(a.gradient_rect,b.gradient_rect)&&a.image==b.image&&same_rect(a.image_src,b.image_src)&&
@@ -1281,7 +1310,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     for(const auto& d:draws) {
      if(d.layer_event==1){++depth;continue;}
      if(d.layer_event==-1){--depth;continue;}
-     if(depth!=0||d.gradient||d.mask||d.border||d.shadow||d.image||d.radius>0||d.elliptic||d.clip.radius>0||byte(d.color.a)!=255)continue;
+     if(depth!=0||d.gradient||d.mask||d.border||d.shadow||d.image||d.radius>0||d.elliptic||rounded(d.clip)||byte(d.color.a)!=255)continue;
      if(d.inner.r>d.inner.l&&d.inner.b>d.inner.t)continue;
      const Rect r=d.rect;
      if(!(r.l<r.r&&r.t<r.b))continue;
@@ -1395,7 +1424,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        } else for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx) {
         const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
         if(!contains(draw.original,draw.radius,px,py) ||
-           (draw.clip.radius>0&&!contains(draw.clip.original,draw.clip.radius,px,py)))continue;
+           (rounded(draw.clip)&&!clip_contains(draw.clip,px,py)))continue;
         double sample[4];gradient_sample(*draw.gradient,draw.gradient_rect,px,py,sample);
         for(int c=0;c<4;++c)sums[c]+=sample[c];
        }
@@ -1414,10 +1443,10 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        }
        if constexpr(GeneralTextStorage<Storage>) {
         // Texto bajo recorte redondeado: misma rejilla 16x16 que joint_area.
-        if(draw.clip.radius>0 && !central(b,draw.clip)) {
+        if(rounded(draw.clip) && !central(b,draw.clip)) {
          ++joint_sampled_pixels;unsigned inside=0;
          for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx)
-          if(contains(draw.clip.original,draw.clip.radius,b.l+(sx+.5)*(b.r-b.l)/16,b.t+(sy+.5)*(b.b-b.t)/16))++inside;
+          if(clip_contains(draw.clip,b.l+(sx+.5)*(b.r-b.l)/16,b.t+(sy+.5)*(b.b-b.t)/16))++inside;
          mask=(mask*inside+128)/256;
         }
        }
@@ -1448,7 +1477,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
       if(draw.shadow) {
        covered=shadow_math::cover(scratch[x-x0],scratch[2*nx+y-y0],scratch[nx+x-x0],scratch[2*nx+ny+y-y0]);
        if(!shadow_math::bounded(covered,1))return Status::numeric_error;
-      } else if(draw.clip.radius>0 && !central(b,draw.clip)) {
+      } else if(rounded(draw.clip) && !central(b,draw.clip)) {
        covered=joint_area(draw,b,joint_sampled_pixels);
       } else {
       const double outer_area=draw.elliptic?corners_area(r,draw.original,corners_of(draw.corners),x,y,sampled_pixels):
@@ -1519,7 +1548,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
       if(coverage_draw) {
        // Relleno o trazo. Pixel entero, fuera de esquinas: area exterior 1.
        Span f=full_pixels(r,y,whole);
-       if(some(f)&&draw.clip.radius>0)f=central_pixels(draw.clip.original,draw.clip.radius,y,f);
+       if(some(f)&&rounded(draw.clip))f=clip_central_pixels(draw.clip,y,f);
        if(some(f)&&draw.radius>0)f=central_pixels(draw.original,draw.radius,y,f);
        if(some(f)&&draw.elliptic)f=corners_central(draw.original,corners_of(draw.corners),y,f);
        if(some(f)) {
@@ -1543,7 +1572,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
       } else if(draw.mask) {
        // Glifo. En pixeles enteros el filtro fraccionario es la identidad.
        Span f=full_pixels(r,y,whole);
-       if(some(f)&&draw.clip.radius>0)f=central_pixels(draw.clip.original,draw.clip.radius,y,f);
+       if(some(f)&&rounded(draw.clip))f=clip_central_pixels(draw.clip,y,f);
        if(some(f)&&until(f.a)) {
         const auto& m=*draw.mask;
         const std::size_t base=std::size_t(double(y)-draw.original.t)*m.stride+std::size_t(double(f.a)-draw.original.l);
@@ -1609,7 +1638,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx) {
          const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
          if(!contains(draw.original,draw.radius,px,py) ||
-            (draw.clip.radius>0&&!contains(draw.clip.original,draw.clip.radius,px,py)))continue;
+            (rounded(draw.clip)&&!clip_contains(draw.clip,px,py)))continue;
          const double* sample;
          if(vertical) {
           if(!(row_known>>sy&1u)){gradient_sample(*draw.gradient,draw.gradient_rect,px,py,row_sample[sy]);row_known|=1u<<sy;}

@@ -264,7 +264,9 @@ int main(int argc,char** argv) {
             /* gradientes: vertical, horizontal, diagonal, con paradas duras y con radio */
             "body{background:#fff;color:#fff;font-family:sans-serif;font-size:15px}.o{padding:8px;background:linear-gradient(180deg,#123,#456)}.p{padding:6px;border-radius:10px;background:linear-gradient(90deg,#4f46e5,#06b6d4)}.q{margin-top:5px;height:30.5px;background:linear-gradient(30deg,red 10%,gold 10%,gold 50%,blue)}.r{height:25px;margin-top:5px;border-radius:12px;background:linear-gradient(0deg,rgba(255,0,0,.5),transparent)}.t{width:170.6px;height:24px;margin-top:5px;background:linear-gradient(180deg,#f00,#0f0 30%,#00f 70%,rgba(0,0,0,.2))}",
             /* sombras, recorte redondeado, escala y sombra de texto */
-            "body{background:#f4f4f5;color:#111;font-family:sans-serif;font-size:15px}.o{padding:14px}.p{padding:6px;background:#fff;box-shadow:0 4px 12px rgba(0,0,0,.4)}.q{margin-top:12px;background:#fff;box-shadow:3px 2px 0 1px #36c;transform:scale(1.07)}.r{height:20px;margin-top:12px;background:#fff;border-radius:8px;box-shadow:0 0 20px 4px rgba(200,0,0,.5)}.t{width:150px;height:24px;margin-top:12px;overflow:hidden;border-radius:10px;background:#dfe;text-shadow:1px 1px 0 #999}"};
+            "body{background:#f4f4f5;color:#111;font-family:sans-serif;font-size:15px}.o{padding:14px}.p{padding:6px;background:#fff;box-shadow:0 4px 12px rgba(0,0,0,.4)}.q{margin-top:12px;background:#fff;box-shadow:3px 2px 0 1px #36c;transform:scale(1.07)}.r{height:20px;margin-top:12px;background:#fff;border-radius:8px;box-shadow:0 0 20px 4px rgba(200,0,0,.5)}.t{width:150px;height:24px;margin-top:12px;overflow:hidden;border-radius:10px;background:#dfe;text-shadow:1px 1px 0 #999}",
+            /* radios por esquina y elipticos (T4.2): rellenos y recorte con texto que se sale */
+            "body{background:#fff;color:#123;font-family:sans-serif;font-size:15px}.o{padding:9px;background:#eef;border-radius:22px 4px 16px 0/12px 18px 8px 0}.p{padding:6px;border-radius:40% 10% / 20% 50%;background:rgba(20,90,200,.35)}.q{margin-top:5px;height:21.5px;background:#fc0;border-radius:0 12px}.r{height:18px;margin-top:5px;background:rgba(0,0,0,.5);border-radius:9px 2px 9px 2px/4px 9px 4px 9px}.t{width:150px;height:24px;margin-top:5px;overflow:hidden;border-radius:18px 3px 10px 0/12px 3px 10px 0;background:#dfe}"};
         aether_surface_t fast=NULL,reference=NULL;OK(aether_surface_create(320,200,&fast));OK(aether_surface_create_scaled(320,200,6,&reference)); /* x1 y x1,5 */
         aether_surface_t targets[2];targets[0]=fast;targets[1]=reference;
         CHECK(aether_surface_render_with_text(fast,a.list,host,4,NULL)==AETHER_ERROR_INVALID_ARGUMENT);
@@ -279,12 +281,13 @@ int main(int argc,char** argv) {
                 int bw=0,bh=0;unsigned char* by_pixels=frame(targets[t],&bw,&bh);
                 CHECK(aw==bw&&ah==bh&&ra.glyphs==rb.glyphs&&ra.degraded==rb.degraded&&ra.dropped==rb.dropped&&ra.dropped==0);
                 CHECK(memcmp(by_spans,by_pixels,(size_t)aw*(size_t)ah*4)==0);
+                if(i==4)CHECK(ra.degraded==0); /* radios por esquina: nada aproximado */
                 CHECK(ra.glyphs>20&&ink(by_spans,aw,ah,0,0,(float)aw,(float)ah)>0); /* se pinto de verdad */
                 free(by_spans);free(by_pixels);++compared;
             }
             release(&q);
         }
-        CHECK(compared==8);
+        CHECK(compared==10);
         OK(aether_surface_destroy(fast));OK(aether_surface_destroy(reference));
     }
     /* --- Lineas colocadas conservadas entre cuadros (T2.3) -------------------

@@ -64,6 +64,9 @@ static const Case CASES[]={
     {"degradado_radio",BOX ".a{background:linear-gradient(to right,#c03,#06c);border-radius:10px}",U,0},
     {"opacidad",BOX ".a{background:#c03;opacity:.5}.b{background:#06c;opacity:.7}",0,0},
     {"recorte",BOX ".b{background:#06c;overflow:hidden;border-radius:10px}.c{width:300px;background:#fff}",U,0},
+    /* Recorte con radios por esquina (T4.2): el unico radio desigual de la lista es el del recorte. */
+    {"recorte_por_esquina",BOX ".b{overflow:hidden;border-radius:20px 4px 12px 0/10px 16px 12px 0}.c{background:#f80;margin:0}",0,0},
+    {"recorte_esquina_ancho",BOX ".b{overflow:hidden;border-radius:20px 4px 12px 0/10px 16px 12px 0}.c{background:#f80;margin:0;width:200px}",U,0},
     {"traslacion",BOX ".a{background:#c03;transform:translate(10px,5px)}",0,0},
     {"escala",BOX ".a{background:#c03;transform:scale(1.5)}",U,0},
     {"giro",BOX ".a{background:#c03;transform:rotate(10deg)}",U,U},

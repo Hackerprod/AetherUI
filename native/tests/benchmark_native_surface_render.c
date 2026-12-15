@@ -92,7 +92,7 @@ typedef struct { const char* name; const char* what; int text; const char* html;
 #endif
 static double scale_px(int frame) {return 8.0+0.125*(double)(((frame%SCALE_STEPS)*97)%SCALE_STEPS);}
 #define PLAIN "<body><div class='app'><div class='side'><div class='logo'></div><div class='nav'></div><div class='nav'></div><div class='nav on'></div><div class='nav'></div></div><div class='main'><div class='top'></div><div class='grid'><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div></div><div class='panel'></div></div></div></body>"
-#define RADIUS(r) ".logo,.nav,.top,.card{border-radius:" r "}.bar{border-radius:4px}" /* el panel recorta (overflow:hidden): un recorte con radios por esquina aun se rechaza */
+#define RADIUS(r) ".logo,.nav,.top,.card,.panel{border-radius:" r "}.bar{border-radius:4px}" /* el panel recorta (overflow:hidden) con esos radios */
 static const BenchScene scenes[]={
     {"planos","cajas de color sin texto",0,
         "<body><div class='app'><div class='side'><div class='logo'></div><div class='nav'></div><div class='nav'></div><div class='nav on'></div><div class='nav'></div></div><div class='main'><div class='top'></div><div class='grid'><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div></div><div class='panel'></div></div></div></body>",

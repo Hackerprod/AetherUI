@@ -44,9 +44,9 @@ int main() {
  assert(s::render(store,unsupported).status==s::Status::unsupported);
  assert(get(store).pixels==saved.pixels && get(store).sequence==saved.sequence);
  auto rounded=fill(0,0,1,1);rounded.radii.top_left_x=1;
- // T4.2, primer paso: un relleno con radios desiguales ya se pinta; un recorte con ellos todavia no.
+ // T4.2: un relleno y un recorte con radios desiguales ya se pintan.
  assert(s::render(store,prepare({rounded})).status==s::Status::ok);
- assert(s::render(store,prepare({p::PushClip{{0,0,1,1},rounded.radii},p::PopClip{}})).status==s::Status::unsupported);
+ assert(s::render(store,prepare({p::PushClip{{0,0,1,1},rounded.radii},p::PopClip{}})).status==s::Status::ok);
  auto trans=p::identity;trans.m11=2; // G2 permits translations, not scale.
  assert(s::render(store,prepare({p::PushTransform{trans},p::PopTransform{}})).status==s::Status::unsupported);
  assert(store.resize({4,4,2})==FrameStatus::ok);assert(s::render(store,integer).status==s::Status::unsupported);

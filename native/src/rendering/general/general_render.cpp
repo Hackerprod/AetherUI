@@ -98,9 +98,22 @@ bool uniform(p::Radii r) noexcept {
         r.top_left_x==r.bottom_left_y&&r.top_left_x==r.bottom_right_x&&r.top_left_x==r.bottom_right_y;
 }
 p::Radii all(float r) noexcept {return {r,r,r,r,r,r,r,r};}
-// El kernel exige radio uniforme y 2r <= min(ancho, alto). Devuelve true si cambio algo.
-bool fit_radii(p::Radii& radii,p::Rect rect,bool diagnostic) noexcept {
+// Radios desiguales que el kernel pinta exactos (T4.2): rellenos de color y
+// recortes, si ya cumplen la regla de CSS (suma de radios vecinos no mayor que
+// el lado; el motor los reduce). En diagnostico no se tocan.
+bool exact_uneven(const p::Radii& q,p::Rect rect,bool supported) noexcept {
+ if(!supported)return false;
+ const double w=rect.width,h=rect.height,slack=1+1e-5;
+ const float v[8]={q.top_left_x,q.top_left_y,q.top_right_x,q.top_right_y,q.bottom_right_x,q.bottom_right_y,q.bottom_left_x,q.bottom_left_y};
+ for(float x:v)if(!(std::isfinite(x)&&x>=0))return false;
+ return w>0&&h>0&&double(q.top_left_x)+q.top_right_x<=w*slack&&double(q.bottom_left_x)+q.bottom_right_x<=w*slack&&
+        double(q.top_left_y)+q.bottom_left_y<=h*slack&&double(q.top_right_y)+q.bottom_right_y<=h*slack;
+}
+// El kernel exige radio uniforme y 2r <= min(ancho, alto), salvo lo que admite
+// exact_uneven. Devuelve true si cambio algo.
+bool fit_radii(p::Radii& radii,p::Rect rect,bool diagnostic,bool uneven_supported=false) noexcept {
  if(!diagnostic&&!uniform(radii))return false; // estricto: el kernel lo rechazara
+ if(!uniform(radii)&&exact_uneven(radii,rect,uneven_supported))return false;
  const float limit=std::max(0.f,std::min(rect.width,rect.height)/2);
  float r=uniform(radii)?radii.top_left_x:min_radius(radii);
  if(!(r>=0))r=0;
@@ -371,7 +384,7 @@ void normalize(Work& w) {
    else if(auto* clip=std::get_if<p::PushClip>(&command);clip&&far(clip->rect)){clip->rect=near(clip->rect);if(min_radius(clip->radii)!=0||!uniform(clip->radii)){clip->radii=all(0);w.degraded(i,Reason::geometry_range);}}
    else if(auto* gradient=std::get_if<p::LinearGradientFill>(&command);gradient&&far(gradient->rect)&&!far(gradient->gradient_rect)){gradient->rect=near(gradient->rect);if(min_radius(gradient->radii)!=0||!uniform(gradient->radii)){gradient->radii=all(0);w.degraded(i,Reason::geometry_range);}}
   }
-  if(auto* fill=std::get_if<p::Fill>(&command)) {if(fit_radii(fill->radii,fill->rect,w.diagnostic))w.degraded(i,Reason::nonuniform_radii);}
+  if(auto* fill=std::get_if<p::Fill>(&command)) {if(fit_radii(fill->radii,fill->rect,w.diagnostic,software::capabilities().non_uniform_fills))w.degraded(i,Reason::nonuniform_radii);}
   else if(auto* gradient=std::get_if<p::LinearGradientFill>(&command)) {if(fit_radii(gradient->radii,gradient->rect,w.diagnostic))w.degraded(i,Reason::nonuniform_radii);}
   else if(auto* stroke=std::get_if<p::Stroke>(&command)) {
    if(w.diagnostic&&stroke->stroke_width>0&&(stroke->rect.width==0||stroke->rect.height==0)) {
@@ -380,7 +393,7 @@ void normalize(Work& w) {
     command=p::Fill{{stroke->rect.x-half,stroke->rect.y-half,stroke->rect.width+2*half,stroke->rect.height+2*half},all(0),stroke->color};
     w.degraded(i,Reason::stroke_degenerate);
    } else if(fit_radii(stroke->radii,stroke->rect,w.diagnostic))w.degraded(i,Reason::nonuniform_radii);
-  } else if(auto* clip=std::get_if<p::PushClip>(&command)) {if(fit_radii(clip->radii,clip->rect,w.diagnostic))w.degraded(i,Reason::nonuniform_radii);}
+  } else if(auto* clip=std::get_if<p::PushClip>(&command)) {if(fit_radii(clip->radii,clip->rect,w.diagnostic,software::capabilities().non_uniform_clips))w.degraded(i,Reason::nonuniform_radii);}
   else if(auto* transform=std::get_if<p::PushTransform>(&command)) {
    if(w.diagnostic&&!translation(transform->matrix)) {
     const auto& m=transform->matrix;

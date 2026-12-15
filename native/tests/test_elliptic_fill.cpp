@@ -4,11 +4,17 @@
 //     mismos bytes en 400 figuras al azar, con coordenadas fraccionarias, radios
 //     reducidos por la regla de CSS y colores translucidos;
 //  2. que la cobertura de cada pixel esta a menos de 1/10 de la verdadera
-//     (calculada aparte con 256 x 256 muestras por pixel);
+//     (calculada aparte con 128 x 128 muestras por pixel);
 //  3. que reflejar la figura en horizontal o en vertical refleja el cuadro byte
 //     a byte;
 //  4. que una esquina circular sola pinta lo mismo que un radio uniforme en esa
 //     esquina.
+//  5. (T4.2, segundo paso) que un recorte con radios por esquina recorta lo
+//     mismo que esa forma: 200 recortes al azar sobre un relleno opaco que tapa
+//     todo, contra la verdad; y que relleno y recorte combinados (eliptico bajo
+//     uniforme, uniforme bajo eliptico, eliptico bajo eliptico, degradado y
+//     sombra rectangular bajo eliptico) dan los mismos bytes por tramos y por
+//     oraculo, y la cobertura de la interseccion contra la verdad.
 // Mutaciones comprobadas a mano: cambiar el orden de las esquinas, usar el radio
 // horizontal en el eje vertical, o recortar mal el tramo central hacen fallar
 // esta prueba.
@@ -42,25 +48,32 @@ std::vector<std::uint8_t> paint(std::vector<p::Command> commands, bool reference
 }
 // Verdad independiente: el mismo predicado escrito de otra forma (distancia
 // normalizada al centro de la esquina), con 256 x 256 muestras por pixel.
-double truth(const p::Rect& rect, const p::Radii& q, int x, int y) {
-  const double l = rect.x, t = rect.y, r = l + rect.width, b = t + rect.height;
-  const double cx[4] = {l + q.top_left_x, r - q.top_right_x, r - q.bottom_right_x, l + q.bottom_left_x};
-  const double cy[4] = {t + q.top_left_y, t + q.top_right_y, b - q.bottom_right_y, b - q.bottom_left_y};
-  const double rx[4] = {q.top_left_x, q.top_right_x, q.bottom_right_x, q.bottom_left_x};
-  const double ry[4] = {q.top_left_y, q.top_right_y, q.bottom_right_y, q.bottom_left_y};
-  const int sx[4] = {-1, 1, 1, -1}, sy[4] = {-1, -1, 1, 1};
-  long inside = 0;
-  for (int j = 0; j < 256; ++j) for (int i = 0; i < 256; ++i) {
-    const double px = x + (i + .5) / 256, py = y + (j + .5) / 256;
-    if (px < l || px > r || py < t || py > b) continue;
-    bool in = true;
-    for (int k = 0; k < 4 && in; ++k) {
+struct Shape {
+  double l, t, r, b, cx[4], cy[4], rx[4], ry[4];
+  Shape(const p::Rect& rect, const p::Radii& q)
+      : l(rect.x), t(rect.y), r(double(rect.x) + rect.width), b(double(rect.y) + rect.height),
+        cx{l + q.top_left_x, r - q.top_right_x, r - q.bottom_right_x, l + q.bottom_left_x},
+        cy{t + q.top_left_y, t + q.top_right_y, b - q.bottom_right_y, b - q.bottom_left_y},
+        rx{q.top_left_x, q.top_right_x, q.bottom_right_x, q.bottom_left_x},
+        ry{q.top_left_y, q.top_right_y, q.bottom_right_y, q.bottom_left_y} {}
+  bool inside(double px, double py) const {
+    if (px < l || px > r || py < t || py > b) return false;
+    static constexpr int sx[4] = {-1, 1, 1, -1}, sy[4] = {-1, -1, 1, 1};
+    for (int k = 0; k < 4; ++k) {
       const double dx = (px - cx[k]) * sx[k], dy = (py - cy[k]) * sy[k];
-      if (dx > 0 && dy > 0) in = (dx / rx[k]) * (dx / rx[k]) + (dy / ry[k]) * (dy / ry[k]) <= 1;
+      if (dx > 0 && dy > 0 && (dx / rx[k]) * (dx / rx[k]) + (dy / ry[k]) * (dy / ry[k]) > 1) return false;
     }
-    inside += in;
+    return true;
   }
-  return inside / 65536.0;
+};
+// Cobertura de la interseccion de una o dos figuras con n x n muestras.
+double truth(const Shape& a, int x, int y, const Shape* b = nullptr, int n = 256) {
+  long in = 0;
+  for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) {
+    const double px = x + (i + .5) / n, py = y + (j + .5) / n;
+    in += a.inside(px, py) && (!b || b->inside(px, py));
+  }
+  return double(in) / (double(n) * n);
 }
 // Regla de CSS (Backgrounds 3, 5.5): si dos radios vecinos no caben en su lado,
 // todos se reducen por el mismo factor.
@@ -94,10 +107,11 @@ int main() {
     if (n % 8 == 0) {
       // Negro opaco sobre blanco: el canal es 255 * (1 - cobertura).
       const auto black = paint({white, p::Fill{rect, q, {0, 0, 0, 1}}}, false);
+      const Shape shape_truth(rect, q);
       const int x0 = std::max(0, int(std::floor(rect.x))), x1 = std::min(W, int(std::ceil(rect.x + rect.width)));
       const int y0 = std::max(0, int(std::floor(rect.y))), y1 = std::min(H, int(std::ceil(rect.y + rect.height)));
       for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) {
-        const double expect = 255 * (1 - truth(rect, q, x, y));
+        const double expect = 255 * (1 - truth(shape_truth, x, y, nullptr, 128));
         const int got = black[(std::size_t(y) * W + x) * 4];
         const int e = int(std::lround(std::abs(got - expect)));
         worst = std::max(worst, e);
@@ -134,6 +148,74 @@ int main() {
     for (int y = 10; y < 22; ++y) for (int x = 10; x < 22; ++x) for (int c = 0; c < 4; ++c)
       same &= one[(std::size_t(y) * W + x) * 4 + c] == all[(std::size_t(y) * W + x) * 4 + c];
     require(same, "esquina circular sola igual que el radio uniforme");
+  }
+  // 5. Recortes con radios por esquina.
+  {
+    const auto random_radii = [&](const p::Rect& rect) {
+      p::Radii q{};
+      for (float* v : {&q.top_left_x, &q.top_left_y, &q.top_right_x, &q.top_right_y, &q.bottom_right_x, &q.bottom_right_y, &q.bottom_left_x, &q.bottom_left_y})
+        *v = u(rng) < .2f ? 0.f : u(rng) * 60;
+      fit(q, rect.width, rect.height);
+      if (q.top_left_x == q.top_right_x && q.top_left_x == q.bottom_left_x && q.top_left_y == q.top_left_x) q.top_left_x *= .5f;  // siempre desigual
+      return q;
+    };
+    const auto random_rect = [&] {
+      return p::Rect{float(std::floor(u(rng) * 400) / 8 - 10), float(std::floor(u(rng) * 300) / 8 - 8), 20 + u(rng) * 110, 16 + u(rng) * 90};
+    };
+    const p::Radii none{};
+    const p::Rect frame{0, 0, W, H};
+    int clip_checked = 0, clip_worst = 0, mixed = 0;
+    const auto against_truth = [&](const std::vector<std::uint8_t>& img, const p::Rect& r1, const p::Radii& q1, const p::Rect& r2, const p::Radii& q2, const char* what, int n) {
+      const int x0 = std::max(0, int(std::floor(std::max(r1.x, r2.x)))), x1 = std::min(W, int(std::ceil(std::min(r1.x + r1.width, r2.x + r2.width))));
+      const int y0 = std::max(0, int(std::floor(std::max(r1.y, r2.y)))), y1 = std::min(H, int(std::ceil(std::min(r1.y + r1.height, r2.y + r2.height))));
+      const Shape s1(r1, q1), s2(r2, q2);
+      for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) {
+        const double expect = 255 * (1 - truth(s1, x, y, &s2, 64));
+        const int got = img[(std::size_t(y) * W + x) * 4];
+        const int e = int(std::lround(std::abs(got - expect)));
+        clip_worst = std::max(clip_worst, e);
+        if (e > 25) { std::fprintf(stderr, "FAIL %s %d pixel %d,%d: %d frente a %.1f\n", what, n, x, y, got, expect); ++failures; }
+        ++clip_checked;
+      }
+    };
+    for (int n = 0; n < 200; ++n) {
+      const p::Rect c = random_rect();
+      const p::Radii q = random_radii(c);
+      // 5a. Recorte solo, sobre un relleno opaco que tapa todo el cuadro.
+      const auto fast = paint({white, p::PushClip{c, q}, p::Fill{frame, none, {0, 0, 0, 1}}, p::PopClip{}}, false);
+      const auto ref = paint({white, p::PushClip{c, q}, p::Fill{frame, none, {0, 0, 0, 1}}, p::PopClip{}}, true);
+      if (fast != ref) { std::fprintf(stderr, "FAIL recorte %d: tramos y oraculo difieren\n", n); ++failures; }
+      if (n % 4 == 0) against_truth(fast, c, q, frame, none, "recorte", n);
+      // 5b. Una figura dentro: eliptica, uniforme, o eliptica bajo recorte uniforme.
+      const p::Rect f = random_rect();
+      const int kind = n % 3;
+      p::Radii fq = kind == 1 ? p::Radii{} : random_radii(f);
+      if (kind == 1) { const float r = std::min(f.width, f.height) * .5f * u(rng); fq = {r, r, r, r, r, r, r, r}; }
+      p::Radii cq = q;
+      if (kind == 2) { const float r = std::min(c.width, c.height) * .5f * u(rng); cq = {r, r, r, r, r, r, r, r}; }
+      const p::Color color{0, 0, 0, n % 2 ? 1.f : .5f};
+      const std::vector<p::Command> list{white, p::PushClip{c, cq}, p::Fill{f, fq, color}, p::PopClip{}};
+      const auto a = paint(list, false), b = paint(list, true);
+      if (a != b) { std::fprintf(stderr, "FAIL figura bajo recorte %d (tipo %d): tramos y oraculo difieren\n", n, kind); ++failures; }
+      if (n % 2 && n % 5 == 1) against_truth(a, f, fq, c, cq, "figura bajo recorte", n);
+      ++mixed;
+    }
+    // 5c. Degradado, sombra rectangular y trazo uniforme bajo un recorte eliptico.
+    {
+      const p::Rect c{12.5f, 9.25f, 120, 90};
+      const p::Radii q{40, 20, 8, 30, 24, 24, 0, 0};
+      p::LinearGradientFill g{};
+      g.rect = {0, 0, W, H}; g.gradient_rect = g.rect; g.direction_x = 0.95782629f; g.direction_y = 0.28734789f; g.opacity = 1;
+      g.stops = {{0, {1, 0, 0, 1}}, {.4f, {0, 1, 0, .6f}}, {1, {0, 0, 1, 1}}};
+      const std::vector<p::Command> grad{white, p::PushClip{c, q}, g, p::PopClip{}};
+      require(paint(grad, false) == paint(grad, true), "degradado bajo recorte eliptico: tramos y oraculo");
+      const std::vector<p::Command> stroke{white, p::PushClip{c, q}, p::Stroke{{20, 15, 100, 70}, {6, 6, 6, 6, 6, 6, 6, 6}, 3, {0, 0, 0, 1}}, p::PopClip{}};
+      require(paint(stroke, false) == paint(stroke, true), "trazo bajo recorte eliptico: tramos y oraculo");
+      // Fuera de la forma del recorte no se pinta nada: la esquina arriba a la izquierda queda blanca.
+      const auto img = paint(grad, false);
+      require(img[(std::size_t(10) * W + 14) * 4] == 255 && img[(std::size_t(10) * W + 14) * 4 + 1] == 255, "degradado recortado en la esquina");
+    }
+    std::printf("recortes: 200 recortes y %d figuras dentro, %d pixeles contra la verdad, error maximo %d de 255\n", mixed, clip_checked, clip_worst);
   }
   if (failures) { std::fprintf(stderr, "%d fallos\n", failures); return 1; }
   std::printf("ok relleno eliptico\n");

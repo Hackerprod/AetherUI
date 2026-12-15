@@ -83,6 +83,7 @@ int main() {
   require(cpu.dpi_mask == 15, "densidades 1, 1.25, 1.5 y 2");
   require(cpu.rounded_shapes && cpu.rounded_clips, "figuras y recortes redondeados");
   require(cpu.non_uniform_fills, "rellenos de color con radios por esquina o elipticos (T4.2)");
+  require(cpu.non_uniform_clips, "recortes con radios por esquina o elipticos (T4.2)");
   require(cpu.border_styles == ((1u << AETHER_BORDER_STYLE_SOLID) | (1u << AETHER_BORDER_STYLE_DASHED)), "bordes solido y discontinuo");
   require(cpu.dashed_min_thickness == 1.0 / 64 && cpu.dashed_max_thickness == 8192 && cpu.dashed_max_segments == 4096, "limites del discontinuo");
   require(cpu.shadow_max_extent == 8192 && cpu.shadow_max_blur == 64 && cpu.shadow_min_blur == 1, "limites de sombra");
@@ -106,8 +107,24 @@ int main() {
     refused("trazo con radios desiguales", {p::Stroke{{10, 10, 50, 40}, uneven, 2, {0, 0, 0, 1}}}, R::radii);
     p::Radii wide = uneven; wide.top_right_x = 45;
     refused("radios desiguales que no caben", {p::Fill{{10, 10, 50, 40}, wide, {1, 0, 0, 1}}}, R::radii);
-    refused("radios desiguales bajo recorte redondeado", {p::PushClip{{0, 0, 150, 150}, radii(10)}, fill, p::PopClip{}},
-            R::nested_rounded_clip, nullptr, 2);
+    // Bajo un recorte redondeado se combina con el recorte (T4.2, segundo paso).
+    const auto under = render({background, p::PushClip{{0, 0, 150, 150}, radii(10)}, fill, p::PopClip{}}).result;
+    require(under.status == s::Status::ok && under.refused == R::none, "radios desiguales bajo recorte redondeado pintados");
+  }
+  // Un recorte con radios desiguales se aplica (T4.2, segundo paso); sin esa
+  // capacidad, con radios que no caben o dentro de otro recorte curvo, se rechaza.
+  {
+    const p::Fill fill{{10, 10, 50, 40}, radii(4), {1, 0, 0, 1}};
+    const auto r = render({background, p::PushClip{{5, 5, 80, 60}, uneven}, fill, p::PopClip{}}).result;
+    require(r.status == s::Status::ok && r.refused == R::none, "recorte con radios desiguales aplicado");
+    auto without = cpu; without.non_uniform_clips = false;
+    refused("recorte desigual sin la capacidad", {p::PushClip{{5, 5, 80, 60}, uneven}, fill, p::PopClip{}}, R::radii, &without);
+    p::Radii wide = uneven; wide.top_right_x = 80;
+    refused("recorte desigual que no cabe", {p::PushClip{{5, 5, 80, 60}, wide}, fill, p::PopClip{}}, R::radii);
+    refused("recorte desigual anidado", {p::PushClip{{0, 0, 150, 150}, radii(10)}, p::PushClip{{5, 5, 80, 60}, uneven},
+                                         p::PopClip{}, p::PopClip{}}, R::nested_rounded_clip, nullptr, 2);
+    refused("recorte redondeado dentro de uno desigual", {p::PushClip{{5, 5, 80, 60}, uneven}, p::PushClip{{10, 10, 50, 40}, radii(5)},
+                                         p::PopClip{}, p::PopClip{}}, R::nested_rounded_clip, nullptr, 2);
   }
   refused("radio mayor que media caja", {p::Fill{{10, 10, 50, 40}, radii(30), {1, 0, 0, 1}}}, R::radii);
   refused("recorte redondeado anidado", {p::PushClip{{10, 10, 100, 100}, radii(10)}, p::PushClip{{20, 20, 50, 50}, radii(5)},

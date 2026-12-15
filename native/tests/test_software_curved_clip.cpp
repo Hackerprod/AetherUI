@@ -58,7 +58,9 @@ int main(){FrameStore store;assert(store.resize({14,14,1})==FrameStatus::ok);dou
  auto f=prep({clip,fill,p::PushClip{{4,4,1,1},{}},fill,p::PopClip{},fill,p::PopClip{},last});
  assert(s::render(store,f).status==s::Status::ok);assert(get(store).pixels[13*get(store).stride+13*4+3]==255);
  auto saved=get(store);assert(s::render(store,prep({fill,clip,clip,fill,p::PopClip{},p::PopClip{}})).status==s::Status::unsupported);assert(get(store).pixels==saved.pixels);
- auto bad=clip;bad.radii.top_left_y=2;assert(s::render(store,prep({fill,bad,fill,p::PopClip{}})).status==s::Status::unsupported);assert(get(store).pixels==saved.pixels);
+ // T4.2, segundo paso: un recorte con radios desiguales ya se aplica; uno cuyos radios no caben se rechaza.
+ auto bad=clip;bad.radii.top_left_y=2;assert(s::render(store,prep({fill,bad,fill,p::PopClip{}})).status==s::Status::ok);saved=get(store);
+ auto wide=clip;wide.radii.top_left_x=9;assert(s::render(store,prep({fill,wide,fill,p::PopClip{}})).status==s::Status::unsupported);assert(get(store).pixels==saved.pixels);
  auto small=clip;small.rect={0,0,0,0};assert(s::render(store,prep({small,p::PopClip{}})).status==s::Status::unsupported);
  auto empty=prep({p::PushClip{{20,20,10,10},radii(3)},fill,p::PopClip{}});assert(s::render(store,empty).status==s::Status::ok);for(auto v:get(store).pixels)assert(v==0);
  Cancel count(100000);assert(s::render(store,f,&count).status==s::Status::ok);saved=get(store);for(int i=1;i<=count.count;++i){Cancel c(i);assert(s::render(store,f,&c).status==s::Status::cancelled);assert(get(store).pixels==saved.pixels&&get(store).sequence==saved.sequence);}
