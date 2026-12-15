@@ -83,10 +83,10 @@ private:
 // La cache de la superficie, creada la primera vez, o nula si no se pudo crear.
 // Empieza el cuadro (desaloja lo que el cuadro anterior no uso).
 AETHER_SHADOW_CACHE_NOINLINE inline ShadowAxisCache* begin_shadow_cache(FrameStore& store) noexcept {
- if(!store.raster_cache()) {
-  try {store.set_raster_cache(std::make_unique<ShadowAxisCache>());} catch(...) {}
+ if(!store.raster_cache(CacheSlot::shadow_axes)) {
+  try {store.set_raster_cache(CacheSlot::shadow_axes,std::make_unique<ShadowAxisCache>());} catch(...) {}
  }
- auto* cache=dynamic_cast<ShadowAxisCache*>(store.raster_cache());
+ auto* cache=dynamic_cast<ShadowAxisCache*>(store.raster_cache(CacheSlot::shadow_axes));
  if(cache)cache->begin_frame();
  return cache;
 }

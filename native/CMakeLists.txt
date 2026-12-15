@@ -959,6 +959,18 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_software_shadow_cache_test PRIVATE Threads::Threads)
     add_test(NAME aether.b2-shadow-cache COMMAND aether_software_shadow_cache_test)
 
+    # Render propio (T2.2): la ruta general no vuelve a preparar una lista igual
+    # a la del cuadro anterior; bytes e informe iguales a un FrameStore nuevo.
+    add_executable(aether_general_prepared_cache_test tests/test_general_prepared_cache.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_general_prepared_cache_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_general_prepared_cache_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_general_prepared_cache_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_general_prepared_cache_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b2-prepared-cache COMMAND aether_general_prepared_cache_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf)
+
     # Ciclo 09: box-shadow en B0. Copia verbatim del bloque b0-opacity
     # (ciclo 08): el test usa B0SourceSession + render_a8, que no se
     # exportan del .so, asi que enlaza $<TARGET_OBJECTS:aether_background_image_test_core>

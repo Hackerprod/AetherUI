@@ -1,3 +1,4 @@
+#include <atomic>
 #include "text_host.h"
 #include <algorithm>
 #include <cmath>
@@ -39,6 +40,10 @@ std::uint32_t decode_utf8(std::string_view s,std::size_t& i) noexcept {
  if(cp>0x10FFFF||(cp>=0xD800&&cp<=0xDFFF))return 0xFFFD;
  return cp;
 }
+std::uint64_t TextHost::next_generation() noexcept {
+ static std::atomic<std::uint64_t> counter{0};
+ return counter.fetch_add(1,std::memory_order_relaxed)+1;
+}
 TextHost::AddStatus TextHost::add_font(std::string_view family,int weight,std::vector<std::uint8_t> bytes) {
  family=trim(family);
  if(family.empty()||family.size()>=64||weight<1||weight>1000||bytes.empty())return AddStatus::invalid;
@@ -59,6 +64,7 @@ TextHost::AddStatus TextHost::add_font(std::string_view family,int weight,std::v
  if(!entry->vertical.units_per_em)return AddStatus::unsupported;
  faces_.push_back(std::move(entry));
  lines_.clear(); // otra cara puede cambiar la seleccion y el respaldo
+ generation_=next_generation();
  return AddStatus::ok;
 }
 bool TextHost::add_alias(std::string_view alias,std::string_view family) {
@@ -68,6 +74,7 @@ bool TextHost::add_alias(std::string_view alias,std::string_view family) {
  if(std::none_of(faces_.begin(),faces_.end(),[&](const auto& f){return f->family==target;}))return false;
  aliases_[lower(alias)]=target;
  lines_.clear(); // un alias puede cambiar la cara elegida
+ generation_=next_generation();
  return true;
 }
 TextHost::Face* TextHost::select(std::string_view list,int weight) noexcept {

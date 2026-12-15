@@ -32,6 +32,7 @@ struct Report {
  Reason first_issue_reason{Reason::none};
  std::uint32_t issue_count{};      // total; issues guarda como mucho max_reported_issues
  std::uint64_t raster_work{};      // unidades cobradas al presupuesto del nucleo en la ultima pasada
+ bool reused_preparation{};        // T2.2: lista igual a la del cuadro anterior, no se volvio a preparar
  std::vector<Issue> issues;
 };
 struct Outcome {

@@ -6,6 +6,10 @@
 #include <cmath>
 #include <cstring>
 #include <new>
+#include <memory>
+#include <optional>
+#include <type_traits>
+#include <variant>
 
 namespace aether::rendering::general {
 namespace {
@@ -668,6 +672,93 @@ bool degrade(Work& w,std::size_t i,Reason why) {
  w.dropped(w.origin[i],w.tag[i],why);w.erase(i);
  return true;
 }
+
+// T2.2: la ultima lista preparada se conserva por superficie. La clave es la
+// lista capturada tal cual (antes de escalar y resolver texto) escrita byte a
+// byte, mas lo que cambia su preparacion: escala, banderas, anfitrion de texto
+// y su generacion, y el informe de la captura. Un float se compara por sus
+// bits, asi que -0 y 0 o dos NaN distintos solo cuestan un fallo, nunca un
+// acierto falso. Solo se guarda un cuadro que salio bien a la primera (sin
+// reintentos de diagnostico), porque los reintentos dependen del objetivo.
+static_assert(sizeof(aether_rectf)==4*sizeof(float)&&sizeof(aether_corner_radii)==8*sizeof(float)&&
+              sizeof(aether_transform_matrix)==6*sizeof(float),"tipos de la lista sin relleno");
+static_assert(sizeof(aether_shadow)==4*sizeof(float)+sizeof(aether_color_rgba)+sizeof(aether_bool_t),"aether_shadow sin relleno");
+static_assert(sizeof(aether_scrollbar_geometry_t)==2*sizeof(aether_bool_t)+5*sizeof(aether_rectf),"geometria sin relleno");
+
+struct KeyWriter {
+ std::vector<unsigned char>& out;
+ void raw(const void* data,std::size_t n) {
+  const auto at=out.size();out.resize(at+n);if(n)std::memcpy(out.data()+at,data,n);
+ }
+ template<class T> void pod(const T& v) {static_assert(std::is_trivially_copyable_v<T>);raw(&v,sizeof v);}
+ void str(const std::string& v) {pod(std::uint64_t(v.size()));raw(v.data(),v.size());}
+ void native(const std::optional<p::NativeText>& n) {
+  pod(std::uint8_t(n.has_value()));
+  if(n){pod(reinterpret_cast<std::uintptr_t>(n->run.get()));pod(n->baseline);}
+ }
+ void command(const Command& c) {
+  pod(std::uint32_t(c.index()));
+  std::visit([&](const auto& v) {
+   using T=std::decay_t<decltype(v)>;
+   if constexpr(std::is_same_v<T,p::Fill>){pod(v.rect);pod(v.radii);pod(v.color);}
+   else if constexpr(std::is_same_v<T,p::Stroke>){pod(v.rect);pod(v.radii);pod(v.stroke_width);pod(v.color);}
+   else if constexpr(std::is_same_v<T,p::Text>){str(v.text);pod(v.rect);str(v.font_family);pod(v.font_size);pod(v.font_weight);pod(v.text_align);pod(v.color);pod(v.wrap);native(v.native);}
+   else if constexpr(std::is_same_v<T,p::TextShadow>){str(v.text);pod(v.rect);str(v.font_family);pod(v.font_size);pod(v.font_weight);pod(v.text_align);pod(v.shadow);pod(v.wrap);native(v.native);}
+   else if constexpr(std::is_same_v<T,p::PushClip>){pod(v.rect);pod(v.radii);}
+   else if constexpr(std::is_same_v<T,p::PushTransform>){pod(v.matrix);}
+   else if constexpr(std::is_same_v<T,p::BeginChunk>||std::is_same_v<T,p::EndChunk>){pod(v.id);}
+   else if constexpr(std::is_same_v<T,p::BoxShadow>){pod(v.rect);pod(v.radii);pod(v.shadow);}
+   else if constexpr(std::is_same_v<T,p::BorderGroup>){
+    pod(v.outer);pod(v.inner);pod(v.outer_radii);pod(v.inner_radii);
+    for(const auto& side:v.sides){pod(std::uint8_t(side.present));pod(side.style);pod(side.color);}
+   }
+   else if constexpr(std::is_same_v<T,p::BeginOpacity>){pod(v.id);pod(v.parent);pod(v.opacity);}
+   else if constexpr(std::is_same_v<T,p::EndOpacity>){pod(v.id);}
+   else if constexpr(std::is_same_v<T,p::PushScroll>){pod(v.id);pod(v.x);pod(v.y);}
+   else if constexpr(std::is_same_v<T,p::ScrollChrome>){pod(v.geometry);}
+   else if constexpr(std::is_same_v<T,p::LinearGradientFill>){
+    pod(v.rect);pod(v.gradient_rect);pod(v.radii);pod(v.direction_x);pod(v.direction_y);pod(v.opacity);
+    pod(std::uint64_t(v.stops.size()));for(const auto& stop:v.stops){pod(stop.offset);pod(stop.color);}
+   }
+   else if constexpr(std::is_same_v<T,p::Image>){pod(v.destination);pod(v.source);pod(v.opacity);pod(reinterpret_cast<std::uintptr_t>(v.image.get()));}
+   else {static_assert(std::is_empty_v<T>,"comando nuevo: anadir sus campos a la clave");}
+  },c);
+ }
+};
+
+void write_key(std::vector<unsigned char>& out,const Work& w,const Report& captured,TextHost* host,std::uint32_t flags,float device_scale) {
+ out.clear();
+ KeyWriter k{out};
+ k.pod(flags);k.pod(device_scale);
+ k.pod(reinterpret_cast<std::uintptr_t>(host));k.pod(host?host->generation():std::uint64_t(0));
+ k.pod(captured.commands);k.pod(captured.text_commands);k.pod(captured.glyphs);k.pod(captured.missing_glyphs);
+ k.pod(captured.degraded);k.pod(captured.dropped);k.pod(captured.retries);k.pod(captured.first_issue_index);
+ k.pod(captured.first_issue_tag);k.pod(captured.first_issue_reason);k.pod(captured.issue_count);
+ k.pod(std::uint64_t(captured.issues.size()));
+ for(const auto& issue:captured.issues){k.pod(issue.index);k.pod(issue.tag);k.pod(issue.reason);k.pod(issue.action);}
+ k.pod(std::uint64_t(w.commands.size()));
+ for(std::size_t i=0;i<w.commands.size();++i){k.command(w.commands[i]);k.pod(w.origin[i]);k.pod(w.tag[i]);k.pod(w.spacing[i]);}
+}
+
+class PreparedListCache final : public RasterCacheSlot {
+public:
+ static constexpr std::size_t key_budget=8u<<20;
+ std::vector<unsigned char> key,next;
+ bool valid{};
+ Report report;
+ std::optional<p::PreparedFrame> prepared;
+ std::vector<std::shared_ptr<const text::GlyphMaskA8>> masks;
+ std::uint64_t hits{},stores{};
+ void drop() noexcept {valid=false;prepared.reset();masks.clear();report.issues.clear();}
+};
+
+PreparedListCache* prepared_cache(FrameStore& store) noexcept {
+ if(!store.raster_cache(CacheSlot::prepared_list)) {
+  try {store.set_raster_cache(CacheSlot::prepared_list,std::make_unique<PreparedListCache>());} catch(...) {return nullptr;}
+ }
+ return dynamic_cast<PreparedListCache*>(store.raster_cache(CacheSlot::prepared_list));
+}
+
 }
 
 Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHost* host,std::uint32_t flags,float device_scale,Report& report) noexcept {
@@ -678,6 +769,22 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
   Work work;work.report=&report;work.diagnostic=(flags&diagnostic_flag)!=0;
   if(auto error=capture(list,work))return {error}; // capture ya anoto el comando y su motivo
   if(!(device_scale>=0.25f&&device_scale<=16))return {p::Error{ErrorCode::NUMERIC_RANGE}};
+  // El oraculo nunca usa la cache: sigue siendo el camino completo.
+  PreparedListCache* cache=(flags&reference_flag)?nullptr:prepared_cache(store);
+  bool keyed=false;
+  if(cache) {
+   try {write_key(cache->next,work,report,host,flags,device_scale);keyed=cache->next.size()<=PreparedListCache::key_budget;}
+   catch(...) {cache->drop();}
+   if(keyed&&cache->valid&&cache->next==cache->key) {
+    Report captured=std::move(report);
+    report=cache->report;report.reused_preparation=true;
+    const auto result=software::render_general(store,*cache->prepared,cache->masks,nullptr,false);
+    report.raster_work=result.pixel_budget;
+    if(result.status==software::Status::ok){++cache->hits;return {std::nullopt,result};}
+    // El objetivo cambio lo bastante para que falle: se repite el camino completo.
+    report=std::move(captured);cache->drop();
+   }
+  }
   flatten(work,device_scale);
   normalize(work);
   auto masks=resolve_text(work,host);
@@ -691,11 +798,26 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
     const bool fixable=error->code==ErrorCode::INVALID_PAYLOAD||error->code==ErrorCode::NUMERIC_RANGE||error->code==ErrorCode::UNSUPPORTED_TAG;
     if(work.diagnostic&&fixable&&error->index&&report.retries<max_retries&&degrade(work,*error->index,why)){++report.retries;continue;}
     if(located)work.rejected(work.origin[*error->index],work.tag[*error->index],why);
+    if(cache)cache->drop();
     return {*error};
    }
    const auto result=software::render_general(store,std::get<p::PreparedFrame>(prepared),masks,nullptr,(flags&reference_flag)!=0);
    report.raster_work=result.pixel_budget;
-   if(result.status==software::Status::ok)return {std::nullopt,result};
+   if(result.status==software::Status::ok) {
+    if(cache) {
+     cache->drop();
+     if(keyed&&report.retries==0) {
+      try {
+       cache->report=report;
+       cache->prepared.emplace(std::move(std::get<p::PreparedFrame>(prepared)));
+       cache->masks=std::move(masks);
+       cache->key.swap(cache->next);
+       cache->valid=true;++cache->stores;
+      } catch(...) {cache->drop();}
+     }
+    }
+    return {std::nullopt,result};
+   }
    const auto index=result.command_index;
    const auto why=why_rejected(work,index,from_status(result.status));
    // limit_exceeded: el presupuesto de trabajo del kernel es acumulado; en modo
@@ -704,6 +826,7 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
                       result.status==software::Status::missing_mask||result.status==software::Status::limit_exceeded;
    if(work.diagnostic&&fixable&&report.retries<max_retries&&degrade(work,index,why)){++report.retries;continue;}
    if(index<work.origin.size())work.rejected(work.origin[index],work.tag[index],why);
+   if(cache)cache->drop();
    return {std::nullopt,result};
   }
  } catch(const std::bad_alloc&) {

@@ -48,6 +48,10 @@ public:
  AddStatus add_font(std::string_view family,int weight,std::vector<std::uint8_t> bytes);
  bool add_alias(std::string_view alias,std::string_view family);
  bool empty()const noexcept{return faces_.empty();}
+ // Cambia (con un valor nunca usado por otro TextHost) cada vez que una cara
+ // o un alias nuevo puede cambiar lo que resuelve el texto. Las caches de
+ // glifos y lineas no lo cambian: devuelven los mismos bytes.
+ std::uint64_t generation()const noexcept{return generation_;}
  // Primera familia registrada de la lista CSS (o alias); si ninguna, la familia
  // por defecto. Dentro de la familia, la cara de peso mas cercano.
  Face* select(std::string_view family_list,int weight) noexcept;
@@ -102,6 +106,8 @@ private:
  std::size_t mask_bytes_{};
  std::size_t mask_limit_{default_mask_byte_limit},instance_limit_{default_instance_limit};
  std::uint64_t evictions_{};
+ std::uint64_t generation_{next_generation()};
+ static std::uint64_t next_generation() noexcept;
  void evict() ;
  struct LineHash { using is_transparent=void; std::size_t operator()(std::string_view k)const noexcept{return std::hash<std::string_view>{}(k);} };
  std::unordered_map<std::string,PlacedLine,LineHash,std::equal_to<>> lines_;

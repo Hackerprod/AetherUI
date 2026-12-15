@@ -52,7 +52,7 @@ int main(){
  for(std::size_t i=0;i<scenes.size();++i)for(std::size_t j=0;j<scenes.size();++j){
   r::FrameStore used;assert(used.resize({23,17,1})==r::FrameStatus::ok);
   for(const auto k:{i,j,j,i}){paint(used,scenes[k]);if(pixels(used)!=fresh[k]){std::cerr<<"FAIL escena "<<k<<" tras escena "<<i<<" y "<<j<<"\n";return 1;}}
-  auto* cache=dynamic_cast<r::software::ShadowAxisCache*>(used.raster_cache());
+  auto* cache=dynamic_cast<r::software::ShadowAxisCache*>(used.raster_cache(r::CacheSlot::shadow_axes));
   assert(cache!=nullptr);
   if(i==j)assert(cache->hits()>0);
   ++pairs;
