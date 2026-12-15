@@ -27,6 +27,8 @@ FONTS = [str(ROOT / "tests/fixtures/fonts/DejaVuSans.ttf"), str(ROOT / "tests/fi
 
 # (nombre, archivo, texto original, texto mutado, numero de apariciones esperado)
 MUTATIONS = [
+    ("sombra bajo recorte redondeado: los tramos no suman celdas", KERNEL,
+     "if(clip_row&&(x<central_clip.a||x>=central_clip.b)) {", "if(false&&clip_row&&(x<central_clip.a||x>=central_clip.b)) {", 1),
     ("relleno: el tramo solido pierde su ultimo pixel", KERNEL,
      "segments[k].b-segments[k].a,full[0]", "segments[k].b-segments[k].a-1,full[0]", 1),
     ("trazo: el hueco se pinta", KERNEL, "add(hole,false);", "add(hole,true);", 1),
@@ -49,11 +51,11 @@ MUTATIONS = [
      "p[3]=std::uint8_t(sa+mul(p[3],inv));\n        }", "p[3]=std::uint8_t(sa+mul(p[2],inv));\n        }", 1),
     ("sombra: se pierde la cobertura tenue", KERNEL, "if(!(covered>0))continue;", "if(!(covered>0.02))continue;", 1),
     ("sombra: el tramo excluido se salta en cualquier fila", KERNEL,
-     "const int skip_a=!special&&row_excluded==row_all?shadow_skip[0]:x1,skip_b=!special&&row_excluded==row_all?shadow_skip[1]:x1;",
-     "const int skip_a=!special?shadow_skip[0]:x1,skip_b=!special?shadow_skip[1]:x1;", 1),
+     "const int skip_a=!special&&!clip_row&&row_excluded==row_all?shadow_skip[0]:x1,skip_b=!special&&!clip_row&&row_excluded==row_all?shadow_skip[1]:x1;",
+     "const int skip_a=!special&&!clip_row?shadow_skip[0]:x1,skip_b=!special&&!clip_row?shadow_skip[1]:x1;", 1),
     ("sombra con radios: la fila de esquina salta lo que queda bajo la caja", KERNEL,
-     "const int skip_a=!special&&row_excluded==row_all?shadow_skip[0]:x1,skip_b=!special&&row_excluded==row_all?shadow_skip[1]:x1;",
-     "const int skip_a=row_excluded==row_all?shadow_skip[0]:x1,skip_b=row_excluded==row_all?shadow_skip[1]:x1;", 1),
+     "const int skip_a=!special&&!clip_row&&row_excluded==row_all?shadow_skip[0]:x1,skip_b=!special&&!clip_row&&row_excluded==row_all?shadow_skip[1]:x1;",
+     "const int skip_a=!clip_row&&row_excluded==row_all?shadow_skip[0]:x1,skip_b=!clip_row&&row_excluded==row_all?shadow_skip[1]:x1;", 1),
     ("sombra con radios: el tramo pinta la esquina como rectangulo", KERNEL,
      "         covered=round->cover(x,y,covered,scratch[std::size_t(x-x0)],row_all);",
      "         (void)row_all;", 1),

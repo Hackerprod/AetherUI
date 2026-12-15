@@ -37,6 +37,8 @@ std::uint64_t factor(K k) {
     case K::shadow_corner_evaluations: return 32; case K::shadow_corner_terms: return 1;
     case K::dash_arc_pixels: return 256 * 32;
     case K::dash_band_pixels: return 16 * 4;
+    case K::shadow_clip_lines: return 16 * 256;
+    case K::shadow_clip_pixels: return 64;
     case K::count: break;
   }
   return 0;
@@ -98,6 +100,7 @@ int main() {
       p::EndOpacity{1},
       p::PushClip{{120, 150, 60, 40}, radii(10)},
       p::Fill{{110, 140, 80, 60}, {}, {.9f, .6f, .1f, 1}},
+      shadow(130, 160, 30, 20),
       p::PopClip{},
   });
   require(all.status == s::Status::ok, "escena con todos los tipos se pinta");
@@ -108,7 +111,7 @@ int main() {
                     K::gradient_pixels, K::gradient_edge_pixels, K::border_pixels,
                     K::border_edge_pixels, K::shadow_lines, K::shadow_pixels, K::clip_pixels,
                     K::clip_corner_samples, K::shadow_corner_evaluations, K::shadow_corner_terms,
-                    K::dash_arc_pixels, K::dash_band_pixels};
+                    K::dash_arc_pixels, K::dash_band_pixels, K::shadow_clip_lines, K::shadow_clip_pixels};
   for (auto k : used) if (all.cost[k] == 0) { std::fprintf(stderr, "FAIL: tipo %u sin cuentas\n", unsigned(k)); return 1; }
   require(all.cost[K::target_pixels] == 200u * 200u, "el objetivo cuenta un pixel por pixel");
 

@@ -94,8 +94,9 @@ int main() {
   require(cpu.rounded_dashed_borders, "bordes discontinuos con radios (T4.2, octavo paso)");
   require(cpu.rounded_shadows, "sombras exteriores con radios (T4.2)");
   require(cpu.nested_rounded_clips && cpu.borders_in_rounded_clip, "recortes redondeados anidados y bordes bajo ellos (T4.7)");
+  require(cpu.shadows_in_rounded_clip, "sombras rectangulares bajo recorte redondeado (T4.7)");
   require(!cpu.affine_transforms && !cpu.non_uniform_radii &&
-          !cpu.inset_shadows && !cpu.shadows_in_rounded_clip &&
+          !cpu.inset_shadows &&
           !cpu.blurred_text_shadows && !cpu.spread_text_shadows, "lo que la CPU no pinta no figura");
   require(resolved::narrow(cpu, cpu) == cpu, "estrechar con ella misma no cambia nada");
 
@@ -214,6 +215,16 @@ int main() {
     refused("sombra con radios bajo recorte redondeado", {p::PushClip{{0, 0, 150, 150}, radii(10)}, round, p::PopClip{}},
             R::nested_rounded_clip, nullptr, 2);
   }
+  // Sombra rectangular bajo un recorte redondeado (T4.7, segundo paso): se pinta
+  // y cobra sus celdas; sin la capacidad, se rechaza.
+  {
+    const std::vector<p::Command> clipped{p::PushClip{{0, 0, 150, 150}, radii(50)}, shadow(blur(6)), p::PopClip{}};
+    const auto r = render(clipped).result;
+    require(r.status == s::Status::ok && r.refused == R::none, "sombra rectangular bajo recorte redondeado pintada");
+    require(r.cost[s::CostKind::shadow_clip_pixels] > 0 && r.cost[s::CostKind::shadow_clip_lines] > 0, "la sombra bajo recorte cobra sus celdas");
+    auto c = cpu; c.shadows_in_rounded_clip = false;
+    refused("sombra bajo recorte redondeado sin la capacidad", clipped, R::nested_rounded_clip, &c, 2);
+  }
   refused("sombra muy desenfocada", {shadow(blur(100))}, R::shadow_blur);
   refused("sombra con desenfoque menor que 1", {shadow(blur(.5f))}, R::shadow_blur);
   {
@@ -275,7 +286,7 @@ int main() {
   // 5. Capacidades mas amplias no amplian la CPU.
   {
     auto c = cpu; c.affine_transforms = true; c.shadow_max_blur = 1000; c.inset_shadows = true;
-    c.border_styles = ~0u; c.shadows_in_rounded_clip = true; c.dpi_mask = 0xff;
+    c.border_styles = ~0u; c.dpi_mask = 0xff;
     require(resolved::narrow(cpu, c) == cpu, "la interseccion con algo mas amplio es la CPU");
     refused("transformacion con tabla amplia", {p::PushTransform{{2, 0, 0, 2, 0, 0}}, p::PopTransform{}}, R::transform, &c);
     refused("desenfoque 100 con tabla amplia", {shadow(blur(100))}, R::shadow_blur, &c);

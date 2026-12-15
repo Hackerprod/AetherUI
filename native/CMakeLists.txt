@@ -682,6 +682,23 @@ if(AETHERUI_BUILD_TESTS)
     set_target_properties(aether_rounded_dash_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.rounded-dash COMMAND aether_rounded_dash_test)
 
+    # T4.7, segundo paso: sombras rectangulares bajo recortes redondeados
+    # (uniformes, por esquina, elipticos y anidados): cobertura igual a la
+    # definicion por celdas escrita aparte, igual al recorte rectangular fuera
+    # de las esquinas, tramos = oraculo y cobro contado pixel a pixel.
+    add_executable(aether_shadow_rounded_clip_test tests/test_shadow_rounded_clip.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_shadow_rounded_clip_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_shadow_rounded_clip_test PRIVATE cxx_std_20)
+    set_target_properties(aether_shadow_rounded_clip_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.shadow-rounded-clip COMMAND aether_shadow_rounded_clip_test)
+
     # T2.3: la tabla plana de mascaras del cuadro devuelve los mismos estados
     # que el arbol al que sustituye (repetidas, limites, cancelacion).
     add_executable(aether_mask_lookup_test tests/test_mask_lookup.cpp
