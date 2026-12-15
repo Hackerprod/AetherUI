@@ -25,6 +25,13 @@
 //     la de la corona entre la figura exterior (radios mas medio grosor) y la
 //     interior (radios menos medio grosor, nunca negativos), y que se rechaza
 //     justo cuando las esquinas interiores no caben en el hueco.
+//  8. (T4.2, quinto paso) que un borde por lado con radios (grosor y color
+//     distintos por lado, alguno a 0) da los mismos bytes por tramos y por
+//     oraculo, que su cobertura es la del anillo entre la figura exterior y la
+//     interior de CSS (radio menos grosor del lado), que los cuatro lados
+//     pintados por separado suman el anillo entero (ni huecos ni solapes en el
+//     reparto), y que en una esquina curva el reparto sigue la diagonal de la
+//     esquina exterior a la interior.
 // Mutaciones comprobadas a mano: cambiar el orden de las esquinas, usar el radio
 // horizontal en el eje vertical, o recortar mal el tramo central hacen fallar
 // esta prueba.
@@ -405,6 +412,115 @@ int main() {
     }
     require(strokes > 150 && refused > 0, "hay trazos aceptados y rechazados");
     std::printf("trazos: %d trazos y %d rechazados, %d pixeles contra la verdad, error maximo %d de 255\n", strokes, refused, stroke_checked, stroke_worst);
+  }
+  // 8. Bordes por lado con radios.
+  {
+    const auto status_of = [](std::vector<p::Command> commands) {
+      FrameStore store;
+      if (store.resize({W, H, 1}) != FrameStatus::ok) std::exit(1);
+      auto prepared = p::prepare(p::Snapshot{std::move(commands)});
+      if (!std::holds_alternative<p::PreparedFrame>(prepared)) std::exit(1);
+      return s::render_general(store, std::get<p::PreparedFrame>(prepared), {}, nullptr, false);
+    };
+    int groups = 0, group_refused = 0, border_checked = 0, border_worst = 0, partition_worst = 0;
+    const p::Color side_colors[4] = {{.8f, .1f, .1f, 1}, {.1f, .7f, .2f, 1}, {.1f, .2f, .9f, 1}, {.6f, .5f, .1f, 1}};
+    for (int n = 0; n < 160; ++n) {
+      const p::Rect outer{float(std::floor(u(rng) * 400) / 8 - 10), float(std::floor(u(rng) * 300) / 8 - 8), 24 + u(rng) * 110, 20 + u(rng) * 90};
+      double t[4];
+      for (double& v : t) v = u(rng) < .25f ? 0 : std::floor(u(rng) * 96) / 8;
+      if (t[0] + t[1] + t[2] + t[3] == 0) t[n % 4] = 3;
+      const p::Rect inner{float(outer.x + t[3]), float(outer.y + t[0]), float(outer.width - t[1] - t[3]), float(outer.height - t[0] - t[2])};
+      p::Radii q{};
+      for (float* v : {&q.top_left_x, &q.top_left_y, &q.top_right_x, &q.top_right_y, &q.bottom_right_x, &q.bottom_right_y, &q.bottom_left_x, &q.bottom_left_y})
+        *v = u(rng) < .15f ? 0.f : u(rng) * 60;
+      fit(q, outer.width, outer.height);
+      // Radios interiores de CSS: el exterior menos el grosor del lado de ese eje.
+      const auto in = [](float r, double w) { return float(std::max(0.0, double(r) - w)); };
+      const p::Radii iq{in(q.top_left_x, t[3]), in(q.top_left_y, t[0]), in(q.top_right_x, t[1]), in(q.top_right_y, t[0]),
+                        in(q.bottom_right_x, t[1]), in(q.bottom_right_y, t[2]), in(q.bottom_left_x, t[3]), in(q.bottom_left_y, t[2])};
+      const auto group_of = [&](int only, bool translucent) {
+        p::BorderGroup g{outer, inner, q, iq, {}};
+        for (int k = 0; k < 4; ++k) {
+          p::Color c = only < 0 ? side_colors[k] : p::Color{0, 0, 0, k == only ? 1.f : 0.f};
+          if (translucent && only < 0) c.a = k % 2 ? .55f : .8f;
+          g.sides[std::size_t(k)] = {true, AETHER_BORDER_STYLE_SOLID, c};
+        }
+        return g;
+      };
+      // Un radio interior que se queda en 0 porque el lado es mas grueso no
+      // deja sitio al vecino: entonces no cabe y se rechaza.
+      const double iw = inner.width, ih = inner.height, slack = 1 + 1e-5;
+      const bool hole_ok = iw > 0 && ih > 0;
+      const bool fits = hole_ok && iq.top_left_x + iq.top_right_x <= iw * slack && iq.bottom_left_x + iq.bottom_right_x <= iw * slack &&
+                        iq.top_left_y + iq.bottom_left_y <= ih * slack && iq.top_right_y + iq.bottom_right_y <= ih * slack;
+      if (!fits) {
+        const auto result = status_of({white, group_of(-1, false)});
+        const bool expected = result.status == s::Status::unsupported &&
+                              result.refused == (hole_ok ? resolved::Refusal::border_radii : resolved::Refusal::coordinates);
+        if (!expected) { std::fprintf(stderr, "FAIL borde %d: hueco que no admite sus radios y no se rechaza (%s)\n", n, resolved::refusal_name(result.refused)); ++failures; }
+        ++group_refused;
+        continue;
+      }
+      ++groups;
+      const std::vector<p::Command> colored{white, group_of(-1, n % 3 == 0)};
+      if (paint(colored, false) != paint(colored, true)) { std::fprintf(stderr, "FAIL borde %d: tramos y oraculo difieren\n", n); ++failures; }
+      if (n % 4 == 1) {
+        // Todo negro contra la verdad, y cada lado por separado suma el anillo.
+        const auto all_black = [&] { auto g = group_of(0, false); for (auto& side : g.sides) side.color = {0, 0, 0, 1}; return g; }();
+        const auto img = paint({white, all_black}, false);
+        std::vector<std::vector<std::uint8_t>> sides;
+        for (int k = 0; k < 4; ++k) sides.push_back(paint({white, group_of(k, false)}, false));
+        const Shape outer_shape(outer, q);
+        const bool hole = inner.width > 0 && inner.height > 0;
+        const Shape inner_shape(inner, iq);
+        const int x0 = std::max(0, int(std::floor(outer.x))), x1 = std::min(W, int(std::ceil(outer.x + outer.width)));
+        const int y0 = std::max(0, int(std::floor(outer.y))), y1 = std::min(H, int(std::ceil(outer.y + outer.height)));
+        for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) {
+          const std::size_t at = (std::size_t(y) * W + x) * 4;
+          const double cover = truth(outer_shape, x, y, nullptr, 64) - (hole ? truth(inner_shape, x, y, nullptr, 64) : 0);
+          const int e = int(std::lround(std::abs(img[at] - 255 * (1 - cover))));
+          border_worst = std::max(border_worst, e);
+          if (e > 25) { std::fprintf(stderr, "FAIL borde %d pixel %d,%d: %d frente a %.1f\n", n, x, y, img[at], 255 * (1 - cover)); ++failures; }
+          int parts = 0;
+          for (const auto& side : sides) parts += 255 - side[at];
+          const int pe = std::abs(parts - (255 - img[at]));
+          partition_worst = std::max(partition_worst, pe);
+          if (pe > 3) { std::fprintf(stderr, "FAIL borde %d pixel %d,%d: los lados suman %d y el anillo %d\n", n, x, y, parts, 255 - img[at]); ++failures; }
+          ++border_checked;
+        }
+      }
+    }
+    // Reparto en una esquina curva: arriba 20, izquierda 10, radio 40. La
+    // diagonal va de (10,10) a (20,30) y sigue dentro de la caja interior.
+    {
+      const p::Rect outer{10, 10, 100, 80}, inner{20, 30, 86, 52};
+      const p::Radii q{40, 40, 40, 40, 40, 40, 40, 40}, iq{30, 20, 36, 20, 36, 32, 30, 32};
+      p::BorderGroup g{outer, inner, q, iq, {}};
+      g.sides[0] = {true, AETHER_BORDER_STYLE_SOLID, {1, 0, 0, 1}};
+      g.sides[1] = {true, AETHER_BORDER_STYLE_SOLID, {0, 1, 0, 1}};
+      g.sides[2] = {true, AETHER_BORDER_STYLE_SOLID, {0, 0, 0, 1}};
+      g.sides[3] = {true, AETHER_BORDER_STYLE_SOLID, {0, 0, 1, 1}};
+      const auto img = paint({white, g}, false);
+      require(img == paint({white, g}, true), "esquina curva: tramos y oraculo");
+      const auto at = [&](int x, int y) { return img.data() + (std::size_t(y) * W + x) * 4; };
+      const auto is = [&](int x, int y, int b, int gg, int r) { const auto* px = at(x, y); return px[0] == b && px[1] == gg && px[2] == r && px[3] == 255; };
+      require(is(24, 33, 0, 0, 255), "a la derecha de la diagonal, dentro de la caja interior: lado de arriba");
+      require(is(21, 40, 255, 0, 0), "a la izquierda de la diagonal, dentro de la caja interior: lado izquierdo");
+      require(is(60, 15, 0, 0, 255), "banda de arriba");
+      require(is(13, 60, 255, 0, 0), "banda izquierda");
+      require(is(60, 60, 255, 255, 255), "el hueco no se pinta");
+      require(is(11, 11, 255, 255, 255), "fuera de la esquina exterior no se pinta");
+    }
+    require(groups > 100 && group_refused > 0, "hay bordes aceptados y rechazados");
+    // Un lado discontinuo con radios no esta escrito: se rechaza.
+    {
+      p::BorderGroup g{{10, 10, 60, 40}, {14, 14, 52, 32}, {8, 8, 8, 8, 8, 8, 8, 8}, {4, 4, 4, 4, 4, 4, 4, 4}, {}};
+      for (auto& side : g.sides) side = {true, AETHER_BORDER_STYLE_SOLID, {0, 0, 0, 1}};
+      g.sides[2].style = AETHER_BORDER_STYLE_DASHED;
+      const auto result = status_of({white, g});
+      require(result.status == s::Status::unsupported && result.refused == resolved::Refusal::border_radii, "discontinuo con radios rechazado");
+    }
+    std::printf("bordes por lado: %d grupos y %d rechazados, %d pixeles contra la verdad, error maximo %d de 255, reparto %d\n", groups, group_refused, border_checked, border_worst, partition_worst);
   }
   if (failures) { std::fprintf(stderr, "%d fallos\n", failures); return 1; }
   std::printf("ok relleno eliptico\n");

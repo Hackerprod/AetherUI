@@ -44,6 +44,7 @@ inline constexpr resolved::BackendCapabilities cpu_capabilities=[]{
  c.non_uniform_clips=true;          // T4.2, segundo paso: recortes
  c.non_uniform_gradients=true;      // T4.2, tercer paso: degradados
  c.non_uniform_strokes=true;        // T4.2, cuarto paso: trazos
+ c.rounded_borders=true;            // T4.2, quinto paso: bordes por lado solidos con radios
  c.border_styles=(1u<<AETHER_BORDER_STYLE_SOLID)|(1u<<AETHER_BORDER_STYLE_DASHED);
  c.dashed_min_thickness=1.0/64;c.dashed_max_thickness=8192;c.dashed_max_segments=4096;
  c.shadow_max_extent=8192;c.shadow_max_blur=64;c.shadow_min_blur=1;
@@ -54,7 +55,7 @@ inline constexpr resolved::BackendCapabilities cpu_capabilities=[]{
 // activa sin escribir el rasterizado, la compilacion falla en vez de pintar
 // una aproximacion.
 static_assert(!cpu_capabilities.affine_transforms && !cpu_capabilities.non_uniform_radii &&
- !cpu_capabilities.nested_rounded_clips && !cpu_capabilities.rounded_borders && !cpu_capabilities.borders_in_rounded_clip &&
+ !cpu_capabilities.nested_rounded_clips && !cpu_capabilities.borders_in_rounded_clip &&
  !cpu_capabilities.inset_shadows && !cpu_capabilities.rounded_shadows && !cpu_capabilities.shadows_in_rounded_clip &&
  !cpu_capabilities.blurred_text_shadows && !cpu_capabilities.spread_text_shadows,
  "capacidad declarada sin rasterizado en la CPU");
@@ -484,6 +485,36 @@ inline int uniform_border_owner(const prep::BorderGroup& g,double x0,double x1,d
  }
  return -1;
 }
+// T4.2, quinto paso: bordes por lado con radios (solo lados solidos). El anillo
+// es la figura exterior (radios exteriores) menos la interior (radios
+// interiores). Un punto del anillo fuera de la caja interior lo reparte owner()
+// como en los bordes rectos. Dentro de la caja interior solo quedan las cajas de
+// esquina del hueco, que no se tocan porque los radios interiores caben; ahi
+// decide la misma diagonal de esa esquina (de la esquina exterior a la interior),
+// prolongada, con el mismo desempate (gana el lado de indice menor) y sin los
+// lados de grosor 0. CSS deja libre la forma exacta de la transicion entre
+// lados; esta es la de los bordes rectos llevada a la curva.
+inline int rounded_border_owner(const prep::BorderGroup& g,const Corners& inner,double x,double y) noexcept {
+ const auto o=g.outer,i=g.inner;
+ const double il=i.x,it=i.y,ir=double(i.x)+i.width,ib=double(i.y)+i.height;
+ if(!(x>il && x<ir && y>it && y<ib)) return border_math::owner(g,x,y);
+ int k=-1;
+ if(x<il+inner.x[0] && y<it+inner.y[0])k=0;
+ else if(x>ir-inner.x[1] && y<it+inner.y[1])k=1;
+ else if(x>ir-inner.x[2] && y>ib-inner.y[2])k=2;
+ else if(x<il+inner.x[3] && y>ib-inner.y[3])k=3;
+ if(k<0)return -1;
+ const border_math::Point a[]{ {o.x,o.y},{double(o.x)+o.width,o.y},{double(o.x)+o.width,double(o.y)+o.height},{o.x,double(o.y)+o.height} };
+ const border_math::Point b[]{ {il,it},{ir,it},{ir,ib},{il,ib} };
+ const int next=k,previous=(k+3)%4;
+ const bool has_next=border_math::thickness(g,next)>0,has_previous=border_math::thickness(g,previous)>0;
+ if(!has_next && !has_previous)return -1;
+ if(!has_previous)return next;
+ if(!has_next)return previous;
+ // Lado next: arista b[k]->a[k] de su cuadrilatero; lado previous: a[k]->b[k].
+ if(next<previous)return border_math::edge(b[k],a[k],x,y)>=0?next:previous;
+ return border_math::edge(a[k],b[k],x,y)>=0?previous:next;
+}
 // Lo que la primera pasada deja listo para pintar. `draws` es la lista de
 // dibujo del backend de software: geometria ya recortada, en pixeles de
 // dispositivo y en orden de pintado. El resto son las cuentas del cuadro.
@@ -816,9 +847,15 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     const auto o=translated(group->outer),in=translated(group->inner);
     const auto range=[](Rect r){return std::abs(r.l)<=65536 && std::abs(r.r)<=65536 && std::abs(r.t)<=65536 && std::abs(r.b)<=65536;};
     if(rounded(curve)) return refuse(Refusal::nested_rounded_clip);
-    if(!uniform(group->outer_radii) || group->outer_radii.top_left_x!=0 ||
-       !uniform(group->inner_radii) || group->inner_radii.top_left_x!=0)
-     return refuse(Refusal::border_radii);
+    const bool curved=!uniform(group->outer_radii) || group->outer_radii.top_left_x!=0 ||
+       !uniform(group->inner_radii) || group->inner_radii.top_left_x!=0;
+    if(curved) {
+     // Solo lados solidos: un discontinuo sobre la curva no esta escrito.
+     if(!caps.rounded_borders || !caps.rounded_shapes)return refuse(Refusal::border_radii);
+     for(const auto& side:group->sides)if(side.present && side.style!=AETHER_BORDER_STYLE_SOLID)return refuse(Refusal::border_radii);
+     if(!radii_fit(corners_of(group->outer_radii),o.r-o.l,o.b-o.t))return refuse(Refusal::border_radii);
+     if(!empty(in) && !radii_fit(corners_of(group->inner_radii),in.r-in.l,in.b-in.t))return refuse(Refusal::border_radii);
+    }
     if(empty(o) || empty(in) || !range(o) || !range(in) ||
        in.l<o.l || in.r>o.r || in.t<o.t || in.b>o.b)
      return refuse(Refusal::coordinates);
@@ -837,7 +874,16 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      const auto whole_height=std::max(0.0,std::floor(clipped_inner.b)-std::ceil(clipped_inner.t));
      const auto n=pixel_count(r),inside=std::uint64_t(whole_width)*std::uint64_t(whole_height);
      if(!charge(work,plan.cost,CostKind::border_pixels,n) || !charge(work,plan.cost,CostKind::border_edge_pixels,n-inside))return {Status::limit_exceeded,FrameStatus::ok,index,work};
-     Draw d{r,intersect(current,in),{},index};d.original=o;d.inner_original=in;d.border=group;d.displacement_x=displacement_x;d.displacement_y=displacement_y;draws.push_back(d);
+     Draw d{r,intersect(current,in),{},index};d.original=o;d.inner_original=in;d.border=group;d.displacement_x=displacement_x;d.displacement_y=displacement_y;
+     if(curved) {
+      const auto outer_corners=corners_bound(o,r,corners_of(group->outer_radii));
+      const auto inner_corners=empty(d.inner)?0:corners_bound(in,d.inner,corners_of(group->inner_radii));
+      if(!charge(work,plan.cost,CostKind::corner_samples,outer_corners) || !charge(work,plan.cost,CostKind::corner_samples,inner_corners))
+       return {Status::limit_exceeded,FrameStatus::ok,index,work};
+      corner_pixels+=outer_corners;inner_corner_pixels+=inner_corners;
+      d.elliptic=true;d.corners=group->outer_radii;d.inner_elliptic=true;d.inner_corners=group->inner_radii;
+     }
+     draws.push_back(d);
     }
    } else if(const auto* shadow=std::get_if<prep::BoxShadow>(&command)) {
     const auto& s=shadow->shadow;
@@ -1522,12 +1568,22 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        p[3]=std::uint8_t(sa+mul(p[3],inv));return Status::ok;
       }
       if(draw.border) {
-       if(b.l>=draw.inner_original.l && b.r<=draw.inner_original.r && b.t>=draw.inner_original.t && b.b<=draw.inner_original.b)return Status::ok;
+       const bool curved=draw.elliptic;
+       const Corners outer_corners=curved?corners_of(draw.corners):Corners{},inner_corners=curved?corners_of(draw.inner_corners):Corners{};
+       if(b.l>=draw.inner_original.l && b.r<=draw.inner_original.r && b.t>=draw.inner_original.t && b.b<=draw.inner_original.b &&
+          (!curved || outside_corners(b,draw.inner_original,inner_corners)))return Status::ok;
        double sums[4]{};
        for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
         const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
-        if(contains(draw.inner_original,0,px,py))continue;
-        const auto side=border_math::owner(*draw.border,px-draw.displacement_x,py-draw.displacement_y);
+        int side;
+        if(curved) {
+         if(!corner_inside(draw.original,outer_corners,px,py))continue;
+         if(contains(draw.inner_original,0,px,py) && corner_inside(draw.inner_original,inner_corners,px,py))continue;
+         side=rounded_border_owner(*draw.border,inner_corners,px-draw.displacement_x,py-draw.displacement_y);
+        } else {
+         if(contains(draw.inner_original,0,px,py))continue;
+         side=border_math::owner(*draw.border,px-draw.displacement_x,py-draw.displacement_y);
+        }
         if(side<0 || !draw.border->sides[side].present)continue;
         const auto& s=draw.border->sides[side];
         if(s.style==AETHER_BORDER_STYLE_DASHED && !border_math::dash(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y))continue;
@@ -1763,14 +1819,17 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        // mismo lado solido, se pinta su color (la misma suma de 256 terminos).
        const Span f=full_pixels(r,y,whole);
        if(some(f)&&until(f.a)) {
-        const Span hole=full_pixels(draw.inner_original,y,f);
+        const bool curved=draw.elliptic;
+        Span hole=full_pixels(draw.inner_original,y,f);
+        if(curved && some(hole))hole=corners_central(draw.inner_original,corners_of(draw.inner_corners),y,hole);
         const auto& io=draw.inner_original;
         const double sy0=double(y)+(0+.5)*1.0/16,sy1=double(y)+(15+.5)*1.0/16;
         while(x<f.b) {
          if(some(hole)&&x>=hole.a&&x<hole.b){x=hole.b;continue;}
          const double sx0=double(x)+(0+.5)*1.0/16,sx1=double(x)+(15+.5)*1.0/16;
          int side=-2;
-         if(empty(io)||sx1<io.l||sx0>io.r||sy1<io.t||sy0>io.b)
+         if((empty(io)||sx1<io.l||sx0>io.r||sy1<io.t||sy0>io.b) &&
+            (!curved || outside_corners({sx0,sy0,sx1,sy1},draw.original,corners_of(draw.corners))))
           side=uniform_border_owner(*draw.border,sx0-draw.displacement_x,sx1-draw.displacement_x,sy0-draw.displacement_y,sy1-draw.displacement_y);
          if(side>=0&&draw.border->sides[side].present&&draw.border->sides[side].style!=AETHER_BORDER_STYLE_SOLID)side=-2;
          if(side==-2){failure=pixel(x,y);if(failure!=Status::ok)break;++x;continue;}

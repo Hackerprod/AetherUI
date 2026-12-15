@@ -90,7 +90,8 @@ int main() {
   require(cpu.dashed_min_thickness == 1.0 / 64 && cpu.dashed_max_thickness == 8192 && cpu.dashed_max_segments == 4096, "limites del discontinuo");
   require(cpu.shadow_max_extent == 8192 && cpu.shadow_max_blur == 64 && cpu.shadow_min_blur == 1, "limites de sombra");
   require(cpu.text_shadow_max_offset == 8192, "desplazamiento de sombra de texto");
-  require(!cpu.affine_transforms && !cpu.non_uniform_radii && !cpu.nested_rounded_clips && !cpu.rounded_borders &&
+  require(cpu.rounded_borders, "bordes por lado solidos con radios (T4.2)");
+  require(!cpu.affine_transforms && !cpu.non_uniform_radii && !cpu.nested_rounded_clips &&
           !cpu.borders_in_rounded_clip && !cpu.inset_shadows && !cpu.rounded_shadows && !cpu.shadows_in_rounded_clip &&
           !cpu.blurred_text_shadows && !cpu.spread_text_shadows, "lo que la CPU no pinta no figura");
   require(resolved::narrow(cpu, cpu) == cpu, "estrechar con ella misma no cambia nada");
@@ -159,8 +160,15 @@ int main() {
   refused("borde punteado", {border(AETHER_BORDER_STYLE_DOTTED, 4)}, R::border_style);
   refused("borde discontinuo finisimo", {border(AETHER_BORDER_STYLE_DASHED, 1.0f / 128)}, R::dashed_border);
   {
-    auto b = border(AETHER_BORDER_STYLE_SOLID, 4); b.outer_radii = radii(5);
-    refused("borde redondeado", {b}, R::border_radii);
+    // T4.2, quinto paso: bordes por lado solidos con radios.
+    auto b = border(AETHER_BORDER_STYLE_SOLID, 4); b.outer_radii = radii(5); b.inner_radii = radii(1);
+    painted("borde redondeado", {b}, &cpu);
+    auto without = cpu; without.rounded_borders = false;
+    refused("borde redondeado sin la capacidad", {b}, R::border_radii, &without);
+    auto dashed = border(AETHER_BORDER_STYLE_DASHED, 4); dashed.outer_radii = radii(5); dashed.inner_radii = radii(1);
+    refused("borde discontinuo redondeado", {dashed}, R::border_radii);
+    auto wide = b; wide.outer_radii.top_right_x = 1000;
+    refused("borde con radios que no caben", {wide}, R::border_radii);
   }
   refused("borde bajo recorte redondeado", {p::PushClip{{0, 0, 150, 150}, radii(10)}, border(AETHER_BORDER_STYLE_SOLID, 4), p::PopClip{}},
           R::nested_rounded_clip, nullptr, 2);

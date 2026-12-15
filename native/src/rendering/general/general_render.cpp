@@ -297,6 +297,15 @@ std::optional<p::Stroke> as_stroke(const p::BorderGroup& g) noexcept {
  stroke.radii=all(r);stroke.stroke_width=float(t[0]);stroke.color=g.sides[0].color;
  return stroke;
 }
+// Borde por lado con radios que el kernel pinta exacto (T4.2, quinto paso):
+// lados solidos y radios exteriores e interiores que caben. El kernel vuelve a
+// comprobarlo; esto solo evita aproximarlo en diagnostico antes de tiempo.
+bool rounded_group_paintable(const p::BorderGroup& g) noexcept {
+ const auto caps=software::capabilities();
+ if(!caps.rounded_borders||!caps.rounded_shapes)return false;
+ for(const auto& side:g.sides)if(side.present&&side.style!=AETHER_BORDER_STYLE_SOLID)return false;
+ return exact_uneven(g.outer_radii,g.outer,true)&&(g.inner.width<=0||g.inner.height<=0||exact_uneven(g.inner_radii,g.inner,true));
+}
 // Borde general -> un relleno recto por lado (pierde ingletes y discontinuo).
 void as_fills(const p::BorderGroup& g,std::vector<Command>& out) {
  const float ol=g.outer.x,ot=g.outer.y,orr=g.outer.x+g.outer.width,ob=g.outer.y+g.outer.height;
@@ -429,12 +438,15 @@ void normalize(Work& w) {
   } else if(auto* border=std::get_if<p::BorderGroup>(&command)) {
    const bool rounded=min_radius(border->outer_radii)!=0||!uniform(border->outer_radii)||min_radius(border->inner_radii)!=0||!uniform(border->inner_radii);
    if(!rounded)continue;
-   if(const auto stroke=as_stroke(*border)) {
-    // Exacto si los radios eran uniformes; aproximado si no.
-    const bool exact=uniform(border->outer_radii);
-    if(exact)command=*stroke;
-    else if(w.diagnostic){command=*stroke;w.degraded(i,Reason::border_rounded);}
-   } else if(w.diagnostic){border->outer_radii=all(0);border->inner_radii=all(0);w.degraded(i,Reason::border_rounded);}
+   const auto stroke=as_stroke(*border);
+   // El trazo es exacto con radio uniforme mayor que medio grosor; con uno menor
+   // su esquina exterior saldria recta. Lo demas lo pinta el kernel como grupo.
+   const bool exact=stroke&&uniform(border->outer_radii)&&
+    (border->outer_radii.top_left_x==0||border->outer_radii.top_left_x>stroke->stroke_width/2);
+   if(exact){command=*stroke;continue;}
+   if(rounded_group_paintable(*border))continue;
+   if(stroke){if(w.diagnostic){command=*stroke;w.degraded(i,Reason::border_rounded);}}
+   else if(w.diagnostic){border->outer_radii=all(0);border->inner_radii=all(0);w.degraded(i,Reason::border_rounded);}
   }
  }
 }

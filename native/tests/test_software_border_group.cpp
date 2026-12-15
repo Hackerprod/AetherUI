@@ -36,7 +36,7 @@ int main(){FrameStore store;assert(store.resize({14,14,1})==FrameStatus::ok);dou
  }
  assert(error<=16./255);assert(convergence<2./255);
  auto g=group();auto f=prep({g});assert(s::render(store,f).status==s::Status::ok);auto saved=get(store);
- for(int z=0;z<7;++z){auto bad=g;if(z==0)bad.inner.width=0;if(z==1)bad.outer_radii={1,1,1,1,1,1,1,1};if(z==2)bad.sides[0].style=AETHER_BORDER_STYLE_DOTTED;if(z==3)bad.inner.x=0;if(z==4)bad.outer.x=70000;if(z==5){bad.inner.y=bad.outer.y+.001f;bad.sides[0].style=AETHER_BORDER_STYLE_DASHED;}if(z==6){bad.outer.width=8192;bad.inner.width=8188;bad.inner.y=bad.outer.y+1.f/64;bad.sides[0].style=AETHER_BORDER_STYLE_DASHED;}
+ for(int z=0;z<7;++z){auto bad=g;if(z==0)bad.inner.width=0;if(z==1)bad.outer_radii={1000,1000,1000,1000,1000,1000,1000,1000};if(z==2)bad.sides[0].style=AETHER_BORDER_STYLE_DOTTED;if(z==3)bad.inner.x=0;if(z==4)bad.outer.x=70000;if(z==5){bad.inner.y=bad.outer.y+.001f;bad.sides[0].style=AETHER_BORDER_STYLE_DASHED;}if(z==6){bad.outer.width=8192;bad.inner.width=8188;bad.inner.y=bad.outer.y+1.f/64;bad.sides[0].style=AETHER_BORDER_STYLE_DASHED;}
  assert(s::render(store,prep({g,bad})).status==s::Status::unsupported);assert(get(store).pixels==saved.pixels);}
  auto tiny=g;tiny.inner.y=tiny.outer.y;assert(s::render(store,prep({tiny})).status==s::Status::ok);
  Cancel total(99999);assert(s::render(store,f,&total).status==s::Status::ok);saved=get(store);for(int j=1;j<=total.count;++j){Cancel c(j);assert(s::render(store,f,&c).status==s::Status::cancelled);assert(get(store).pixels==saved.pixels);}

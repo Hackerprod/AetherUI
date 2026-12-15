@@ -55,7 +55,9 @@ static const Case CASES[]={
     /* Borde de un color con radios por esquina (T4.2, cuarto paso): un trazo. */
     {"borde_por_esquina",BOX ".a{border:3px solid #222;border-radius:12px 4px 18px 0/8px 10px 14px 0;background:#fff}",0,0},
     {"borde_por_lado",BOX ".a{border-top:4px solid #c03;border-right:2px solid #06c;border-bottom:6px solid #393;border-left:1px solid #222}",0,0},
-    {"borde_lado_radio",BOX ".a{border-top:4px solid #c03;border-left:4px solid #06c;border-radius:10px;background:#fff}",U,U},
+    /* Bordes por lado con radios (T4.2, quinto paso): las dos rutas los pintan. */
+    {"borde_lado_radio",BOX ".a{border-top:4px solid #c03;border-left:4px solid #06c;border-radius:10px;background:#fff}",0,0},
+    {"borde_lado_esquina",BOX ".a{border-top:6px solid #c03;border-right:2px solid #06c;border-bottom:3px solid #393;border-left:1px solid #222;border-radius:14px 4px 20px 0/10px 8px 16px 0}",0,0},
     {"sombra",BOX ".a{background:#fff;box-shadow:2px 3px 6px rgba(0,0,0,.4)}",0,0},
     {"sombra_radio_extension",BOX ".b{background:#fff;box-shadow:0 0 12px 2px rgba(0,0,80,.5);border-radius:8px}",U,U},
     {"sombra_interior",BOX ".a{background:#fff;box-shadow:inset 0 2px 5px rgba(0,0,0,.5)}",0,0},
