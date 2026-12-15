@@ -1,5 +1,6 @@
 #pragma once
 #include "../native_frame.h"
+#include "../resolved/backend_capabilities.h"
 #include "../text/glyph_mask_a8.h"
 #include <aether/rendering/preparation/paint_snapshot.hpp>
 namespace aether::rendering::software {
@@ -37,12 +38,18 @@ struct Result {
  bool plan_reused{}; // T2.2: el plan de dibujo salio del cuadro anterior (misma identidad)
  bool paint_repeated{}; // T2.5: cuadro igual al confirmado; se copiaron sus pixeles sin pintar
  FrameCost cost{}; // T1.3: coste neutral cobrado hasta el final o hasta el rechazo
+ resolved::Refusal refused{}; // T1.2 paso 4: capacidad que falto cuando status es unsupported
 };
 // R11: uniform circular rounded fills (central bands + grid16x16), uniform rounded strokes, one active uniform rounded clip plus rectangle clips; DPI=1.
 // Owner-thread synchronous call. No reentry or store mutation by callbacks.
 // Unsupported commands reject the whole frame before candidate allocation.
 // Allocation and all failures preserve the confirmed frame.
 Result render(FrameStore&, const prep::PreparedFrame&, prep::Cancellation* = nullptr) noexcept;
+// T1.2 paso 4: lo que este rasterizador sabe pintar, y la misma entrada con
+// capacidades mas estrechas (por ejemplo, las comunes a dos backends). Nunca
+// se amplian: el nucleo usa la interseccion con las de la CPU.
+resolved::BackendCapabilities capabilities() noexcept;
+Result render(FrameStore&, const prep::PreparedFrame&, const resolved::BackendCapabilities&, prep::Cancellation* = nullptr) noexcept;
 // Explicit synthetic/precomputed A8 input only. Ordinary render still rejects text.
 // No provider registration, HTML gate, or public ABI change.
 Result render_a8(FrameStore&, const prep::PreparedFrame&,

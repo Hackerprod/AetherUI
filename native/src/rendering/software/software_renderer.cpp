@@ -17,6 +17,10 @@ struct LegacyRenderStorage {
 Result render(FrameStore& store,const prep::PreparedFrame& frame,prep::Cancellation* cancel) noexcept {
  return render_kernel::render_impl(LegacyRenderStorage{},store,frame,nullptr,cancel);
 }
+resolved::BackendCapabilities capabilities() noexcept {return render_kernel::cpu_capabilities;}
+Result render(FrameStore& store,const prep::PreparedFrame& frame,const resolved::BackendCapabilities& caps,prep::Cancellation* cancel) noexcept {
+ return render_kernel::render_impl(LegacyRenderStorage{},store,frame,nullptr,cancel,&caps);
+}
 Result render_a8(FrameStore& store,const prep::PreparedFrame& frame,
  std::span<const std::shared_ptr<const text::GlyphMaskA8>> masks,prep::Cancellation* cancel) noexcept {
  // Ciclo 17 (K2, §1.3): la ruta de produccion usa FractionalRectA8Clip.

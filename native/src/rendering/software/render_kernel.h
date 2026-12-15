@@ -24,6 +24,28 @@
 #include <type_traits>
 namespace aether::rendering::software::render_kernel {
 constexpr std::uint64_t max_work = 50000000;
+using resolved::Refusal;
+// T1.2, paso 4: lo que esta CPU sabe pintar. El planificador lo consulta en
+// lugar de llevar los limites escritos en cada rama. Quien llama solo puede
+// estrecharlo (resolved::narrow).
+inline constexpr resolved::BackendCapabilities cpu_capabilities=[]{
+ resolved::BackendCapabilities c{};
+ c.dpi_mask=1|2|4|8;                 // 1, 1.25, 1.5 y 2
+ c.rounded_shapes=true;c.rounded_clips=true;
+ c.border_styles=(1u<<AETHER_BORDER_STYLE_SOLID)|(1u<<AETHER_BORDER_STYLE_DASHED);
+ c.dashed_min_thickness=1.0/64;c.dashed_max_thickness=8192;c.dashed_max_segments=4096;
+ c.shadow_max_extent=8192;c.shadow_max_blur=64;c.shadow_min_blur=1;
+ c.text_shadow_max_offset=8192;
+ return c;
+}();
+// Lo que la CPU no pinta no puede aparecer como capacidad: si alguien lo
+// activa sin escribir el rasterizado, la compilacion falla en vez de pintar
+// una aproximacion.
+static_assert(!cpu_capabilities.affine_transforms && !cpu_capabilities.non_uniform_radii &&
+ !cpu_capabilities.nested_rounded_clips && !cpu_capabilities.rounded_borders && !cpu_capabilities.borders_in_rounded_clip &&
+ !cpu_capabilities.inset_shadows && !cpu_capabilities.rounded_shadows && !cpu_capabilities.shadows_in_rounded_clip &&
+ !cpu_capabilities.blurred_text_shadows && !cpu_capabilities.spread_text_shadows,
+ "capacidad declarada sin rasterizado en la CPU");
 struct Rect { double l, t, r, b; };
 struct CurvedClip { Rect original{}; double radius{}; };
 struct ClipState { Rect bounds; CurvedClip curve; };
@@ -407,7 +429,8 @@ template<class Event> inline void sync_index(const Event&,std::size_t&) noexcept
 // cobrado hasta ese punto. Puede lanzar: quien llama traduce la excepcion.
 template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage& storage,const Events& events,
  const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks,prep::Cancellation* cancel,
- const Viewport& v,const bool spans,FramePlan<Storage>& plan,std::size_t& index,std::uint64_t& work) {
+ const Viewport& v,const bool spans,FramePlan<Storage>& plan,std::size_t& index,std::uint64_t& work,
+ const resolved::BackendCapabilities& caps) {
  using Mask=typename Storage::Mask;using Font=typename Storage::Font;using Text=typename Storage::Text;using Gradient=typename Storage::Gradient;
  using Draw=DrawData<Mask,Gradient>;
  using Key=typename FramePlan<Storage>::Key;
@@ -416,6 +439,8 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
  auto& image_bytes=plan.image_bytes;auto& image_uses=plan.image_uses;
  auto& corner_pixels=plan.corner_pixels;auto& inner_corner_pixels=plan.inner_corner_pixels;auto& clip_corner_pixels=plan.clip_corner_pixels;
  std::uint64_t metadata_bytes=0;
+ // Rechazo por capacidad: mismo estado, indice y trabajo que antes, mas el motivo.
+ const auto refuse=[&index,&work](Refusal why){Result r{Status::unsupported,FrameStatus::ok,index,work};r.refused=why;return r;};
  // El cuerpo conserva la sangria que tenia dentro de render_impl.
   const auto key=[](const Font* f,std::uint32_t id,std::uint32_t flags,unsigned x,unsigned y){return Key{reinterpret_cast<std::uintptr_t>(f),id,flags,x,y};};
   // Fuentes ya cobradas, en un vector ordenado: el conjunto en arbol reservaba
@@ -483,9 +508,10 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
    const auto& command=event.command;
    if(const auto* push=std::get_if<prep::PushTransform>(&command)) {
     const auto& m=push->matrix;
-    if(!translation(m) || !bounded_offset(m.dx) || !bounded_offset(m.dy) ||
+    if(!translation(m)) return refuse(Refusal::transform);
+    if(!bounded_offset(m.dx) || !bounded_offset(m.dy) ||
        !bounded_offset(transform_x+double(m.dx)) || !bounded_offset(transform_y+double(m.dy)))
-     return {Status::unsupported,FrameStatus::ok,index,work};
+     return refuse(Refusal::coordinates);
     transforms.emplace_back(transform_x,transform_y);
     transform_x+=double(m.dx);transform_y+=double(m.dy);
    } else if(std::holds_alternative<prep::PopTransform>(command)) {
@@ -494,7 +520,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
    }
    const double displacement_x=transform_x+event.scroll_x,displacement_y=transform_y+event.scroll_y;
    if(!bounded_offset(displacement_x)||!bounded_offset(displacement_y))
-    return {Status::unsupported,FrameStatus::ok,index,work};
+    return refuse(Refusal::coordinates);
    const bool displaced=!transforms.empty()||event.scroll_depth>0||displacement_x!=0||displacement_y!=0;
    const auto translated=[&](prep::Rect r){auto v=rect(r);return Rect{v.l+displacement_x,v.t+displacement_y,v.r+displacement_x,v.b+displacement_y};};
    const auto bounded=[](Rect r){return std::isfinite(r.l)&&std::isfinite(r.t)&&std::isfinite(r.r)&&std::isfinite(r.b)&&std::abs(r.l)<=65536&&std::abs(r.t)<=65536&&std::abs(r.r)<=65536&&std::abs(r.b)<=65536;};
@@ -505,7 +531,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     else if constexpr(std::is_same_v<T,prep::BorderGroup>)return bounded(translated(c.outer))&&bounded(translated(c.inner));
     else return true;
    },command);
-   if(displaced && !translated_ok)return {Status::unsupported,FrameStatus::ok,index,work};
+   if(displaced && !translated_ok)return refuse(Refusal::coordinates);
    if(const auto* begin=std::get_if<prep::BeginOpacity>(&command)) {
     ++layer_depth;max_layer_depth=std::max(layer_depth,max_layer_depth);
     if(layer_depth>8 || surface_bytes*(layer_depth+(masks?1:0))+mask_bytes+metadata_bytes>64u*1024u*1024u || !charge(work,plan.cost,CostKind::layer_pixels,surface_bytes/4))
@@ -516,8 +542,8 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
    } else if(const auto* fill=std::get_if<Gradient>(&command)) {
     const double radius=fill->radii.top_left_x;
     if(!uniform(fill->radii) || (radius>0 &&
-       (fill->rect.width<=0 || fill->rect.height<=0 || 2*radius>std::min(fill->rect.width,fill->rect.height))))
-     return {Status::unsupported,FrameStatus::ok,index,work};
+       (!caps.rounded_shapes || fill->rect.width<=0 || fill->rect.height<=0 || 2*radius>std::min(fill->rect.width,fill->rect.height))))
+     return refuse(Refusal::radii);
     const auto original=translated(fill->rect),r=intersect(current,original);
     // Ciclo 03 (§2.2, §2.6): interior 1 muestra, borde 256. El cargo usa
     // el mismo predicado que el bucle raster y se calcula antes de la
@@ -556,8 +582,8 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
    } else if(const auto* fill=std::get_if<prep::Fill>(&command)) {
     const double radius=fill->radii.top_left_x;
     if(!uniform(fill->radii) || (radius>0 &&
-       (fill->rect.width<=0 || fill->rect.height<=0 || 2*radius>std::min(fill->rect.width,fill->rect.height))))
-     return {Status::unsupported,FrameStatus::ok,index,work};
+       (!caps.rounded_shapes || fill->rect.width<=0 || fill->rect.height<=0 || 2*radius>std::min(fill->rect.width,fill->rect.height))))
+     return refuse(Refusal::radii);
     auto r=intersect(current,translated(fill->rect));
     if(!empty(r)) {
      // All endpoints are bounded by viewport before integer conversion.
@@ -574,20 +600,20 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
    } else if(const auto* stroke=std::get_if<prep::Stroke>(&command)) {
     const double radius=stroke->radii.top_left_x;
     if(!uniform(stroke->radii) || (radius>0 &&
-       (stroke->rect.width<=0 || stroke->rect.height<=0 ||
+       (!caps.rounded_shapes || stroke->rect.width<=0 || stroke->rect.height<=0 ||
         2*radius>std::min(stroke->rect.width,stroke->rect.height))))
-     return {Status::unsupported,FrameStatus::ok,index,work};
+     return refuse(Refusal::radii);
     if(stroke->stroke_width>0) {
      // A degenerate centerline may represent a visible thick CSS border.
      // Its original border-box cannot be reconstructed: reject, never omit.
      if(stroke->rect.width==0 || stroke->rect.height==0)
-      return {Status::unsupported,FrameStatus::ok,index,work};
+      return refuse(Refusal::degenerate_stroke);
      const auto center=translated(stroke->rect);
      const double half=double(stroke->stroke_width)/2;
      const Rect original{center.l-half,center.t-half,center.r+half,center.b+half};
      const Rect inner_original{center.l+half,center.t+half,center.r-half,center.b-half};
      if(displaced && (!bounded(original)||!bounded(inner_original)))
-      return {Status::unsupported,FrameStatus::ok,index,work};
+      return refuse(Refusal::coordinates);
      auto outer=intersect(current,original);
      auto inner=intersect(current,inner_original);
      if(!empty(outer)) {
@@ -613,18 +639,20 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
    } else if(const auto* group=std::get_if<prep::BorderGroup>(&command)) {
     const auto o=translated(group->outer),in=translated(group->inner);
     const auto range=[](Rect r){return std::abs(r.l)<=65536 && std::abs(r.r)<=65536 && std::abs(r.t)<=65536 && std::abs(r.b)<=65536;};
-    if(curve.radius>0 || !uniform(group->outer_radii) || group->outer_radii.top_left_x!=0 ||
-       !uniform(group->inner_radii) || group->inner_radii.top_left_x!=0 ||
-       empty(o) || empty(in) || !range(o) || !range(in) ||
+    if(curve.radius>0) return refuse(Refusal::nested_rounded_clip);
+    if(!uniform(group->outer_radii) || group->outer_radii.top_left_x!=0 ||
+       !uniform(group->inner_radii) || group->inner_radii.top_left_x!=0)
+     return refuse(Refusal::border_radii);
+    if(empty(o) || empty(in) || !range(o) || !range(in) ||
        in.l<o.l || in.r>o.r || in.t<o.t || in.b>o.b)
-     return {Status::unsupported,FrameStatus::ok,index,work};
+     return refuse(Refusal::coordinates);
     for(int side=0;side<4;++side) if(group->sides[side].present) {
      const auto style=group->sides[side].style;
      const double t=border_math::thickness(*group,side),length=side%2==0?group->outer.width:group->outer.height;
-     if(style!=AETHER_BORDER_STYLE_SOLID && style!=AETHER_BORDER_STYLE_DASHED)
-      return {Status::unsupported,FrameStatus::ok,index,work};
+     if(!caps.admits_border_style(std::uint32_t(style)))
+      return refuse(Refusal::border_style);
      if(style==AETHER_BORDER_STYLE_DASHED && t>0 &&
-        (t<1.0/64 || t>8192 || length/(6*t)>4096))return {Status::unsupported,FrameStatus::ok,index,work};
+        (t<caps.dashed_min_thickness || t>caps.dashed_max_thickness || length/(6*t)>caps.dashed_max_segments))return refuse(Refusal::dashed_border);
     }
     const auto r=intersect(current,o);
     if(!empty(r)) {
@@ -639,15 +667,19 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     const auto& s=shadow->shadow;
     const auto box=translated(shadow->rect);
     const auto in_range=[](Rect r){return std::abs(r.l)<=65536 && std::abs(r.r)<=65536 && std::abs(r.t)<=65536 && std::abs(r.b)<=65536;};
-    if(!uniform(shadow->radii) || shadow->radii.top_left_x!=0 || curve.radius>0 || s.inset ||
-       shadow->rect.width>8192 || shadow->rect.height>8192 || !in_range(box) ||
-       std::abs(s.offset_x)>8192 || std::abs(s.offset_y)>8192 || std::abs(s.spread_radius)>8192 ||
-       s.blur_radius>64 || (s.blur_radius>0 && s.blur_radius<1))
-     return {Status::unsupported,FrameStatus::ok,index,work};
+    if(!uniform(shadow->radii) || shadow->radii.top_left_x!=0 || s.inset) return refuse(Refusal::shadow_shape);
+    if(curve.radius>0) return refuse(Refusal::nested_rounded_clip);
+    const double extent=caps.shadow_max_extent;
+    if(shadow->rect.width>extent || shadow->rect.height>extent ||
+       std::abs(s.offset_x)>extent || std::abs(s.offset_y)>extent || std::abs(s.spread_radius)>extent)
+     return refuse(Refusal::shadow_extent);
+    if(!in_range(box)) return refuse(Refusal::coordinates);
+    if(s.blur_radius>caps.shadow_max_blur || (s.blur_radius>0 && s.blur_radius<caps.shadow_min_blur))
+     return refuse(Refusal::shadow_blur);
     const double spread=s.spread_radius,sigma=double(s.blur_radius)/2;
     const Rect source{box.l-spread+s.offset_x,box.t-spread+s.offset_y,box.r+spread+s.offset_x,box.b+spread+s.offset_y};
     const Rect support{source.l-4*sigma,source.t-4*sigma,source.r+4*sigma,source.b+4*sigma};
-    if(!in_range(source) || !in_range(support)) return {Status::unsupported,FrameStatus::ok,index,work};
+    if(!in_range(source) || !in_range(support)) return refuse(Refusal::coordinates);
     if(!empty(source)) {
      const auto r=intersect(current,support);
      if(!empty(r)) {
@@ -659,9 +691,9 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      }
     }
    } else if(const auto* t=std::get_if<Text>(&command)) {
-    if(!masks || !t->native || !t->native->run) return {Status::unsupported,FrameStatus::ok,index,work};
+    if(!masks || !t->native || !t->native->run) return refuse(Refusal::resource);
     if((curve.radius!=0 && !GeneralTextStorage<Storage>) || (!std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(current)))
-     return {Status::unsupported,FrameStatus::ok,index,work};
+     return refuse(Refusal::text_clip);
     const auto& run=*t->native->run;
     // Reject off-grid inputs instead of silently quantizing. This also bounds
     // the conversion before any integer cast. 26.6 pen uses checked int64.
@@ -673,7 +705,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     };
     std::int64_t bx,by;
     if(!grid(double(t->rect.x)+displacement_x,bx) || !grid(double(t->native->baseline)+displacement_y,by))
-     return {Status::unsupported,FrameStatus::ok,index,work};
+     return refuse(Refusal::text_position);
     std::int64_t pen_x=0,pen_y=0;
     for(const auto& g:run.glyphs) {
      if(cancelled(cancel))return {Status::cancelled,FrameStatus::ok,index,work};
@@ -691,7 +723,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      // All sums are < 2^40: per-glyph components and glyph count are bounded
      // by immutable ShapedRun, and pen checked on every iteration below.
      const Rect original{double(left),double(top),double(left+m->width),double(top+m->height)};
-     if(displaced && !bounded(original))return {Status::unsupported,FrameStatus::ok,index,work};
+     if(displaced && !bounded(original))return refuse(Refusal::coordinates);
      const auto r=intersect(current,original);
      const auto count=pixel_count(r);
      // Logical work model: old visit1 plus8 filter arithmetic units, not CPU time.
@@ -715,15 +747,15 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     // guarda `if constexpr`: para InteractionCommand la rama nunca
     // se toma y el cuerpo se descarta en compilación.
     if constexpr (!variant_contains_v<prep::TextShadow, std::decay_t<decltype(command)>>) {
-     return {Status::unsupported,FrameStatus::ok,index,work};
+     return refuse(Refusal::command);
     } else {
     const auto& s=sh->shadow;
-    if(!masks || !sh->native || !sh->native->run) return {Status::unsupported,FrameStatus::ok,index,work};
+    if(!masks || !sh->native || !sh->native->run) return refuse(Refusal::resource);
     if((curve.radius!=0 && !GeneralTextStorage<Storage>) || (!std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(current)))
-     return {Status::unsupported,FrameStatus::ok,index,work};
-    if(s.inset || s.spread_radius!=0 || s.blur_radius!=0 ||
-       std::abs(s.offset_x)>8192 || std::abs(s.offset_y)>8192)
-     return {Status::unsupported,FrameStatus::ok,index,work};
+     return refuse(Refusal::text_clip);
+    if(s.inset || (s.spread_radius!=0 && !caps.spread_text_shadows) || (s.blur_radius!=0 && !caps.blurred_text_shadows) ||
+       std::abs(s.offset_x)>caps.text_shadow_max_offset || std::abs(s.offset_y)>caps.text_shadow_max_offset)
+     return refuse(Refusal::text_shadow);
     const auto& run=*sh->native->run;
     // grid() es el mismo ayudante local de la rama Text (rechaza fuera
     // de rejilla 1/64 y fuera de ±65536); alli es local de la rama, asi
@@ -737,7 +769,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     std::int64_t bx,by;
     if(!grid(double(sh->rect.x)+displacement_x+double(s.offset_x),bx) ||
        !grid(double(sh->native->baseline)+displacement_y+double(s.offset_y),by))
-     return {Status::unsupported,FrameStatus::ok,index,work};
+     return refuse(Refusal::text_position);
     std::int64_t pen_x=0,pen_y=0;
     for(const auto& g:run.glyphs) {
      if(cancelled(cancel))return {Status::cancelled,FrameStatus::ok,index,work};
@@ -753,7 +785,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      const auto& m=found->second;
      const auto left=ix+m->bearing_left,top=iy-m->bearing_top;
      const Rect original{double(left),double(top),double(left+m->width),double(top+m->height)};
-     if(displaced && !bounded(original))return {Status::unsupported,FrameStatus::ok,index,work};
+     if(displaced && !bounded(original))return refuse(Refusal::coordinates);
      const auto r=intersect(current,original);
      const auto count=pixel_count(r);
      const auto kind=std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(r)?CostKind::filtered_glyph_pixels:CostKind::glyph_pixels;
@@ -767,7 +799,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     }
     } // else de la guarda if constexpr (D2)
    } else if(const auto* img=image_command(command)) {
-    if(!img->image) return {Status::unsupported,FrameStatus::ok,index,work};
+    if(!img->image) return refuse(Refusal::resource);
     // El recorte por viewport/clip no toca el source: el muestreo mapea
     // desde original (sin recortar), así que un tile parcialmente visible
     // muestrea la porción correcta automáticamente.
@@ -780,14 +812,16 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     const double radius=clip->radii.top_left_x;
     if(masks) {
      const auto r=translated(clip->rect);
-     if((radius!=0 && !GeneralTextStorage<Storage>) || !uniform(clip->radii) ||
+     if(!uniform(clip->radii)) return refuse(Refusal::radii);
+     if((radius!=0 && !GeneralTextStorage<Storage>) ||
         (!std::is_same_v<ClipPolicy,FractionalRectA8Clip> && !integral_rect(r)))
-      return {Status::unsupported,FrameStatus::ok,index,work};
+      return refuse(Refusal::text_clip);
     }
-    if(!uniform(clip->radii) || (radius>0 && (curve.radius>0 ||
+    if(radius>0 && curve.radius>0) return refuse(Refusal::nested_rounded_clip);
+    if(!uniform(clip->radii) || (radius>0 && (!caps.rounded_clips ||
        clip->rect.width<=0 || clip->rect.height<=0 ||
        2*radius>std::min(clip->rect.width,clip->rect.height))))
-     return {Status::unsupported,FrameStatus::ok,index,work};
+     return refuse(Refusal::radii);
     clips.push_back({current,curve}); current=intersect(current,translated(clip->rect));
     if(radius>0) curve={translated(clip->rect),radius};
    } else if(std::holds_alternative<prep::PopClip>(command)) {
@@ -799,7 +833,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
              !std::holds_alternative<prep::PopTransform>(command) &&
              !std::holds_alternative<prep::BeginChunk>(command) &&
              !std::holds_alternative<prep::EndChunk>(command)) {
-    return {Status::unsupported,FrameStatus::ok,index,work};
+    return refuse(Refusal::command);
    }
    ++index;
   }
@@ -815,8 +849,8 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
 // La primera pasada sobre los eventos del cuadro preparado.
 template<class ClipPolicy,class Storage> Result plan_frame(Storage& storage,const typename Storage::PreparedFrame& frame,
  const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks,prep::Cancellation* cancel,
- const Viewport& v,const bool spans,FramePlan<Storage>& plan,std::size_t& index,std::uint64_t& work) {
- return plan_events<ClipPolicy,Storage>(storage,frame.events(),masks,cancel,v,spans,plan,index,work);
+ const Viewport& v,const bool spans,FramePlan<Storage>& plan,std::size_t& index,std::uint64_t& work,const resolved::BackendCapabilities& caps) {
+ return plan_events<ClipPolicy,Storage>(storage,frame.events(),masks,cancel,v,spans,plan,index,work,caps);
 }
 // Segunda pasada: pinta la lista de dibujo sobre la superficie candidata,
 // compone las capas de opacidad y confirma el cuadro.
@@ -894,8 +928,10 @@ public:
  // los contadores de ese pintado. 0: ninguno.
  std::uint64_t painted_sequence{},repeats{};
  Result painted{};
- bool matches(std::uint64_t id,const Viewport& v,const void* m,std::size_t n)const noexcept {
-  return plan&&id==identity&&v.width==width&&v.height==height&&std::memcmp(&v.dpi,&dpi,sizeof dpi)==0&&m==masks&&n==mask_count;
+ // Capacidades con las que se admitio el plan: otras capacidades, otro plan.
+ resolved::BackendCapabilities caps{};
+ bool matches(std::uint64_t id,const Viewport& v,const void* m,std::size_t n,const resolved::BackendCapabilities& c)const noexcept {
+  return plan&&id==identity&&v.width==width&&v.height==height&&std::memcmp(&v.dpi,&dpi,sizeof dpi)==0&&m==masks&&n==mask_count&&c==caps;
  }
  void drop() noexcept {plan.reset();identity=0;painted_sequence=0;}
 };
@@ -925,13 +961,16 @@ template<class ClipPolicy,class Storage> AETHER_KERNEL_NOINLINE Result repeat_co
  return r;
 }
 template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typename Storage::Store& store,const typename Storage::PreparedFrame& frame,
- const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks, prep::Cancellation* cancel) noexcept {
+ const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks, prep::Cancellation* cancel,
+ const resolved::BackendCapabilities* requested) noexcept {
+ // Capacidades de este cuadro: las de la CPU, o mas estrechas si quien llama lo pide.
+ const resolved::BackendCapabilities caps=requested?resolved::narrow(cpu_capabilities,*requested):cpu_capabilities;
  using Gradient=typename Storage::Gradient;
  const auto started=std::chrono::steady_clock::now();
  const bool spans=span_raster(storage);
  Viewport v;
  if(auto s=store.current_viewport(v);s!=FrameStatus::ok) return failed(s);
- if(v.dpi!=1 && v.dpi!=1.25 && v.dpi!=1.5 && v.dpi!=2) return {Status::unsupported};
+ if(!caps.admits_dpi(double(v.dpi))) {Result r{Status::unsupported};r.refused=Refusal::dpi;return r;}
  if(!v.width || !v.height) return failed(FrameStatus::suspended);
  // FrameStore owns validation of viewport and its 64 MiB per-surface limit.
  std::uint64_t work=std::uint64_t(v.width)*std::uint64_t(v.height);
@@ -957,7 +996,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
    identity=storage.frame_identity();
    if(spans&&identity) {
     plan_cache=begin_plan_cache<ClipPolicy,Storage>(store);
-    if(plan_cache&&plan_cache->matches(identity,v,mask_data,mask_count)) {
+    if(plan_cache&&plan_cache->matches(identity,v,mask_data,mask_count,caps)) {
      plan_ptr=&*plan_cache->plan;index=plan_cache->index;work=plan_cache->work;reused_plan=true;++plan_cache->hits;
     } else if(plan_cache) plan_cache->drop();
    }
@@ -974,12 +1013,12 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
 #ifdef AETHER_RESOLVED_SHADOW
     resolved_shadow::check_lowered(frame,lowered);
 #endif
-    planned=plan_events<ClipPolicy,Storage>(storage,lowered.events,masks,cancel,v,spans,plan_local,index,work);
+    planned=plan_events<ClipPolicy,Storage>(storage,lowered.events,masks,cancel,v,spans,plan_local,index,work,caps);
     if(planned.status==Status::ok) index=frame.events().size();
    }
   }
 #endif
-  if(!from_resolved&&!reused_plan) planned=plan_frame<ClipPolicy,Storage>(storage,frame,masks,cancel,v,spans,plan_local,index,work);
+  if(!from_resolved&&!reused_plan) planned=plan_frame<ClipPolicy,Storage>(storage,frame,masks,cancel,v,spans,plan_local,index,work,caps);
 #ifdef AETHER_RESOLVED_SHADOW
   resolved_shadow::note_plan(frame,plan_local,planned,index,work,from_resolved);
 #endif
@@ -989,7 +1028,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
    try {
     plan_cache->plan.emplace(std::move(plan_local));
     plan_cache->identity=identity;plan_cache->width=v.width;plan_cache->height=v.height;plan_cache->dpi=v.dpi;
-    plan_cache->masks=mask_data;plan_cache->mask_count=mask_count;plan_cache->index=index;plan_cache->work=work;plan_cache->painted_sequence=0;
+    plan_cache->masks=mask_data;plan_cache->mask_count=mask_count;plan_cache->caps=caps;plan_cache->index=index;plan_cache->work=work;plan_cache->painted_sequence=0;
     plan_ptr=&*plan_cache->plan;
    } catch(...) {plan_cache->drop();plan_ptr=&plan_local;}
   }
@@ -1473,8 +1512,9 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
 }
 // Entrada unica del nucleo para todas las rutas.
 template<class ClipPolicy=IntegerA8Clip,class Storage> Result render_impl(Storage storage,typename Storage::Store& store,const typename Storage::PreparedFrame& frame,
- const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks, prep::Cancellation* cancel) noexcept {
- const Result result=render_frame<ClipPolicy,Storage>(std::move(storage),store,frame,masks,cancel);
+ const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks, prep::Cancellation* cancel,
+ const resolved::BackendCapabilities* requested=nullptr) noexcept {
+ const Result result=render_frame<ClipPolicy,Storage>(std::move(storage),store,frame,masks,cancel,requested);
 #ifdef AETHER_RESOLVED_SHADOW
  resolved_shadow::check(store,frame,result);
 #endif

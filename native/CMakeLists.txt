@@ -622,6 +622,19 @@ if(AETHERUI_BUILD_TESTS)
     target_compile_features(aether_frame_cost_test PRIVATE cxx_std_20)
     set_target_properties(aether_frame_cost_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.b2-frame-cost COMMAND aether_frame_cost_test)
+    # T1.2 paso 4: admision por capacidades del backend y motivo de cada rechazo.
+    add_executable(aether_backend_capabilities_test tests/test_backend_capabilities.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_backend_capabilities_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_backend_capabilities_test PRIVATE cxx_std_20)
+    set_target_properties(aether_backend_capabilities_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.b2-backend-capabilities COMMAND aether_backend_capabilities_test)
 
     # T2.3: la tabla plana de mascaras del cuadro devuelve los mismos estados
     # que el arbol al que sustituye (repetidas, limites, cancelacion).

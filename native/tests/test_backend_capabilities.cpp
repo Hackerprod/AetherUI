@@ -1,0 +1,186 @@
+// Render propio, T1.2 paso 4: la admision del planificador sale de una tabla de
+// capacidades del backend (resolved/backend_capabilities.h) y cada rechazo dice
+// que capacidad falto (Result::refused). Esta prueba fija:
+//  1. la tabla de la CPU (lo que hoy pinta, ni mas ni menos);
+//  2. el motivo y el indice de cada rechazo con esa tabla;
+//  3. que con la tabla de la CPU la salida es la misma que sin pasar tabla;
+//  4. que unas capacidades mas estrechas rechazan lo que la CPU pintaria;
+//  5. que unas capacidades mas amplias no hacen que la CPU pinte lo que no sabe.
+// Mutaciones comprobadas a mano: devolver otro motivo en una rama, leer un
+// limite escrito en el nucleo en lugar de la tabla, o no estrechar con
+// `narrow`, hacen fallar esta prueba.
+#include "../src/rendering/software/software_renderer.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+using namespace aether::rendering;
+namespace p = aether::rendering::preparation;
+namespace s = aether::rendering::software;
+using R = resolved::Refusal;
+
+namespace {
+int failures = 0;
+void require(bool ok, const char* what) {
+  if (!ok) { std::fprintf(stderr, "FAIL: %s\n", what); ++failures; }
+}
+p::Radii radii(float r) { return {r, r, r, r, r, r, r, r}; }
+p::PreparedFrame prepare(std::vector<p::Command> commands) {
+  auto r = p::prepare(p::Snapshot{std::move(commands)});
+  if (!std::holds_alternative<p::PreparedFrame>(r)) { std::fprintf(stderr, "FAIL: prepare\n"); std::exit(1); }
+  return std::move(std::get<p::PreparedFrame>(r));
+}
+p::BorderGroup border(int style, float width) {
+  p::BorderGroup b{};
+  b.outer = {10, 10, 120, 80}; b.inner = {10 + width, 10 + width, 120 - 2 * width, 80 - 2 * width};
+  for (auto& side : b.sides) side = {true, style, {.2f, .3f, .4f, 1}};
+  return b;
+}
+p::BoxShadow shadow(aether_shadow sh) { return {{40, 40, 60, 50}, {}, sh}; }
+aether_shadow blur(float b) { return {3, 4, b, 1, {.1f, .2f, .6f, .8f}, 0}; }
+const p::Fill background{{0, 0, 200, 200}, {}, {1, 1, 1, 1}};
+
+struct Out { s::Result result; std::vector<std::uint8_t> pixels; };
+Out render(std::vector<p::Command> commands, const resolved::BackendCapabilities* caps = nullptr, float dpi = 1) {
+  FrameStore store;
+  if (store.resize({200, 200, dpi}) != FrameStatus::ok) { std::fprintf(stderr, "FAIL: resize\n"); std::exit(1); }
+  const auto frame = prepare(std::move(commands));
+  Out out;
+  out.result = caps ? s::render(store, frame, *caps) : s::render(store, frame);
+  std::span<const std::uint8_t> view; Viewport v; std::uint64_t seq = 0;
+  if (out.result.status == s::Status::ok && store.confirmed_view(view, v, seq) == FrameStatus::ok)
+    out.pixels.assign(view.begin(), view.end());
+  return out;
+}
+// Rechazo con motivo e indice del comando (el fondo va primero: indice 1).
+void refused(const char* what, std::vector<p::Command> commands, R why, const resolved::BackendCapabilities* caps = nullptr,
+             std::size_t index = 1) {
+  commands.insert(commands.begin(), background);
+  const auto r = render(std::move(commands), caps).result;
+  if (r.status != s::Status::unsupported || r.refused != why || r.command_index != index) {
+    std::fprintf(stderr, "FAIL %s: estado %d, motivo %s, indice %zu (esperado %s, %zu)\n", what, int(r.status),
+                 resolved::refusal_name(r.refused), r.command_index, resolved::refusal_name(why), index);
+    ++failures;
+  }
+}
+void painted(const char* what, std::vector<p::Command> commands, const resolved::BackendCapabilities* caps) {
+  commands.insert(commands.begin(), background);
+  const auto plain = render(commands);
+  const auto with = render(std::move(commands), caps);
+  if (plain.result.status != s::Status::ok || with.result.status != s::Status::ok || with.result.refused != R::none ||
+      plain.pixels != with.pixels || plain.result.pixel_budget != with.result.pixel_budget) {
+    std::fprintf(stderr, "FAIL %s: estados %d y %d\n", what, int(plain.result.status), int(with.result.status));
+    ++failures;
+  }
+}
+}  // namespace
+
+int main() {
+  const auto cpu = s::capabilities();
+  // 1. La tabla de la CPU.
+  require(cpu.dpi_mask == 15, "densidades 1, 1.25, 1.5 y 2");
+  require(cpu.rounded_shapes && cpu.rounded_clips, "figuras y recortes redondeados");
+  require(cpu.border_styles == ((1u << AETHER_BORDER_STYLE_SOLID) | (1u << AETHER_BORDER_STYLE_DASHED)), "bordes solido y discontinuo");
+  require(cpu.dashed_min_thickness == 1.0 / 64 && cpu.dashed_max_thickness == 8192 && cpu.dashed_max_segments == 4096, "limites del discontinuo");
+  require(cpu.shadow_max_extent == 8192 && cpu.shadow_max_blur == 64 && cpu.shadow_min_blur == 1, "limites de sombra");
+  require(cpu.text_shadow_max_offset == 8192, "desplazamiento de sombra de texto");
+  require(!cpu.affine_transforms && !cpu.non_uniform_radii && !cpu.nested_rounded_clips && !cpu.rounded_borders &&
+          !cpu.borders_in_rounded_clip && !cpu.inset_shadows && !cpu.rounded_shadows && !cpu.shadows_in_rounded_clip &&
+          !cpu.blurred_text_shadows && !cpu.spread_text_shadows, "lo que la CPU no pinta no figura");
+  require(resolved::narrow(cpu, cpu) == cpu, "estrechar con ella misma no cambia nada");
+
+  // 2. Motivo de cada rechazo con la tabla de la CPU.
+  p::Radii uneven = radii(4); uneven.top_left_x = 6;
+  refused("transformacion", {p::PushTransform{{2, 0, 0, 2, 0, 0}}, p::PopTransform{}}, R::transform);
+  refused("radios desiguales", {p::Fill{{10, 10, 50, 40}, uneven, {1, 0, 0, 1}}}, R::radii);
+  refused("radio mayor que media caja", {p::Fill{{10, 10, 50, 40}, radii(30), {1, 0, 0, 1}}}, R::radii);
+  refused("recorte redondeado anidado", {p::PushClip{{10, 10, 100, 100}, radii(10)}, p::PushClip{{20, 20, 50, 50}, radii(5)},
+                                         p::PopClip{}, p::PopClip{}}, R::nested_rounded_clip, nullptr, 2);
+  refused("trazo sin area", {p::Stroke{{10, 10, 0, 40}, {}, 3, {0, 0, 0, 1}}}, R::degenerate_stroke);
+  refused("borde punteado", {border(AETHER_BORDER_STYLE_DOTTED, 4)}, R::border_style);
+  refused("borde discontinuo finisimo", {border(AETHER_BORDER_STYLE_DASHED, 1.0f / 128)}, R::dashed_border);
+  {
+    auto b = border(AETHER_BORDER_STYLE_SOLID, 4); b.outer_radii = radii(5);
+    refused("borde redondeado", {b}, R::border_radii);
+  }
+  refused("borde bajo recorte redondeado", {p::PushClip{{0, 0, 150, 150}, radii(10)}, border(AETHER_BORDER_STYLE_SOLID, 4), p::PopClip{}},
+          R::nested_rounded_clip, nullptr, 2);
+  {
+    auto sh = blur(6); sh.inset = 1;
+    refused("sombra interior", {shadow(sh)}, R::shadow_shape);
+  }
+  refused("sombra muy desenfocada", {shadow(blur(100))}, R::shadow_blur);
+  refused("sombra con desenfoque menor que 1", {shadow(blur(.5f))}, R::shadow_blur);
+  {
+    auto sh = blur(6); sh.offset_x = 9000;
+    refused("sombra muy desplazada", {shadow(sh)}, R::shadow_extent);
+  }
+  {
+    const auto r = render({background}, nullptr, 3).result;
+    require(r.status == s::Status::unsupported && r.refused == R::dpi, "densidad 3 rechazada por densidad");
+  }
+
+  // 3. Con la tabla de la CPU, lo mismo que sin tabla.
+  const std::vector<p::Command> scene = {
+      p::Fill{{10, 10, 50, 40}, radii(8), {.5f, .2f, .1f, 1}},
+      p::Stroke{{70, 10, 50, 40}, radii(6), 2, {0, .4f, 0, 1}},
+      border(AETHER_BORDER_STYLE_DASHED, 3),
+      shadow(blur(6)),
+      p::PushClip{{120, 120, 60, 50}, radii(10)},
+      p::Fill{{110, 110, 80, 70}, {}, {.9f, .6f, .1f, 1}},
+      p::PopClip{},
+  };
+  painted("escena con la tabla de la CPU", scene, &cpu);
+  {
+    const auto r = render({background}, &cpu, 2).result;
+    require(r.status == s::Status::ok && r.refused == R::none, "densidad 2 se pinta");
+  }
+
+  // 4. Capacidades mas estrechas.
+  {
+    auto c = cpu; c.shadow_max_blur = 4;
+    refused("desenfoque por encima del limite estrecho", {shadow(blur(6))}, R::shadow_blur, &c);
+    painted("desenfoque dentro del limite estrecho", {shadow(blur(4))}, &c);
+  }
+  {
+    auto c = cpu; c.border_styles = 1u << AETHER_BORDER_STYLE_SOLID;
+    refused("discontinuo no admitido", {border(AETHER_BORDER_STYLE_DASHED, 3)}, R::border_style, &c);
+    painted("solido admitido", {border(AETHER_BORDER_STYLE_SOLID, 3)}, &c);
+  }
+  {
+    auto c = cpu; c.rounded_shapes = false;
+    refused("figura redondeada no admitida", {p::Fill{{10, 10, 50, 40}, radii(8), {1, 0, 0, 1}}}, R::radii, &c);
+    painted("figura recta admitida", {p::Fill{{10, 10, 50, 40}, {}, {1, 0, 0, 1}}}, &c);
+  }
+  {
+    auto c = cpu; c.rounded_clips = false;
+    refused("recorte redondeado no admitido", {p::PushClip{{10, 10, 100, 100}, radii(10)}, p::PopClip{}}, R::radii, &c);
+  }
+  {
+    auto c = cpu; c.dpi_mask = 1;
+    const auto r = render({background}, &c, 2).result;
+    require(r.status == s::Status::unsupported && r.refused == R::dpi, "densidad 2 fuera de una tabla estrecha");
+  }
+  {
+    auto c = cpu; c.shadow_max_extent = 100;
+    auto sh = blur(6); sh.offset_x = 150;
+    refused("desplazamiento por encima del limite estrecho", {shadow(sh)}, R::shadow_extent, &c);
+  }
+
+  // 5. Capacidades mas amplias no amplian la CPU.
+  {
+    auto c = cpu; c.affine_transforms = true; c.shadow_max_blur = 1000; c.inset_shadows = true;
+    c.border_styles = ~0u; c.nested_rounded_clips = true; c.dpi_mask = 0xff;
+    require(resolved::narrow(cpu, c) == cpu, "la interseccion con algo mas amplio es la CPU");
+    refused("transformacion con tabla amplia", {p::PushTransform{{2, 0, 0, 2, 0, 0}}, p::PopTransform{}}, R::transform, &c);
+    refused("desenfoque 100 con tabla amplia", {shadow(blur(100))}, R::shadow_blur, &c);
+    refused("punteado con tabla amplia", {border(AETHER_BORDER_STYLE_DOTTED, 4)}, R::border_style, &c);
+    painted("escena con tabla amplia", scene, &c);
+  }
+
+  if (failures) return 1;
+  std::puts("capacidades del backend: tabla de la CPU, 14 motivos de rechazo, 6 tablas estrechas y 1 amplia");
+  return 0;
+}
