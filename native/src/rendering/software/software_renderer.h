@@ -19,6 +19,7 @@ struct Result {
  std::uint64_t mask_count{}, mask_bytes{}, glyph_uses{}, mask_pixel_visits{};
  std::uint64_t preparation_ns{}, composition_ns{}; // measured only for successful render
  std::uint64_t image_uses{}, image_bytes{}; // image tiles painted; unique decoded bytes
+ bool plan_reused{}; // T2.2: el plan de dibujo salio del cuadro anterior (misma identidad)
 };
 // R11: uniform circular rounded fills (central bands + grid16x16), uniform rounded strokes, one active uniform rounded clip plus rectangle clips; DPI=1.
 // Owner-thread synchronous call. No reentry or store mutation by callbacks.
@@ -35,7 +36,11 @@ Result render_a8(FrameStore&, const prep::PreparedFrame&,
 // multiplicado por la cobertura del recorte. render() y render_a8() no cambian.
 // reference=true pinta pixel a pixel con el cuerpo de referencia, sin tramos:
 // es el oraculo contra el que se comprueba, byte a byte, el rasterizado rapido.
+// frame_identity distinto de 0 dice que este cuadro preparado y estas mascaras
+// son exactamente los de la ultima llamada con el mismo valor en este
+// FrameStore (mismo objeto, sin cambios): entonces el plan de dibujo de esa
+// llamada vale si el objetivo tiene el mismo tamano y escala (T2.2).
 Result render_general(FrameStore&, const prep::PreparedFrame&,
  std::span<const std::shared_ptr<const text::GlyphMaskA8>>, prep::Cancellation* = nullptr,
- bool reference = false) noexcept;
+ bool reference = false, std::uint64_t frame_identity = 0) noexcept;
 }

@@ -841,6 +841,32 @@ AETHER_KERNEL_NOINLINE inline Status shadow_axes(Rect r,Rect source,Rect excl,do
  }
  return Status::ok;
 }
+// T2.2: el plan de dibujo del ultimo cuadro cuya identidad dio quien llama
+// (ruta general: el cuadro preparado guardado de una lista igual). Vale
+// mientras la identidad, las mascaras y el tamano y escala del objetivo sean los
+// mismos; la lista de dibujo apunta a los comandos de ese cuadro, que sigue vivo
+// porque quien llama lo conserva con la misma identidad. Con el plan del cuadro
+// resuelto (AETHER_RESOLVED_PLAN) la lista apunta a eventos locales y no se guarda.
+template<class ClipPolicy,class Storage> class PlanCache final : public RasterCacheSlot {
+public:
+ std::uint64_t identity{};
+ int width{},height{};
+ float dpi{};
+ const void* masks{};
+ std::size_t mask_count{},index{};
+ std::uint64_t work{},hits{};
+ std::optional<FramePlan<Storage>> plan;
+ bool matches(std::uint64_t id,const Viewport& v,const void* m,std::size_t n)const noexcept {
+  return plan&&id==identity&&v.width==width&&v.height==height&&std::memcmp(&v.dpi,&dpi,sizeof dpi)==0&&m==masks&&n==mask_count;
+ }
+ void drop() noexcept {plan.reset();identity=0;}
+};
+template<class ClipPolicy,class Storage> AETHER_KERNEL_NOINLINE PlanCache<ClipPolicy,Storage>* begin_plan_cache(FrameStore& store) noexcept {
+ if(!store.raster_cache(CacheSlot::frame_plan)) {
+  try {store.set_raster_cache(CacheSlot::frame_plan,std::make_unique<PlanCache<ClipPolicy,Storage>>());} catch(...) {return nullptr;}
+ }
+ return dynamic_cast<PlanCache<ClipPolicy,Storage>*>(store.raster_cache(CacheSlot::frame_plan));
+}
 template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typename Storage::Store& store,const typename Storage::PreparedFrame& frame,
  const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks, prep::Cancellation* cancel) noexcept {
  using Gradient=typename Storage::Gradient;
@@ -860,9 +886,25 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
  std::uint64_t sampled_pixels=0,inner_sampled_pixels=0,joint_sampled_pixels=0;
  try {
   if(cancelled(cancel)) return {Status::cancelled};
-  FramePlan<Storage> plan(storage);
+  FramePlan<Storage> plan_local(storage);
+  FramePlan<Storage>* plan_ptr=&plan_local;
   Result planned{};
-  bool from_resolved=false;
+  bool from_resolved=false,reused_plan=false;
+  PlanCache<ClipPolicy,Storage>* plan_cache=nullptr;
+  const void* mask_data=masks?static_cast<const void*>(masks->data()):nullptr;
+  const std::size_t mask_count=masks?masks->size():0;
+  std::uint64_t identity=0;
+#ifndef AETHER_RESOLVED_PLAN
+  if constexpr(requires(const Storage& st){st.frame_identity();} && std::is_same_v<std::remove_cvref_t<decltype(store)>,FrameStore>) {
+   identity=storage.frame_identity();
+   if(spans&&identity) {
+    plan_cache=begin_plan_cache<ClipPolicy,Storage>(store);
+    if(plan_cache&&plan_cache->matches(identity,v,mask_data,mask_count)) {
+     plan_ptr=&*plan_cache->plan;index=plan_cache->index;work=plan_cache->work;reused_plan=true;++plan_cache->hits;
+    } else if(plan_cache) plan_cache->drop();
+   }
+  }
+#endif
 #ifdef AETHER_RESOLVED_PLAN
   // El plan sale del cuadro resuelto. `lowered` vive hasta el final: la lista
   // de dibujo apunta a sus comandos. Si el cuadro no se resuelve o no se
@@ -874,16 +916,26 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
 #ifdef AETHER_RESOLVED_SHADOW
     resolved_shadow::check_lowered(frame,lowered);
 #endif
-    planned=plan_events<ClipPolicy,Storage>(storage,lowered.events,masks,cancel,v,spans,plan,index,work);
+    planned=plan_events<ClipPolicy,Storage>(storage,lowered.events,masks,cancel,v,spans,plan_local,index,work);
     if(planned.status==Status::ok) index=frame.events().size();
    }
   }
 #endif
-  if(!from_resolved) planned=plan_frame<ClipPolicy,Storage>(storage,frame,masks,cancel,v,spans,plan,index,work);
+  if(!from_resolved&&!reused_plan) planned=plan_frame<ClipPolicy,Storage>(storage,frame,masks,cancel,v,spans,plan_local,index,work);
 #ifdef AETHER_RESOLVED_SHADOW
-  resolved_shadow::note_plan(frame,plan,planned,index,work,from_resolved);
+  resolved_shadow::note_plan(frame,plan_local,planned,index,work,from_resolved);
 #endif
   if(planned.status!=Status::ok) return planned;
+  if(plan_cache&&!reused_plan) {
+   // Se guarda antes de pintar: el plan no depende de como acabe el pintado.
+   try {
+    plan_cache->plan.emplace(std::move(plan_local));
+    plan_cache->identity=identity;plan_cache->width=v.width;plan_cache->height=v.height;plan_cache->dpi=v.dpi;
+    plan_cache->masks=mask_data;plan_cache->mask_count=mask_count;plan_cache->index=index;plan_cache->work=work;
+    plan_ptr=&*plan_cache->plan;
+   } catch(...) {plan_cache->drop();plan_ptr=&plan_local;}
+  }
+  auto& plan=*plan_ptr;
   auto& draws=plan.draws;const auto& lookup=plan.lookup;
   const auto max_layer_depth=plan.max_layer_depth;const auto surface_bytes=plan.surface_bytes;
   const auto mask_bytes=plan.mask_bytes,glyph_uses=plan.glyph_uses,mask_pixels=plan.mask_pixels,image_bytes=plan.image_bytes,image_uses=plan.image_uses;
@@ -1337,7 +1389,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
   guard.active=false;
   return {Status::ok,FrameStatus::ok,0,work,corner_pixels,sampled_pixels,inner_corner_pixels,inner_sampled_pixels,clip_corner_pixels,joint_sampled_pixels,lookup.size(),mask_bytes,glyph_uses,mask_pixels,
    std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(prepared_at-started).count()),
-   std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-prepared_at).count()),image_uses,image_bytes};
+   std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-prepared_at).count()),image_uses,image_bytes,reused_plan};
  } catch(const std::bad_alloc&) {return {Status::allocation_failed,FrameStatus::ok,index,work};} catch(...) {return storage.unexpected(index,work);}
 }
 // Entrada unica del nucleo para todas las rutas.

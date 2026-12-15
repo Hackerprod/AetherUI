@@ -18,11 +18,12 @@ struct Frame {
     std::vector<std::uint8_t> pixels;
 };
 // Datos que el render conserva entre cuadros para una superficie: las
-// integrales de borde de las sombras y la ultima lista preparada. No forman
+// integrales de borde de las sombras, la ultima lista preparada y su plan de
+// dibujo. No forman
 // parte del cuadro: perderlos solo obliga a recalcular. Provisional hasta el
 // gestor de recursos de T1.6.
 struct RasterCacheSlot { virtual ~RasterCacheSlot() = default; };
-enum class CacheSlot : unsigned { shadow_axes = 0, prepared_list = 1, count = 2 };
+enum class CacheSlot : unsigned { shadow_axes = 0, prepared_list = 1, frame_plan = 2, count = 3 };
 // An owning copy of pixels in top-down premultiplied BGRA8. DPI does not
 // multiply the physical dimensions. The caller must preserve this format.
 class FrameStore {

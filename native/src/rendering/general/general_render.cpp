@@ -3,6 +3,7 @@
 #include "../text/shaped_run.h"
 #include "../text/glyph_mask_a8.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <new>
@@ -749,7 +750,12 @@ public:
  std::optional<p::PreparedFrame> prepared;
  std::vector<std::shared_ptr<const text::GlyphMaskA8>> masks;
  std::uint64_t hits{},stores{};
- void drop() noexcept {valid=false;prepared.reset();masks.clear();report.issues.clear();}
+ // Distinta para cada cuadro guardado (y entre superficies): el nucleo la usa
+ // para saber que el cuadro preparado y las mascaras no cambiaron y que su plan
+ // de dibujo anterior sigue valiendo.
+ std::uint64_t identity{};
+ static std::uint64_t next_identity() noexcept {static std::atomic<std::uint64_t> counter{0};return counter.fetch_add(1,std::memory_order_relaxed)+1;}
+ void drop() noexcept {valid=false;prepared.reset();masks.clear();report.issues.clear();identity=0;}
 };
 
 PreparedListCache* prepared_cache(FrameStore& store) noexcept {
@@ -778,7 +784,7 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
    if(keyed&&cache->valid&&cache->next==cache->key) {
     Report captured=std::move(report);
     report=cache->report;report.reused_preparation=true;
-    const auto result=software::render_general(store,*cache->prepared,cache->masks,nullptr,false);
+    const auto result=software::render_general(store,*cache->prepared,cache->masks,nullptr,false,cache->identity);
     report.raster_work=result.pixel_budget;
     if(result.status==software::Status::ok){++cache->hits;return {std::nullopt,result};}
     // El objetivo cambio lo bastante para que falle: se repite el camino completo.
@@ -812,7 +818,7 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
        cache->prepared.emplace(std::move(std::get<p::PreparedFrame>(prepared)));
        cache->masks=std::move(masks);
        cache->key.swap(cache->next);
-       cache->valid=true;++cache->stores;
+       cache->valid=true;++cache->stores;cache->identity=PreparedListCache::next_identity();
       } catch(...) {cache->drop();}
      }
     }

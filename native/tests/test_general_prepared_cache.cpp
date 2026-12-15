@@ -13,7 +13,8 @@
 // contenido, o un objetivo de otro tamano, no.
 // Mutaciones comprobadas a mano: quitar de la clave la generacion del anfitrion,
 // la escala, las banderas, el texto o el color de un texto, o el color de un
-// relleno hace fallar esta prueba.
+// relleno hace fallar esta prueba. Del plan: no comparar la identidad, el ancho,
+// el alto o la escala del objetivo, o no reutilizarlo nunca.
 // argv[1] = DejaVuSans.ttf, argv[2] = DejaVuSans-Bold.ttf (fixtures del repo).
 #include <aether/aether.h>
 #include <aether/aether_contextual_layout.h>
@@ -31,6 +32,13 @@
 #include <vector>
 namespace r=aether::rendering;
 namespace g=aether::rendering::general;
+// Con el plan desde el cuadro resuelto la lista de dibujo apunta a eventos
+// locales del nucleo y el plan no se guarda (solo se reutiliza la preparacion).
+#ifdef AETHER_RESOLVED_PLAN
+constexpr bool plan_cache_enabled=false;
+#else
+constexpr bool plan_cache_enabled=true;
+#endif
 #define OK(x) do{ if((x)!=AETHER_OK){std::cerr<<"FAIL "<<__LINE__<<": "#x"\n";return 1;} }while(0)
 #define CHECK(x) do{ if(!(x)){std::cerr<<"FAIL "<<__LINE__<<": "#x"\n";return 1;} }while(0)
 struct Scene { aether_doc_t doc{}; aether_style_runtime_t runtime{}; aether_style_map_t styles{}; aether_layout_engine_t engine{};
@@ -80,38 +88,55 @@ int main(int argc,char** argv) {
  const std::string css_quarter=std::string(css_base).replace(std::string(css_base).find("padding:6px"),11,"padding:6.25px");
  const std::string css_color=std::string(css_base).replace(std::string(css_base).find("#1e3a8a"),7,"#1e3a8b");
  const std::string css_text_color=std::string(css_base).replace(std::string(css_base).find("#7c2d12"),7,"#7c2d13");
- Scene scenes[6];
+ // 6 y 7: sin texto (sin mascaras), distintas en un relleno: solo la identidad
+ // separa sus planes.
+ Scene scenes[8];
  CHECK(build(scenes[0],host,html_base,css_base,W,H));
  CHECK(build(scenes[1],host,html_base,css_base,W,H));
  CHECK(build(scenes[2],host,html_base,css_quarter.c_str(),W,H));
  CHECK(build(scenes[3],host,html_letter.c_str(),css_base,W,H));
  CHECK(build(scenes[4],host,html_base,css_color.c_str(),W,H));
  CHECK(build(scenes[5],host,html_base,css_text_color.c_str(),W,H));
+ CHECK(build(scenes[6],host,"<body><div class='a'></div><div class='b'></div></body>","body{padding:5px}.a{width:40px;height:12px;background:#0ea5e9}.b{margin-top:4px;width:30px;height:9px;background:#a21caf}",W,H));
+ CHECK(build(scenes[7],host,"<body><div class='a'></div><div class='b'></div></body>","body{padding:5px}.a{width:40px;height:12px;background:#0ea5e9}.b{margin-top:5px;width:30px;height:9px;background:#a21caf}",W,H));
  g::TextHost* th=&host->host;
  r::FrameStore used;
- struct Step { int scene; int width; int height; float dpi; std::uint32_t flags; bool alias; bool reused; const char* what; };
+ // plan: el nucleo reutiliza el plan de dibujo (segundo acierto seguido con el
+ // mismo objetivo).
+ // dpi es la escala del objetivo y scale la que se pasa al render; la superficie
+ // siempre pasa la misma, aqui se separan para probar el plan solo.
+ struct Step { int scene; int width; int height; float dpi; float scale; std::uint32_t flags; bool alias; bool reused; bool plan; const char* what; };
  const Step steps[]={
-  {0,W,H,1,0,false,false,"primer cuadro"},
-  {0,W,H,1,0,false,true,"misma lista"},
-  {1,W,H,1,0,false,true,"otra lista con el mismo contenido"},
-  {2,W,H,1,0,false,false,"un cuarto de pixel"},
-  {2,W,H,1,0,false,true,"repite el cuarto de pixel"},
-  {0,W,H,1,0,false,false,"vuelve la base: solo se guarda la ultima"},
-  {3,W,H,1,0,false,false,"una letra"},
-  {0,W,H,1,0,false,false,"base"},
-  {5,W,H,1,0,false,false,"color de un texto"},
-  {0,W,H,1,0,false,false,"base"},
-  {4,W,H,1,0,false,false,"color de un fondo"},
-  {4,W,H,1,0,false,true,"repite el color"},
-  {4,W+9,H-5,1,0,false,true,"otro tamano de objetivo, misma lista"},
-  {4,W+9,H-5,1.5f,0,false,false,"otra escala"},
-  {4,W+9,H-5,1.5f,0,false,true,"repite la escala"},
-  {4,W+9,H-5,1.5f,g::diagnostic_flag,false,false,"otras banderas"},
-  {4,W+9,H-5,1.5f,g::diagnostic_flag,false,true,"repite las banderas"},
-  {4,W+9,H-5,1.5f,g::diagnostic_flag,true,false,"alias nuevo en el anfitrion"},
-  {4,W+9,H-5,1.5f,g::diagnostic_flag,false,true,"repite tras el alias"},
-  {0,W,H,1,0,false,false,"base al final"},
-  {0,W,H,1,0,false,true,"base repetida"},
+  {0,W,H,1,1,0,false,false,false,"primer cuadro"},
+  {0,W,H,1,1,0,false,true,false,"misma lista"},
+  {1,W,H,1,1,0,false,true,true,"otra lista con el mismo contenido"},
+  {2,W,H,1,1,0,false,false,false,"un cuarto de pixel"},
+  {2,W,H,1,1,0,false,true,false,"repite el cuarto de pixel"},
+  {0,W,H,1,1,0,false,false,false,"vuelve la base: solo se guarda la ultima"},
+  {3,W,H,1,1,0,false,false,false,"una letra"},
+  {0,W,H,1,1,0,false,false,false,"base"},
+  {5,W,H,1,1,0,false,false,false,"color de un texto"},
+  {0,W,H,1,1,0,false,false,false,"base"},
+  {4,W,H,1,1,0,false,false,false,"color de un fondo"},
+  {4,W,H,1,1,0,false,true,false,"repite el color"},
+  {4,W,H,1,1,0,false,true,true,"repite el color otra vez: plan reutilizado"},
+  {4,W+9,H-5,1,1,0,false,true,false,"otro tamano de objetivo, misma lista"},
+  {4,W+9,H-5,1,1,0,false,true,true,"repite el tamano"},
+  {4,W+9,H-5,1.5f,1,0,false,true,false,"otra escala del objetivo, misma lista"},
+  {4,W+9,H-5,1.5f,1,0,false,true,true,"repite la escala del objetivo"},
+  {4,W+9,H-5,1.5f,1.5f,0,false,false,false,"otra escala"},
+  {4,W+9,H-5,1.5f,1.5f,0,false,true,false,"repite la escala"},
+  {4,W+9,H-5,1.5f,1.5f,g::diagnostic_flag,false,false,false,"otras banderas"},
+  {4,W+9,H-5,1.5f,1.5f,g::diagnostic_flag,false,true,false,"repite las banderas"},
+  {4,W+9,H-5,1.5f,1.5f,g::diagnostic_flag,true,false,false,"alias nuevo en el anfitrion"},
+  {4,W+9,H-5,1.5f,1.5f,g::diagnostic_flag,false,true,false,"repite tras el alias"},
+  {6,W,H,1,1,0,false,false,false,"sin texto"},
+  {6,W,H,1,1,0,false,true,false,"sin texto, repite"},
+  {6,W,H,1,1,0,false,true,true,"sin texto, plan reutilizado"},
+  {7,W,H,1,1,0,false,false,false,"sin texto, otro relleno"},
+  {7,W,H,1,1,0,false,true,false,"sin texto, otro relleno repite: plan nuevo"},
+  {0,W,H,1,1,0,false,false,false,"base al final"},
+  {0,W,H,1,1,0,false,true,false,"base repetida"},
  };
  int index=0;
  for(const auto& s:steps) {
@@ -120,17 +145,19 @@ int main(int argc,char** argv) {
   const r::Viewport viewport{s.width,s.height,s.dpi};
   CHECK(used.resize(viewport)==r::FrameStatus::ok);
   g::Report a,b,c;
-  const auto oa=g::render_display_list(used,scenes[s.scene].list,th,s.flags,s.dpi,a);
+  const auto oa=g::render_display_list(used,scenes[s.scene].list,th,s.flags,s.scale,a);
   r::FrameStore fresh;CHECK(fresh.resize(viewport)==r::FrameStatus::ok);
-  const auto ob=g::render_display_list(fresh,scenes[s.scene].list,th,s.flags,s.dpi,b);
+  const auto ob=g::render_display_list(fresh,scenes[s.scene].list,th,s.flags,s.scale,b);
   r::FrameStore oracle;CHECK(oracle.resize(viewport)==r::FrameStatus::ok);
-  const auto oc=g::render_display_list(oracle,scenes[s.scene].list,th,s.flags|g::reference_flag,s.dpi,c);
+  const auto oc=g::render_display_list(oracle,scenes[s.scene].list,th,s.flags|g::reference_flag,s.scale,c);
   CHECK(!oa.preparation&&!ob.preparation&&!oc.preparation);
   if(!(oa.render.status==r::software::Status::ok&&ob.render.status==r::software::Status::ok&&oc.render.status==r::software::Status::ok)){std::cerr<<"FAIL paso "<<index<<" estado "<<int(oa.render.status)<<" "<<int(ob.render.status)<<" "<<int(oc.render.status)<<" primer problema "<<a.first_issue_index<<" tag "<<a.first_issue_tag<<" motivo "<<int(a.first_issue_reason)<<"\n";return 1;}
   if(a.reused_preparation!=s.reused){std::cerr<<"FAIL paso "<<index<<" ("<<s.what<<"): reutilizada="<<a.reused_preparation<<"\n";return 1;}
   CHECK(!b.reused_preparation&&!c.reused_preparation);
+  if(oa.render.plan_reused!=(s.plan&&plan_cache_enabled)){std::cerr<<"FAIL paso "<<index<<" ("<<s.what<<"): plan reutilizado="<<oa.render.plan_reused<<"\n";return 1;}
+  CHECK(!ob.render.plan_reused&&!oc.render.plan_reused);
   if(!same_report(a,b)){std::cerr<<"FAIL paso "<<index<<" ("<<s.what<<"): informe distinto\n";return 1;}
-  if(a.glyphs==0){std::cerr<<"FAIL paso "<<index<<": la escena no tiene texto\n";return 1;}
+  if((a.glyphs==0)!=(s.scene>=6)){std::cerr<<"FAIL paso "<<index<<": texto inesperado\n";return 1;}
   const auto pa=pixels(used),pb=pixels(fresh),pc=pixels(oracle);
   if(pa!=pb||pa!=pc){std::cerr<<"FAIL paso "<<index<<" ("<<s.what<<"): bytes distintos\n";return 1;}
  }
