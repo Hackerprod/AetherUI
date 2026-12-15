@@ -20,6 +20,11 @@
 //     paradas duras, transparencia, solo o bajo un recorte uniforme o
 //     eliptico), y que su cobertura es la de la forma: un degradado de un solo
 //     color opaco contra la verdad.
+//  7. (T4.2, cuarto paso) que un trazo con radios por esquina da los mismos
+//     bytes por tramos y por oraculo (solo o bajo recorte), que su cobertura es
+//     la de la corona entre la figura exterior (radios mas medio grosor) y la
+//     interior (radios menos medio grosor, nunca negativos), y que se rechaza
+//     justo cuando las esquinas interiores no caben en el hueco.
 // Mutaciones comprobadas a mano: cambiar el orden de las esquinas, usar el radio
 // horizontal en el eje vertical, o recortar mal el tramo central hacen fallar
 // esta prueba.
@@ -29,6 +34,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -298,6 +304,107 @@ int main() {
       require(img[(std::size_t(40) * W + 50) * 4 + 1] == 0, "degradado eliptico: centro pintado");
     }
     std::printf("degradados: %d degradados, %d pixeles contra la verdad, error maximo %d de 255\n", grads, grad_checked, grad_worst);
+  }
+  // 7. Trazos con radios por esquina.
+  {
+    const auto status_of = [](std::vector<p::Command> commands) {
+      FrameStore store;
+      if (store.resize({W, H, 1}) != FrameStatus::ok) std::exit(1);
+      auto prepared = p::prepare(p::Snapshot{std::move(commands)});
+      if (!std::holds_alternative<p::PreparedFrame>(prepared)) std::exit(1);
+      return s::render_general(store, std::get<p::PreparedFrame>(prepared), {}, nullptr, false);
+    };
+    int strokes = 0, refused = 0, stroke_checked = 0, stroke_worst = 0;
+    for (int n = 0; n < 240; ++n) {
+      const p::Rect rect{float(std::floor(u(rng) * 400) / 8 - 10), float(std::floor(u(rng) * 300) / 8 - 8), 20 + u(rng) * 110, 16 + u(rng) * 90};
+      p::Radii q{};
+      for (float* v : {&q.top_left_x, &q.top_left_y, &q.top_right_x, &q.top_right_y, &q.bottom_right_x, &q.bottom_right_y, &q.bottom_left_x, &q.bottom_left_y})
+        *v = u(rng) < .2f ? 0.f : u(rng) * 60;
+      fit(q, rect.width, rect.height);
+      if (q.top_left_x == q.top_right_x && q.top_left_x == q.bottom_left_x && q.top_left_y == q.top_left_x) q.top_left_x *= .5f;
+      const float width = n % 7 == 0 ? .5f + u(rng) : 1 + u(rng) * 11;
+      const double half = width / 2.0;
+      // Figuras esperadas, calculadas aqui por su cuenta.
+      const double rx[4] = {q.top_left_x, q.top_right_x, q.bottom_right_x, q.bottom_left_x}, ry[4] = {q.top_left_y, q.top_right_y, q.bottom_right_y, q.bottom_left_y};
+      double ox[4]{}, oy[4]{}, ix[4]{}, iy[4]{};
+      for (int k = 0; k < 4; ++k) if (rx[k] > 0 && ry[k] > 0) { ox[k] = rx[k] + half; oy[k] = ry[k] + half; ix[k] = std::max(rx[k] - half, 0.0); iy[k] = std::max(ry[k] - half, 0.0); }
+      const double iw = rect.width - width, ih = rect.height - width;
+      const bool hole = iw > 0 && ih > 0;
+      const bool fits = !hole || (ix[0] + ix[1] <= iw * (1 + 1e-5) && ix[3] + ix[2] <= iw * (1 + 1e-5) && iy[0] + iy[3] <= ih * (1 + 1e-5) && iy[1] + iy[2] <= ih * (1 + 1e-5));
+      const p::Color color{0, 0, 0, n % 2 ? 1.f : .45f};
+      const p::Stroke stroke{rect, q, width, color};
+      const auto result = status_of({white, stroke});
+      if (!fits) {
+        if (result.status != s::Status::unsupported || result.refused != resolved::Refusal::radii) { std::fprintf(stderr, "FAIL trazo %d: esquinas interiores que no caben y no se rechaza\n", n); ++failures; }
+        ++refused;
+        continue;
+      }
+      if (result.status != s::Status::ok) { std::fprintf(stderr, "FAIL trazo %d rechazado: %s\n", n, resolved::refusal_name(result.refused)); ++failures; continue; }
+      ++strokes;
+      std::vector<p::Command> list{white};
+      const int under = n % 3;
+      if (under) {
+        const p::Rect c{float(std::floor(u(rng) * 200) / 8), float(std::floor(u(rng) * 150) / 8), 60 + u(rng) * 90, 50 + u(rng) * 60};
+        p::Radii cq{};
+        if (under == 1) { const float r = std::min(c.width, c.height) * .5f * u(rng); cq = {r, r, r, r, r, r, r, r}; }
+        else { cq = {12, 6, 3, 9, 20, 14, 0, 0}; fit(cq, c.width, c.height); }
+        list.push_back(p::PushClip{c, cq});
+      }
+      list.push_back(stroke);
+      if (under) list.push_back(p::PopClip{});
+      if (paint(list, false) != paint(list, true)) { std::fprintf(stderr, "FAIL trazo %d (recorte %d): tramos y oraculo difieren\n", n, under); ++failures; }
+      if (n % 6 == 1 || n % 6 == 2) {
+        // Sin recorte (n % 6 == 1) o bajo el recorte eliptico de esta vuelta (n % 6 == 2).
+        const p::PushClip* clip = n % 6 == 2 ? &std::get<p::PushClip>(list[1]) : nullptr;
+        std::vector<p::Command> black{white};
+        if (clip) black.push_back(*clip);
+        black.push_back(p::Stroke{rect, q, width, {0, 0, 0, 1}});
+        if (clip) black.push_back(p::PopClip{});
+        const auto img = paint(black, false);
+        const std::optional<Shape> clip_shape = clip ? std::optional<Shape>(Shape(clip->rect, clip->radii)) : std::nullopt;
+        const p::Rect outer_rect{float(rect.x - half), float(rect.y - half), float(rect.width + width), float(rect.height + width)};
+        const p::Radii outer_q{float(ox[0]), float(oy[0]), float(ox[1]), float(oy[1]), float(ox[2]), float(oy[2]), float(ox[3]), float(oy[3])};
+        const Shape outer_shape(outer_rect, outer_q);
+        const p::Rect inner_rect{float(rect.x + half), float(rect.y + half), float(iw), float(ih)};
+        const p::Radii inner_q{float(ix[0]), float(iy[0]), float(ix[1]), float(iy[1]), float(ix[2]), float(iy[2]), float(ix[3]), float(iy[3])};
+        const Shape inner_shape(inner_rect, inner_q);
+        const int x0 = std::max(0, int(std::floor(outer_rect.x))), x1 = std::min(W, int(std::ceil(outer_rect.x + outer_rect.width)));
+        const int y0 = std::max(0, int(std::floor(outer_rect.y))), y1 = std::min(H, int(std::ceil(outer_rect.y + outer_rect.height)));
+        for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) {
+          const Shape* cs = clip_shape ? &*clip_shape : nullptr;
+          const double cover = truth(outer_shape, x, y, cs, 64) - (hole ? truth(inner_shape, x, y, cs, 64) : 0);
+          const double expect = 255 * (1 - cover);
+          const int got = img[(std::size_t(y) * W + x) * 4];
+          const int e = int(std::lround(std::abs(got - expect)));
+          stroke_worst = std::max(stroke_worst, e);
+          if (e > 25) { std::fprintf(stderr, "FAIL trazo %d pixel %d,%d: %d frente a %.1f\n", n, x, y, got, expect); ++failures; }
+          ++stroke_checked;
+        }
+      }
+    }
+    // Recorte cuyas esquinas pisan las esquinas interiores del trazo: la corona
+    // bajo el recorte es exterior menos interior, las dos cortadas por el recorte.
+    {
+      const p::Rect rect{20.5f, 14.25f, 110, 90};
+      const p::Radii q{44, 36, 10, 30, 30, 40, 0, 0};
+      const float width = 8;
+      const p::PushClip clip{{26, 20, 100, 80}, {40, 34, 20, 20, 26, 30, 6, 6}};
+      const std::vector<p::Command> list{white, clip, p::Stroke{rect, q, width, {0, 0, 0, 1}}, p::PopClip{}};
+      const auto img = paint(list, false);
+      require(img == paint(list, true), "trazo bajo recorte que pisa sus esquinas: tramos y oraculo");
+      const Shape outer_shape({16.5f, 10.25f, 118, 98}, {48, 40, 14, 34, 34, 44, 0, 0});
+      const Shape inner_shape({24.5f, 18.25f, 102, 82}, {40, 32, 6, 26, 26, 36, 0, 0});
+      const Shape clip_shape(clip.rect, clip.radii);
+      for (int y = 10; y < 110; ++y) for (int x = 16; x < 135; ++x) {
+        const double cover = truth(outer_shape, x, y, &clip_shape, 64) - truth(inner_shape, x, y, &clip_shape, 64);
+        const int e = int(std::lround(std::abs(img[(std::size_t(y) * W + x) * 4] - 255 * (1 - cover))));
+        stroke_worst = std::max(stroke_worst, e);
+        if (e > 25) { std::fprintf(stderr, "FAIL trazo bajo recorte pixel %d,%d\n", x, y); ++failures; }
+        ++stroke_checked;
+      }
+    }
+    require(strokes > 150 && refused > 0, "hay trazos aceptados y rechazados");
+    std::printf("trazos: %d trazos y %d rechazados, %d pixeles contra la verdad, error maximo %d de 255\n", strokes, refused, stroke_checked, stroke_worst);
   }
   if (failures) { std::fprintf(stderr, "%d fallos\n", failures); return 1; }
   std::printf("ok relleno eliptico\n");

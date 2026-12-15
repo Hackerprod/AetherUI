@@ -43,6 +43,7 @@ inline constexpr resolved::BackendCapabilities cpu_capabilities=[]{
  c.non_uniform_fills=true;          // T4.2, primer paso: rellenos de color
  c.non_uniform_clips=true;          // T4.2, segundo paso: recortes
  c.non_uniform_gradients=true;      // T4.2, tercer paso: degradados
+ c.non_uniform_strokes=true;        // T4.2, cuarto paso: trazos
  c.border_styles=(1u<<AETHER_BORDER_STYLE_SOLID)|(1u<<AETHER_BORDER_STYLE_DASHED);
  c.dashed_min_thickness=1.0/64;c.dashed_max_thickness=8192;c.dashed_max_segments=4096;
  c.shadow_max_extent=8192;c.shadow_max_blur=64;c.shadow_min_blur=1;
@@ -65,7 +66,7 @@ struct Corners { double x[4]{},y[4]{}; };
 // esquina y elipticos (elliptic, corners). Nunca los dos a la vez.
 struct CurvedClip { Rect original{}; double radius{}; bool elliptic{}; Corners corners{}; };
 struct ClipState { Rect bounds; CurvedClip curve; };
-template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; };
+template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; prep::Radii inner_corners{}; bool inner_elliptic{}; };
 inline Rect intersect(Rect a, Rect b) noexcept {
  return {std::max(a.l,b.l),std::max(a.t,b.t),std::min(a.r,b.r),std::min(a.b,b.b)};
 }
@@ -186,7 +187,8 @@ template<class Draw> double joint_area(const Draw& d,Rect b,std::uint64_t& sampl
  for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
   const double x=b.l+(sx+.5)*(b.r-b.l)/16,y=b.t+(sy+.5)*(b.b-b.t)/16;
   const bool shape=d.elliptic?contains(d.original,0,x,y)&&corner_inside(d.original,corners_of(d.corners),x,y):contains(d.original,d.radius,x,y);
-  if(shape && !contains(d.inner_original,d.inner_radius,x,y) &&
+  const bool hole=d.inner_elliptic?contains(d.inner_original,0,x,y)&&corner_inside(d.inner_original,corners_of(d.inner_corners),x,y):contains(d.inner_original,d.inner_radius,x,y);
+  if(shape && !hole &&
      clip_contains(d.clip,x,y)) ++count;
  }
  return (b.r-b.l)*(b.b-b.t)*count/256;
@@ -726,6 +728,51 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      } else if(!charge(work,plan.cost,CostKind::fill_pixels,count)) return {Status::limit_exceeded,FrameStatus::ok,index,work};
      draws.push_back({r,{},fill->color,index,translated(fill->rect),radius,{},0,curve});
     }
+   } else if(const auto* stroke=std::get_if<prep::Stroke>(&command); stroke && !uniform(stroke->radii)) {
+    // T4.2, cuarto paso: trazo con radios por esquina o elipticos. Como con un
+    // radio uniforme, la esquina exterior es la de la linea central mas medio
+    // grosor y la interior la de la linea central menos medio grosor (nunca
+    // negativa); una esquina con un radio 0 es recta en los dos lados.
+    const Corners c=corners_of(stroke->radii);
+    if(!caps.non_uniform_strokes || !caps.rounded_shapes || !radii_fit(c,stroke->rect.width,stroke->rect.height))
+     return refuse(Refusal::radii);
+    if(stroke->stroke_width>0) {
+     if(stroke->rect.width==0 || stroke->rect.height==0)
+      return refuse(Refusal::degenerate_stroke);
+     const auto center=translated(stroke->rect);
+     const double half=double(stroke->stroke_width)/2;
+     const Rect original{center.l-half,center.t-half,center.r+half,center.b+half};
+     const Rect inner_original{center.l+half,center.t+half,center.r-half,center.b-half};
+     if(displaced && (!bounded(original)||!bounded(inner_original)))
+      return refuse(Refusal::coordinates);
+     Corners out{},in{};
+     for(int k=0;k<4;++k) if(c.x[k]>0 && c.y[k]>0) {
+      out.x[k]=c.x[k]+half;out.y[k]=c.y[k]+half;
+      in.x[k]=std::max(c.x[k]-half,0.0);in.y[k]=std::max(c.y[k]-half,0.0);
+     }
+     const bool hole=!empty(inner_original);
+     // Las esquinas interiores tienen que caber en el hueco; si no, la figura
+     // no es la de CSS y se rechaza en lugar de aproximarla.
+     if(hole && !radii_fit(in,inner_original.r-inner_original.l,inner_original.b-inner_original.t))
+      return refuse(Refusal::radii);
+     const auto to_radii=[](const Corners& k){return prep::Radii{float(k.x[0]),float(k.y[0]),float(k.x[1]),float(k.y[1]),float(k.x[2]),float(k.y[2]),float(k.x[3]),float(k.y[3])};};
+     auto outer=intersect(current,original);
+     auto inner=intersect(current,inner_original);
+     if(!empty(outer)) {
+      const auto count=pixel_count(outer);
+      const auto outer_corners=corners_bound(original,outer,out);
+      const auto inner_corners=hole && !empty(inner)?corners_bound(inner_original,inner,in):0;
+      if(!charge(work,plan.cost,CostKind::rounded_stroke_pixels,count) || !charge(work,plan.cost,CostKind::corner_samples,outer_corners) ||
+         !charge(work,plan.cost,CostKind::corner_samples,inner_corners))
+       return {Status::limit_exceeded,FrameStatus::ok,index,work};
+      corner_pixels+=outer_corners;
+      inner_corner_pixels+=inner_corners;
+      Draw d{outer,inner,stroke->color,index,original,0,inner_original,0,curve};
+      d.elliptic=true;d.corners=to_radii(out);
+      d.inner_elliptic=true;d.inner_corners=to_radii(in);
+      draws.push_back(d);
+     }
+    }
    } else if(const auto* stroke=std::get_if<prep::Stroke>(&command)) {
     const double radius=stroke->radii.top_left_x;
     if(!uniform(stroke->radii) || (radius>0 &&
@@ -1122,7 +1169,8 @@ template<class Mask,class Gradient> bool same_draw(const DrawData<Mask,Gradient>
   a.shadow==b.shadow&&same_rect(a.source,b.source)&&same_rect(a.excluded,b.excluded)&&a.sigma==b.sigma&&same_border(a.border,b.border)&&
   a.layer_event==b.layer_event&&a.layer_opacity==b.layer_opacity&&a.displacement_x==b.displacement_x&&a.displacement_y==b.displacement_y&&
   a.mask==b.mask&&same_gradient(a.gradient,b.gradient)&&same_rect(a.gradient_rect,b.gradient_rect)&&a.image==b.image&&same_rect(a.image_src,b.image_src)&&
-  a.elliptic==b.elliptic&&(!a.elliptic||same_radii(a.corners,b.corners));
+  a.elliptic==b.elliptic&&(!a.elliptic||same_radii(a.corners,b.corners))&&
+  a.inner_elliptic==b.inner_elliptic&&(!a.inner_elliptic||same_radii(a.inner_corners,b.inner_corners));
 }
 // Filas que cambian entre dos listas de dibujo (T2.5). Los dibujos iguales del
 // principio y del final se saltan; los del medio, de las dos listas, dan las
@@ -1500,8 +1548,8 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
       } else {
       const double outer_area=draw.elliptic?corners_area(r,draw.original,corners_of(draw.corners),x,y,sampled_pixels):
        draw.radius>0?rounded_area(r,draw.original,draw.radius,x,y,sampled_pixels):area(r,x,y);
-      const double inner_area=draw.inner_radius>0?
-       rounded_area(draw.inner,draw.inner_original,draw.inner_radius,x,y,inner_sampled_pixels):area(draw.inner,x,y);
+      const double inner_area=draw.inner_elliptic?corners_area(draw.inner,draw.inner_original,corners_of(draw.inner_corners),x,y,inner_sampled_pixels):
+       draw.inner_radius>0?rounded_area(draw.inner,draw.inner_original,draw.inner_radius,x,y,inner_sampled_pixels):area(draw.inner,x,y);
       // Subtract unquantized coverage; only one source-over for the ring.
       covered=outer_area-inner_area;
       }
@@ -1578,6 +1626,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
          add(meet(f,double(f.a),std::floor(in.l)),true);          // a la izquierda del hueco
          Span hole=full_pixels(in,y,f);                           // dentro del hueco: 1-1=0, no pinta
          if(some(hole)&&draw.inner_radius>0)hole=central_pixels(draw.inner_original,draw.inner_radius,y,hole);
+         if(some(hole)&&draw.inner_elliptic)hole=corners_central(draw.inner_original,corners_of(draw.inner_corners),y,hole);
          add(hole,false);
          add(meet(f,std::ceil(in.r),double(f.b)),true);           // a la derecha del hueco
         }

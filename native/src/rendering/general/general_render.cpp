@@ -109,6 +109,17 @@ bool exact_uneven(const p::Radii& q,p::Rect rect,bool supported) noexcept {
  return w>0&&h>0&&double(q.top_left_x)+q.top_right_x<=w*slack&&double(q.bottom_left_x)+q.bottom_right_x<=w*slack&&
         double(q.top_left_y)+q.bottom_left_y<=h*slack&&double(q.top_right_y)+q.bottom_right_y<=h*slack;
 }
+// Trazo con radios desiguales: el kernel ademas exige que las esquinas interiores
+// (radio menos medio grosor, nunca negativo; recta si un radio es 0) quepan en
+// el hueco. Si no caben, el diagnostico sigue aproximando con el radio menor.
+bool stroke_inner_fits(const p::Radii& q,p::Rect rect,float width) noexcept {
+ const double half=double(width)/2,w=double(rect.width)-2*half,h=double(rect.height)-2*half,slack=1+1e-5;
+ if(!(w>0&&h>0))return true;
+ const double x[4]={q.top_left_x,q.top_right_x,q.bottom_right_x,q.bottom_left_x},y[4]={q.top_left_y,q.top_right_y,q.bottom_right_y,q.bottom_left_y};
+ double ix[4]{},iy[4]{};
+ for(int k=0;k<4;++k)if(x[k]>0&&y[k]>0){ix[k]=std::max(x[k]-half,0.0);iy[k]=std::max(y[k]-half,0.0);}
+ return ix[0]+ix[1]<=w*slack&&ix[3]+ix[2]<=w*slack&&iy[0]+iy[3]<=h*slack&&iy[1]+iy[2]<=h*slack;
+}
 // El kernel exige radio uniforme y 2r <= min(ancho, alto), salvo lo que admite
 // exact_uneven. Devuelve true si cambio algo.
 bool fit_radii(p::Radii& radii,p::Rect rect,bool diagnostic,bool uneven_supported=false) noexcept {
@@ -392,7 +403,7 @@ void normalize(Work& w) {
     const float half=stroke->stroke_width/2;
     command=p::Fill{{stroke->rect.x-half,stroke->rect.y-half,stroke->rect.width+2*half,stroke->rect.height+2*half},all(0),stroke->color};
     w.degraded(i,Reason::stroke_degenerate);
-   } else if(fit_radii(stroke->radii,stroke->rect,w.diagnostic))w.degraded(i,Reason::nonuniform_radii);
+   } else if(fit_radii(stroke->radii,stroke->rect,w.diagnostic,software::capabilities().non_uniform_strokes&&stroke_inner_fits(stroke->radii,stroke->rect,stroke->stroke_width)))w.degraded(i,Reason::nonuniform_radii);
   } else if(auto* clip=std::get_if<p::PushClip>(&command)) {if(fit_radii(clip->radii,clip->rect,w.diagnostic,software::capabilities().non_uniform_clips))w.degraded(i,Reason::nonuniform_radii);}
   else if(auto* transform=std::get_if<p::PushTransform>(&command)) {
    if(w.diagnostic&&!translation(transform->matrix)) {

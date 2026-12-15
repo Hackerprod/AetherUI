@@ -85,6 +85,7 @@ int main() {
   require(cpu.non_uniform_fills, "rellenos de color con radios por esquina o elipticos (T4.2)");
   require(cpu.non_uniform_clips, "recortes con radios por esquina o elipticos (T4.2)");
   require(cpu.non_uniform_gradients, "degradados con radios por esquina o elipticos (T4.2)");
+  require(cpu.non_uniform_strokes, "trazos con radios por esquina o elipticos (T4.2)");
   require(cpu.border_styles == ((1u << AETHER_BORDER_STYLE_SOLID) | (1u << AETHER_BORDER_STYLE_DASHED)), "bordes solido y discontinuo");
   require(cpu.dashed_min_thickness == 1.0 / 64 && cpu.dashed_max_thickness == 8192 && cpu.dashed_max_segments == 4096, "limites del discontinuo");
   require(cpu.shadow_max_extent == 8192 && cpu.shadow_max_blur == 64 && cpu.shadow_min_blur == 1, "limites de sombra");
@@ -105,7 +106,15 @@ int main() {
     require(r.status == s::Status::ok && r.refused == R::none, "relleno con radios desiguales pintado");
     auto without = cpu; without.non_uniform_fills = false;
     refused("radios desiguales sin la capacidad", {fill}, R::radii, &without);
-    refused("trazo con radios desiguales", {p::Stroke{{10, 10, 50, 40}, uneven, 2, {0, 0, 0, 1}}}, R::radii);
+    // Un trazo con radios desiguales se pinta (T4.2, cuarto paso); sin esa
+    // capacidad, o si sus esquinas interiores no caben en el hueco, se rechaza.
+    const p::Stroke stroke{{10, 10, 50, 40}, uneven, 2, {0, 0, 0, 1}};
+    const auto painted = render({background, stroke}).result;
+    require(painted.status == s::Status::ok && painted.refused == R::none, "trazo con radios desiguales pintado");
+    auto no_strokes = cpu; no_strokes.non_uniform_strokes = false;
+    refused("trazo desigual sin la capacidad", {stroke}, R::radii, &no_strokes);
+    const p::Radii big{40, 20, 8, 8, 8, 8, 8, 8};  // hueco de 26 de ancho; esquina interior de 28
+    refused("trazo desigual con esquinas interiores que no caben", {p::Stroke{{10, 10, 50, 40}, big, 24, {0, 0, 0, 1}}}, R::radii);
     p::Radii wide = uneven; wide.top_right_x = 45;
     refused("radios desiguales que no caben", {p::Fill{{10, 10, 50, 40}, wide, {1, 0, 0, 1}}}, R::radii);
     // Bajo un recorte redondeado se combina con el recorte (T4.2, segundo paso).
