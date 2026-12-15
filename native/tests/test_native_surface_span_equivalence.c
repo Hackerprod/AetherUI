@@ -184,6 +184,12 @@ static const Directed directed[]={
         "body{background:#fff;color:#123;font-family:sans-serif;font-size:17px}.o{padding:7.5px}.a{height:110px;overflow:hidden;border-radius:30px 8px 60px 4px/18px 26px 70px 12px;background:#eef}"
         ".b{margin:4.25px 9.5px;height:96px;overflow:hidden;border-radius:14.5px;background:rgba(0,80,200,.25)}.c{height:40px;border:3.5px solid rgba(200,30,30,.8);background:#fc0}"
         ".d{margin-top:5px;height:30px;border-style:dashed solid;border-width:2.5px 6px;border-color:#090 #36c}"},
+    /* T4.2, octavo paso: discontinuos con radios (uniforme, por esquina y
+     * elipticos con lados mezclados, un lado mas grueso que su radio y bajo
+     * un recorte redondeado). */
+    {"discontinuos con radios",BOXES,"body{background:#fff}.o{padding:9px;width:120px}.a{height:24px;border:2.5px dashed #36c;border-radius:7px}"
+        ".b{margin:6.5px 3.25px;height:28px;border-style:dashed solid dashed dashed;border-width:3px 5.5px 2px 7px;border-color:#c30 #090 rgba(0,0,200,.6) #fc0;border-radius:10px 3px 7px 12px/6px 9px 4px 8px}"
+        ".c{margin-top:5px;height:18px;border:4px dashed #909;border-radius:2px}.d{margin-top:5px;height:24px;overflow:hidden;border-radius:8px;border:2px dashed rgba(0,0,0,.7);background:#eef}"},
     {"traslacion fraccionaria",BOXES,"body{background:#fff}.o{padding:12px}.a{height:20px;background:#36c;transform:translate(3.5px,2.25px)}.b{margin-top:6px;height:20px;border:2px solid #c30;transform:translate(-4.25px,1px)}.c{margin-top:6px;height:22px;background:linear-gradient(90deg,#fc0,#090);transform:translate(.5px,.5px)}.d{margin-top:6px;height:16px;border-style:solid;border-width:2px 5px 3px 7px;border-color:red green blue orange;transform:translate(1.75px,-.75px)}"},
 };
 

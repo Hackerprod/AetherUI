@@ -95,6 +95,7 @@ static double scale_px(int frame) {return 8.0+0.125*(double)(((frame%SCALE_STEPS
 #define RADIUS(r) ".logo,.nav,.top,.card,.panel{border-radius:" r "}.bar{border-radius:4px}" /* el panel recorta (overflow:hidden) con esos radios */
 #define GRADIENTS ".top,.card{background:linear-gradient(90deg,#4f46e5,#06b6d4)}.logo,.nav,.panel{background:linear-gradient(160deg,#818cf8,#4f46e5 60%,#0f172a)}"
 #define BORDERS ".logo,.nav,.top,.card,.panel{border:2px solid #334155}"
+#define DASHED ".card{border:2px dashed #334155}" /* solo las tarjetas: el anillo discontinuo pasa entero al oraculo */
 /* Solo logo, menu y tarjetas: cuando se escribio, con la cabecera y el panel el
  * modelo de coste de los bordes por lado (1024 por pixel del anillo) pasaba del
  * tope a 1080p, tambien con esquinas rectas. SIDES_ALL pone los mismos bordes en
@@ -132,6 +133,9 @@ static const BenchScene scenes[]={
     {"degradados_esquina","degradados sin texto, radios distintos por esquina y elipticos",0,PLAIN,BASE RADIUS("24px 6px 16px 2px / 12px 18px 6px 24px") GRADIENTS,NULL},
     {"bordes_radio","bordes de un color sin texto, radio uniforme",0,PLAIN,BASE RADIUS("16px") BORDERS,NULL},
     {"bordes_esquina","bordes de un color sin texto, radios distintos por esquina y elipticos",0,PLAIN,BASE RADIUS("24px 6px 16px 2px / 12px 18px 6px 24px") BORDERS,NULL},
+    {"bordes_discontinuos","bordes discontinuos en las tarjetas, sin texto ni radios",0,PLAIN,BASE DASHED,NULL},
+    {"discontinuos_radio","bordes discontinuos en las tarjetas, sin texto, radio uniforme",0,PLAIN,BASE RADIUS("16px") DASHED,NULL},
+    {"discontinuos_esquina","bordes discontinuos en las tarjetas, sin texto, radios distintos por esquina y elipticos",0,PLAIN,BASE RADIUS("24px 6px 16px 2px / 12px 18px 6px 24px") DASHED,NULL},
     {"bordes_lados","bordes de color y grosor distintos por lado sin texto, esquinas rectas",0,PLAIN,BASE SIDES,NULL},
     {"bordes_lados_esquina","bordes de color y grosor distintos por lado sin texto, radios distintos por esquina y elipticos",0,PLAIN,BASE RADIUS("24px 6px 16px 2px / 12px 18px 6px 24px") SIDES,NULL},
     {"bordes_lados_todas","bordes de color y grosor distintos por lado en las cinco clases de caja, sin texto, esquinas rectas",0,PLAIN,BASE SIDES_ALL,NULL},

@@ -4,6 +4,7 @@
 #include "shadow_axis_cache.h"
 #include "rounded_shadow.h"
 #include "border_math.h"
+#include "rounded_dash.h"
 #ifdef AETHER_RESOLVED_SHADOW
 #include "resolved_shadow.h"
 #endif
@@ -48,6 +49,7 @@ inline constexpr resolved::BackendCapabilities cpu_capabilities=[]{
  c.non_uniform_gradients=true;      // T4.2, tercer paso: degradados
  c.non_uniform_strokes=true;        // T4.2, cuarto paso: trazos
  c.rounded_borders=true;            // T4.2, quinto paso: bordes por lado solidos con radios
+ c.rounded_dashed_borders=true;     // T4.2, octavo paso: lados discontinuos con radios
  c.rounded_shadows=true;            // T4.2, septimo paso: sombras exteriores con radios
  c.nested_rounded_clips=true;       // T4.7, primer paso: recortes redondeados anidados
  c.borders_in_rounded_clip=true;    // T4.7, primer paso: bordes bajo recorte redondeado
@@ -77,7 +79,7 @@ struct Corners { double x[4]{},y[4]{}; };
 // que no mueve sus elementos mientras viva el plan.
 struct CurvedClip { Rect original{}; double radius{}; bool elliptic{}; Corners corners{}; const CurvedClip* outer{}; };
 struct ClipState { Rect bounds; CurvedClip curve; };
-template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; prep::Radii inner_corners{}; bool inner_elliptic{}; bool round_shadow{}; rounded_shadow::Radii shadow_radii{}; rounded_shadow::Radii hole_radii{}; };
+template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; prep::Radii inner_corners{}; bool inner_elliptic{}; bool round_shadow{}; rounded_shadow::Radii shadow_radii{}; rounded_shadow::Radii hole_radii{}; const rounded_dash::Geometry* dash{}; };
 inline Rect intersect(Rect a, Rect b) noexcept {
  return {std::max(a.l,b.l),std::max(a.t,b.t),std::min(a.r,b.r),std::min(a.b,b.b)};
 }
@@ -303,6 +305,7 @@ inline constexpr std::uint64_t cpu_cost_factor(CostKind k) noexcept {
   case CostKind::clip_corner_samples: return 768;
   case CostKind::shadow_corner_evaluations: return 32;
   case CostKind::shadow_corner_terms: return 1;
+  case CostKind::dash_arc_pixels: return 256*32;
   case CostKind::count: break;
  }
  return 1;
@@ -629,6 +632,9 @@ template<class Storage> struct FramePlan {
  // apunta aqui. std::deque no mueve sus elementos al crecer ni al moverse el
  // plan (la cache y el plan anterior de T2.5 lo mueven, no lo copian).
  std::deque<CurvedClip> curves;
+ // T4.2, octavo paso: geometria del discontinuo de cada grupo redondeado con
+ // lados discontinuos; DrawData::dash apunta aqui (misma razon que curves).
+ std::deque<rounded_dash::Geometry> dashes;
  FrameCost cost{};
  explicit FramePlan(Storage& storage):lookup(storage.template vector<std::pair<Key,std::shared_ptr<const Mask>>>()),draws(storage.template vector<Draw>()){}
 };
@@ -930,9 +936,11 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     const bool curved=!uniform(group->outer_radii) || group->outer_radii.top_left_x!=0 ||
        !uniform(group->inner_radii) || group->inner_radii.top_left_x!=0;
     if(curved) {
-     // Solo lados solidos: un discontinuo sobre la curva no esta escrito.
+     // Lados solidos y, con la capacidad, discontinuos repartidos por longitud
+     // de arco sobre el contorno redondeado (rounded_dash.h).
      if(!caps.rounded_borders || !caps.rounded_shapes)return refuse(Refusal::border_radii);
-     for(const auto& side:group->sides)if(side.present && side.style!=AETHER_BORDER_STYLE_SOLID)return refuse(Refusal::border_radii);
+     for(const auto& side:group->sides)if(side.present && side.style!=AETHER_BORDER_STYLE_SOLID &&
+        !(side.style==AETHER_BORDER_STYLE_DASHED && caps.rounded_dashed_borders))return refuse(Refusal::border_radii);
      if(!radii_fit(corners_of(group->outer_radii),o.r-o.l,o.b-o.t))return refuse(Refusal::border_radii);
      if(!empty(in) && !radii_fit(corners_of(group->inner_radii),in.r-in.l,in.b-in.t))return refuse(Refusal::border_radii);
     }
@@ -959,6 +967,23 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
        return {Status::limit_exceeded,FrameStatus::ok,index,work};
       corner_pixels+=outer_corners;inner_corner_pixels+=inner_corners;
       d.elliptic=true;d.corners=group->outer_radii;d.inner_elliptic=true;d.inner_corners=group->inner_radii;
+      bool dashed=false;
+      for(const auto& side:group->sides)if(side.present && side.style==AETHER_BORDER_STYLE_DASHED)dashed=true;
+      if(dashed) {
+       // Las muestras de las esquinas redondeadas de un lado discontinuo miden
+       // su posicion en arco: se cobran los pixeles que pueden tener alguna
+       // (rounded_dash::ArcCharge), una vez por esquina.
+       auto geo=rounded_dash::make(*group);
+       for(int s=0;s<4;++s) {
+        const auto& side=group->sides[std::size_t(s)];
+        const double w=border_math::thickness(*group,s);
+        if(side.present && side.style==AETHER_BORDER_STYLE_DASHED && w>0 && geo.sides[std::size_t(s)].length/(6*w)>caps.dashed_max_segments)
+         return refuse(Refusal::dashed_border);
+       }
+       const std::uint64_t arc_pixels=rounded_dash::arc_charge(*group,{o.l,o.t,o.r,o.b},{in.l,in.t,in.r,in.b}).count({r.l,r.t,r.r,r.b});
+       if(!charge(work,plan.cost,CostKind::dash_arc_pixels,arc_pixels))return {Status::limit_exceeded,FrameStatus::ok,index,work};
+       plan.dashes.push_back(geo);d.dash=&plan.dashes.back();
+      }
      }
      draws.push_back(d);
     }
@@ -1337,7 +1362,8 @@ template<class Mask,class Gradient> bool same_draw(const DrawData<Mask,Gradient>
   a.mask==b.mask&&same_gradient(a.gradient,b.gradient)&&same_rect(a.gradient_rect,b.gradient_rect)&&a.image==b.image&&same_rect(a.image_src,b.image_src)&&
   a.elliptic==b.elliptic&&(!a.elliptic||same_radii(a.corners,b.corners))&&
   a.inner_elliptic==b.inner_elliptic&&(!a.inner_elliptic||same_radii(a.inner_corners,b.inner_corners))&&
-  a.round_shadow==b.round_shadow&&(!a.round_shadow||(same_shadow_radii(a.shadow_radii,b.shadow_radii)&&same_shadow_radii(a.hole_radii,b.hole_radii)));
+  a.round_shadow==b.round_shadow&&(!a.round_shadow||(same_shadow_radii(a.shadow_radii,b.shadow_radii)&&same_shadow_radii(a.hole_radii,b.hole_radii)))&&
+  (a.dash==nullptr)==(b.dash==nullptr);
 }
 // Filas que cambian entre dos listas de dibujo (T2.5). Los dibujos iguales del
 // principio y del final se saltan; los del medio, de las dos listas, dan las
@@ -1730,7 +1756,8 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         }
         if(side<0 || !draw.border->sides[side].present)continue;
         const auto& s=draw.border->sides[side];
-        if(s.style==AETHER_BORDER_STYLE_DASHED && !border_math::dash(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y))continue;
+        if(s.style==AETHER_BORDER_STYLE_DASHED && !(draw.dash?rounded_dash::dash(*draw.dash,side,px-draw.displacement_x,py-draw.displacement_y):
+           border_math::dash(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y)))continue;
         const double a=s.color.a;sums[0]+=s.color.b*a;sums[1]+=s.color.g*a;sums[2]+=s.color.r*a;sums[3]+=a;
        }
        const double scale=(b.r-b.l)*(b.b-b.t)/256;

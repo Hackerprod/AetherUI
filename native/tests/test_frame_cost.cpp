@@ -35,6 +35,7 @@ std::uint64_t factor(K k) {
     case K::filtered_glyph_pixels: return 9; case K::image_pixels: return 4;
     case K::clip_pixels: return 2;          case K::clip_corner_samples: return 768;
     case K::shadow_corner_evaluations: return 32; case K::shadow_corner_terms: return 1;
+    case K::dash_arc_pixels: return 256 * 32;
     case K::count: break;
   }
   return 0;
@@ -63,6 +64,12 @@ p::BorderGroup border(float x, float y, float w, float h, float width) {
   for (auto& side : b.sides) side = {true, AETHER_BORDER_STYLE_SOLID, {.2f, .3f, .4f, 1}};
   return b;
 }
+p::BorderGroup rounded_dashed(float x, float y, float w, float h, float width, float r) {
+  auto b = border(x, y, w, h, width);
+  b.outer_radii = radii(r); b.inner_radii = radii(r - width);
+  b.sides[0].style = AETHER_BORDER_STYLE_DASHED;
+  return b;
+}
 p::BoxShadow shadow(float x, float y, float w, float h, p::Radii r = {}) {
   return {{x, y, w, h}, r, aether_shadow{3, 4, 6, 1, {.1f, .2f, .6f, .8f}, 0}};
 }
@@ -82,6 +89,7 @@ int main() {
       p::Stroke{{130, 10, 50, 40}, radii(6), 2, {0, .4f, 0, 1}},
       gradient(10, 60, 80, 30, 6),
       border(100, 60, 80, 40, 4),
+      rounded_dashed(125, 105, 70, 40, 3, 10),
       shadow(20, 110, 60, 40),
       shadow(20, 160, 60, 30, radii(8)),
       p::BeginOpacity{1, 0, .5f},
@@ -98,7 +106,8 @@ int main() {
                     K::stroke_pixels, K::rounded_stroke_pixels, K::corner_samples,
                     K::gradient_pixels, K::gradient_edge_pixels, K::border_pixels,
                     K::border_edge_pixels, K::shadow_lines, K::shadow_pixels, K::clip_pixels,
-                    K::clip_corner_samples, K::shadow_corner_evaluations, K::shadow_corner_terms};
+                    K::clip_corner_samples, K::shadow_corner_evaluations, K::shadow_corner_terms,
+                    K::dash_arc_pixels};
   for (auto k : used) if (all.cost[k] == 0) { std::fprintf(stderr, "FAIL: tipo %u sin cuentas\n", unsigned(k)); return 1; }
   require(all.cost[K::target_pixels] == 200u * 200u, "el objetivo cuenta un pixel por pixel");
 

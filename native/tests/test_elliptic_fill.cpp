@@ -519,13 +519,14 @@ int main() {
       require(is(11, 11, 255, 255, 255), "fuera de la esquina exterior no se pinta");
     }
     require(groups > 100 && group_refused > 0, "hay bordes aceptados y rechazados");
-    // Un lado discontinuo con radios no esta escrito: se rechaza.
+    // Un lado discontinuo con radios se pinta desde el octavo paso (su reparto
+    // lo comprueba aether.rounded-dash).
     {
       p::BorderGroup g{{10, 10, 60, 40}, {14, 14, 52, 32}, {8, 8, 8, 8, 8, 8, 8, 8}, {4, 4, 4, 4, 4, 4, 4, 4}, {}};
       for (auto& side : g.sides) side = {true, AETHER_BORDER_STYLE_SOLID, {0, 0, 0, 1}};
       g.sides[2].style = AETHER_BORDER_STYLE_DASHED;
       const auto result = status_of({white, g});
-      require(result.status == s::Status::unsupported && result.refused == resolved::Refusal::border_radii, "discontinuo con radios rechazado");
+      require(result.status == s::Status::ok, "discontinuo con radios pintado");
     }
     std::printf("bordes por lado: %d grupos y %d rechazados, %d pixeles contra la verdad, error maximo %d de 255, reparto %d\n", groups, group_refused, border_checked, border_worst, partition_worst);
   }

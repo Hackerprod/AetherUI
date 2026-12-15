@@ -15,6 +15,7 @@ enum class CostKind : unsigned {
  corner_samples, gradient_pixels, gradient_edge_pixels, border_pixels, border_edge_pixels,
  shadow_lines, shadow_pixels, glyph_pixels, filtered_glyph_pixels, image_pixels, clip_pixels, clip_corner_samples,
  shadow_corner_evaluations, shadow_corner_terms,
+ dash_arc_pixels, // T4.2: pixeles donde un lado discontinuo mide su posicion en arco de esquina
  count
 };
 struct FrameCost {

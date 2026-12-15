@@ -91,6 +91,7 @@ int main() {
   require(cpu.shadow_max_extent == 8192 && cpu.shadow_max_blur == 64 && cpu.shadow_min_blur == 1, "limites de sombra");
   require(cpu.text_shadow_max_offset == 8192, "desplazamiento de sombra de texto");
   require(cpu.rounded_borders, "bordes por lado solidos con radios (T4.2)");
+  require(cpu.rounded_dashed_borders, "bordes discontinuos con radios (T4.2, octavo paso)");
   require(cpu.rounded_shadows, "sombras exteriores con radios (T4.2)");
   require(cpu.nested_rounded_clips && cpu.borders_in_rounded_clip, "recortes redondeados anidados y bordes bajo ellos (T4.7)");
   require(!cpu.affine_transforms && !cpu.non_uniform_radii &&
@@ -172,7 +173,13 @@ int main() {
     auto without = cpu; without.rounded_borders = false;
     refused("borde redondeado sin la capacidad", {b}, R::border_radii, &without);
     auto dashed = border(AETHER_BORDER_STYLE_DASHED, 4); dashed.outer_radii = radii(5); dashed.inner_radii = radii(1);
-    refused("borde discontinuo redondeado", {dashed}, R::border_radii);
+    // Octavo paso: discontinuos con radios, repartidos por longitud de arco.
+    painted("borde discontinuo redondeado", {dashed}, &cpu);
+    auto no_dash = cpu; no_dash.rounded_dashed_borders = false;
+    refused("borde discontinuo redondeado sin la capacidad", {dashed}, R::border_radii, &no_dash);
+    auto mixed = b; mixed.sides[1].style = AETHER_BORDER_STYLE_DASHED;
+    painted("borde redondeado con un lado discontinuo", {mixed}, &cpu);
+    refused("borde redondeado con un lado discontinuo sin la capacidad", {mixed}, R::border_radii, &no_dash);
     auto wide = b; wide.outer_radii.top_right_x = 1000;
     refused("borde con radios que no caben", {wide}, R::border_radii);
   }
