@@ -59,7 +59,10 @@ static const Case CASES[]={
     {"borde_lado_radio",BOX ".a{border-top:4px solid #c03;border-left:4px solid #06c;border-radius:10px;background:#fff}",0,0},
     {"borde_lado_esquina",BOX ".a{border-top:6px solid #c03;border-right:2px solid #06c;border-bottom:3px solid #393;border-left:1px solid #222;border-radius:14px 4px 20px 0/10px 8px 16px 0}",0,0},
     {"sombra",BOX ".a{background:#fff;box-shadow:2px 3px 6px rgba(0,0,0,.4)}",0,0},
-    {"sombra_radio_extension",BOX ".b{background:#fff;box-shadow:0 0 12px 2px rgba(0,0,80,.5);border-radius:8px}",U,U},
+    /* Sombra con radios (T4.2, septimo paso): las dos rutas la pintan, igual. */
+    {"sombra_radio_extension",BOX ".b{background:#fff;box-shadow:0 0 12px 2px rgba(0,0,80,.5);border-radius:8px}",0,0},
+    {"sombra_radio_por_esquina",BOX ".a{background:#fff;box-shadow:3px 5px 10px -2px rgba(0,0,0,.5);border-radius:14px 4px 20px 0/10px 8px 16px 0}",0,0},
+    {"sombra_radio_nitida",BOX ".a{background:#fff;box-shadow:4px 4px 0 3px #c03;border-radius:10px}",0,0},
     {"sombra_interior",BOX ".a{background:#fff;box-shadow:inset 0 2px 5px rgba(0,0,0,.5)}",0,0},
     {"degradado_vertical",BOX ".a{background:linear-gradient(#c03,#06c)}",U,0},
     {"degradado_horizontal",BOX ".a{background:linear-gradient(to right,#c03,#06c)}",U,0},

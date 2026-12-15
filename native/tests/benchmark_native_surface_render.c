@@ -101,6 +101,7 @@ static double scale_px(int frame) {return 8.0+0.125*(double)(((frame%SCALE_STEPS
  * las cinco clases; se pinta desde que solo se cobran los pixeles muestreados. */
 #define SIDE_RULE "{border-top:4px solid #4f46e5;border-right:1px solid #94a3b8;border-bottom:3px solid #0f172a;border-left:2px solid #06b6d4}"
 #define SIDES ".logo,.nav,.card" SIDE_RULE
+#define SHADOWS ".card,.top,.panel{box-shadow:0 4px 12px rgba(0,0,0,.4)}"
 #define SIDES_ALL ".logo,.nav,.top,.card,.panel" SIDE_RULE
 static const BenchScene scenes[]={
     {"planos","cajas de color sin texto",0,
@@ -135,6 +136,10 @@ static const BenchScene scenes[]={
     {"bordes_lados_esquina","bordes de color y grosor distintos por lado sin texto, radios distintos por esquina y elipticos",0,PLAIN,BASE RADIUS("24px 6px 16px 2px / 12px 18px 6px 24px") SIDES,NULL},
     {"bordes_lados_todas","bordes de color y grosor distintos por lado en las cinco clases de caja, sin texto, esquinas rectas",0,PLAIN,BASE SIDES_ALL,NULL},
     {"bordes_lados_todas_esquina","bordes por lado en las cinco clases de caja, sin texto, radios distintos por esquina y elipticos",0,PLAIN,BASE RADIUS("24px 6px 16px 2px / 12px 18px 6px 24px") SIDES_ALL,NULL},
+    /* Sombras con radios (T4.2, septimo paso): las sombras de "sombras" sobre las
+     * cajas de "radios" y "radios_esquina". */
+    {"sombras_radio","cajas con sombra desenfocada, sin texto, radio uniforme",0,PLAIN,BASE RADIUS("16px") SHADOWS,NULL},
+    {"sombras_esquina","cajas con sombra desenfocada, sin texto, radios distintos por esquina y elipticos",0,PLAIN,BASE RADIUS("24px 6px 16px 2px / 12px 18px 6px 24px") SHADOWS,NULL},
 };
 typedef struct { const char* name; int css_width,css_height; unsigned quarters; } BenchSize;
 static const BenchSize sizes[]={{"720p",1280,720,4},{"1080p",1920,1080,4},{"4k",1920,1080,8}};

@@ -91,8 +91,9 @@ int main() {
   require(cpu.shadow_max_extent == 8192 && cpu.shadow_max_blur == 64 && cpu.shadow_min_blur == 1, "limites de sombra");
   require(cpu.text_shadow_max_offset == 8192, "desplazamiento de sombra de texto");
   require(cpu.rounded_borders, "bordes por lado solidos con radios (T4.2)");
+  require(cpu.rounded_shadows, "sombras exteriores con radios (T4.2)");
   require(!cpu.affine_transforms && !cpu.non_uniform_radii && !cpu.nested_rounded_clips &&
-          !cpu.borders_in_rounded_clip && !cpu.inset_shadows && !cpu.rounded_shadows && !cpu.shadows_in_rounded_clip &&
+          !cpu.borders_in_rounded_clip && !cpu.inset_shadows && !cpu.shadows_in_rounded_clip &&
           !cpu.blurred_text_shadows && !cpu.spread_text_shadows, "lo que la CPU no pinta no figura");
   require(resolved::narrow(cpu, cpu) == cpu, "estrechar con ella misma no cambia nada");
 
@@ -175,6 +176,25 @@ int main() {
   {
     auto sh = blur(6); sh.inset = 1;
     refused("sombra interior", {shadow(sh)}, R::shadow_shape);
+  }
+  // Sombra exterior con radios (T4.2, septimo paso): se pinta, uniformes, por
+  // esquina o elipticos, con desenfoque o sin el; sin la capacidad, con radios
+  // que no caben en la caja o bajo un recorte redondeado, se rechaza.
+  {
+    p::BoxShadow round = shadow(blur(6)); round.radii = radii(10);
+    p::BoxShadow uneven = shadow(blur(6)); uneven.radii = {12, 8, 4, 4, 0, 0, 20, 10};
+    p::BoxShadow sharp = shadow(blur(0)); sharp.radii = radii(10);
+    for (const auto* sh : {&round, &uneven, &sharp}) {
+      const auto r = render({background, *sh}).result;
+      require(r.status == s::Status::ok && r.refused == R::none, "sombra con radios pintada");
+      require(r.cost[s::CostKind::shadow_corner_evaluations] > 0 || sh == &sharp, "la sombra con radios cobra sus evaluaciones");
+    }
+    auto without = cpu; without.rounded_shadows = false;
+    refused("sombra con radios sin la capacidad", {round}, R::shadow_shape, &without);
+    p::BoxShadow wide = round; wide.radii.top_right_x = 1000;
+    refused("sombra con radios que no caben", {wide}, R::shadow_shape);
+    refused("sombra con radios bajo recorte redondeado", {p::PushClip{{0, 0, 150, 150}, radii(10)}, round, p::PopClip{}},
+            R::nested_rounded_clip, nullptr, 2);
   }
   refused("sombra muy desenfocada", {shadow(blur(100))}, R::shadow_blur);
   refused("sombra con desenfoque menor que 1", {shadow(blur(.5f))}, R::shadow_blur);

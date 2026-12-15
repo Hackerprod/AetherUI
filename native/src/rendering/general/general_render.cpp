@@ -428,7 +428,9 @@ void normalize(Work& w) {
    Reason changed=Reason::none;
    if(s.blur_radius>64){s.blur_radius=64;changed=Reason::box_shadow_range;}
    if(s.blur_radius>0&&s.blur_radius<1){s.blur_radius=0;changed=Reason::box_shadow_range;}
-   if(min_radius(shadow->radii)!=0||!uniform(shadow->radii)){shadow->radii=all(0);changed=Reason::box_shadow_rounded;}
+   // T4.2: el kernel pinta la sombra exterior con radios si caben en la caja;
+   // si no caben, o sin la capacidad, el diagnostico la deja rectangular.
+   if((min_radius(shadow->radii)!=0||!uniform(shadow->radii))&&!exact_uneven(shadow->radii,shadow->rect,software::capabilities().rounded_shadows)){shadow->radii=all(0);changed=Reason::box_shadow_rounded;}
    if(changed!=Reason::none)w.degraded(i,changed);
   } else if(auto* text_shadow=std::get_if<p::TextShadow>(&command)) {
    const auto& s=text_shadow->shadow;
@@ -638,7 +640,7 @@ Reason explain(const Command& c) noexcept {
  if(const auto* b=std::get_if<p::BoxShadow>(&c)) {
   const auto& s=b->shadow;
   if(s.inset)return Reason::box_shadow_inset;
-  if(rounded(b->radii))return Reason::box_shadow_rounded;
+  if(rounded(b->radii)&&!exact_uneven(b->radii,b->rect,software::capabilities().rounded_shadows))return Reason::box_shadow_rounded;
   if(s.blur_radius>64||(s.blur_radius>0&&s.blur_radius<1)||std::abs(s.spread_radius)>8192||std::abs(s.offset_x)>8192||
      std::abs(s.offset_y)>8192||b->rect.width>8192||b->rect.height>8192)return Reason::box_shadow_range;
   return Reason::none;

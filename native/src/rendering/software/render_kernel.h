@@ -2,6 +2,7 @@
 #include "software_renderer.h"
 #include "shadow_math.h"
 #include "shadow_axis_cache.h"
+#include "rounded_shadow.h"
 #include "border_math.h"
 #ifdef AETHER_RESOLVED_SHADOW
 #include "resolved_shadow.h"
@@ -20,6 +21,7 @@
 #include <chrono>
 #include <cstring>
 #include <array>
+#include <optional>
 #include <concepts>
 #include <type_traits>
 namespace aether::rendering::software::render_kernel {
@@ -45,6 +47,7 @@ inline constexpr resolved::BackendCapabilities cpu_capabilities=[]{
  c.non_uniform_gradients=true;      // T4.2, tercer paso: degradados
  c.non_uniform_strokes=true;        // T4.2, cuarto paso: trazos
  c.rounded_borders=true;            // T4.2, quinto paso: bordes por lado solidos con radios
+ c.rounded_shadows=true;            // T4.2, septimo paso: sombras exteriores con radios
  c.border_styles=(1u<<AETHER_BORDER_STYLE_SOLID)|(1u<<AETHER_BORDER_STYLE_DASHED);
  c.dashed_min_thickness=1.0/64;c.dashed_max_thickness=8192;c.dashed_max_segments=4096;
  c.shadow_max_extent=8192;c.shadow_max_blur=64;c.shadow_min_blur=1;
@@ -56,7 +59,7 @@ inline constexpr resolved::BackendCapabilities cpu_capabilities=[]{
 // una aproximacion.
 static_assert(!cpu_capabilities.affine_transforms && !cpu_capabilities.non_uniform_radii &&
  !cpu_capabilities.nested_rounded_clips && !cpu_capabilities.borders_in_rounded_clip &&
- !cpu_capabilities.inset_shadows && !cpu_capabilities.rounded_shadows && !cpu_capabilities.shadows_in_rounded_clip &&
+ !cpu_capabilities.inset_shadows && !cpu_capabilities.shadows_in_rounded_clip &&
  !cpu_capabilities.blurred_text_shadows && !cpu_capabilities.spread_text_shadows,
  "capacidad declarada sin rasterizado en la CPU");
 struct Rect { double l, t, r, b; };
@@ -67,7 +70,7 @@ struct Corners { double x[4]{},y[4]{}; };
 // esquina y elipticos (elliptic, corners). Nunca los dos a la vez.
 struct CurvedClip { Rect original{}; double radius{}; bool elliptic{}; Corners corners{}; };
 struct ClipState { Rect bounds; CurvedClip curve; };
-template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; prep::Radii inner_corners{}; bool inner_elliptic{}; };
+template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; prep::Radii inner_corners{}; bool inner_elliptic{}; bool round_shadow{}; rounded_shadow::Radii shadow_radii{}; rounded_shadow::Radii hole_radii{}; };
 inline Rect intersect(Rect a, Rect b) noexcept {
  return {std::max(a.l,b.l),std::max(a.t,b.t),std::min(a.r,b.r),std::min(a.b,b.b)};
 }
@@ -285,6 +288,8 @@ inline constexpr std::uint64_t cpu_cost_factor(CostKind k) noexcept {
   case CostKind::image_pixels: return 4;
   case CostKind::clip_pixels: return 2;
   case CostKind::clip_corner_samples: return 768;
+  case CostKind::shadow_corner_evaluations: return 32;
+  case CostKind::shadow_corner_terms: return 1;
   case CostKind::count: break;
  }
  return 1;
@@ -938,7 +943,13 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     const auto& s=shadow->shadow;
     const auto box=translated(shadow->rect);
     const auto in_range=[](Rect r){return std::abs(r.l)<=65536 && std::abs(r.r)<=65536 && std::abs(r.t)<=65536 && std::abs(r.b)<=65536;};
-    if(!uniform(shadow->radii) || shadow->radii.top_left_x!=0 || s.inset) return refuse(Refusal::shadow_shape);
+    // T4.2: con radios, la figura de la sombra sigue la regla de CSS para la
+    // extension y el hueco es la caja redondeada (rounded_shadow.h).
+    const Corners box_corners=corners_of(shadow->radii);
+    bool round_box=false;
+    for(int k=0;k<4;++k)if(box_corners.x[k]!=0||box_corners.y[k]!=0)round_box=true;
+    if(s.inset || (round_box && !caps.rounded_shadows)) return refuse(Refusal::shadow_shape);
+    if(round_box && !radii_fit(box_corners,shadow->rect.width,shadow->rect.height)) return refuse(Refusal::shadow_shape);
     if(rounded(curve)) return refuse(Refusal::nested_rounded_clip);
     const double extent=caps.shadow_max_extent;
     if(shadow->rect.width>extent || shadow->rect.height>extent ||
@@ -958,7 +969,26 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
       const auto rows=std::uint64_t(std::ceil(r.b)-std::floor(r.t));
       if(!charge(work,plan.cost,CostKind::shadow_lines,columns+rows) || !charge(work,plan.cost,CostKind::shadow_pixels,pixel_count(r)))
        return {Status::limit_exceeded,FrameStatus::ok,index,work};
-      Draw d{r,{},s.color,index};d.shadow=true;d.source=source;d.excluded=box;d.sigma=sigma;draws.push_back(d);
+      Draw d{r,{},s.color,index};d.shadow=true;d.source=source;d.excluded=box;d.sigma=sigma;
+      if(round_box) {
+       rounded_shadow::Radii hole{};
+       for(int k=0;k<4;++k)if(box_corners.x[k]>0&&box_corners.y[k]>0){hole.x[k]=box_corners.x[k];hole.y[k]=box_corners.y[k];}
+       const auto figure=rounded_shadow::spread_radii(hole,spread,source.r-source.l,source.b-source.t);
+       // Lo que cuesta: el plan cuenta exactamente lo que el pintado evalua.
+       rounded_shadow::Tables<std::vector<double>,std::vector<int>> tables({},{},{},{},{},{});
+       if(!rounded_shadow::shape_fits(figure,sigma))return refuse(Refusal::shadow_extent);
+       tables.shape({source.l,source.t,source.r,source.b},figure,{box.l,box.t,box.r,box.b},hole,sigma,{r.l,r.t,r.r,r.b},
+                    int(std::floor(r.l)),int(std::ceil(r.r)),int(std::floor(r.t)),int(std::ceil(r.b)));
+       const auto cost=tables.work();
+       if(cost.doubles>rounded_shadow::max_doubles)return refuse(Refusal::shadow_extent);
+       if(!charge(work,plan.cost,CostKind::shadow_corner_evaluations,cost.entries) ||
+          !charge(work,plan.cost,CostKind::shadow_corner_terms,cost.terms) ||
+          !charge(work,plan.cost,CostKind::corner_samples,cost.sampled+cost.samples))
+        return {Status::limit_exceeded,FrameStatus::ok,index,work};
+       d.round_shadow=rounded_shadow::any_radius(hole)||rounded_shadow::any_radius(figure);
+       d.shadow_radii=figure;d.hole_radii=hole;
+      }
+      draws.push_back(d);
      }
     }
    } else if(const auto* t=std::get_if<Text>(&command)) {
@@ -1258,6 +1288,10 @@ inline bool same_border(const prep::BorderGroup* a,const prep::BorderGroup* b) n
  for(std::size_t k=0;k<4;++k)if(a->sides[k].present!=b->sides[k].present||a->sides[k].style!=b->sides[k].style||!same_color(a->sides[k].color,b->sides[k].color))return false;
  return true;
 }
+inline bool same_shadow_radii(const rounded_shadow::Radii& a,const rounded_shadow::Radii& b) noexcept {
+ for(int k=0;k<4;++k)if(a.x[k]!=b.x[k]||a.y[k]!=b.y[k])return false;
+ return true;
+}
 template<class Mask,class Gradient> bool same_draw(const DrawData<Mask,Gradient>& a,const DrawData<Mask,Gradient>& b) noexcept {
  return same_rect(a.rect,b.rect)&&same_rect(a.inner,b.inner)&&same_color(a.color,b.color)&&same_rect(a.original,b.original)&&a.radius==b.radius&&
   same_rect(a.inner_original,b.inner_original)&&a.inner_radius==b.inner_radius&&same_rect(a.clip.original,b.clip.original)&&a.clip.radius==b.clip.radius&&a.clip.elliptic==b.clip.elliptic&&(!a.clip.elliptic||same_corners(a.clip.corners,b.clip.corners))&&
@@ -1265,7 +1299,8 @@ template<class Mask,class Gradient> bool same_draw(const DrawData<Mask,Gradient>
   a.layer_event==b.layer_event&&a.layer_opacity==b.layer_opacity&&a.displacement_x==b.displacement_x&&a.displacement_y==b.displacement_y&&
   a.mask==b.mask&&same_gradient(a.gradient,b.gradient)&&same_rect(a.gradient_rect,b.gradient_rect)&&a.image==b.image&&same_rect(a.image_src,b.image_src)&&
   a.elliptic==b.elliptic&&(!a.elliptic||same_radii(a.corners,b.corners))&&
-  a.inner_elliptic==b.inner_elliptic&&(!a.inner_elliptic||same_radii(a.inner_corners,b.inner_corners));
+  a.inner_elliptic==b.inner_elliptic&&(!a.inner_elliptic||same_radii(a.inner_corners,b.inner_corners))&&
+  a.round_shadow==b.round_shadow&&(!a.round_shadow||(same_shadow_radii(a.shadow_radii,b.shadow_radii)&&same_shadow_radii(a.hole_radii,b.hole_radii)));
 }
 // Filas que cambian entre dos listas de dibujo (T2.5). Los dibujos iguales del
 // principio y del final se saltan; los del medio, de las dos listas, dan las
@@ -1560,10 +1595,19 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     auto scratch=storage.template vector<double>();
     int shadow_skip[2]{0,0};
     const auto nx=std::size_t(x1-x0),ny=std::size_t(y1-y0);
+    using RoundTables=rounded_shadow::Tables<decltype(storage.template vector<double>()),decltype(storage.template vector<int>())>;
+    std::optional<RoundTables> round;
     if(draw.shadow) {
      scratch.resize(2*(nx+ny));
      const Status status=shadow_axes(draw.rect,draw.source,draw.excluded,draw.sigma,x0,x1,y0,y1,spans,cancel,shadow_cache,scratch.data(),shadow_skip);
      if(status!=Status::ok)return {status,FrameStatus::ok,index,work};
+     if(draw.round_shadow) {
+      round.emplace(storage.template vector<double>(),storage.template vector<double>(),storage.template vector<double>(),
+                    storage.template vector<double>(),storage.template vector<double>(),storage.template vector<int>());
+      round->shape({draw.source.l,draw.source.t,draw.source.r,draw.source.b},draw.shadow_radii,
+                   {draw.excluded.l,draw.excluded.t,draw.excluded.r,draw.excluded.b},draw.hole_radii,draw.sigma,{r.l,r.t,r.r,r.b},x0,x1,y0,y1);
+      round->fill();
+     }
     }
     const bool fractional_mask=std::is_same_v<ClipPolicy,FractionalRectA8Clip> && draw.mask && !integral_rect(draw.rect);
     const unsigned alpha=byte(draw.color.a);
@@ -1657,6 +1701,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
       double covered;
       if(draw.shadow) {
        covered=shadow_math::cover(scratch[x-x0],scratch[2*nx+y-y0],scratch[nx+x-x0],scratch[2*nx+ny+y-y0]);
+       if(round && round->special_row(y))covered=round->cover(x,y,covered,scratch[x-x0],scratch[2*nx+y-y0]);
        if(!shadow_math::bounded(covered,1))return Status::numeric_error;
       } else if(rounded(draw.clip) && !central(b,draw.clip)) {
        covered=joint_area(draw,b,joint_sampled_pixels);
@@ -1789,10 +1834,19 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        // de los glifos: sa=mul(alpha,u) y los canales premultiplicados.
        if(!glyph_ink)glyph_ink=&ink_for(alpha,channels);
        const GlyphInk& ink=*glyph_ink;
-       const int skip_a=row_excluded==row_all?shadow_skip[0]:x1,skip_b=row_excluded==row_all?shadow_skip[1]:x1;
+       // Con radios, las filas que tocan una esquina (de la figura o del hueco)
+       // piden la cobertura de cada pixel, la misma funcion del oraculo y la misma
+       // comprobacion; ahi no se salta lo que queda bajo la caja, porque bajo una
+       // esquina redondeada el rectangulo de la caja no es la caja.
+       const bool special=round && round->special_row(y);
+       const int skip_a=!special&&row_excluded==row_all?shadow_skip[0]:x1,skip_b=!special&&row_excluded==row_all?shadow_skip[1]:x1;
        for(;x<x1;++x,p+=4) {
         if(x==skip_a){p+=std::size_t(skip_b-x)*4;x=skip_b;if(x>=x1)break;}
-        const double covered=shadow_math::cover(scratch[std::size_t(x-x0)],row_all,scratch[nx+std::size_t(x-x0)],row_excluded);
+        double covered=shadow_math::cover(scratch[std::size_t(x-x0)],row_all,scratch[nx+std::size_t(x-x0)],row_excluded);
+        if(special) {
+         covered=round->cover(x,y,covered,scratch[std::size_t(x-x0)],row_all);
+         if(!shadow_math::bounded(covered,1)){failure=Status::numeric_error;break;}
+        }
         if(!(covered>0))continue; // cobertura 0: sa=0, no pinta
         const unsigned u=unit_byte(std::min(covered,1.0));
         const unsigned sa=ink.sa[u];

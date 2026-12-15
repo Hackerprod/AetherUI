@@ -34,6 +34,7 @@ std::uint64_t factor(K k) {
     case K::shadow_pixels: return 2;        case K::glyph_pixels: return 1;
     case K::filtered_glyph_pixels: return 9; case K::image_pixels: return 4;
     case K::clip_pixels: return 2;          case K::clip_corner_samples: return 768;
+    case K::shadow_corner_evaluations: return 32; case K::shadow_corner_terms: return 1;
     case K::count: break;
   }
   return 0;
@@ -62,8 +63,8 @@ p::BorderGroup border(float x, float y, float w, float h, float width) {
   for (auto& side : b.sides) side = {true, AETHER_BORDER_STYLE_SOLID, {.2f, .3f, .4f, 1}};
   return b;
 }
-p::BoxShadow shadow(float x, float y, float w, float h) {
-  return {{x, y, w, h}, {}, aether_shadow{3, 4, 6, 1, {.1f, .2f, .6f, .8f}, 0}};
+p::BoxShadow shadow(float x, float y, float w, float h, p::Radii r = {}) {
+  return {{x, y, w, h}, r, aether_shadow{3, 4, 6, 1, {.1f, .2f, .6f, .8f}, 0}};
 }
 s::Result render(std::vector<p::Command> commands, int w = 200, int h = 200) {
   FrameStore store;
@@ -82,6 +83,7 @@ int main() {
       gradient(10, 60, 80, 30, 6),
       border(100, 60, 80, 40, 4),
       shadow(20, 110, 60, 40),
+      shadow(20, 160, 60, 30, radii(8)),
       p::BeginOpacity{1, 0, .5f},
       p::Fill{{100, 110, 60, 40}, {}, {.3f, .3f, .9f, 1}},
       p::EndOpacity{1},
@@ -96,7 +98,7 @@ int main() {
                     K::stroke_pixels, K::rounded_stroke_pixels, K::corner_samples,
                     K::gradient_pixels, K::gradient_edge_pixels, K::border_pixels,
                     K::border_edge_pixels, K::shadow_lines, K::shadow_pixels, K::clip_pixels,
-                    K::clip_corner_samples};
+                    K::clip_corner_samples, K::shadow_corner_evaluations, K::shadow_corner_terms};
   for (auto k : used) if (all.cost[k] == 0) { std::fprintf(stderr, "FAIL: tipo %u sin cuentas\n", unsigned(k)); return 1; }
   require(all.cost[K::target_pixels] == 200u * 200u, "el objetivo cuenta un pixel por pixel");
 

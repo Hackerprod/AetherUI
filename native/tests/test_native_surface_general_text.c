@@ -198,17 +198,27 @@ int main(int argc,char** argv) {
         CHECK(doubled>3*inside&&doubled<5*inside); /* el texto se rasteriza al doble, no se estira */
         free(px);OK(aether_surface_destroy(hi));
     }
-    /* --- Estricto falla entero y conserva el frame; tolerante aproxima -------- */
+    /* --- Sombra con radios (T4.2, septimo paso): el modo estricto la pinta ---- */
     {
         Scene k=scene(host,"<body><div class='k'><p>Sombra</p></div></body>",
             "body{background:#fff;color:#000;font-family:sans-serif;font-size:16px}.k{margin:20px;width:120px;height:30px;background:#eee;border-radius:12px;box-shadow:0 4px 12px rgba(0,0,0,.4)}",240,80);
+        r=report();OK(aether_surface_render_with_text(s,k.list,host,0,&r));
+        CHECK(r.issue_count==0&&r.degraded==0&&r.dropped==0&&r.glyphs==6);
+        release(&k);
+    }
+    /* --- Estricto falla entero y conserva el frame; tolerante aproxima -------- */
+    /* Un desenfoque de 140px pasa del limite de la CPU (64): estricto lo rechaza
+     * con su motivo; el diagnostico lo pinta con 64 y lo cuenta como degradado. */
+    {
+        Scene k=scene(host,"<body><div class='k'><p>Sombra</p></div></body>",
+            "body{background:#fff;color:#000;font-family:sans-serif;font-size:16px}.k{margin:20px;width:120px;height:30px;background:#eee;border-radius:12px;box-shadow:0 4px 140px rgba(0,0,0,.4)}",240,80);
         OK(aether_surface_render_with_text(s,a.list,host,0,NULL));
         r=report();CHECK(aether_surface_render_with_text(s,k.list,host,0,&r)==AETHER_ERROR_UNSUPPORTED);CHECK(r.first_issue_tag==AETHER_PAINT_DRAW_BOX_SHADOW);
-        CHECK(r.first_issue_reason==AETHER_RENDER_REASON_BOX_SHADOW_ROUNDED&&r.issue_count==1&&r.degraded==0&&r.dropped==0);
+        CHECK(r.first_issue_reason==AETHER_RENDER_REASON_BOX_SHADOW_RANGE&&r.issue_count==1&&r.degraded==0&&r.dropped==0);
         {int kw=0,kh=0;unsigned char* kept=frame(s,&kw,&kh);CHECK(memcmp(text,kept,(size_t)w*(size_t)h*4)==0);free(kept);}
         r=report();OK(aether_surface_render_with_text(s,k.list,host,AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE,&r));
         CHECK(r.degraded==1&&r.dropped==0&&r.glyphs==6&&r.first_issue_tag==AETHER_PAINT_DRAW_BOX_SHADOW);
-        CHECK(r.first_issue_reason==AETHER_RENDER_REASON_BOX_SHADOW_ROUNDED&&r.issue_count==1);
+        CHECK(r.first_issue_reason==AETHER_RENDER_REASON_BOX_SHADOW_RANGE&&r.issue_count==1);
         {int kw=0,kh=0;unsigned char* px=frame(s,&kw,&kh);CHECK(memcmp(text,px,(size_t)w*(size_t)h*4)!=0);CHECK(ink(px,kw,kh,20,20,120,30)>40);free(px);}
         release(&k);
     }

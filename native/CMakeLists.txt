@@ -2834,6 +2834,15 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         target_compile_options(aether_shadow_axis_cache_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
     endif()
     add_test(NAME aether.shadow-axis-cache COMMAND aether_shadow_axis_cache_test)
+    # Sombra de caja con radios (T4.2): cobro igual a lo evaluado, cache de filas
+    # sin efecto en los bits y error frente a una verdad independiente.
+    add_executable(aether_rounded_shadow_test tests/test_rounded_shadow.cpp)
+    target_include_directories(aether_rounded_shadow_test PRIVATE src)
+    target_compile_features(aether_rounded_shadow_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_rounded_shadow_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    endif()
+    add_test(NAME aether.rounded-shadow COMMAND aether_rounded_shadow_test)
     # Render propio: el rasterizado por tramos tiene que dar los mismos bytes que
     # el oraculo pixel a pixel (roadmap T0.6). La variante larga solo corre con
     # `ctest -C Nightly`.
