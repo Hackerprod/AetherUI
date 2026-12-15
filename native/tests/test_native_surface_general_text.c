@@ -342,6 +342,28 @@ int main(int argc,char** argv) {
         OK(aether_text_host_destroy(kept));free(css);
         for(int p=0;p<PAGES;++p)free(page_html[p]);
     }
+    /* --- Muchos tamanos en un solo cuadro (T1.6) -------------------------------
+     * 200 tamanos distintos de la misma fuente en un cuadro. Cada tamano es una
+     * instancia nueva, pero todas comparten el archivo: el presupuesto lo cobra
+     * una vez. Antes se cobraba por tamano y el cuadro se rechazaba pasados unos
+     * 88 tamanos con DejaVu. */
+    {
+        enum { W=900, H=900, N=200 };
+        char* css=(char*)malloc(48*N+256);CHECK(css!=NULL);
+        size_t c=(size_t)sprintf(css,"body{background:#fff;color:#000;font-family:sans-serif;margin:0}");
+        for(int k=0;k<N;++k)c+=(size_t)sprintf(css+c,".m%d{font-size:%.2fpx}",k,5.0+0.125*k);
+        char* html=(char*)malloc(40*N+64);CHECK(html!=NULL);
+        size_t a2=(size_t)sprintf(html,"<body><p>");
+        for(int k=0;k<N;++k)a2+=(size_t)sprintf(html+a2,"<span class='m%d'>ag</span>",k);
+        sprintf(html+a2,"</p></body>");
+        aether_text_host_t many=fresh_host(argv[1],argv[2]);
+        Scene sc=scene(many,html,css,W,H);aether_surface_t ms=NULL;OK(aether_surface_create(W,H,&ms));
+        aether_surface_render_report_t r=report();
+        CHECK(aether_surface_render_with_text(ms,sc.list,many,AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE,&r)==AETHER_OK);
+        CHECK(r.glyphs>=(uint32_t)(2*N));
+        int fw=0,fh=0;unsigned char* px=frame(ms,&fw,&fh);CHECK(ink(px,fw,fh,0,0,W,H)>0);free(px);
+        OK(aether_surface_destroy(ms));release(&sc);OK(aether_text_host_destroy(many));free(css);free(html);
+    }
     free(blank);free(text);
     OK(aether_surface_destroy(s));release(&a);
     CHECK(aether_text_host_destroy(NULL)==AETHER_OK);OK(aether_text_host_destroy(host));

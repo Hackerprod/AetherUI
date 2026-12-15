@@ -454,12 +454,15 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
   // Fuentes ya cobradas, en un vector ordenado: el conjunto en arbol reservaba
   // un nodo por fuente en cada cuadro (T2.3). Cada fuente nueva se cobra en el
   // presupuesto de metadatos, asi que el vector se queda pequeno.
-  auto fonts=storage.template vector<const Font*>();
-  const Font* last_font=nullptr;
-  const auto first_use=[&fonts,&last_font](const Font* f) {
+  // La clave es el archivo de la fuente, no la instancia: cada tamano de
+  // letra es una instancia distinta que comparte los mismos bytes, y cobrarlos
+  // por tamano limitaba un cuadro a unos 88 tamanos con DejaVu (T1.6).
+  auto fonts=storage.template vector<const void*>();
+  const void* last_font=nullptr;
+  const auto first_use=[&fonts,&last_font](const void* f) {
    if(f==last_font)return false;
    last_font=f;
-   const auto at=std::lower_bound(fonts.begin(),fonts.end(),f,std::less<const Font*>{});
+   const auto at=std::lower_bound(fonts.begin(),fonts.end(),f,std::less<const void*>{});
    if(at!=fonts.end()&&*at==f)return false;
    fonts.insert(at,f);return true;
   };
@@ -477,7 +480,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     mask_bytes+=m->bytes.size();
     // Conservative metadata reservation covers map nodes and shared ownership.
     metadata_bytes+=storage.mask_metadata();
-    if(first_use(m->font.get()))metadata_bytes+=storage.font_bytes(*m->font);
+    if(first_use(m->font->source.get()))metadata_bytes+=storage.font_bytes(*m->font);
     if(metadata_bytes>text::max_mask_bytes-mask_bytes) return stop(Status::limit_exceeded);
     lookup.add(key(m->font.get(),m->glyph_id,m->flags,m->phase_x,m->phase_y),m);
    }
