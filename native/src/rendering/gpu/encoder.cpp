@@ -119,6 +119,7 @@ class Encoder {
           break;
         case rs::OperationKind::fill: failed = fill(o); break;
         case rs::OperationKind::stroke: failed = stroke(o); break;
+        case rs::OperationKind::borders: failed = borders(o); break;
         default: failed = refuse(Refusal::command); break;
       }
       if (failed.status != EncodeStatus::ok) {
@@ -244,6 +245,89 @@ class Encoder {
     return emit(o, v.paint.color, outer, original, rounded ? &out : nullptr, inner, inner_original, inner_rounded ? &in : nullptr);
   }
 
+  // Grupo de bordes: las reglas de admisión de la CPU en su orden (radios,
+  // coordenadas, estilos y límites del discontinuo). Con esquinas rectas se
+  // pinta; con radios todavía no (rounded_borders falta en las capacidades).
+  Failure borders(const rs::Operation& o) {
+    const auto& v = f_.borders[o.payload];
+    const bool curved = !zero(v.outer_radii) || !zero(v.inner_radii);
+    if (curved) return refuse(Refusal::border_radii);  // como la CPU sin rounded_borders
+    double dx, dy;
+    Box clip;
+    bool displaced;
+    if (!place(o, dx, dy, clip, displaced)) return refuse(Refusal::transform);
+    const Box outer = translated(v.outer, dx, dy), inner = translated(v.inner, dx, dy);
+    if (empty(outer) || empty(inner) || !bounded(outer) || !bounded(inner) || inner.l < outer.l || inner.r > outer.r || inner.t < outer.t ||
+        inner.b > outer.b)
+      return refuse(Refusal::coordinates);
+    // Grosor de cada lado como border_math::thickness (coordenadas del grupo).
+    const double thickness[4]{v.inner.y - v.outer.y, v.outer.x + v.outer.width - v.inner.x - v.inner.width,
+                              v.outer.y + v.outer.height - v.inner.y - v.inner.height, v.inner.x - v.outer.x};
+    for (int side = 0; side < 4; ++side) {
+      const auto style = v.sides[std::size_t(side)].style;
+      if (style == rs::BorderStyle::none) continue;
+      const double t = thickness[side], length = side % 2 == 0 ? v.outer.width : v.outer.height;
+      if (!caps_.admits_border_style(std::uint32_t(style))) return refuse(Refusal::border_style);
+      if (style == rs::BorderStyle::dashed && t > 0 &&
+          (t < caps_.dashed_min_thickness || t > caps_.dashed_max_thickness || length / (6 * t) > caps_.dashed_max_segments))
+        return refuse(Refusal::dashed_border);
+    }
+    const Box r = intersect(clip, outer);
+    if (empty(r)) return {};
+    // Píxeles que recorre la CPU (floor..ceil de r) menos los que quedan
+    // enteros dentro de la caja interior, que no pintan: hasta cuatro tiras
+    // (arriba, abajo, izquierda, derecha) sin píxeles en común.
+    const double X0 = std::floor(r.l), Y0 = std::floor(r.t), X1 = std::ceil(r.r), Y1 = std::ceil(r.b);
+    const double hx0 = std::max(X0, std::ceil(inner.l)), hy0 = std::max(Y0, std::ceil(inner.t));
+    const double hx1 = std::min(X1, std::floor(inner.r)), hy1 = std::min(Y1, std::floor(inner.b));
+    std::uint32_t styles = 0;
+    for (int side = 0; side < 4; ++side) styles |= std::uint32_t(v.sides[std::size_t(side)].style) << (8 * side);
+    const auto strip = [&](double x0, double y0, double x1, double y1) -> Failure {
+      if (x1 <= x0 || y1 <= y0) return {};
+      if (out_.shapes.size() >= max_shapes) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+      ShapeInstance s{};
+      s.box[0] = std::int32_t(x0);
+      s.box[1] = std::int32_t(y0);
+      s.box[2] = std::int32_t(x1);
+      s.box[3] = std::int32_t(y1);
+      const auto local = [&](Box b, float* to) {
+        to[0] = float(b.l - x0);
+        to[1] = float(b.t - y0);
+        to[2] = float(b.r - x0);
+        to[3] = float(b.b - y0);
+      };
+      local(r, s.rect);
+      local(outer, s.original);
+      local(inner, s.inner_original);
+      for (int k = 0; k < 4; ++k) s.inner[k] = float(thickness[k]);
+      float* colors[4]{s.radii_x, s.radii_y, s.inner_radii_x, s.inner_radii_y};
+      for (int k = 0; k < 4; ++k) {
+        const auto& c = v.sides[std::size_t(k)].color;
+        colors[k][0] = float(c.b);
+        colors[k][1] = float(c.g);
+        colors[k][2] = float(c.r);
+        colors[k][3] = float(c.a);
+      }
+      s.flags[2] = std::uint32_t(ShapeKind::border);
+      s.flags[3] = styles;
+      push(o, s);
+      return {};
+    };
+    if (hx1 <= hx0 || hy1 <= hy0) return strip(X0, Y0, X1, Y1);
+    Failure f = strip(X0, Y0, X1, hy0);
+    if (f.status == EncodeStatus::ok) f = strip(X0, hy1, X1, Y1);
+    if (f.status == EncodeStatus::ok) f = strip(X0, hy0, hx0, hy1);
+    if (f.status == EncodeStatus::ok) f = strip(hx1, hy0, X1, hy1);
+    return f;
+  }
+
+  void push(const rs::Operation& o, const ShapeInstance& s) {
+    const auto index = std::uint32_t(out_.shapes.size());
+    out_.shapes.push_back(s);
+    if (!out_.commands.empty() && out_.commands.back().kind == CommandKind::shapes) ++out_.commands.back().count;
+    else out_.commands.push_back({CommandKind::shapes, index, 1, 255, o.source});
+  }
+
   Failure emit(const rs::Operation& o, const rs::Color& color, Box rect, Box original, const Corners* outer, Box inner,
                Box inner_original, const Corners* hole) {
     if (out_.shapes.size() >= max_shapes) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
@@ -283,10 +367,7 @@ class Encoder {
     s.color[3] = byte(color.a);
     s.flags[0] = outer ? 1u : 0u;
     s.flags[1] = hole && !empty(inner) ? 1u : 0u;
-    const auto index = std::uint32_t(out_.shapes.size());
-    out_.shapes.push_back(s);
-    if (!out_.commands.empty() && out_.commands.back().kind == CommandKind::shapes) ++out_.commands.back().count;
-    else out_.commands.push_back({CommandKind::shapes, index, 1, 255, o.source});
+    push(o, s);
     return {};
   }
 

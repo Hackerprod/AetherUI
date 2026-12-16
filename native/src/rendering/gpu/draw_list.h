@@ -32,9 +32,18 @@ struct ShapeInstance {
   float inner_radii_x[4];
   float inner_radii_y[4];
   std::uint32_t color[4];   // b, g, r, a en bytes sin premultiplicar, como channels/alpha de la CPU
-  std::uint32_t flags[4];   // [0] esquinas exteriores, [1] esquinas del hueco, [2] y [3] reservados
+  std::uint32_t flags[4];   // [0] esquinas exteriores, [1] esquinas del hueco, [2] tipo (ShapeKind), [3] estilos de un borde
   std::int32_t box[4];      // píxeles que se recorren: x0, y0, x1, y1 en la ventana; origin = (x0, y0)
 };
+// Tipo de figura (flags[2]). Un grupo de bordes (border) reutiliza los campos:
+//  rect: caja exterior recortada; original: caja exterior; inner_original:
+//  caja interior; inner: grosor de los lados arriba, derecha, abajo e
+//  izquierda (calculado en double); radii_x, radii_y, inner_radii_x e
+//  inner_radii_y: color b, g, r, a en [0, 1] de cada lado en ese orden, sin
+//  cuantizar, como lo suma la CPU; flags[3]: estilo de cada lado
+//  (AETHER_BORDER_STYLE_*, 0 si falta) en los bits 8s..8s+7. color no se usa.
+enum class ShapeKind : std::uint32_t { shape = 0, border = 1 };
+
 static_assert(sizeof(ShapeInstance) == 176, "ShapeInstance debe coincidir con Shape de shape.hlsl");
 
 enum class CommandKind : std::uint8_t {

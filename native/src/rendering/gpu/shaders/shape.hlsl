@@ -1,4 +1,5 @@
-// Figuras del backend GPU (T6.3, T6.4): rellenos y trazos con o sin esquinas.
+// Figuras del backend GPU (T6.3, T6.4): rellenos y trazos con o sin esquinas
+// y grupos de bordes con esquinas rectas.
 //
 // Una llamada dibuja un tramo de figuras: una tira de cuatro vértices por
 // figura (dos triángulos) sobre su caja de píxeles, con los datos de la figura
@@ -28,7 +29,7 @@ struct Shape {
   float4 inner_radii_x : INNER_RADII_X;
   float4 inner_radii_y : INNER_RADII_Y;
   uint4 color : COLOR;  // b, g, r, a
-  uint4 flags : FLAGS;  // x: esquinas exteriores, y: esquinas del hueco
+  uint4 flags : FLAGS;  // x: esquinas exteriores, y: esquinas del hueco, z: tipo, w: estilos
   int4 box : BOX;       // x0, y0, x1, y1
 };
 
@@ -76,23 +77,43 @@ AeCorners to_corners(float4 x, float4 y) {
   return c;
 }
 
+AeBorder to_border(VsOut s) {
+  AeBorder g;
+  g.rect = to_rect(s.rect);
+  g.outer = to_rect(s.original);
+  g.inner = to_rect(s.inner_original);
+  g.t0 = s.inner.x; g.t1 = s.inner.y; g.t2 = s.inner.z; g.t3 = s.inner.w;
+  g.b0 = s.radii_x.x; g.g0 = s.radii_x.y; g.r0 = s.radii_x.z; g.a0 = s.radii_x.w;
+  g.b1 = s.radii_y.x; g.g1 = s.radii_y.y; g.r1 = s.radii_y.z; g.a1 = s.radii_y.w;
+  g.b2 = s.inner_radii_x.x; g.g2 = s.inner_radii_x.y; g.r2 = s.inner_radii_x.z; g.a2 = s.inner_radii_x.w;
+  g.b3 = s.inner_radii_y.x; g.g3 = s.inner_radii_y.y; g.r3 = s.inner_radii_y.z; g.a3 = s.inner_radii_y.w;
+  g.styles = s.flags.w;
+  return g;
+}
+
 float4 ps_main(VsOut s) : SV_Target {
-  AeShape a;
-  a.rect = to_rect(s.rect);
-  a.original = to_rect(s.original);
-  a.outer = to_corners(s.radii_x, s.radii_y);
-  a.outer_rounded = s.flags.x;
-  a.inner = to_rect(s.inner);
-  a.inner_original = to_rect(s.inner_original);
-  a.hole = to_corners(s.inner_radii_x, s.inner_radii_y);
-  a.inner_rounded = s.flags.y;
-  a.b = s.color.x;
-  a.g = s.color.y;
-  a.r = s.color.z;
-  a.a = s.color.w;
   int px = int(floor(s.position.x));
   int py = int(floor(s.position.y));
-  AePixel p = ae_shade(a, float(px - s.box.x), float(py - s.box.y));
+  float x = float(px - s.box.x), y = float(py - s.box.y);
+  AePixel p;
+  [branch] if (s.flags.z == 1u) {
+    p = ae_border_shade(to_border(s), x, y);
+  } else {
+    AeShape a;
+    a.rect = to_rect(s.rect);
+    a.original = to_rect(s.original);
+    a.outer = to_corners(s.radii_x, s.radii_y);
+    a.outer_rounded = s.flags.x;
+    a.inner = to_rect(s.inner);
+    a.inner_original = to_rect(s.inner_original);
+    a.hole = to_corners(s.inner_radii_x, s.inner_radii_y);
+    a.inner_rounded = s.flags.y;
+    a.b = s.color.x;
+    a.g = s.color.y;
+    a.r = s.color.z;
+    a.a = s.color.w;
+    p = ae_shade(a, x, y);
+  }
   if (p.a == 0u) discard;
   return float4(float(p.r), float(p.g), float(p.b), float(p.a)) / 255.0f;
 }

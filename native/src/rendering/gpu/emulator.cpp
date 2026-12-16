@@ -36,6 +36,22 @@ hlsl_code::AeShape load(const ShapeInstance& s) {
   return o;
 }
 
+hlsl_code::AeBorder load_border(const ShapeInstance& s) {
+  using namespace hlsl_code;
+  const auto rect = [](const float* v) { return ae_rect(v[0], v[1], v[2], v[3]); };
+  AeBorder g;
+  g.rect = rect(s.rect);
+  g.outer = rect(s.original);
+  g.inner = rect(s.inner_original);
+  g.t0 = s.inner[0]; g.t1 = s.inner[1]; g.t2 = s.inner[2]; g.t3 = s.inner[3];
+  g.b0 = s.radii_x[0]; g.g0 = s.radii_x[1]; g.r0 = s.radii_x[2]; g.a0 = s.radii_x[3];
+  g.b1 = s.radii_y[0]; g.g1 = s.radii_y[1]; g.r1 = s.radii_y[2]; g.a1 = s.radii_y[3];
+  g.b2 = s.inner_radii_x[0]; g.g2 = s.inner_radii_x[1]; g.r2 = s.inner_radii_x[2]; g.a2 = s.inner_radii_x[3];
+  g.b3 = s.inner_radii_y[0]; g.g3 = s.inner_radii_y[1]; g.r3 = s.inner_radii_y[2]; g.a3 = s.inner_radii_y[3];
+  g.styles = s.flags[3];
+  return g;
+}
+
 }  // namespace
 
 std::vector<std::uint8_t> emulate(const DrawList& list) {
@@ -64,13 +80,16 @@ std::vector<std::uint8_t> emulate(const DrawList& list) {
     auto& dst = stack.back();
     for (std::uint32_t k = c.first; k < c.first + c.count; ++k) {
       const auto& s = list.shapes[k];
-      const AeShape shape = load(s);
+      const bool border = s.flags[2] == std::uint32_t(ShapeKind::border);
+      const AeShape shape = border ? AeShape{} : load(s);
+      const AeBorder group = border ? load_border(s) : AeBorder{};
       // Igual que el rasterizador: solo los píxeles de la caja dentro de la ventana.
       const int x0 = s.box[0] < 0 ? 0 : s.box[0], y0 = s.box[1] < 0 ? 0 : s.box[1];
       const int x1 = s.box[2] > int(w) ? int(w) : s.box[2], y1 = s.box[3] > int(h) ? int(h) : s.box[3];
       for (int y = y0; y < y1; ++y)
         for (int x = x0; x < x1; ++x) {
-          const AePixel p = ae_shade(shape, float(x - s.box[0]), float(y - s.box[1]));
+          const float lx = float(x - s.box[0]), ly = float(y - s.box[1]);
+          const AePixel p = border ? ae_border_shade(group, lx, ly) : ae_shade(shape, lx, ly);
           auto* d = dst.data() + (std::size_t(y) * w + std::size_t(x)) * 4;
           d[0] = std::uint8_t(ae_over(p.b, d[0], p.a));
           d[1] = std::uint8_t(ae_over(p.g, d[1], p.a));

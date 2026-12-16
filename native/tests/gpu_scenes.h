@@ -7,6 +7,8 @@
 #include <aether/rendering/preparation/paint_snapshot.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -28,6 +30,20 @@ inline p::Radii radii(float r) { return {r, r, r, r, r, r, r, r}; }
 inline const p::Fill& background() {
   static const p::Fill b{{0, 0, float(width), float(height)}, {}, {.95f, .94f, .9f, 1}};
   return b;
+}
+
+// Grupo de bordes con esquinas rectas: caja exterior, grosor de cada lado
+// (arriba, derecha, abajo, izquierda) y estilo (AETHER_BORDER_STYLE_*, 0 para
+// un lado ausente) y color de cada uno.
+inline p::BorderGroup border(p::Rect outer, std::array<float, 4> t, std::array<int, 4> styles, std::array<p::Color, 4> colors) {
+  p::BorderGroup g{};
+  g.outer = outer;
+  g.inner = {outer.x + t[3], outer.y + t[0], outer.width - t[1] - t[3], outer.height - t[0] - t[2]};
+  for (std::size_t s = 0; s < 4; ++s) g.sides[s] = {styles[s] != 0, styles[s], colors[s]};
+  return g;
+}
+inline p::BorderGroup border(p::Rect outer, float t, int style, p::Color color) {
+  return border(outer, {t, t, t, t}, {style, style, style, style}, {color, color, color, color});
 }
 
 // Generador con semilla fija: las mismas escenas en cualquier plataforma.
@@ -77,6 +93,45 @@ inline std::vector<Scene> scenes(int random_count = 60) {
   for (const float dpi : {1.25f, 2.f})
     out.push_back({"densidad " + std::to_string(dpi).substr(0, 4), {bg, p::Fill{{10.5f, 10.5f, 40, 30}, radii(6), {0, 0, 0, 1}}}, false, dpi});
 
+  // T6.4, segundo paso: bordes con esquinas rectas.
+  {
+    const p::Color black{0, 0, 0, 1}, red{.8f, .1f, .1f, 1}, blue{.1f, .2f, .9f, .6f}, green{.1f, .6f, .2f, 1}, tan{.75f, .6f, .4f, 1};
+    same("bordes lisos enteros",
+         {bg, border({10, 10, 60, 40}, 2, AETHER_BORDER_STYLE_SOLID, black),
+          border({80, 10, 70, 50}, {1, 3, 5, 8}, {4, 4, 4, 4}, {red, blue, green, black}),
+          border({10, 60, 60, 50}, {6, 0, 6, 4}, {4, 4, 4, 0}, {red, red, blue, green})},
+         true);
+    std::vector<p::Command> styles{bg};
+    const int all[]{AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_DASHED, AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_DOUBLE,
+                    AETHER_BORDER_STYLE_GROOVE, AETHER_BORDER_STYLE_RIDGE, AETHER_BORDER_STYLE_INSET, AETHER_BORDER_STYLE_OUTSET};
+    for (int k = 0; k < 8; ++k)
+      styles.push_back(border({float(4 + 39 * (k % 4)), float(6 + 56 * (k / 4)), 34, 50}, 6, all[k], k % 2 ? tan : blue));
+    same("bordes de cada estilo", std::move(styles), false);
+    std::vector<p::Command> fractional{bg};
+    for (int k = 0; k < 8; ++k) {
+      const float t = .75f + 1.35f * float(k);
+      fractional.push_back(border({3.3f + 39.2f * float(k % 4), 4.6f + 57.1f * float(k / 4), 33.4f, 52.3f}, {t, t * .5f + .3f, t, t * 1.5f},
+                                  {all[k], all[(k + 1) % 8], all[(k + 3) % 8], all[(k + 5) % 8]}, {red, blue, green, tan}));
+    }
+    same("bordes fraccionarios mezclados", std::move(fractional), false);
+    same("bordes recortados y trasladados",
+         {bg, p::PushClip{{15.5f, 12.25f, 120, 80}, radii(0)}, p::PushTransform{{1, 0, 0, 1, 6.5f, -4.25f}},
+          border({0, 0, 70, 50}, {3, 5, 7, 2.5f}, {AETHER_BORDER_STYLE_DASHED, AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_DOUBLE, AETHER_BORDER_STYLE_GROOVE},
+                 {red, blue, green, tan}),
+          p::PopTransform{}, p::PushScroll{4, 0, 9.5f}, border({60.25f, 40.5f, 90, 60}, 4.5f, AETHER_BORDER_STYLE_RIDGE, green), p::PopScroll{}, p::PopClip{}},
+         false);
+    same("bordes finos y lados ausentes",
+         {bg, border({10.5f, 10.5f, 60, 40}, 1, AETHER_BORDER_STYLE_SOLID, black), border({80, 10, 60, 40}, .5f, AETHER_BORDER_STYLE_DASHED, red),
+          border({10, 60, 60, 40}, {.25f, 1.5f, 0, 2}, {AETHER_BORDER_STYLE_DOTTED, 0, AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_INSET}, {red, blue, green, tan}),
+          border({80, 60, 60, 40}, {12, 20, 12, 20}, {AETHER_BORDER_STYLE_OUTSET, AETHER_BORDER_STYLE_INSET, AETHER_BORDER_STYLE_DOUBLE, AETHER_BORDER_STYLE_DOTTED},
+                 {red, blue, green, tan})},
+         false);
+    same("bordes en una capa", {bg, p::BeginOpacity{1, 0, .6f}, border({20, 20, 100, 70}, 9, AETHER_BORDER_STYLE_GROOVE, tan),
+                                p::Fill{{50, 40, 30, 20}, {}, red}, p::EndOpacity{1}},
+         false);
+    out.push_back({"bordes densidad 1.25", {bg, border({10.5f, 10.5f, 60, 40}, 3, AETHER_BORDER_STYLE_DOTTED, black)}, false, 1.25f});
+  }
+
   Random rnd;
   for (int scene = 0; scene < random_count; ++scene) {
     std::vector<p::Command> cmds{bg};
@@ -107,6 +162,37 @@ inline std::vector<Scene> scenes(int random_count = 60) {
       else cmds.push_back(p::PopClip{});
     }
     out.push_back({"aleatoria " + std::to_string(scene), std::move(cmds), false, 1});
+  }
+  // Bordes aleatorios, con su propia semilla para no cambiar las escenas de antes.
+  Random brnd{777};
+  for (int scene = 0; scene < random_count / 2; ++scene) {
+    std::vector<p::Command> cmds{bg};
+    const int count = 3 + int(brnd.next() % 8);
+    bool clipped = false;
+    for (int i = 0; i < count; ++i) {
+      // En una rejilla de 1/64: la caja interior que sale de restar grosores
+      // queda exacta en float y dentro de la exterior.
+      const auto grid = [](float v) { return std::round(v * 64) / 64; };
+      const float x = grid(brnd.range(-20, float(width))), y = grid(brnd.range(-20, float(height))), w = grid(brnd.range(1, 100)),
+                  h = grid(brnd.range(1, 80));
+      const unsigned kind = brnd.next() % 8;
+      if (kind == 0) { cmds.push_back(p::Fill{{x, y, w, h}, {}, brnd.color()}); continue; }
+      if (kind == 1 && !clipped) { cmds.push_back(p::PushClip{{x, y, w + 40, h + 40}, radii(0)}); clipped = true; continue; }
+      std::array<float, 4> t{};
+      std::array<int, 4> st{};
+      std::array<p::Color, 4> col{};
+      for (int s = 0; s < 4; ++s) {
+        t[std::size_t(s)] = brnd.next() % 5 == 0 ? 0.0f : grid(brnd.range(.25f, 12));
+        st[std::size_t(s)] = int(brnd.next() % 10);
+        if (st[std::size_t(s)] == 1) st[std::size_t(s)] = 0;  // hidden no llega como lado
+        col[std::size_t(s)] = brnd.color();
+      }
+      if (t[1] + t[3] >= w) t[1] = t[3] = grid(w * .3f);
+      if (t[0] + t[2] >= h) t[0] = t[2] = grid(h * .3f);
+      cmds.push_back(border({x, y, w, h}, t, st, col));
+    }
+    if (clipped) cmds.push_back(p::PopClip{});
+    out.push_back({"bordes aleatorios " + std::to_string(scene), std::move(cmds), false, 1});
   }
   return out;
 }

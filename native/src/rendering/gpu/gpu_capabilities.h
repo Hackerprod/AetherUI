@@ -9,6 +9,7 @@
 #define AETHER_RENDERING_GPU_CAPABILITIES_H
 
 #include "../resolved/backend_capabilities.h"
+#include "../resolved/resolved_frame.h"
 
 namespace aether::rendering::gpu {
 
@@ -18,7 +19,17 @@ inline constexpr resolved::BackendCapabilities gpu_capabilities = [] {
   c.rounded_shapes = true;         // T6.4: rellenos y trazos con radio
   c.non_uniform_fills = true;      // T6.4: radios por esquina y elípticos
   c.non_uniform_strokes = true;
-  // Pendiente: recortes redondeados, bordes, sombras, degradados, imágenes y
+  // T6.4, segundo paso: grupos de bordes con esquinas rectas, los ocho estilos
+  // que pinta la CPU, con sus mismos límites para el discontinuo.
+  {
+    using S = resolved::BorderStyle;  // mismos valores que AETHER_BORDER_STYLE_*
+    for (const S style : {S::solid, S::dashed, S::dotted, S::double_line, S::groove, S::ridge, S::inset, S::outset})
+      c.border_styles |= 1u << unsigned(style);
+  }
+  c.dashed_min_thickness = 1.0 / 64;
+  c.dashed_max_thickness = 8192;
+  c.dashed_max_segments = 4096;
+  // Pendiente: bordes y recortes redondeados, sombras, degradados, imágenes y
   // texto (T6.4 a T6.9). Hasta entonces esos cuadros se rechazan.
   return c;
 }();

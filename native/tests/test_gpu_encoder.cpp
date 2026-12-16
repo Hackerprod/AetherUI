@@ -4,13 +4,14 @@
 // de la GPU (gpu/encoder.h) -> emulación del pixel shader (gpu/emulator.h)
 // contra el backend de CPU, que es la referencia:
 //  1. la tabla de capacidades de la GPU (lo que hoy pinta, ni más ni menos);
-//  2. escenas de rellenos, trazos, radios, recortes, traslaciones, scroll y
-//     capas: con bordes enteros el resultado tiene que ser idéntico byte a
+//  2. escenas de rellenos, trazos, radios, bordes con esquinas rectas,
+//     recortes, traslaciones, scroll y capas: con bordes enteros el resultado tiene que ser idéntico byte a
 //     byte; con bordes fraccionarios, dentro de la tolerancia de T6.15
 //     (bordes con antialias a 2/255 como mucho, nada por encima de 8/255);
 //  3. escenas aleatorias con semilla fija, con la misma tolerancia;
 //  4. rechazos: mismo estado, motivo y comando que la CPU estrechada a las
-//     capacidades de la GPU, y los comandos que la GPU todavía no pinta;
+//     capacidades de la GPU, y los comandos que la GPU todavía no pinta
+//     (bordes con radios, sombras, degradados);
 //  5. el lote: figuras seguidas sin capa en medio son una sola llamada.
 // La emulación usa la misma fuente que el shader (shaders/coverage.hlsli), así
 // que esta prueba vigila la matemática; el dispositivo real lo comprueba
@@ -138,9 +139,12 @@ int main() {
   // 1. Tabla de capacidades.
   {
     const auto& c = g::gpu_capabilities;
-    require(c.dpi_mask == 15 && c.rounded_shapes && c.non_uniform_fills && c.non_uniform_strokes, "capacidades admitidas");
+    require(c.dpi_mask == 15 && c.rounded_shapes && c.non_uniform_fills && c.non_uniform_strokes && c.border_styles == s::capabilities().border_styles &&
+                c.dashed_min_thickness == s::capabilities().dashed_min_thickness && c.dashed_max_thickness == s::capabilities().dashed_max_thickness &&
+                c.dashed_max_segments == s::capabilities().dashed_max_segments,
+            "capacidades admitidas");
     require(!c.affine_transforms && !c.rounded_clips && !c.non_uniform_clips && !c.non_uniform_gradients && !c.rounded_borders &&
-                !c.border_styles && !c.inset_shadows && !c.rounded_shadows && c.shadow_max_blur == 0 && !c.blurred_text_shadows,
+                !c.rounded_dashed_borders && !c.rounded_layered_borders && !c.rounded_dotted_borders && !c.borders_in_rounded_clip && !c.inset_shadows && !c.rounded_shadows && c.shadow_max_blur == 0 && !c.blurred_text_shadows,
             "capacidades que la gpu aun no pinta");
     // Los límites numéricos de lo que la GPU no pinta valen 0; el resto tiene que
     // estar también en la CPU.
@@ -166,10 +170,16 @@ int main() {
     require(cpu(frame, &g::gpu_capabilities, 1.75f).result.refused == R::dpi && run_gpu(frame, 1.75).result.refused == R::dpi, "densidad no admitida");
   }
   {
-    p::BorderGroup b{};
-    b.outer = {10, 10, 50, 30}; b.inner = {12, 12, 46, 26};
-    for (auto& side : b.sides) side = {true, AETHER_BORDER_STYLE_SOLID, {0, 0, 0, 1}};
-    not_yet("bordes", {background, b}, 1);
+    // Bordes: con radios todavía no; discontinuo fuera de límites y sin hueco, como la CPU.
+    auto b = gpu_scenes::border({10, 10, 50, 30}, 2, AETHER_BORDER_STYLE_SOLID, {0, 0, 0, 1});
+    b.outer_radii = radii(6);
+    b.inner_radii = radii(4);
+    refused("bordes con radios", {background, b}, R::border_radii, 1);
+    not_yet("bordes con radios", {background, b}, 1);
+    refused("discontinuo demasiado fino", {background, gpu_scenes::border({10, 10, 50, 30}, 1.0f / 128, AETHER_BORDER_STYLE_DASHED, {0, 0, 0, 1})},
+            R::dashed_border, 1);
+    refused("borde sin hueco", {background, gpu_scenes::border({10, 10, 50, 30}, {15, 2, 15, 2}, {4, 4, 4, 4}, {}), p::Fill{{0, 0, 5, 5}, {}, {0, 0, 0, 1}}},
+            R::coordinates, 1);
     not_yet("sombra", {background, p::BoxShadow{{40, 40, 60, 50}, {}, {3, 4, 4, 1, {.1f, .2f, .6f, .8f}, 0}}}, 1);
     p::LinearGradientFill gr; gr.rect = gr.gradient_rect = {10, 10, 50, 30}; gr.direction_x = 1; gr.stops = {{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}};
     not_yet("degradado", {background, p::Fill{{0, 0, 5, 5}, {}, {0, 0, 0, 1}}, gr}, 2);

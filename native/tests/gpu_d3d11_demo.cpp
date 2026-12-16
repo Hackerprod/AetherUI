@@ -16,6 +16,7 @@
 #include "../src/rendering/gpu/d3d11/d3d11_device.h"
 #include "../src/rendering/gpu/encoder.h"
 #include "../src/rendering/resolved/resolve.h"
+#include "gpu_scenes.h"
 
 #include <aether/rendering/preparation/paint_snapshot.hpp>
 
@@ -64,6 +65,10 @@ std::vector<p::Command> scene(float t, float w, float h) {
   c.push_back(p::Fill{{0, 0, w, 48}, {}, {.16f, .18f, .23f, 1}});
   c.push_back(p::Fill{{16, 12, 120, 24}, radii(12), {.35f, .55f, .95f, 1}});
   c.push_back(p::Fill{{0, 48, 200, h - 48}, {}, {.14f, .15f, .19f, 1}});
+  // Línea inferior de la barra y separador del lateral: bordes de un solo lado
+  // (la caja interior no puede quedar vacía, como en la CPU).
+  c.push_back(gpu_scenes::border({0, 0, w, 48}, {0, 0, 1, 0}, {0, 0, AETHER_BORDER_STYLE_SOLID, 0}, {p::Color{}, {}, {.3f, .33f, .4f, 1}, {}}));
+  c.push_back(gpu_scenes::border({0, 48, 200, h - 48}, {0, 1, 0, 0}, {0, AETHER_BORDER_STYLE_SOLID, 0, 0}, {p::Color{}, {.3f, .33f, .4f, 1}, {}, {}}));
   for (int i = 0; i < 8; ++i) {
     const bool selected = i == int(t * 0.8f) % 8;
     c.push_back(p::Fill{{12, 64 + i * 40.f, 176, 32}, radii(8), selected ? p::Color{.30f, .45f, .85f, 1} : p::Color{.19f, .21f, .26f, 1}});
@@ -89,6 +94,11 @@ std::vector<p::Command> scene(float t, float w, float h) {
   c.push_back(p::Fill{{w / 2 - 170 + dx, h / 2 - 100, 340, 200}, radii(18), {.95f, .95f, .97f, 1}});
   c.push_back(p::Stroke{{w / 2 - 170 + dx, h / 2 - 100, 340, 200}, radii(18), 2, {.3f, .45f, .85f, 1}});
   c.push_back(p::Fill{{w / 2 + 40 + dx, h / 2 + 50, 110, 34}, radii(17), {.3f, .45f, .85f, 1}});
+  // Muestrario de estilos de borde con esquinas rectas.
+  const int styles[]{AETHER_BORDER_STYLE_DASHED, AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_DOUBLE, AETHER_BORDER_STYLE_GROOVE,
+                     AETHER_BORDER_STYLE_RIDGE, AETHER_BORDER_STYLE_INSET, AETHER_BORDER_STYLE_OUTSET};
+  for (int k = 0; k < 7; ++k)
+    c.push_back(gpu_scenes::border({w / 2 - 150 + dx + 42 * float(k), h / 2 - 70, 36, 36}, 5, styles[k], {.55f, .6f, .75f, 1}));
   c.push_back(p::EndOpacity{1});
   return c;
 }

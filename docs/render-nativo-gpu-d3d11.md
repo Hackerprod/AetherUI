@@ -1,6 +1,7 @@
 # Render propio: backend GPU con Direct3D 11 (Fase 6)
 
-Estado: T6.1 a T6.4 en marcha. Probado en Linux (pruebas sin GPU) y bajo Wine
+Estado: T6.1 a T6.4 en marcha (T6.4: rellenos, trazos y bordes con esquinas
+rectas; faltan bordes con radios). Probado en Linux (pruebas sin GPU) y bajo Wine
 (Direct3D 11 de Wine sobre llvmpipe). **Nada de esto está probado todavía en
 Windows real**; la sección "Probar en Windows" dice cómo hacerlo.
 
@@ -88,6 +89,21 @@ subida de píxeles: por cuadro solo sube el búfer de instancias. Pendiente de
 T6.2: rectángulos de daño (`Present1` con `DXGI_PRESENT_PARAMETERS`), que
 necesitan regiones dañadas del render propio (T2.5, T6.17).
 
+**Bordes con esquinas rectas (T6.4, segundo paso).** Un grupo de bordes es
+una figura más del mismo shader (`ShapeKind::border` en `flags[2]`), con la
+caja exterior, la interior, el grosor y el color de cada lado y los cuatro
+estilos. El pixel shader hace lo que hace la CPU muestra a muestra: 16×16
+muestras por píxel recortado, el lado dueño de cada una por los mismos
+cuadriláteros y la misma prioridad (arriba, derecha, abajo, izquierda),
+discontinuo, punteado, doble, groove, ridge, inset y outset con las mismas
+fórmulas que `software/border_math.h`, y la cuantización propia de los bordes
+(`sa = byte(suma_a · área / 256)`, cada canal `min(sa, byte(...))`), que no es
+la de los rellenos. De los atajos de la CPU solo usa el de banda de un lado
+liso, que no cambia el resultado. El codificador parte cada grupo en hasta
+cuatro tiras sin los píxeles enteros dentro de la caja interior, para no
+lanzar el shader sobre el hueco de una tarjeta grande. Con radios, los bordes
+se siguen rechazando (`border_radii`).
+
 **Dispositivo (T6.1).** Nivel 11_1 o 11_0, hardware con reserva WARP (o
 `--warp` / `--hardware` forzados), capa de depuración opcional con cola de
 mensajes (`debug_messages`), información del adaptador. Ningún tipo de D3D11
@@ -96,38 +112,43 @@ fuera de `gpu/d3d11/`.
 ## Qué pinta y qué rechaza
 
 Pinta: rellenos y trazos de color sólido, con radio uniforme, por esquina y
-elípticos; recortes rectangulares; traslaciones y scroll; capas de opacidad;
+elípticos; grupos de bordes con esquinas rectas en los ocho estilos de la CPU
+(liso, discontinuo, punteado, doble, groove, ridge, inset, outset), con lados
+ausentes o de grosor distinto; recortes rectangulares; traslaciones y scroll; capas de opacidad;
 densidades 1, 1,25, 1,5 y 2.
 
 Rechaza con el mismo motivo y el mismo índice de comando que la CPU estrechada
 a estas capacidades: transformaciones que no son traslaciones, recortes
-redondeados, radios que no caben, trazos degenerados, densidad 1,75, más de 8
-capas anidadas. Lo que la CPU pinta y la GPU todavía no (bordes con estilo,
-sombras, degradados, texto, imágenes) sale como rechazo `command` en su índice:
-quien llama puede caer a la CPU.
+redondeados, radios que no caben, trazos degenerados, bordes con radios
+(`border_radii`), discontinuos fuera de límites, bordes sin hueco, densidad
+1,75, más de 8 capas anidadas. Lo que la CPU pinta y la GPU todavía no
+(sombras, degradados, texto, imágenes) sale como rechazo `command` en su
+índice: quien llama puede caer a la CPU.
 
 ## Medidas
 
 Linux, GCC 13, `-O2 -ffp-contract=off`:
 
-- `aether.gpu-encoder`: 74 escenas de 160×120 (14 fijas, 60 aleatorias con
-  semilla fija). Emulación del shader frente a la CPU: 59 de 1.420.800 píxeles
-  con alguna diferencia, máximo 1/255. Las escenas de bordes enteros salen
-  idénticas byte a byte. Más 6 rechazos con el motivo e índice de la CPU, 3
+- `aether.gpu-encoder`: 111 escenas de 160×120 (21 fijas, 7 de ellas de
+  bordes; 60 aleatorias de figuras y 30 de bordes, con semilla fija). Emulación
+  del shader frente a la CPU: 144 de 2.131.200 píxeles con alguna diferencia,
+  máximo 1/255. Las escenas con todo en enteros (bordes lisos incluidos) salen
+  idénticas byte a byte. Más 9 rechazos con el motivo e índice de la CPU, 3
   comandos que la GPU aún no pinta y el límite de 8 capas.
 - `aether.gpu-shader-sources`: hashes y cabeceras DXBC de los cuatro shaders.
 
 Wine 9.0 con wined3d sobre llvmpipe (Direct3D 11 de nivel 11_1 implementado
 sobre OpenGL en CPU), en una máquina virtual sin GPU:
 
-- `gpu_d3d11_selftest`: las 74 escenas pasan; frente a la CPU, 3.669 de
-  1.420.800 píxeles distintos, máximo 1/255; frente a la emulación, 3.610,
+- `gpu_d3d11_selftest`: las 111 escenas pasan; frente a la CPU, 4.192 de
+  2.131.200 píxeles distintos, máximo 1/255; frente a la emulación, 4.048,
   máximo 1/255. 20.000 figuras en 1024×768 iguales a la emulación salvo 1/255.
   Cadena de intercambio flip-discard, 30 presentaciones con y sin vsync, cambio
   de tamaño. `--warp` y `--debug` no prueban nada bajo Wine (no hay WARP ni
   capa de depuración real).
-- `gpu_d3d11_demo`, 960×600, 91 figuras en 3 llamadas: preparar y resolver
-  0,08 ms de mediana, codificar 0,015 ms. Los tiempos de GPU bajo llvmpipe no
+- `gpu_d3d11_demo`, 960×600, 117 figuras en 3 llamadas (con bordes de un
+  lado y un muestrario de siete estilos): preparar y resolver 0,09 ms de
+  mediana, codificar 0,02 ms. Los tiempos de GPU bajo llvmpipe no
   dicen nada del rendimiento en una GPU real.
 
 ## Probar en Windows
