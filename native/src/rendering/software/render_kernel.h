@@ -85,7 +85,7 @@ struct Corners { double x[4]{},y[4]{}; };
 // que no mueve sus elementos mientras viva el plan.
 struct CurvedClip { Rect original{}; double radius{}; bool elliptic{}; Corners corners{}; const CurvedClip* outer{}; };
 struct ClipState { Rect bounds; CurvedClip curve; };
-template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; prep::Radii inner_corners{}; bool inner_elliptic{}; bool round_shadow{}; rounded_shadow::Radii shadow_radii{}; rounded_shadow::Radii hole_radii{}; const rounded_dash::Geometry* dash{}; const rounded_dot::Dots* dot_geo{}; };
+template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; prep::Radii inner_corners{}; bool inner_elliptic{}; bool round_shadow{}; rounded_shadow::Radii shadow_radii{}; rounded_shadow::Radii hole_radii{}; const rounded_dash::Geometry* dash{}; const rounded_dot::Dots* dot_geo{}; bool dotted{}; };
 inline Rect intersect(Rect a, Rect b) noexcept {
  return {std::max(a.l,b.l),std::max(a.t,b.t),std::min(a.r,b.r),std::min(a.b,b.b)};
 }
@@ -131,11 +131,11 @@ inline bool contains(Rect o,double r,double x,double y) noexcept {
 inline Corners corners_of(const prep::Radii& r) noexcept {
  return {{r.top_left_x,r.top_right_x,r.bottom_right_x,r.bottom_left_x},{r.top_left_y,r.top_right_y,r.bottom_right_y,r.bottom_left_y}};
 }
-inline bool in_ellipse(double dx,double dy,double rx,double ry) noexcept {
+AETHER_KERNEL_INLINE bool in_ellipse(double dx,double dy,double rx,double ry) noexcept {
  if(rx==ry) return dx*dx+dy*dy<=rx*rx;
  return dx*dx*(ry*ry)+dy*dy*(rx*rx)<=(rx*rx)*(ry*ry);
 }
-inline bool corner_inside(Rect o,const Corners& c,double px,double py) noexcept {
+AETHER_KERNEL_INLINE bool corner_inside(Rect o,const Corners& c,double px,double py) noexcept {
  if(px<o.l+c.x[0] && py<o.t+c.y[0] && !in_ellipse(px-(o.l+c.x[0]),py-(o.t+c.y[0]),c.x[0],c.y[0])) return false;
  if(px>o.r-c.x[1] && py<o.t+c.y[1] && !in_ellipse(px-(o.r-c.x[1]),py-(o.t+c.y[1]),c.x[1],c.y[1])) return false;
  if(px>o.r-c.x[2] && py>o.b-c.y[2] && !in_ellipse(px-(o.r-c.x[2]),py-(o.b-c.y[2]),c.x[2],c.y[2])) return false;
@@ -788,6 +788,69 @@ inline std::uint64_t dash_band_pixels(const prep::BorderGroup& g,Rect o,Rect in,
  }
  return n;
 }
+// T4.4, sexto paso: pixel sin ningun disco cuando todos los lados que pueden
+// poseer alguna de sus muestras son punteados. Lados posibles: los que
+// border_math::owner puede dar (el cuadrilatero del lado no queda entero fuera
+// de las muestras extremas: las funciones de arista son monotonas en x y en y,
+// tambien en coma flotante) y, con radios, los dos de cada esquina del hueco
+// que rounded_border_owner puede usar dentro de la caja interior. Exacto:
+// dot_block y rounded_dot::block dan 0 solo si ninguna de las 256 muestras cae
+// en un disco de ese lado, la muestra de un lado ausente no pinta, y ninguna
+// muestra puede ser de otro lado.
+AETHER_KERNEL_NOINLINE inline bool dotted_gap(const prep::BorderGroup& g,const rounded_dot::Dots* dots,bool curved,const Corners& inner,
+                       double x0,double x1,double y0,double y1) noexcept {
+ // Grupos sin lados punteados: nada que mirar (el resto cuesta en cada pixel
+ // muestreado de los demas estilos).
+ bool dotted=false;
+ for(const auto& side:g.sides)dotted=dotted || (side.present && side.style==AETHER_BORDER_STYLE_DOTTED);
+ if(!dotted)return false;
+ const auto o=g.outer,i=g.inner;
+ const double il=i.x,it=i.y,ir=double(i.x)+i.width,ib=double(i.y)+i.height;
+ const border_math::Point a[]{ {o.x,o.y},{double(o.x)+o.width,o.y},{double(o.x)+o.width,double(o.y)+o.height},{o.x,double(o.y)+o.height} };
+ const border_math::Point b[]{ {i.x,i.y},{double(i.x)+i.width,i.y},{double(i.x)+i.width,double(i.y)+i.height},{i.x,double(i.y)+i.height} };
+ bool corner_side[4]{};
+ if(curved && x1>il && x0<ir && y1>it && y0<ib) {
+  const bool region[4]{x0<il+inner.x[0] && y0<it+inner.y[0],x1>ir-inner.x[1] && y0<it+inner.y[1],
+                       x1>ir-inner.x[2] && y1>ib-inner.y[2],x0<il+inner.x[3] && y1>ib-inner.y[3]};
+  for(int k=0;k<4;++k)if(region[k])corner_side[k]=corner_side[(k+3)%4]=true;
+ }
+ const double xs[]{x0,x1},ys[]{y0,y1};
+ bool any=false;
+ for(int s=0;s<4;++s) {
+  const auto& side=g.sides[s];
+  if(!side.present)continue;
+  bool possible=corner_side[s];
+  if(!possible) {
+   const std::array<border_math::Point,4> q{a[s],a[(s+1)%4],b[(s+1)%4],b[s]};
+   bool outside=false;
+   for(unsigned e=0;e<4 && !outside;++e) {
+    bool none=true;
+    for(double py:ys)for(double px:xs)if(border_math::edge(q[e],q[(e+1)%4],px,py)>=0)none=false;
+    outside=none;
+   }
+   possible=!outside;
+  }
+  if(!possible)continue;
+  if(side.style!=AETHER_BORDER_STYLE_DOTTED)return false;
+  if((dots?rounded_dot::block(*dots,g,s,x0,x1,y0,y1):border_math::dot_block(g,s,x0,x1,y0,y1))!=0)return false;
+  any=true;
+ }
+ return any;
+}
+// T4.4, sexto paso: suma de un pixel de banda punteado a caballo de un solo
+// disco (centro cx, cy; rounded_dot::only). Las mismas operaciones y el mismo
+// orden de suma que el bucle de muestras; fuera de linea por lo mismo.
+AETHER_KERNEL_NOINLINE inline void single_disk_sums(const prep::Color& color,double r2,Rect b,double dx,double dy,double cx,double cy,double* sums) noexcept {
+ const double a=color.a;
+ const double tb=std::clamp(double(color.b)*1.0,0.0,1.0)*a,tg=std::clamp(double(color.g)*1.0,0.0,1.0)*a,tr=std::clamp(double(color.r)*1.0,0.0,1.0)*a;
+ double ex2[16],ey2[16];
+ for(int i=0;i<16;++i) {
+  const double ex=(b.l+(i+.5)*(b.r-b.l)/16-dx)-cx,ey=(b.t+(i+.5)*(b.b-b.t)/16-dy)-cy;
+  ex2[i]=ex*ex;ey2[i]=ey*ey;
+ }
+ for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx)
+  if(ex2[sx]+ey2[sy]<=r2){sums[0]+=tb;sums[1]+=tg;sums[2]+=tr;sums[3]+=a;}
+}
 // Lo que la primera pasada deja listo para pintar. `draws` es la lista de
 // dibujo del backend de software: geometria ya recortada, en pixeles de
 // dispositivo y en orden de pintado. El resto son las cuentas del cuadro.
@@ -1187,7 +1250,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      const auto band=dash_band_pixels(*group,o,in,r,curved,curve,curved && dashed?&geo:nullptr,curved && dotted?&dot_geo:nullptr,displacement_x,displacement_y);
      if(!charge(work,plan.cost,CostKind::border_pixels,n) || !charge(work,plan.cost,CostKind::border_edge_pixels,n-quick-band) ||
         !charge(work,plan.cost,CostKind::dash_band_pixels,band))return {Status::limit_exceeded,FrameStatus::ok,index,work};
-     Draw d{r,intersect(current,in),{},index};d.original=o;d.inner_original=in;d.border=group;d.displacement_x=displacement_x;d.displacement_y=displacement_y;d.clip=curve;
+     Draw d{r,intersect(current,in),{},index};d.original=o;d.inner_original=in;d.border=group;d.displacement_x=displacement_x;d.displacement_y=displacement_y;d.clip=curve;d.dotted=dotted;
      if(curved) {
       const auto outer_corners=corners_bound(o,r,corners_of(group->outer_radii));
       const auto inner_corners=empty(d.inner)?0:corners_bound(in,d.inner,corners_of(group->inner_radii));
@@ -1479,13 +1542,6 @@ template<class ClipPolicy,class Storage> Result plan_frame(Storage& storage,cons
 // bit, a su total: en una fila con la misma igualdad la cobertura de esas
 // columnas es a*r-a*r = 0 exacto, y el pixel no se pinta. Fuera de linea para no
 // cambiar como se compila el bucle de pintado.
-#if defined(_MSC_VER)
-#define AETHER_KERNEL_NOINLINE __declspec(noinline)
-#elif defined(__GNUC__) || defined(__clang__)
-#define AETHER_KERNEL_NOINLINE __attribute__((noinline))
-#else
-#define AETHER_KERNEL_NOINLINE
-#endif
 AETHER_KERNEL_NOINLINE inline Status shadow_axes(Rect r,Rect source,Rect excl,double sigma,int x0,int x1,int y0,int y1,bool spans,
  prep::Cancellation* cancel,ShadowAxisCache* cache,double* scratch,int* skip) noexcept {
  const auto axis=[&](int first,int last,double low,double high,double a,double b,double el,double eh,double* values,double* excluded){
@@ -2095,18 +2151,40 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
          if(!paints[i])continue;
          sums[0]+=term[i][0];sums[1]+=term[i][1];sums[2]+=term[i][2];sums[3]+=a;
         }
+       } else if(draw.dotted && dotted_gap(*draw.border,draw.dot_geo,curved,inner_corners,b.l+(0+.5)*(b.r-b.l)/16-draw.displacement_x,b.l+(15+.5)*(b.r-b.l)/16-draw.displacement_x,
+                            b.t+(0+.5)*(b.b-b.t)/16-draw.displacement_y,b.t+(15+.5)*(b.b-b.t)/16-draw.displacement_y)) {
+        // T4.4, sexto paso: todos los lados que pueden poseer alguna muestra
+        // son punteados y ningun disco de ninguno llega a las muestras del
+        // pixel. Ninguna muestra pinta: el pixel queda igual (mul(p,255) == p).
+        return Status::ok;
+       } else if(double cx=0,cy=0;band>=0 && draw.dot_geo && draw.border->sides[band].present &&
+                 draw.border->sides[band].style==AETHER_BORDER_STYLE_DOTTED && draw.dot_geo->sides[std::size_t(band)].rounded &&
+                 rounded_dot::only(*draw.dot_geo,band,band%2==0?b.l+(0+.5)*(b.r-b.l)/16-draw.displacement_x:b.t+(0+.5)*(b.b-b.t)/16-draw.displacement_y,
+                                   band%2==0?b.l+(15+.5)*(b.r-b.l)/16-draw.displacement_x:b.t+(15+.5)*(b.b-b.t)/16-draw.displacement_y,cx,cy)==1) {
+        // T4.4, sexto paso: pixel de banda punteado a caballo de un solo disco.
+        // Todas las muestras son del lado band y su prueba es la de ese disco
+        // (rounded_dot::only): la distancia al centro se separa en columnas y
+        // filas, con las mismas operaciones y el mismo orden de suma que el
+        // bucle de muestras.
+        single_disk_sums(draw.border->sides[band].color,draw.dot_geo->sides[std::size_t(band)].r2,b,draw.displacement_x,draw.displacement_y,cx,cy,sums);
        } else
        for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
         const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
         if(clipped && !clip_contains(draw.clip,px,py))continue;
-        int side;
-        if(curved) {
-         if(!corner_inside(draw.original,outer_corners,px,py))continue;
-         if(contains(draw.inner_original,0,px,py) && corner_inside(draw.inner_original,inner_corners,px,py))continue;
-         side=rounded_border_owner(*draw.border,inner_corners,px-draw.displacement_x,py-draw.displacement_y);
-        } else {
-         if(contains(draw.inner_original,0,px,py))continue;
-         side=border_math::owner(*draw.border,px-draw.displacement_x,py-draw.displacement_y);
+        // T4.4, sexto paso: en el interior de banda (band_side) las 256
+        // muestras estan dentro del anillo y son del lado band (el mismo
+        // argumento que el atajo de banda): sin buscar el lado ni probar las
+        // esquinas en cada muestra.
+        int side=band;
+        if(side<0) {
+         if(curved) {
+          if(!corner_inside(draw.original,outer_corners,px,py))continue;
+          if(contains(draw.inner_original,0,px,py) && corner_inside(draw.inner_original,inner_corners,px,py))continue;
+          side=rounded_border_owner(*draw.border,inner_corners,px-draw.displacement_x,py-draw.displacement_y);
+         } else {
+          if(contains(draw.inner_original,0,px,py))continue;
+          side=border_math::owner(*draw.border,px-draw.displacement_x,py-draw.displacement_y);
+         }
         }
         if(side<0 || !draw.border->sides[side].present)continue;
         const auto& s=draw.border->sides[side];

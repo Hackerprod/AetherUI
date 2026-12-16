@@ -207,6 +207,17 @@ inline bool paints(const Dots& d,const p::BorderGroup& g,int s,double x,double y
  candidates(d,s,main,main,[&](double cx,double cy){const double ex=x-cx,ey=y-cy;hit=ex*ex+ey*ey<=sd.r2;return hit;});
  return hit;
 }
+// T4.4, sexto paso: numero de centros candidatos del intervalo [main0, main1]
+// (0, 1 o 2 si hay mas de uno) y, con uno solo, su centro. Con uno solo, cada
+// muestra del intervalo tiene ese candidato o ninguno; sin ninguno, su
+// distancia a lo largo pasa de radius + margin, asi que la suma de cuadrados
+// de paints tampoco llega a r2 con ese centro: paints da lo mismo que probar
+// ese disco, con las mismas operaciones.
+inline int only(const Dots& d,int s,double main0,double main1,double& cx,double& cy) noexcept {
+ int found=0;
+ candidates(d,s,main0,main1,[&](double a,double b){cx=a;cy=b;return ++found>1;});
+ return found;
+}
 // Como border_math::dot_block: un pixel de interior de banda dado por la
 // primera y la ultima posicion de sus muestras. 256 si las 256 caen en un mismo
 // disco, 0 si ninguna cae en ninguno, -1 si hay que mirarlas una a una. Exacto:

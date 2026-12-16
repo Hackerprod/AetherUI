@@ -609,6 +609,7 @@ int main() {
     require(shaded(at(f, 31, 31), red, inner), "relieve con radio: mitad interior en la curva");
   }
   // 6. Punteado con radios (cuarto paso).
+  int dotted_moved = 0, dotted_moved_worst = 0;
   int dotted_groups = 0, dotted_skipped = 0; std::uint64_t dotted_band_total = 0, dotted_band_unsure = 0, dotted_painted = 0, dotted_unsure = 0, dotted_compared = 0; int dotted_worst = 0;
   {
     const int round_styles[] = {AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_DOUBLE,
@@ -673,6 +674,35 @@ int main() {
           if (!ref.unsure[k / 4] && bytes[k + 3] != oracle[k + 3]) { std::fprintf(stderr, "    pixel %zu %zu: ref %d oraculo %d\n", (k / 4) % W, (k / 4) / W, bytes[k + 3], oracle[k + 3]); ++shown; }
       }
       dotted_worst = std::max(dotted_worst, worst_here);
+      if (n % 2 == 1) {
+        // Sexto paso: el mismo grupo pintado bajo una traslacion. El atajo de
+        // los huecos del punteado mira las muestras menos el desplazamiento;
+        // se compara con la referencia del grupo movido a mano (solo si el
+        // movimiento es exacto en float, para que las dos geometrias sean la
+        // misma).
+        const double dx = (n % 8) - 3.5, dy = 2.25 - (n % 5);
+        auto h = g;
+        const auto shift = [&](p::Rect& q) {
+          const float x = float(double(q.x) + dx), y = float(double(q.y) + dy);
+          const bool exact = double(x) == double(q.x) + dx && double(y) == double(q.y) + dy;
+          q.x = x; q.y = y; return exact;
+        };
+        const bool exact_outer = shift(h.outer), exact_inner = shift(h.inner);
+        if (exact_outer && exact_inner) {
+          const Ref moved(h);
+          if (!moved.doubtful) {
+            const std::vector<p::Command> commands{p::PushTransform{{1, 0, 0, 1, float(dx), float(dy)}}, g, p::PopTransform{}};
+            const auto moved_oracle = paint(commands, true), moved_bytes = moved.frame();
+            require(paint(commands, false) == moved_oracle, "punteado con radios trasladado: tramos = oraculo");
+            int worst_moved = 0;
+            for (std::size_t k = 0; k < moved_bytes.size(); ++k)
+              if (!moved.unsure[k / 4]) worst_moved = std::max(worst_moved, std::abs(int(moved_bytes[k]) - int(moved_oracle[k])));
+            if (worst_moved) { std::fprintf(stderr, "  punteado redondeado %d trasladado %g %g: diferencia maxima %d\n", n, dx, dy, worst_moved); dump(); }
+            dotted_moved_worst = std::max(dotted_moved_worst, worst_moved);
+            ++dotted_moved;
+          }
+        }
+      }
       {
         s::rounded_dot::Dots d;
         s::rounded_dot::make(g, 4096, d);
@@ -749,6 +779,8 @@ int main() {
       ++dotted_groups;
     }
     require(dotted_groups > 150, "punteado con radios: grupos suficientes");
+    require(dotted_moved > 40, "punteado con radios trasladado: grupos suficientes");
+    require(dotted_moved_worst == 0, "punteado con radios trasladado: la referencia del grupo movido da los mismos bytes");
     require(dotted_worst == 0, "punteado con radios: la referencia da los mismos bytes fuera de los pixeles dudosos");
     require(dotted_unsure * 1000 < dotted_compared, "punteado con radios: menos de 1 de cada 1000 pixeles dudosos");
   }
@@ -780,11 +812,66 @@ int main() {
           for (int c = 0; c < 4; ++c) same = same && at(f, x, y)[c] == at(straight, x, y)[c];
     require(same, "punteado con radio: un lado de esquinas rectas pinta como sin radios");
   }
+  // 6c. (sexto paso) Pixeles de banda a caballo de dos discos. Solo salen
+  // cuando el paso queda bastante por debajo de 2t y la ventana de un pixel
+  // (15/16 + t) alcanza dos centros: punteado de 1 px con radio 1 o 2 en
+  // cajas cortas (n redondea hacia arriba). El atajo de un solo disco no debe
+  // tomarlos; la referencia, los tramos y el oraculo dan los mismos bytes.
+  int two_disk_pixels = 0, two_disk_groups = 0, two_disk_worst = 0;
+  for (const double rr : {1.0, 2.0})
+    for (double w = 6; w <= 25; w += .125) {
+      const double t = 1;
+      auto g = group({10.25f, 12, float(w), 22}, t, t, t, t);
+      for (auto& side : g.sides) side = {true, AETHER_BORDER_STYLE_DOTTED, red};
+      auto& o = g.outer_radii; o.top_left_x = o.top_left_y = o.top_right_x = o.top_right_y = o.bottom_right_x = o.bottom_right_y = o.bottom_left_x = o.bottom_left_y = float(rr);
+      auto& i = g.inner_radii;
+      i.top_left_x = i.top_left_y = i.top_right_x = i.top_right_y = i.bottom_right_x = i.bottom_right_y = i.bottom_left_x = i.bottom_left_y = float(rr - t);
+      const Ref ref(g);
+      if (ref.doubtful) continue;
+      const auto spans = paint({g}, false), oracle = paint({g}, true), bytes = ref.frame();
+      require(spans == oracle, "punteado fino con radios: tramos = oraculo");
+      for (std::size_t k = 0; k < bytes.size(); ++k)
+        if (!ref.unsure[k / 4]) two_disk_worst = std::max(two_disk_worst, std::abs(int(bytes[k]) - int(oracle[k])));
+      s::rounded_dot::Dots d;
+      s::rounded_dot::make(g, 4096, d);
+      for (int y = int(std::ceil(ref.ot)); y + 1 <= ref.it; ++y)
+        for (int x = int(std::ceil(ref.ol + rr)); x + 1 <= ref.orr - rr; ++x) {
+          double cx = 0, cy = 0;
+          if (s::rounded_dot::only(d, 0, x + .5 / 16, x + 15.5 / 16, cx, cy) == 2) ++two_disk_pixels;
+        }
+      ++two_disk_groups;
+    }
+  if (two_disk_pixels <= 15 || two_disk_groups <= 100) std::fprintf(stderr, "  punteado fino: %d grupos, %d pixeles con dos discos\n", two_disk_groups, two_disk_pixels);
+  require(two_disk_groups > 100, "punteado fino con radios: grupos suficientes");
+  require(two_disk_pixels > 15, "punteado fino con radios: hay pixeles de banda con dos discos candidatos");
+  require(two_disk_worst == 0, "punteado fino con radios: la referencia da los mismos bytes fuera de los pixeles dudosos");
+  // 6d. (sexto paso) Radio interior de arriba a la izquierda que ocupa todo el
+  // ancho de la caja interior (56 x 10 por fuera, 52 x 6 por dentro) y lado
+  // derecho solido: los pixeles que cruzan el borde derecho de la caja
+  // interior bajo su borde de arriba estan en la esquina del hueco de arriba a
+  // la izquierda, pero sus muestras de la derecha son del lado derecho. El
+  // atajo de los huecos tiene que verlo por el cuadrilatero de ese lado (caja
+  // en x = 20,5 para que el borde interior derecho, 76,5, corte un pixel).
+  {
+    auto g = group({20.5f, 20, 60, 50}, 4, 4, 4, 4);
+    for (auto& side : g.sides) side = {true, AETHER_BORDER_STYLE_DOTTED, red};
+    g.sides[1].style = AETHER_BORDER_STYLE_SOLID;
+    g.outer_radii.top_left_x = 56; g.outer_radii.top_left_y = 10;
+    g.inner_radii.top_left_x = 52; g.inner_radii.top_left_y = 6;
+    const Ref ref(g);
+    require(!ref.doubtful, "radio interior de todo el ancho: se compara");
+    const auto spans = paint({g}, false), oracle = paint({g}, true), bytes = ref.frame();
+    require(spans == oracle, "radio interior de todo el ancho: tramos = oraculo");
+    int worst = 0;
+    for (std::size_t k = 0; k < bytes.size(); ++k)
+      if (!ref.unsure[k / 4]) worst = std::max(worst, std::abs(int(bytes[k]) - int(oracle[k])));
+    require(worst == 0, "radio interior de todo el ancho: la referencia da los mismos bytes");
+  }
   if (failures) return 1;
-  std::printf("estilos de borde: %d grupos al azar (%llu pixeles, %llu pintados), tramos = oraculo = referencia; %llu pixeles de banda resueltos sin muestrear (punteado: %llu de %llu); con radios: %d grupos al azar (%llu pixeles pintados), tramos = oraculo = referencia; doble, groove, ridge, inset, outset, punteado y umbrales comprobados; punteado con radios: %d grupos al azar (%d sin comparar), %llu pixeles pintados, %llu pixeles dudosos de %llu, %llu pixeles de banda resueltos sin muestrear (%llu cerca de un umbral); juntas por contornos intermedios iguales en %d esquinas rectas de grosores distintos\n",
+  std::printf("estilos de borde: %d grupos al azar (%llu pixeles, %llu pintados), tramos = oraculo = referencia; %llu pixeles de banda resueltos sin muestrear (punteado: %llu de %llu); con radios: %d grupos al azar (%llu pixeles pintados), tramos = oraculo = referencia; doble, groove, ridge, inset, outset, punteado y umbrales comprobados; punteado con radios: %d grupos al azar (%d sin comparar), %llu pixeles pintados, %llu pixeles dudosos de %llu, %llu pixeles de banda resueltos sin muestrear (%llu cerca de un umbral), %d grupos trasladados iguales a su referencia movida; juntas por contornos intermedios iguales en %d esquinas rectas de grosores distintos; punteado fino con radios: %d grupos, %d pixeles de banda con dos discos\n",
               groups, (unsigned long long)pixels, (unsigned long long)painted_pixels, (unsigned long long)band_total,
               (unsigned long long)dotted_resolved, (unsigned long long)dotted_band, rounded_groups, (unsigned long long)rounded_painted,
               dotted_groups, dotted_skipped, (unsigned long long)dotted_painted, (unsigned long long)dotted_unsure, (unsigned long long)(dotted_unsure + dotted_compared),
-              (unsigned long long)dotted_band_total, (unsigned long long)dotted_band_unsure, uneven_joins);
+              (unsigned long long)dotted_band_total, (unsigned long long)dotted_band_unsure, dotted_moved, uneven_joins, two_disk_groups, two_disk_pixels);
   return 0;
 }
