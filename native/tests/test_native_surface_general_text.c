@@ -237,7 +237,7 @@ int main(int argc,char** argv) {
             {"borde grueso con radios por esquina que no caben dentro",".q{margin:20px;width:20px;height:10px;border:20px solid #c00;border-radius:60px 2px 60px 2px/30px 2px 30px 2px}",AETHER_PAINT_STROKE_ROUNDED_RECT,AETHER_RENDER_REASON_NONUNIFORM_RADII},
             {"sombra de texto con desenfoque",".q{margin:20px;width:120px;text-shadow:1px 1px 3px rgba(0,0,0,.6)}",AETHER_PAINT_DRAW_TEXT_SHADOW,AETHER_RENDER_REASON_TEXT_SHADOW_BLUR},
             {"backdrop-filter",".q{margin:20px;width:80px;height:30px;background:rgba(255,255,255,.4);backdrop-filter:blur(4px)}",AETHER_PAINT_APPLY_BACKDROP_FILTER,AETHER_RENDER_REASON_BACKDROP_FILTER},
-            /* T4.4: los estilos de borde rectos se pintan exactos (hoja 6 de abajo); con radios aun no. */
+            /* T4.4: los estilos de borde se pintan exactos, rectos (hoja 6 de abajo) y, salvo el punteado, con radios (hoja 7); el punteado con radios aun no. */
             {"borde punteado con radios",".q{margin:20px;width:80px;height:30px;border:4px dotted #06c;border-radius:8px}",AETHER_PAINT_FILL_BORDER_SIDE,AETHER_RENDER_REASON_BORDER_ROUNDED},
         };
         OK(aether_surface_render_with_text(s,a.list,host,0,NULL));
@@ -280,7 +280,9 @@ int main(int argc,char** argv) {
             /* radios por esquina y elipticos (T4.2): rellenos, borde, degradado y recorte con texto que se sale */
             "body{background:#fff;color:#123;font-family:sans-serif;font-size:15px}.o{padding:9px;background:#eef;border-radius:22px 4px 16px 0/12px 18px 8px 0}.p{padding:6px;border-radius:40% 10% / 20% 50%;background:rgba(20,90,200,.35);border:2px solid #36c}.q{margin-top:5px;height:21.5px;background:linear-gradient(90deg,#fc0,#f60);border-radius:0 12px}.r{height:18px;margin-top:5px;background:rgba(0,0,0,.5);border-radius:9px 2px 9px 2px/4px 9px 4px 9px}.t{width:150px;height:24px;margin-top:5px;overflow:hidden;border-radius:18px 3px 10px 0/12px 3px 10px 0;background:#dfe}",
             /* estilos de borde en lados rectos (T4.4): punteado, doble, groove, ridge, inset y outset, con texto dentro y bajo un recorte redondeado */
-            "body{background:#fff;color:#123;font-family:sans-serif;font-size:15px}.o{padding:7.5px;overflow:hidden;border-radius:16px 6px 22px 10px/12px 8px 18px 14px;background:#f6f6f0}.p{padding:5px;border:4.5px dotted #36c}.q{margin-top:4px;border-width:7.5px 6px 9px 2px;border-style:double groove ridge double;border-color:#c33 #393 #339 #963}.r{height:16px;margin-top:4px;border-width:3.25px 1.5px 5px 4px;border-style:inset outset outset inset;border-color:#888 #4a7 #a47 #47a}.t{width:150px;height:24px;margin-top:4px;border-width:3px 1.5px 6.5px 5px;border-style:dotted groove double ridge;border-color:rgba(200,0,0,.6) #06c #0a0 rgba(0,0,0,.5)}"};
+            "body{background:#fff;color:#123;font-family:sans-serif;font-size:15px}.o{padding:7.5px;overflow:hidden;border-radius:16px 6px 22px 10px/12px 8px 18px 14px;background:#f6f6f0}.p{padding:5px;border:4.5px dotted #36c}.q{margin-top:4px;border-width:7.5px 6px 9px 2px;border-style:double groove ridge double;border-color:#c33 #393 #339 #963}.r{height:16px;margin-top:4px;border-width:3.25px 1.5px 5px 4px;border-style:inset outset outset inset;border-color:#888 #4a7 #a47 #47a}.t{width:150px;height:24px;margin-top:4px;border-width:3px 1.5px 6.5px 5px;border-style:dotted groove double ridge;border-color:rgba(200,0,0,.6) #06c #0a0 rgba(0,0,0,.5)}",
+            /* doble, groove, ridge, inset y outset con radios por esquina y elipticos (T4.4, tercer paso), con texto dentro y bajo un recorte redondeado */
+            "body{background:#fff;color:#123;font-family:sans-serif;font-size:15px}.o{padding:7.5px;overflow:hidden;border-radius:16px 6px 22px 10px/12px 8px 18px 14px;background:#f6f6f0}.p{padding:5px;border:7.5px double #36c;border-radius:14px}.q{margin-top:4px;border-width:7.5px 6px 9px 2px;border-style:double groove ridge double;border-color:#c33 #393 #339 #963;border-radius:20px 4px 12px 9px/10px 14px 6px 16px}.r{height:16px;margin-top:4px;border-width:3.25px 1.5px 5px 4px;border-style:inset outset outset inset;border-color:#888 #4a7 #a47 #47a;border-radius:9px}.t{width:150px;height:24px;margin-top:4px;border-width:8px 1.5px 6.5px 5px;border-style:groove solid ridge outset;border-color:rgba(200,0,0,.6) #06c #0a0 rgba(0,0,0,.5);border-radius:2px 24px}"};
         aether_surface_t fast=NULL,reference=NULL;OK(aether_surface_create(320,200,&fast));OK(aether_surface_create_scaled(320,200,6,&reference)); /* x1 y x1,5 */
         aether_surface_t targets[2];targets[0]=fast;targets[1]=reference;
         CHECK(aether_surface_render_with_text(fast,a.list,host,4,NULL)==AETHER_ERROR_INVALID_ARGUMENT);
@@ -295,13 +297,13 @@ int main(int argc,char** argv) {
                 int bw=0,bh=0;unsigned char* by_pixels=frame(targets[t],&bw,&bh);
                 CHECK(aw==bw&&ah==bh&&ra.glyphs==rb.glyphs&&ra.degraded==rb.degraded&&ra.dropped==rb.dropped&&ra.dropped==0);
                 CHECK(memcmp(by_spans,by_pixels,(size_t)aw*(size_t)ah*4)==0);
-                if(i==4||i==5)CHECK(ra.degraded==0); /* radios por esquina y estilos de borde: nada aproximado */
+                if(i>=4)CHECK(ra.degraded==0); /* radios por esquina y estilos de borde, rectos o con radios: nada aproximado */
                 CHECK(ra.glyphs>20&&ink(by_spans,aw,ah,0,0,(float)aw,(float)ah)>0); /* se pinto de verdad */
                 free(by_spans);free(by_pixels);++compared;
             }
             release(&q);
         }
-        CHECK(compared==12);
+        CHECK(compared==14);
         OK(aether_surface_destroy(fast));OK(aether_surface_destroy(reference));
     }
     /* --- Lineas colocadas conservadas entre cuadros (T2.3) -------------------

@@ -50,6 +50,7 @@ inline constexpr resolved::BackendCapabilities cpu_capabilities=[]{
  c.non_uniform_strokes=true;        // T4.2, cuarto paso: trazos
  c.rounded_borders=true;            // T4.2, quinto paso: bordes por lado solidos con radios
  c.rounded_dashed_borders=true;     // T4.2, octavo paso: lados discontinuos con radios
+ c.rounded_layered_borders=true;    // T4.4, tercer paso: doble, groove, ridge, inset y outset con radios
  c.rounded_shadows=true;            // T4.2, septimo paso: sombras exteriores con radios
  c.nested_rounded_clips=true;       // T4.7, primer paso: recortes redondeados anidados
  c.borders_in_rounded_clip=true;    // T4.7, primer paso: bordes bajo recorte redondeado
@@ -1123,7 +1124,8 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      // de arco sobre el contorno redondeado (rounded_dash.h).
      if(!caps.rounded_borders || !caps.rounded_shapes)return refuse(Refusal::border_radii);
      for(const auto& side:group->sides)if(side.present && side.style!=AETHER_BORDER_STYLE_SOLID &&
-        !(side.style==AETHER_BORDER_STYLE_DASHED && caps.rounded_dashed_borders))return refuse(Refusal::border_radii);
+        !(side.style==AETHER_BORDER_STYLE_DASHED && caps.rounded_dashed_borders) &&
+        !(border_math::layered(side.style) && caps.rounded_layered_borders))return refuse(Refusal::border_radii);
      if(!radii_fit(corners_of(group->outer_radii),o.r-o.l,o.b-o.t))return refuse(Refusal::border_radii);
      if(!empty(in) && !radii_fit(corners_of(group->inner_radii),in.r-in.l,in.b-in.t))return refuse(Refusal::border_radii);
     }
@@ -2078,9 +2080,12 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
            border_math::dash(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y)))continue;
         const double a=s.color.a;
         if(s.style!=AETHER_BORDER_STYLE_SOLID && s.style!=AETHER_BORDER_STYLE_DASHED) {
-         // T4.4: punteado, doble, groove, ridge, inset y outset (lados rectos;
-         // con radios se rechazan antes). Cada muestra pinta o no y lleva su tono.
-         const double f=border_math::shade(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y);
+         // T4.4: punteado, doble, groove, ridge, inset y outset. Cada muestra
+         // pinta o no y lleva su tono. Con radios (tercer paso; el punteado con
+         // radios se rechaza antes) el doble y el relieve se parten por
+         // contornos redondeados intermedios (border_math::shade_rounded).
+         const double f=curved?border_math::shade_rounded(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y):
+                               border_math::shade(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y);
          if(!(f>0))continue;
          sums[0]+=std::clamp(double(s.color.b)*f,0.0,1.0)*a;sums[1]+=std::clamp(double(s.color.g)*f,0.0,1.0)*a;
          sums[2]+=std::clamp(double(s.color.r)*f,0.0,1.0)*a;sums[3]+=a;continue;

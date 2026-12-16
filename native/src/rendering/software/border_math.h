@@ -114,6 +114,57 @@ inline double shade(const p::BorderGroup& g,int side,double x,double y) noexcept
  default: return 1;
  }
 }
+// T4.4, tercer paso: con radios, el doble y el relieve parten el anillo por
+// contornos redondeados intermedios, como los navegadores: la caja exterior
+// encogida en cada lado lo que da amount(lado), y cada radio exterior menos lo
+// que encoge el lado que lo acorta, sin bajar de 0 (la regla de CSS que da el
+// contorno interior cuando amount es el grosor entero). Cerrado: en un lado
+// recto, dentro es profundidad >= amount, la misma comparacion que shade(),
+// asi que en el interior de banda (fuera de las cajas de esquina) los dos dan
+// lo mismo.
+template<class Amount>
+inline bool inside_inset(const p::BorderGroup& g,Amount amount,double x,double y) noexcept {
+ const double wt=amount(0),wr=amount(1),wb=amount(2),wl=amount(3);
+ if(!(depth(g,0,x,y)>=wt && depth(g,1,x,y)>=wr && depth(g,2,x,y)>=wb && depth(g,3,x,y)>=wl))return false;
+ const auto& R=g.outer_radii;
+ const double l=double(g.outer.x)+wl,t=double(g.outer.y)+wt,r=double(g.outer.x)+g.outer.width-wr,b=double(g.outer.y)+g.outer.height-wb;
+ const double rx[4]{std::max(0.0,double(R.top_left_x)-wl),std::max(0.0,double(R.top_right_x)-wr),
+                    std::max(0.0,double(R.bottom_right_x)-wr),std::max(0.0,double(R.bottom_left_x)-wl)};
+ const double ry[4]{std::max(0.0,double(R.top_left_y)-wt),std::max(0.0,double(R.top_right_y)-wt),
+                    std::max(0.0,double(R.bottom_right_y)-wb),std::max(0.0,double(R.bottom_left_y)-wb)};
+ const double cx[4]{l+rx[0],r-rx[1],r-rx[2],l+rx[3]},cy[4]{t+ry[0],t+ry[1],b-ry[2],b-ry[3]};
+ const bool box[4]{x<cx[0]&&y<cy[0],x>cx[1]&&y<cy[1],x>cx[2]&&y>cy[2],x<cx[3]&&y>cy[3]};
+ for(int k=0;k<4;++k)if(box[k]) {
+  const double dx=x-cx[k],dy=y-cy[k];
+  if(dx*dx*(ry[k]*ry[k])+dy*dy*(rx[k]*rx[k])>(rx[k]*rx[k])*(ry[k]*ry[k]))return false;
+ }
+ return true;
+}
+// Tono de una muestra del lado `side` en un grupo con radios. El doble pinta
+// fuera del contorno a un tercio y dentro del de dos tercios; groove y ridge
+// oscurecen o aclaran la parte de fuera del contorno a la mitad; inset y outset
+// solo dependen del lado, como en shade(). Los umbrales de grosor son los del
+// lado de la muestra, como en shade().
+inline double shade_rounded(const p::BorderGroup& g,int side,double x,double y) noexcept {
+ const int style=g.sides[side].style;
+ const double t=thickness(g,side);
+ const bool top_left=side==0||side==3;
+ switch(style) {
+ case AETHER_BORDER_STYLE_DOUBLE: {
+  if(!(t>=3))return 1;
+  const auto outer=[&](int s){return thickness(g,s)/3;};
+  const auto inner=[&](int s){const double w=thickness(g,s);return w-w/3;};
+  return !inside_inset(g,outer,x,y)||inside_inset(g,inner,x,y)?1.0:0.0;
+ }
+ case AETHER_BORDER_STYLE_GROOVE: case AETHER_BORDER_STYLE_RIDGE: {
+  if(!(t>=2))return 1;
+  const bool dark=style==AETHER_BORDER_STYLE_GROOVE?top_left:!top_left;
+  const auto half=[&](int s){return thickness(g,s)/2;};
+  return (!inside_inset(g,half,x,y))==dark?.65:1.35;
+ }
+ default: return shade(g,side,x,y);
+ }
+}
 inline bool dash(const p::BorderGroup& g,int side,double x,double y) noexcept {
  const double t=thickness(g,side),length=(side%2==0?g.outer.width:g.outer.height);
  const double n=std::max(1.0,std::floor(length/(6*t)+.5));

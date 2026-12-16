@@ -13,13 +13,22 @@
 //     lado, los puntos del punteado contados, centrados y separados, y los
 //     umbrales (doble de menos de 3 px y groove de menos de 2 px pintan como
 //     solido, byte a byte);
-//  3. que con radios se rechazan con motivo y que bajo un recorte redondeado
-//     se pintan igual por tramos que por oraculo.
+//  3. que bajo un recorte redondeado se pintan igual por tramos que por
+//     oraculo, y que el punteado con radios se rechaza con motivo;
 //  4. (segundo paso) el cobro: dash_band_pixels cuenta exactamente los pixeles
 //     enteros del interior de banda de un lado doble, groove, ridge, inset u
 //     outset (ademas de los discontinuos, que aqui no hay), y
 //     border_edge_pixels el resto del anillo que no es hueco ni banda de un lado
 //     solido o ausente; contado aqui pixel a pixel, por tramos y por oraculo.
+//  5. (tercer paso) doble, groove, ridge, inset y outset con radios por
+//     esquina y elipticos: en 200 grupos al azar, tramos = oraculo = la
+//     referencia, que aqui describe el anillo como la figura exterior menos la
+//     interior (elipses normalizadas), reparte entre los dos lados de cada
+//     esquina del hueco por la profundidad relativa y parte el doble y el
+//     relieve por contornos redondeados intermedios (la caja encogida un tercio,
+//     dos tercios o la mitad de cada grosor, con los radios exteriores menos
+//     eso); y lo que se ve en una esquina circular: el hueco del doble y las
+//     dos mitades del groove siguen la curva.
 #include "../src/rendering/software/software_renderer.h"
 #include "../src/rendering/software/render_kernel.h"
 #include <algorithm>
@@ -62,11 +71,64 @@ std::vector<std::uint8_t> paint(const std::vector<p::Command>& commands, bool re
 // ---- Referencia independiente ------------------------------------------------
 struct Ref {
   double ol, ot, orr, ob, il, it, ir, ib, t[4];
+  // Radios por esquina: arriba a la izquierda, arriba a la derecha, abajo a la
+  // derecha, abajo a la izquierda.
+  double orx[4], ory[4], irx[4], iry[4];
+  bool rounded = false;
   const p::BorderGroup& g;
   explicit Ref(const p::BorderGroup& group) : g(group) {
     ol = g.outer.x; ot = g.outer.y; orr = double(g.outer.x) + g.outer.width; ob = double(g.outer.y) + g.outer.height;
     il = g.inner.x; it = g.inner.y; ir = double(g.inner.x) + g.inner.width; ib = double(g.inner.y) + g.inner.height;
     t[0] = it - ot; t[1] = orr - ir; t[2] = ob - ib; t[3] = il - ol;
+    const auto& o = g.outer_radii; const auto& i = g.inner_radii;
+    const double ox[4]{o.top_left_x, o.top_right_x, o.bottom_right_x, o.bottom_left_x}, oy[4]{o.top_left_y, o.top_right_y, o.bottom_right_y, o.bottom_left_y};
+    const double ix[4]{i.top_left_x, i.top_right_x, i.bottom_right_x, i.bottom_left_x}, iy[4]{i.top_left_y, i.top_right_y, i.bottom_right_y, i.bottom_left_y};
+    for (int k = 0; k < 4; ++k) {
+      orx[k] = ox[k]; ory[k] = oy[k]; irx[k] = ix[k]; iry[k] = iy[k];
+      if (ox[k] != 0 || oy[k] != 0 || ix[k] != 0 || iy[k] != 0) rounded = true;
+    }
+  }
+  // Caja (l,t)-(r,b) con radios por esquina: dentro si esta en la caja y, en la
+  // caja de una esquina con los dos radios, dentro de su elipse.
+  static bool in_round(double l, double t, double r, double b, const double* rx, const double* ry, double x, double y) {
+    if (!(r > l && b > t) || x < l || x > r || y < t || y > b) return false;
+    for (int k = 0; k < 4; ++k) {
+      if (!(rx[k] > 0 && ry[k] > 0)) continue;
+      const bool left = k == 0 || k == 3, top = k < 2;
+      const double cx = left ? l + rx[k] : r - rx[k], cy = top ? t + ry[k] : b - ry[k];
+      if ((left ? x < cx : x > cx) && (top ? y < cy : y > cy)) {
+        const double a = (x - cx) / rx[k], c = (y - cy) / ry[k];
+        if (a * a + c * c > 1) return false;
+      }
+    }
+    return true;
+  }
+  // El contorno a amount[lado] de cada lado: la caja encogida eso y cada radio
+  // exterior menos lo que encoge el lado que lo acorta (horizontal: izquierda o
+  // derecha; vertical: arriba o abajo), sin bajar de 0.
+  bool in_contour(const double* amount, double x, double y) const {
+    const double rx[4]{std::max(0.0, orx[0] - amount[3]), std::max(0.0, orx[1] - amount[1]), std::max(0.0, orx[2] - amount[1]), std::max(0.0, orx[3] - amount[3])};
+    const double ry[4]{std::max(0.0, ory[0] - amount[0]), std::max(0.0, ory[1] - amount[0]), std::max(0.0, ory[2] - amount[2]), std::max(0.0, ory[3] - amount[2])};
+    return in_round(ol + amount[3], ot + amount[0], orr - amount[1], ob - amount[2], rx, ry, x, y);
+  }
+  // Con radios: fuera de la caja interior, como sin radios; dentro, solo en la
+  // caja de una esquina del hueco, el de los dos lados de esa esquina con menor
+  // profundidad relativa (empate: el de indice menor).
+  int owner_rounded(double x, double y) const {
+    if (!(x > il && x < ir && y > it && y < ib)) return owner(x, y);
+    int k = -1;
+    if (x < il + irx[0] && y < it + iry[0]) k = 0;
+    else if (x > ir - irx[1] && y < it + iry[1]) k = 1;
+    else if (x > ir - irx[2] && y > ib - iry[2]) k = 2;
+    else if (x < il + irx[3] && y > ib - iry[3]) k = 3;
+    if (k < 0) return -1;
+    int best = -1; double value = 0;
+    for (int side : {std::min(k, (k + 3) % 4), std::max(k, (k + 3) % 4)}) {
+      if (!(t[side] > 0)) continue;
+      const double v = depth(side, x, y) / t[side];
+      if (best < 0 || v < value) { best = side; value = v; }
+    }
+    return best;
   }
   // Profundidad del punto en cada lado, desde su borde exterior.
   double depth(int side, double x, double y) const {
@@ -103,10 +165,16 @@ struct Ref {
       for (double c : dots(side)) if ((along - c) * (along - c) + (d - w / 2) * (d - w / 2) <= w * w / 4) return 1;
       return 0;
     }
-    if (style == AETHER_BORDER_STYLE_DOUBLE) return w < 3 ? 1 : (d < w / 3 || d >= w - w / 3 ? 1 : 0);
+    if (style == AETHER_BORDER_STYLE_DOUBLE) {
+      if (w < 3) return 1;
+      if (!rounded) return d < w / 3 || d >= w - w / 3 ? 1 : 0;
+      const double outer[4]{t[0] / 3, t[1] / 3, t[2] / 3, t[3] / 3}, inner[4]{t[0] - t[0] / 3, t[1] - t[1] / 3, t[2] - t[2] / 3, t[3] - t[3] / 3};
+      return !in_contour(outer, x, y) || in_contour(inner, x, y) ? 1 : 0;
+    }
     if (style == AETHER_BORDER_STYLE_GROOVE || style == AETHER_BORDER_STYLE_RIDGE) {
       if (w < 2) return 1;
-      const bool outer_half = d < w / 2;
+      const double half[4]{t[0] / 2, t[1] / 2, t[2] / 2, t[3] / 2};
+      const bool outer_half = rounded ? !in_contour(half, x, y) : d < w / 2;
       const bool outer_dark = style == AETHER_BORDER_STYLE_GROOVE ? top_left : !top_left;
       return outer_half == outer_dark ? .65 : 1.35;
     }
@@ -125,8 +193,14 @@ struct Ref {
         for (int sy = 0; sy < 16; ++sy)
           for (int sx = 0; sx < 16; ++sx) {
             const double px = l + (sx + .5) * (r - l) / 16, py = top + (sy + .5) * (bot - top) / 16;
-            if (px >= il && px <= ir && py >= it && py <= ib) continue;
-            const int side = owner(px, py);
+            int side;
+            if (rounded) {
+              if (!in_round(ol, ot, orr, ob, orx, ory, px, py) || in_round(il, it, ir, ib, irx, iry, px, py)) continue;
+              side = owner_rounded(px, py);
+            } else {
+              if (px >= il && px <= ir && py >= it && py <= ib) continue;
+              side = owner(px, py);
+            }
             if (side < 0 || !g.sides[side].present) continue;
             const auto& c = g.sides[side].color;
             double f = 1;
@@ -319,24 +393,98 @@ int main() {
     for (auto& side : solid.sides) side = {true, AETHER_BORDER_STYLE_SOLID, red};
     require(paint({g}, false) == paint({solid}, false), "por debajo del umbral, solido");
   }
-  // 3. Con radios se rechaza; bajo recorte redondeado, tramos = oraculo.
+  // 3. El punteado con radios se rechaza; bajo recorte redondeado, tramos = oraculo.
   {
     auto g = group({20, 20, 120, 80}, 5, 5, 5, 5);
     for (auto& side : g.sides) side = {true, AETHER_BORDER_STYLE_SOLID, red};
-    g.sides[1].style = AETHER_BORDER_STYLE_DOUBLE;
+    g.sides[1].style = AETHER_BORDER_STYLE_DOTTED;
     auto rounded = g;
     rounded.outer_radii = {10, 10, 10, 10, 10, 10, 10, 10}; rounded.inner_radii = {5, 5, 5, 5, 5, 5, 5, 5};
     const auto r = render({rounded}, false, nullptr);
-    require(r.status != s::Status::ok && r.refused == resolved::Refusal::border_radii, "con radios: rechazo por radios");
+    require(r.status != s::Status::ok && r.refused == resolved::Refusal::border_radii, "punteado con radios: rechazo por radios");
+    g.sides[1].style = AETHER_BORDER_STYLE_DOUBLE;
     for (int style : {AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_GROOVE, AETHER_BORDER_STYLE_INSET}) {
       g.sides[0].style = style; g.sides[2].style = AETHER_BORDER_STYLE_OUTSET; g.sides[3].style = AETHER_BORDER_STYLE_RIDGE;
       const std::vector<p::Command> clipped{p::PushClip{{15, 15, 110, 70}, {24, 24, 6, 9, 30, 18, 8, 8}}, g, p::PopClip{}};
       require(paint(clipped, false) == paint(clipped, true), "bajo recorte redondeado: tramos = oraculo");
     }
   }
+  // 5. Con radios (tercer paso): doble, groove, ridge, inset y outset.
+  int rounded_groups = 0; std::uint64_t rounded_painted = 0; int rounded_worst = 0;
+  {
+    const int round_styles[] = {AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_DOUBLE, AETHER_BORDER_STYLE_GROOVE,
+                                AETHER_BORDER_STYLE_RIDGE, AETHER_BORDER_STYLE_INSET, AETHER_BORDER_STYLE_OUTSET};
+    for (int n = 0; n < 200; ++n) {
+      const auto coord = [&](float scale) { return n % 2 == 0 ? u(rng) * scale : std::floor(u(rng) * scale * 8) / 8; };
+      const p::Rect outer{coord(50) - 8, coord(30) - 8, 30 + coord(140), 30 + coord(100)};
+      double t[4];
+      for (double& v : t) v = u(rng) < .1f ? 0 : (u(rng) < .25f ? u(rng) * 3.2 : (n % 2 == 0 ? u(rng) * 14 : std::floor(u(rng) * 112) / 8));
+      if (t[1] + t[3] >= outer.width - 1 || t[0] + t[2] >= outer.height - 1) continue;
+      auto g = group(outer, t[0], t[1], t[2], t[3]);
+      for (auto& side : g.sides)
+        side = {u(rng) < .9f, round_styles[std::size_t(u(rng) * 6) % 6], {u(rng), u(rng), u(rng), u(rng) < .5f ? 1.f : .3f + u(rng) * .7f}};
+      // Radios por esquina: a veces 0, a veces circulares, a veces elipticos;
+      // cada uno por debajo de la mitad del lado, asi que caben.
+      float rx[4], ry[4];
+      for (int k = 0; k < 4; ++k) {
+        const float pick = u(rng);
+        rx[k] = pick < .15f ? 0 : u(rng) * outer.width * .49f;
+        ry[k] = pick < .15f ? 0 : pick < .55f ? std::min(rx[k], outer.height * .49f) : u(rng) * outer.height * .49f;
+      }
+      auto& o = g.outer_radii;
+      o.top_left_x = rx[0]; o.top_left_y = ry[0]; o.top_right_x = rx[1]; o.top_right_y = ry[1];
+      o.bottom_right_x = rx[2]; o.bottom_right_y = ry[2]; o.bottom_left_x = rx[3]; o.bottom_left_y = ry[3];
+      // Radios interiores por la regla de CSS: el exterior menos el grosor del
+      // lado que lo acorta, sin bajar de 0.
+      const auto less = [](float r, double w) { return float(std::max(0.0, double(r) - w)); };
+      auto& i = g.inner_radii;
+      i.top_left_x = less(rx[0], t[3]); i.top_left_y = less(ry[0], t[0]); i.top_right_x = less(rx[1], t[1]); i.top_right_y = less(ry[1], t[0]);
+      i.bottom_right_x = less(rx[2], t[1]); i.bottom_right_y = less(ry[2], t[2]); i.bottom_left_x = less(rx[3], t[3]); i.bottom_left_y = less(ry[3], t[2]);
+      if (const auto r = render({g}, false, nullptr); r.status != s::Status::ok) {
+        std::fprintf(stderr, "FAIL grupo redondeado %d rechazado (%s)\n", n, resolved::refusal_name(r.refused));
+        ++failures; continue;
+      }
+      const auto spans = paint({g}, false), oracle = paint({g}, true), ref = Ref(g).frame();
+      require(spans == oracle, "con radios: tramos = oraculo");
+      int worst_here = 0;
+      for (std::size_t k = 0; k < ref.size(); ++k) worst_here = std::max(worst_here, std::abs(int(ref[k]) - int(oracle[k])));
+      if (worst_here) std::fprintf(stderr, "  grupo redondeado %d: diferencia maxima %d con la referencia\n", n, worst_here);
+      rounded_worst = std::max(rounded_worst, worst_here);
+      for (std::size_t k = 3; k < ref.size(); k += 4) if (oracle[k]) ++rounded_painted;
+      ++rounded_groups;
+    }
+    require(rounded_groups > 150, "con radios: grupos suficientes");
+    require(rounded_worst == 0, "con radios: la referencia da los mismos bytes");
+  }
+  // 5b. Esquina circular de radio 30 en un doble de 9 px: centro de la esquina en
+  // (50, 50); por la diagonal, de 30 a 27 pinta, de 27 a 24 es hueco y de 24 a 21
+  // pinta (los contornos a un tercio y dos tercios son circulos concentricos).
+  {
+    auto g = group({20, 20, 120, 100}, 9, 9, 9, 9);
+    for (auto& side : g.sides) side = {true, AETHER_BORDER_STYLE_DOUBLE, red};
+    g.outer_radii.top_left_x = g.outer_radii.top_left_y = 30;
+    g.inner_radii.top_left_x = g.inner_radii.top_left_y = 21;
+    const auto f = paint({g}, false);
+    require(shaded(at(f, 29, 29), red, 1), "doble con radio: tercio exterior lleno en la curva");
+    require(at(f, 31, 31)[3] == 0, "doble con radio: hueco central en la curva");
+    require(shaded(at(f, 34, 34), red, 1), "doble con radio: tercio interior lleno en la curva");
+    require(f == paint({g}, true), "doble con radio: tramos = oraculo");
+  }
+  // 5c. Groove y ridge de 8 px con radio 24: centro en (44, 44), mitad exterior de
+  // 24 a 20 y mitad interior de 20 a 16.
+  for (int style : {AETHER_BORDER_STYLE_GROOVE, AETHER_BORDER_STYLE_RIDGE}) {
+    auto g = group({20, 20, 120, 100}, 8, 8, 8, 8);
+    for (auto& side : g.sides) side = {true, style, red};
+    g.outer_radii.top_left_x = g.outer_radii.top_left_y = 24;
+    g.inner_radii.top_left_x = g.inner_radii.top_left_y = 16;
+    const auto f = paint({g}, false);
+    const double outer = style == AETHER_BORDER_STYLE_GROOVE ? .65 : 1.35, inner = style == AETHER_BORDER_STYLE_GROOVE ? 1.35 : .65;
+    require(shaded(at(f, 28, 28), red, outer), "relieve con radio: mitad exterior en la curva");
+    require(shaded(at(f, 31, 31), red, inner), "relieve con radio: mitad interior en la curva");
+  }
   if (failures) return 1;
-  std::printf("estilos de borde: %d grupos al azar (%llu pixeles, %llu pintados), tramos = oraculo = referencia; %llu pixeles de banda resueltos sin muestrear (punteado: %llu de %llu); doble, groove, ridge, inset, outset, punteado y umbrales comprobados\n",
+  std::printf("estilos de borde: %d grupos al azar (%llu pixeles, %llu pintados), tramos = oraculo = referencia; %llu pixeles de banda resueltos sin muestrear (punteado: %llu de %llu); con radios: %d grupos al azar (%llu pixeles pintados), tramos = oraculo = referencia; doble, groove, ridge, inset, outset, punteado y umbrales comprobados\n",
               groups, (unsigned long long)pixels, (unsigned long long)painted_pixels, (unsigned long long)band_total,
-              (unsigned long long)dotted_resolved, (unsigned long long)dotted_band);
+              (unsigned long long)dotted_resolved, (unsigned long long)dotted_band, rounded_groups, (unsigned long long)rounded_painted);
   return 0;
 }

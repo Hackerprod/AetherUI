@@ -3,6 +3,7 @@
 #include "aether/rendering/preparation/public_geometry.hpp"
 #include "../text/shaped_run.h"
 #include "../text/glyph_mask_a8.h"
+#include "../software/border_math.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -305,7 +306,8 @@ bool rounded_group_paintable(const p::BorderGroup& g) noexcept {
  const auto caps=software::capabilities();
  if(!caps.rounded_borders||!caps.rounded_shapes)return false;
  for(const auto& side:g.sides)if(side.present&&side.style!=AETHER_BORDER_STYLE_SOLID&&
-  !(side.style==AETHER_BORDER_STYLE_DASHED&&caps.rounded_dashed_borders))return false;
+  !(side.style==AETHER_BORDER_STYLE_DASHED&&caps.rounded_dashed_borders)&&
+  !(software::border_math::layered(side.style)&&caps.rounded_layered_borders))return false;
  return exact_uneven(g.outer_radii,g.outer,true)&&(g.inner.width<=0||g.inner.height<=0||exact_uneven(g.inner_radii,g.inner,true));
 }
 // Borde general -> un relleno recto por lado (pierde ingletes y discontinuo).
