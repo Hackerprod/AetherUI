@@ -30,7 +30,7 @@ inline bool quad(const std::array<Point,4>& q,double x,double y) noexcept {
  for(unsigned i=0;i<4;++i)if(edge(q[i],q[(i+1)%4],x,y)<0)return false;
  return true;
 }
-inline double thickness(const p::BorderGroup& g,int side) noexcept {
+AETHER_KERNEL_INLINE double thickness(const p::BorderGroup& g,int side) noexcept {
  const auto o=g.outer,i=g.inner;
  switch(side){case 0:return double(i.y)-o.y;case 1:return double(o.x)+o.width-i.x-i.width;case 2:return double(o.y)+o.height-i.y-i.height;default:return double(i.x)-o.x;}
 }

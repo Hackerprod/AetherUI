@@ -595,6 +595,60 @@ int main() {
     std::printf("coste de bordes por lado: %d grupos, %llu pixeles de banda y %llu de hueco contados uno a uno, %llu muestras del lado esperado\n",
                 cases, (unsigned long long)band_total, (unsigned long long)hole_total, (unsigned long long)samples);
   }
+  // 10. Atajo de corners_area (T4.4, septimo paso): pixeles enteros dentro o
+  // enteros fuera sin las 256 muestras. Igual bit a bit que contar las 256
+  // muestras con corner_inside, en figuras con posiciones de 1/8, radios
+  // grandes, pequenos, nulos y muy alargados, y con recortes parciales.
+  {
+    namespace k = s::render_kernel;
+    std::mt19937 rng10(20261216);
+    std::uniform_real_distribution<double> v(0, 1);
+    long pixels = 0, whole = 0, none = 0, partial = 0;
+    int mismatches = 0;
+    for (int n = 0; n < 300; ++n) {
+      const double l = std::floor(v(rng10) * 160) / 8, t = std::floor(v(rng10) * 160) / 8;
+      const double w = 2 + std::floor(v(rng10) * 480) / 8, h = 2 + std::floor(v(rng10) * 480) / 8;
+      p::Radii q{};
+      for (float* r : {&q.top_left_x, &q.top_left_y, &q.top_right_x, &q.top_right_y, &q.bottom_right_x, &q.bottom_right_y, &q.bottom_left_x, &q.bottom_left_y}) {
+        const double pick = v(rng10);
+        *r = pick < .15 ? 0.f : pick < .3 ? float(v(rng10) * 2) : float(v(rng10) * 40);
+      }
+      fit(q, float(w), float(h));
+      const k::Corners c = k::corners_of(q);
+      const k::Rect original{l, t, l + w, t + h};
+      // Recorte: la figura entera o una parte con bordes fraccionarios.
+      k::Rect clipped = original;
+      if (n % 3 == 1) clipped = k::intersect(original, {l + w / 3 + .375, t + h / 4 + .125, l + w - 1.625, t + h - .5});
+      for (int y = int(std::floor(t)) - 1; y <= int(std::ceil(t + h)); ++y)
+        for (int x = int(std::floor(l)) - 1; x <= int(std::ceil(l + w)); ++x) {
+          std::uint64_t got_sampled = 0, want_sampled = 0;
+          const double got = k::corners_area(clipped, original, c, x, y, got_sampled);
+          // Referencia: el bucle de 256 muestras sin atajos.
+          double want;
+          const auto b = k::intersect(clipped, {double(x), double(y), double(x) + 1, double(y) + 1});
+          if (k::empty(b)) want = 0;
+          else if (k::outside_corners(b, original, c)) want = (b.r - b.l) * (b.b - b.t);
+          else {
+            ++want_sampled;
+            unsigned inside = 0;
+            for (int sy = 0; sy < 16; ++sy) for (int sx = 0; sx < 16; ++sx) {
+              const double px = b.l + (sx + .5) * (b.r - b.l) / 16, py = b.t + (sy + .5) * (b.b - b.t) / 16;
+              if (k::corner_inside(original, c, px, py)) ++inside;
+            }
+            want = (b.r - b.l) * (b.b - b.t) * inside / 256;
+            if (inside == 256) ++whole; else if (inside == 0) ++none; else ++partial;
+          }
+          ++pixels;
+          if (got != want || got_sampled != want_sampled) {
+            if (mismatches++ < 5) std::fprintf(stderr, "FAIL corners_area figura %d pixel %d,%d: %.17g frente a %.17g\n", n, x, y, got, want);
+          }
+        }
+    }
+    require(mismatches == 0, "corners_area con atajo igual al bucle de 256 muestras");
+    require(whole > 1000 && none > 1000 && partial > 1000, "hay pixeles de caja de esquina enteros dentro, enteros fuera y parciales");
+    std::printf("corners_area: %ld pixeles iguales al bucle; en cajas de esquina %ld enteros dentro, %ld enteros fuera, %ld parciales\n",
+                pixels, whole, none, partial);
+  }
   if (failures) { std::fprintf(stderr, "%d fallos\n", failures); return 1; }
   std::printf("ok relleno eliptico\n");
   return 0;

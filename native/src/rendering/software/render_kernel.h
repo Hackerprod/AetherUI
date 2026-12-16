@@ -157,13 +157,44 @@ inline bool radii_fit(const Corners& c,double w,double h) noexcept {
  const double slack=1+1e-5;
  return !(c.x[0]+c.x[1]>w*slack || c.x[3]+c.x[2]>w*slack || c.y[0]+c.y[3]>h*slack || c.y[1]+c.y[2]>h*slack);
 }
+// Lo que corner_inside prueba para la esquina k: el punto esta en su caja y
+// fuera de su elipse. Mismas operaciones, en el mismo orden.
+inline bool corner_cut(Rect o,const Corners& c,int k,double px,double py) noexcept {
+ switch(k) {
+  case 0: return px<o.l+c.x[0] && py<o.t+c.y[0] && !in_ellipse(px-(o.l+c.x[0]),py-(o.t+c.y[0]),c.x[0],c.y[0]);
+  case 1: return px>o.r-c.x[1] && py<o.t+c.y[1] && !in_ellipse(px-(o.r-c.x[1]),py-(o.t+c.y[1]),c.x[1],c.y[1]);
+  case 2: return px>o.r-c.x[2] && py>o.b-c.y[2] && !in_ellipse(px-(o.r-c.x[2]),py-(o.b-c.y[2]),c.x[2],c.y[2]);
+  default: return px<o.l+c.x[3] && py>o.b-c.y[3] && !in_ellipse(px-(o.l+c.x[3]),py-(o.b-c.y[3]),c.x[3],c.y[3]);
+ }
+}
 inline double corners_area(Rect clipped,Rect original,const Corners& c,int x,int y,std::uint64_t& sampled) noexcept {
  const auto b=intersect(clipped,{double(x),double(y),double(x)+1,double(y)+1});
  if(empty(b)) return 0;
  if(outside_corners(b,original,c)) return (b.r-b.l)*(b.b-b.t);
  ++sampled;
  unsigned inside=0;
- for(int sy=0;sy<16;++sy) for(int sx=0;sx<16;++sx) {
+ // T4.4, septimo paso: pixel entero dentro o entero fuera sin las 256
+ // muestras. Las coordenadas de las muestras crecen con sx y sy (suma y
+ // producto redondeados son monotonos; /16 es exacto), y dentro de la caja de
+ // la esquina k el valor de in_ellipse crece al alejarse del centro de la
+ // elipse, que es acercarse al vertice. Por eso: (a) si la muestra extrema mas
+ // cercana al vertice k no queda cortada, ninguna lo queda por k (o esta fuera
+ // de la caja o su valor es menor); (b) si la muestra extrema mas lejana del
+ // vertice k queda cortada, todas estan en la caja de k (sus coordenadas estan
+ // aun mas hacia el vertice) y con valor mayor, asi que todas quedan cortadas.
+ // Con (a) en las cuatro esquinas el conteo es 256; con (b) en una, 0. Mismo
+ // resultado que el bucle, bit a bit.
+ const double x0=b.l+(0+.5)*(b.r-b.l)/16,x1=b.l+(15+.5)*(b.r-b.l)/16;
+ const double y0=b.t+(0+.5)*(b.b-b.t)/16,y1=b.t+(15+.5)*(b.b-b.t)/16;
+ const double near_x[4]{x0,x1,x1,x0},near_y[4]{y0,y0,y1,y1},far_x[4]{x1,x0,x0,x1},far_y[4]{y1,y1,y0,y0};
+ bool whole=true,none=false;
+ for(int k=0;k<4;++k) {
+  if(corner_cut(original,c,k,near_x[k],near_y[k]))whole=false;
+  if(corner_cut(original,c,k,far_x[k],far_y[k]))none=true;
+ }
+ if(none) inside=0;
+ else if(whole) inside=256;
+ else for(int sy=0;sy<16;++sy) for(int sx=0;sx<16;++sx) {
   const double px=b.l+(sx+.5)*(b.r-b.l)/16;
   const double py=b.t+(sy+.5)*(b.b-b.t)/16;
   if(corner_inside(original,c,px,py)) ++inside;
