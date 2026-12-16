@@ -8,6 +8,7 @@
 namespace aether::rendering::general {
 namespace {
 constexpr std::size_t max_faces = 64;
+constexpr std::uint32_t space_mark = 0xFFFFFFFFu; // escritura de un espacio: corta el tramo de kerning
 std::string lower(std::string_view s) {
  std::string out;out.reserve(s.size());
  for(unsigned char c:s)out.push_back(char(c>='A'&&c<='Z'?c+32:c));
@@ -62,6 +63,12 @@ TextHost::AddStatus TextHost::add_font(std::string_view family,int weight,std::v
  entry->face=std::move(validated);entry->map=std::get<std::shared_ptr<const tt::UnicodeMap>>(map);
  entry->vertical=std::get<tt::FontVerticalMetrics>(vertical);
  if(!entry->vertical.units_per_em)return AddStatus::unsupported;
+ if(auto tables=tt::read_font_metrics(entry->source->byte_view());std::holds_alternative<tt::FontMetrics>(tables)) {
+  entry->tables=std::get<tt::FontMetrics>(tables);entry->has_tables=true;
+  // Altura x declarada en OS/2 (version >= 2), como Chrome y Firefox; sin ella,
+  // la caja del glifo 'x' (lo de siempre).
+  if(entry->tables.has_x_height)entry->x_height_units=double(entry->tables.x_height);
+ }
  faces_.push_back(std::move(entry));
  lines_.clear(); // otra cara puede cambiar la seleccion y el respaldo
  generation_=next_generation();
@@ -127,8 +134,20 @@ const TextHost::GlyphInfo& TextHost::glyph(Face& f,std::uint16_t id) {
  }
  return f.glyphs.emplace(id,std::move(info)).first->second;
 }
+void TextHost::set_kerning(bool on) noexcept {
+ if(kerning_==on)return;
+ kerning_=on;
+ lines_.clear(); // las lineas colocadas dependen de los avances
+ generation_=next_generation();
+}
+const tt::Kerning* TextHost::kerning_of(Face& f) noexcept {
+ if(!f.kerning_read){f.kerning_read=true;f.kerning=tt::Kerning::read(f.source->byte_view());}
+ return f.kerning&&!f.kerning->empty()?f.kerning.get():nullptr;
+}
 TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_px) {
  Line line;line.glyphs.reserve(utf8.size());
+ std::vector<std::uint32_t> scripts; // escritura de cada glifo, solo con kerning
+ if(kerning_)scripts.reserve(utf8.size());
  for(std::size_t i=0;i<utf8.size();) {
   const auto cluster=std::uint32_t(i);
   std::uint32_t cp=decode_utf8(utf8,i);
@@ -149,8 +168,38 @@ TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_p
   const double advance=double(info->advance)*size_px/double(face->vertical.units_per_em);
   line.glyphs.push_back({face,std::uint16_t(missing?0:id-1),cluster,advance,info->drawable});
   line.width+=advance;
+  if(kerning_)scripts.push_back(cp==' '||cp==0x00A0?space_mark:tt::Kerning::script_of(cp));
  }
+ if(kerning_&&line.glyphs.size()>=2)apply_kerning(line,scripts,size_px);
  return line;
+}
+void TextHost::apply_kerning(Line& line,std::vector<std::uint32_t>& scripts,double size_px) {
+ // Lo comun (cifras, signos) toma la escritura del tramo: la anterior, o la
+ // siguiente al principio de la linea. Los espacios cortan el tramo y no se
+ // ajustan: el motor mide cada palabra por separado y suma los espacios, asi
+ // que un par con espacio haria que la linea pintada no midiera lo medido.
+ std::uint32_t last=0;
+ for(auto& s:scripts){if(s==space_mark)continue;if(s)last=s;else s=last;}
+ last=0;
+ for(auto it=scripts.rbegin();it!=scripts.rend();++it){if(*it==space_mark)continue;if(*it)last=*it;else *it=last;}
+ std::vector<std::uint16_t> ids;std::vector<std::int32_t> delta;
+ for(std::size_t begin=0;begin<line.glyphs.size();) {
+  std::size_t end=begin+1;
+  Face* face=line.glyphs[begin].face;
+  if(scripts[begin]!=space_mark)
+   while(end<line.glyphs.size()&&line.glyphs[end].face==face&&scripts[end]==scripts[begin])++end;
+  if(end-begin>=2) if(const auto* k=kerning_of(*face)) {
+   ids.clear();delta.assign(end-begin,0);
+   for(std::size_t g=begin;g<end;++g)ids.push_back(line.glyphs[g].glyph);
+   k->apply(ids,scripts[begin],delta);
+   const double scale=size_px/double(face->vertical.units_per_em);
+   for(std::size_t g=begin;g<end;++g) if(delta[g-begin]) {
+    const double d=double(delta[g-begin])*scale;
+    line.glyphs[g].advance+=d;line.width+=d;
+   }
+  }
+  begin=end;
+ }
 }
 std::shared_ptr<const text::FontInstance> TextHost::instance(Face& f,std::int32_t size_26_6) {
  if(const auto it=f.instances.find(size_26_6);it!=f.instances.end()){it->second.used=frame_;return it->second.font;}

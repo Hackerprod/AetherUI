@@ -8,6 +8,8 @@
 #include "../text/truetype_cmap.h"
 #include "../text/truetype_raster.h"
 #include "../text/real_font_metrics.h"
+#include "../text/font_tables.h"
+#include "../text/font_kerning.h"
 #include "../text/shaped_run.h"
 #include "pointer_set.h"
 #include <cstdint>
@@ -40,6 +42,14 @@ public:
   std::unordered_map<std::int32_t,CachedInstance> instances; // por size_26_6
   std::unordered_map<std::uint64_t,CachedMask> masks;
   double x_height_units{-1};
+  // Tablas completas (head, hhea, OS/2, post) de T3.2. Si no se pueden leer,
+  // la cara sigue valiendo con `vertical` y has_tables=false; las decoraciones
+  // usan entonces la posicion y el grosor de reserva.
+  tt::FontMetrics tables{};
+  bool has_tables{};
+  // Kerning de la cara (T3.4), leido la primera vez que hace falta.
+  std::shared_ptr<const tt::Kerning> kerning;
+  bool kerning_read{};
  };
  struct LineMetrics { double ascent{}, descent{}, gap{}; double natural()const noexcept{return ascent+descent+gap;} };
  struct ShapedGlyph { Face* face{}; std::uint16_t glyph{}; std::uint32_t cluster{}; double advance{}; bool drawable{}; };
@@ -57,7 +67,15 @@ public:
  Face* select(std::string_view family_list,int weight) noexcept;
  static LineMetrics line_metrics(const Face&,double size_px) noexcept;
  // Avances sin redondear, en px. `spacing` (letter-spacing) NO se incluye.
+ // Con kerning activo, el ajuste de cada par va sumado al avance del primer
+ // glifo (y al del segundo lo que GPOS le asigne), asi que medir y pintar con
+ // la misma linea da el mismo ancho.
  Line shape(std::string_view utf8,Face& primary,double size_px);
+ // Kerning entre pares (T3.4). Desactivado por defecto: el layout del motor
+ // solo mide igual que se pinta cuando usa este host para medir (roadmap,
+ // regla de la fase 3). Cambiarlo cambia la generacion y vacia las lineas.
+ void set_kerning(bool on) noexcept;
+ bool kerning()const noexcept{return kerning_;}
  std::shared_ptr<const text::FontInstance> instance(Face&,std::int32_t size_26_6);
  // Mascara A8 del glifo en la fase horizontal dada (0..63); nullptr si el
  // rasterizador la rechaza. phase_y es siempre 0 (linea base en pixel entero).
@@ -107,6 +125,9 @@ private:
  std::size_t mask_limit_{default_mask_byte_limit},instance_limit_{default_instance_limit};
  std::uint64_t evictions_{};
  std::uint64_t generation_{next_generation()};
+ bool kerning_{};
+ const tt::Kerning* kerning_of(Face&) noexcept;
+ void apply_kerning(Line&,std::vector<std::uint32_t>& scripts,double size_px);
  static std::uint64_t next_generation() noexcept;
  void evict() ;
  struct LineHash { using is_transparent=void; std::size_t operator()(std::string_view k)const noexcept{return std::hash<std::string_view>{}(k);} };

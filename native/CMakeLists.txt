@@ -772,6 +772,42 @@ if(AETHERUI_BUILD_TESTS)
     add_test(NAME aether.text-host-cache COMMAND aether_text_host_cache_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf")
 
+    # T3.2: metricas completas de la fuente (OS/2, post, hhea) y geometria de decoraciones.
+    add_executable(aether_font_tables_test tests/test_font_tables.cpp
+        src/rendering/text/real_font_metrics.cpp)
+    target_include_directories(aether_font_tables_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_font_tables_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_font_tables_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    else()
+        target_compile_options(aether_font_tables_test PRIVATE /UNDEBUG)
+    endif()
+    set_target_properties(aether_font_tables_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.font-tables COMMAND aether_font_tables_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts")
+
+    # T3.2 y T3.4 en el host de texto: altura x de OS/2, kerning GPOS y kern.
+    add_executable(aether_text_typography_test tests/test_text_typography.cpp
+        src/rendering/general/text_host.cpp
+        src/rendering/text/truetype_outline.cpp
+        src/rendering/text/truetype_cmap.cpp
+        src/rendering/text/truetype_raster.cpp
+        src/rendering/text/real_font_metrics.cpp)
+    target_include_directories(aether_text_typography_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_text_typography_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_text_typography_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    else()
+        target_compile_options(aether_text_typography_test PRIVATE /UNDEBUG)
+    endif()
+    set_target_properties(aether_text_typography_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.text-typography COMMAND aether_text_typography_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts")
+
     # Rasterizado de glifos con aristas activas: mismas mascaras que el nucleo anterior.
     add_executable(aether_glyph_raster_exact_test tests/test_glyph_raster_exact.cpp
         src/rendering/text/truetype_outline.cpp
