@@ -14,7 +14,8 @@
 //     umbrales (doble de menos de 3 px y groove de menos de 2 px pintan como
 //     solido, byte a byte);
 //  3. que bajo un recorte redondeado se pintan igual por tramos que por
-//     oraculo, y que el punteado con radios se rechaza con motivo;
+//     oraculo (el punteado con radios, rechazado hasta el cuarto paso, se
+//     prueba en 6);
 //  4. (segundo paso) el cobro: dash_band_pixels cuenta exactamente los pixeles
 //     enteros del interior de banda de un lado doble, groove, ridge, inset u
 //     outset (ademas de los discontinuos, que aqui no hay), y
@@ -29,6 +30,18 @@
 //     dos tercios o la mitad de cada grosor, con los radios exteriores menos
 //     eso); y lo que se ve en una esquina circular: el hueco del doble y las
 //     dos mitades del groove siguen la curva.
+//  6. (cuarto paso) punteado con radios: en 200 grupos al azar con lados
+//     punteados y radios por esquina, tramos = oraculo, y el oraculo da los
+//     mismos bytes que la referencia en todo pixel sin muestras dudosas. La
+//     referencia coloca los centros por su cuenta: la linea media como
+//     poligonal fina (20000 tramos por esquina) con su longitud, el corte de
+//     cada esquina por biseccion sobre la recta del vertice exterior al
+//     interior, y los centros por interpolacion sobre la poligonal. Una
+//     muestra es dudosa si su distancia a un centro difiere del radio en menos
+//     de 1e-5 (los dos calculos del centro no son identicos bit a bit). Ademas,
+//     en una esquina circular, los puntos siguen la curva y el punto del corte
+//     queda entero; y un lado cuyas dos esquinas son rectas pinta los mismos
+//     bytes que en el mismo grupo sin radios.
 #include "../src/rendering/software/software_renderer.h"
 #include "../src/rendering/software/render_kernel.h"
 #include <algorithm>
@@ -76,6 +89,13 @@ struct Ref {
   double orx[4], ory[4], irx[4], iry[4];
   bool rounded = false;
   const p::BorderGroup& g;
+  // Cuarto paso: centros de los puntos de cada lado punteado que toca una
+  // esquina exterior redondeada (en coordenadas del grupo).
+  struct Pt { double x, y; };
+  std::vector<Pt> rdots[4];
+  bool rdotted[4]{};
+  bool doubtful = false;              // redondeo de n al limite o tramo recto negativo: no se compara
+  mutable std::vector<bool> unsure;   // pixeles con alguna muestra dudosa
   explicit Ref(const p::BorderGroup& group) : g(group) {
     ol = g.outer.x; ot = g.outer.y; orr = double(g.outer.x) + g.outer.width; ob = double(g.outer.y) + g.outer.height;
     il = g.inner.x; it = g.inner.y; ir = double(g.inner.x) + g.inner.width; ib = double(g.inner.y) + g.inner.height;
@@ -87,6 +107,85 @@ struct Ref {
       orx[k] = ox[k]; ory[k] = oy[k]; irx[k] = ix[k]; iry[k] = iy[k];
       if (ox[k] != 0 || oy[k] != 0 || ix[k] != 0 || iy[k] != 0) rounded = true;
     }
+    if (rounded) round_dots();
+  }
+  static bool round_outer(double rx, double ry) { return rx > 0 && ry > 0; }
+  void round_dots() {
+    static constexpr int start[]{0, 1, 3, 0}, end[]{1, 2, 2, 3};
+    const double pi2 = std::acos(-1.0) / 2;
+    for (int s = 0; s < 4; ++s) {
+      if (!g.sides[s].present || g.sides[s].style != AETHER_BORDER_STYLE_DOTTED || !(t[s] > 0)) continue;
+      if (!round_outer(orx[start[s]], ory[start[s]]) && !round_outer(orx[end[s]], ory[end[s]])) continue;
+      rdotted[s] = true;
+      const bool horizontal = s % 2 == 0;
+      const double w = t[s], line = s == 0 ? ot + w / 2 : s == 1 ? orr - w / 2 : s == 2 ? ob - w / 2 : ol + w / 2;
+      // Puntos de la poligonal de la parte de esquina de k, en el sentido del lado.
+      const auto corner = [&](int k, bool at_start, std::vector<Pt>& out) -> double {
+        const bool left = k == 0 || k == 3, top = k < 2;
+        const double sx = left ? -1 : 1, sy = top ? -1 : 1;
+        const double tv = std::max(0.0, t[left ? 3 : 1]), th = std::max(0.0, t[top ? 0 : 2]);
+        const double mrx = orx[k] - tv / 2, mry = ory[k] - th / 2;
+        const double vx = left ? ol : orr, vy = top ? ot : ob;
+        if (!round_outer(orx[k], ory[k])) return horizontal ? (at_start ? ol + w / 2 : orr - w / 2) : (at_start ? ot + w / 2 : ob - w / 2);
+        if (!(mrx > 0 && mry > 0)) return horizontal ? vx - sx * tv / 2 : vy - sy * th / 2;
+        const double cx = vx - sx * orx[k], cy = vy - sy * ory[k];
+        // Corte: recta del vertice exterior al interior, biseccion entre el
+        // vertice medio (s = 1/2) y el punto de la recta mas cercano al centro.
+        double split;
+        if (th == 0 && tv == 0) split = 0;
+        else if (th == 0) split = pi2;
+        else if (tv == 0) split = 0;
+        else {
+          const double dx = -sx * tv, dy = -sy * th;
+          const auto f = [&](double u) { const double a = (vx + u * dx - cx) / mrx, b = (vy + u * dy - cy) / mry; return a * a + b * b; };
+          const double nx = dx / mrx, ny = dy / mry, px = (vx - cx) / mrx, py = (vy - cy) / mry;
+          double lo = .5, hi = -(px * nx + py * ny) / (nx * nx + ny * ny);
+          for (int i = 0; i < 200; ++i) { const double m = (lo + hi) / 2; if (f(m) > 1) lo = m; else hi = m; }
+          const double qx = vx + lo * dx, qy = vy + lo * dy;
+          split = std::atan2(sy * (qy - cy) / mry, sx * (qx - cx) / mrx);
+        }
+        // Del corte al tramo recto (al principio del lado) o al reves (al final).
+        const double from = at_start ? split : (horizontal ? pi2 : 0), to = at_start ? (horizontal ? pi2 : 0) : split;
+        const int N = 20000;
+        for (int i = 0; i <= N; ++i) {
+          const double phi = from + (to - from) * i / N;
+          out.push_back({cx + sx * mrx * std::cos(phi), cy + sy * mry * std::sin(phi)});
+        }
+        return horizontal ? cx : cy;
+      };
+      std::vector<Pt> a, z;
+      const double s0 = corner(start[s], true, a), s1 = corner(end[s], false, z);
+      if (!(s1 >= s0)) { doubtful = true; continue; }
+      std::vector<Pt> path = a;
+      const Pt p0 = horizontal ? Pt{s0, line} : Pt{line, s0}, p1 = horizontal ? Pt{s1, line} : Pt{line, s1};
+      if (path.empty()) path.push_back(p0);
+      if (z.empty()) path.push_back(p1); else path.insert(path.end(), z.begin(), z.end());
+      std::vector<double> len(path.size(), 0);
+      for (std::size_t i = 1; i < path.size(); ++i) len[i] = len[i - 1] + std::hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+      const double S = len.back();
+      if (!(S > 0)) { rdots[s].push_back(path[0]); continue; }
+      const double ratio = S / (2 * w), frac = ratio - std::floor(ratio);
+      if (std::abs(frac - .5) < 1e-6) doubtful = true;
+      const int n = std::max(1, int(std::floor(ratio + .5)));
+      std::size_t j = 1;
+      for (int k = 0; k <= n; ++k) {
+        const double c = S * k / n;
+        while (j + 1 < path.size() && len[j] < c) ++j;
+        const double seg = len[j] - len[j - 1], f = seg > 0 ? std::clamp((c - len[j - 1]) / seg, 0.0, 1.0) : 0;
+        rdots[s].push_back({path[j - 1].x + f * (path[j].x - path[j - 1].x), path[j - 1].y + f * (path[j].y - path[j - 1].y)});
+      }
+    }
+  }
+  // 1 pinta, 0 no, -1 dudosa.
+  int dotted_round(int side, double x, double y) const {
+    const double r = t[side] / 2;
+    bool in = false;
+    for (const auto& c : rdots[side]) {
+      const double d = std::hypot(x - c.x, y - c.y);
+      if (std::abs(d - r) < 1e-5) return -1;
+      if (d < r) in = true;
+    }
+    return in ? 1 : 0;
   }
   // Caja (l,t)-(r,b) con radios por esquina: dentro si esta en la caja y, en la
   // caja de una esquina con los dos radios, dentro de su elipse.
@@ -160,6 +259,7 @@ struct Ref {
     const double w = t[side], d = depth(side, x, y);
     const bool top_left = side == 0 || side == 3;
     if (style == AETHER_BORDER_STYLE_SOLID) return 1;
+    if (style == AETHER_BORDER_STYLE_DOTTED && rdotted[side]) return dotted_round(side, x, y);
     if (style == AETHER_BORDER_STYLE_DOTTED) {
       const double along = side % 2 == 0 ? x - ol : y - ot;
       for (double c : dots(side)) if ((along - c) * (along - c) + (d - w / 2) * (d - w / 2) <= w * w / 4) return 1;
@@ -185,6 +285,7 @@ struct Ref {
   // Los bytes del cuadro con el grupo pintado sobre transparente.
   std::vector<std::uint8_t> frame() const {
     std::vector<std::uint8_t> out(std::size_t(W) * H * 4, 0);
+    unsure.assign(std::size_t(W) * H, false);
     for (int y = 0; y < H; ++y)
       for (int x = 0; x < W; ++x) {
         const double l = std::max(double(x), ol), r = std::min(x + 1.0, orr), top = std::max(double(y), ot), bot = std::min(y + 1.0, ob);
@@ -206,6 +307,7 @@ struct Ref {
             double f = 1;
             if (g.sides[side].style == AETHER_BORDER_STYLE_DASHED) continue;  // no hay discontinuos aqui
             f = factor(side, px, py);
+            if (f < 0) { unsure[std::size_t(y) * W + x] = true; continue; }
             if (!(f > 0)) continue;
             const double a = c.a;
             if (f == 1 && g.sides[side].style == AETHER_BORDER_STYLE_SOLID) { sums[0] += c.b * a; sums[1] += c.g * a; sums[2] += c.r * a; }
@@ -393,15 +495,10 @@ int main() {
     for (auto& side : solid.sides) side = {true, AETHER_BORDER_STYLE_SOLID, red};
     require(paint({g}, false) == paint({solid}, false), "por debajo del umbral, solido");
   }
-  // 3. El punteado con radios se rechaza; bajo recorte redondeado, tramos = oraculo.
+  // 3. Bajo recorte redondeado, tramos = oraculo.
   {
     auto g = group({20, 20, 120, 80}, 5, 5, 5, 5);
     for (auto& side : g.sides) side = {true, AETHER_BORDER_STYLE_SOLID, red};
-    g.sides[1].style = AETHER_BORDER_STYLE_DOTTED;
-    auto rounded = g;
-    rounded.outer_radii = {10, 10, 10, 10, 10, 10, 10, 10}; rounded.inner_radii = {5, 5, 5, 5, 5, 5, 5, 5};
-    const auto r = render({rounded}, false, nullptr);
-    require(r.status != s::Status::ok && r.refused == resolved::Refusal::border_radii, "punteado con radios: rechazo por radios");
     g.sides[1].style = AETHER_BORDER_STYLE_DOUBLE;
     for (int style : {AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_GROOVE, AETHER_BORDER_STYLE_INSET}) {
       g.sides[0].style = style; g.sides[2].style = AETHER_BORDER_STYLE_OUTSET; g.sides[3].style = AETHER_BORDER_STYLE_RIDGE;
@@ -482,9 +579,183 @@ int main() {
     require(shaded(at(f, 28, 28), red, outer), "relieve con radio: mitad exterior en la curva");
     require(shaded(at(f, 31, 31), red, inner), "relieve con radio: mitad interior en la curva");
   }
+  // 6. Punteado con radios (cuarto paso).
+  int dotted_groups = 0, dotted_skipped = 0; std::uint64_t dotted_band_total = 0, dotted_band_unsure = 0, dotted_painted = 0, dotted_unsure = 0, dotted_compared = 0; int dotted_worst = 0;
+  {
+    const int round_styles[] = {AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_DOUBLE,
+                                AETHER_BORDER_STYLE_GROOVE, AETHER_BORDER_STYLE_INSET};
+    for (int n = 0; n < 200; ++n) {
+      const auto coord = [&](float scale) { return n % 2 == 0 ? u(rng) * scale : std::floor(u(rng) * scale * 8) / 8; };
+      const p::Rect outer{coord(50) - 8, coord(30) - 8, 30 + coord(140), 30 + coord(100)};
+      double t[4];
+      for (double& v : t) v = u(rng) < .1f ? 0 : (u(rng) < .2f ? .5 + u(rng) * 2.7 : (n % 2 == 0 ? 1 + u(rng) * 13 : std::floor(8 + u(rng) * 104) / 8));
+      if (t[1] + t[3] >= outer.width - 1 || t[0] + t[2] >= outer.height - 1) continue;
+      auto g = group(outer, t[0], t[1], t[2], t[3]);
+      for (auto& side : g.sides)
+        side = {u(rng) < .92f, round_styles[std::size_t(u(rng) * 6) % 6], {u(rng), u(rng), u(rng), u(rng) < .5f ? 1.f : .3f + u(rng) * .7f}};
+      g.sides[std::size_t(n % 4)] = {true, AETHER_BORDER_STYLE_DOTTED, g.sides[std::size_t(n % 4)].color};
+      // Un lado de grosor 0 sale en float con unas millonesimas: punteado con
+      // radios de menos de 1/64 de pixel se rechaza (como el discontinuo).
+      for (int k = 0; k < 4; ++k) if (t[k] == 0 && g.sides[k].style == AETHER_BORDER_STYLE_DOTTED) g.sides[k].style = AETHER_BORDER_STYLE_SOLID;
+      if (t[n % 4] == 0) t[n % 4] = 2, g = [&] { auto h = group(outer, t[0], t[1], t[2], t[3]); h.sides = g.sides; h.sides[std::size_t(n % 4)].style = AETHER_BORDER_STYLE_DOTTED; return h; }();
+      float rx[4], ry[4];
+      for (int k = 0; k < 4; ++k) {
+        const float pick = u(rng);
+        rx[k] = pick < .15f ? 0 : u(rng) * outer.width * .49f;
+        ry[k] = pick < .15f ? 0 : pick < .55f ? std::min(rx[k], outer.height * .49f) : u(rng) * outer.height * .49f;
+      }
+      if (rx[n % 4] == 0) { rx[n % 4] = outer.width * .3f; ry[n % 4] = outer.height * .25f; }  // al menos una esquina curva
+      auto& o = g.outer_radii;
+      o.top_left_x = rx[0]; o.top_left_y = ry[0]; o.top_right_x = rx[1]; o.top_right_y = ry[1];
+      o.bottom_right_x = rx[2]; o.bottom_right_y = ry[2]; o.bottom_left_x = rx[3]; o.bottom_left_y = ry[3];
+      const auto less = [](float r, double w) { return float(std::max(0.0, double(r) - w)); };
+      auto& i = g.inner_radii;
+      i.top_left_x = less(rx[0], t[3]); i.top_left_y = less(ry[0], t[0]); i.top_right_x = less(rx[1], t[1]); i.top_right_y = less(ry[1], t[0]);
+      i.bottom_right_x = less(rx[2], t[1]); i.bottom_right_y = less(ry[2], t[2]); i.bottom_left_x = less(rx[3], t[3]); i.bottom_left_y = less(ry[3], t[2]);
+      const Ref ref(g);
+      const auto r = render({g}, false, nullptr);
+      if (ref.doubtful) {
+        // Tramo recto negativo: el plan lo rechaza por radios; redondeo de n al
+        // limite: no se compara con la referencia.
+        ++dotted_skipped;
+        if (r.status != s::Status::ok) require(r.refused == resolved::Refusal::border_radii, "punteado con radios: rechazo por radios si las esquinas se pisan");
+        continue;
+      }
+      const auto dump = [&] {
+        std::fprintf(stderr, "    caja %.9g %.9g %.9g %.9g grosores %.9g %.9g %.9g %.9g\n", outer.x, outer.y, outer.width, outer.height, t[0], t[1], t[2], t[3]);
+        for (int k = 0; k < 4; ++k) std::fprintf(stderr, "    lado %d: %d estilo %d; esquina %d: %.9g %.9g\n", k, int(g.sides[k].present), g.sides[k].style, k, rx[k], ry[k]);
+      };
+      if (r.status != s::Status::ok) {
+        std::fprintf(stderr, "FAIL punteado redondeado %d rechazado (%s)\n", n, resolved::refusal_name(r.refused)); dump();
+        ++failures; continue;
+      }
+      const auto spans = paint({g}, false), oracle = paint({g}, true), bytes = ref.frame();
+      require(spans == oracle, "punteado con radios: tramos = oraculo");
+      int worst_here = 0;
+      for (std::size_t k = 0; k < bytes.size(); ++k) {
+        if (ref.unsure[k / 4]) continue;
+        worst_here = std::max(worst_here, std::abs(int(bytes[k]) - int(oracle[k])));
+      }
+      for (std::size_t k = 0; k < ref.unsure.size(); ++k) { if (ref.unsure[k]) ++dotted_unsure; else ++dotted_compared; }
+      if (worst_here) {
+        std::fprintf(stderr, "  punteado redondeado %d: diferencia maxima %d con la referencia\n", n, worst_here); dump();
+        int shown = 0;
+        for (std::size_t k = 0; k < bytes.size() && shown < 6; k += 4)
+          if (!ref.unsure[k / 4] && bytes[k + 3] != oracle[k + 3]) { std::fprintf(stderr, "    pixel %zu %zu: ref %d oraculo %d\n", (k / 4) % W, (k / 4) / W, bytes[k + 3], oracle[k + 3]); ++shown; }
+      }
+      dotted_worst = std::max(dotted_worst, worst_here);
+      {
+        s::rounded_dot::Dots d;
+        s::rounded_dot::make(g, 4096, d);
+        require(r.cost[s::CostKind::dot_centers] == d.evaluations, "punteado con radios: se cobran los centros y las esquinas medias");
+      }
+      {
+        // dash_band_pixels contado aqui: interior de banda fuera de las cajas de
+        // esquina; doble y relieve, enteros; punteado, los pixeles cuyas 256
+        // muestras resuelve el atajo: con radios, ningun centro de la
+        // referencia a menos de t/2 + 1/1024 a lo largo del lado (0) o uno solo
+        // y los extremos de las muestras dentro o fuera de su disco; sin radios,
+        // la regla de la parte 4. Cerca de un umbral el pixel es dudoso.
+        std::uint64_t band = 0, unsure_band = 0;
+        const double bl[] = {ref.ol, ref.orr - ref.orx[1], ref.orr - ref.orx[2], ref.ol}, bt[] = {ref.ot, ref.ot, ref.ob - ref.ory[2], ref.ob - ref.ory[3]};
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+          const double l = x, rr = x + 1.0, tp = y, bb = y + 1.0;
+          if (!(l >= ref.ol && rr <= ref.orr && tp >= ref.ot && bb <= ref.ob)) continue;
+          bool corner = false;
+          for (int k = 0; k < 4; ++k)
+            if (ref.orx[k] > 0 && ref.ory[k] > 0 && l < bl[k] + ref.orx[k] && rr > bl[k] && tp < bt[k] + ref.ory[k] && bb > bt[k]) corner = true;
+          if (corner) continue;
+          int side = -1;
+          if (l >= ref.il && rr <= ref.ir) { if (tp >= ref.ot && bb <= ref.it) side = 0; else if (tp >= ref.ib && bb <= ref.ob) side = 2; }
+          if (side < 0 && tp >= ref.it && bb <= ref.ib) { if (l >= ref.ol && rr <= ref.il) side = 3; else if (l >= ref.ir && rr <= ref.orr) side = 1; }
+          if (side < 0 || !g.sides[side].present) continue;
+          const int style = g.sides[side].style;
+          if (style == AETHER_BORDER_STYLE_DOUBLE || style == AETHER_BORDER_STYLE_GROOVE || style == AETHER_BORDER_STYLE_INSET) { ++band; continue; }
+          if (style != AETHER_BORDER_STYLE_DOTTED) continue;
+          const double x0 = x + .5 / 16, x1 = x + 15.5 / 16, y0 = y + .5 / 16, y1 = y + 15.5 / 16, w = ref.t[side], r2 = w * w / 4;
+          const bool h = side % 2 == 0;
+          const auto decide = [&](double far, double near) {
+            if (std::abs(far - r2) < 1e-6 || std::abs(near - r2) < 1e-6) ++unsure_band;
+            if (far <= r2 || near > r2) ++band;
+          };
+          if (ref.rdotted[side]) {
+            const double a0 = h ? x0 : y0, a1 = h ? x1 : y1, reach = w / 2 + 1.0 / 1024;
+            int found = 0; double cx = 0, cy = 0; bool close = false;
+            for (const auto& c : ref.rdots[side]) {
+              const double along = h ? c.x : c.y;
+              if (std::abs(along - (a0 - reach)) < 1e-6 || std::abs(along - (a1 + reach)) < 1e-6) close = true;
+              if (along >= a0 - reach && along <= a1 + reach) { ++found; cx = c.x; cy = c.y; }
+            }
+            if (close) ++unsure_band;
+            if (found == 0) { ++band; continue; }
+            if (found > 1) continue;
+            const double ea = x0 - cx, eb = x1 - cx, va = y0 - cy, vb = y1 - cy;
+            decide(std::max(ea * ea, eb * eb) + std::max(va * va, vb * vb),
+                   (ea <= 0 && eb >= 0 ? 0 : std::min(ea * ea, eb * eb)) + (va <= 0 && vb >= 0 ? 0 : std::min(va * va, vb * vb)));
+          } else {
+            const double a0 = h ? x0 : y0, a1 = h ? x1 : y1;
+            const double d0 = side == 0 ? y0 - ref.ot : side == 2 ? ref.ob - y1 : side == 3 ? x0 - ref.ol : ref.orr - x1;
+            const double d1 = side == 0 ? y1 - ref.ot : side == 2 ? ref.ob - y0 : side == 3 ? x1 - ref.ol : ref.orr - x0;
+            const double origin = h ? ref.ol : ref.ot;
+            const auto centers = ref.dots(side);
+            const auto nearest = [&](double v) { std::size_t k = 0; for (std::size_t i = 1; i < centers.size(); ++i) if (std::abs(v - centers[i]) <= std::abs(v - centers[k])) k = i; return k; };
+            const std::size_t k0 = nearest(a0 - origin), k1 = nearest(a1 - origin);
+            if (k0 != k1) continue;
+            const double e0 = a0 - origin - centers[k0], e1 = a1 - origin - centers[k0], v0 = d0 - w / 2, v1 = d1 - w / 2;
+            decide(std::max(e0 * e0, e1 * e1) + std::max(v0 * v0, v1 * v1),
+                   (e0 <= 0 && e1 >= 0 ? 0 : std::min(e0 * e0, e1 * e1)) + (v0 <= 0 && v1 >= 0 ? 0 : std::min(v0 * v0, v1 * v1)));
+          }
+        }
+        const auto charged = r.cost[s::CostKind::dash_band_pixels];
+        const auto gap = charged > band ? charged - band : band - charged;
+        if (gap > unsure_band) {
+          std::fprintf(stderr, "  punteado redondeado %d: banda cobrada %llu, contada %llu (%llu dudosos)\n", n, (unsigned long long)charged,
+                       (unsigned long long)band, (unsigned long long)unsure_band);
+          dump();
+        }
+        require(gap <= unsure_band, "punteado con radios: dash_band_pixels = interior de banda resuelto entero, contado aqui");
+        dotted_band_total += charged; dotted_band_unsure += unsure_band;
+      }
+      for (std::size_t k = 3; k < oracle.size(); k += 4) if (oracle[k]) ++dotted_painted;
+      ++dotted_groups;
+    }
+    require(dotted_groups > 150, "punteado con radios: grupos suficientes");
+    require(dotted_worst == 0, "punteado con radios: la referencia da los mismos bytes fuera de los pixeles dudosos");
+    require(dotted_unsure * 1000 < dotted_compared, "punteado con radios: menos de 1 de cada 1000 pixeles dudosos");
+  }
+  // 6b. Esquina circular de radio 30 en un punteado de 6 px (solo arriba a la
+  // izquierda redondeada). Linea media: circulo de radio 27 con centro en
+  // (50, 50). El corte (diagonal) cae en (30.91, 30.91): ahi hay un punto
+  // entero. Lado de arriba: arco de 27 * pi / 4 = 21.21 y recta de 50 a 137,
+  // S = 108.21, n = 9, paso 12.02; el segundo punto, a 12.02 de arco del corte,
+  // en (40.99, 24.55), y entre los dos, en (35.6, 27.2), hueco dentro del anillo.
+  {
+    auto g = group({20, 20, 120, 100}, 6, 6, 6, 6);
+    for (auto& side : g.sides) side = {true, AETHER_BORDER_STYLE_DOTTED, red};
+    auto round = g;
+    round.outer_radii.top_left_x = round.outer_radii.top_left_y = 30;
+    round.inner_radii.top_left_x = round.inner_radii.top_left_y = 24;
+    const auto f = paint({round}, false);
+    require(f == paint({round}, true), "punteado con radio: tramos = oraculo");
+    require(at(f, 30, 30)[3] == 255, "punteado con radio: punto entero en el corte de la esquina");
+    require(at(f, 40, 24)[3] == 255, "punteado con radio: el siguiente punto sigue la curva");
+    require(at(f, 35, 27)[3] == 0, "punteado con radio: hueco entre puntos dentro del anillo");
+    require(at(f, 21, 21)[3] == 0 && at(f, 23, 23)[3] == 0, "punteado con radio: nada en la esquina recta que ya no esta");
+    // Los lados de abajo y de la derecha tienen sus dos esquinas rectas: los
+    // mismos bytes que sin radios (border_math::dot tal cual).
+    const auto straight = paint({g}, false);
+    bool same = true;
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x)
+        if ((y >= 114 && x >= 60) || (x >= 134 && y >= 60))
+          for (int c = 0; c < 4; ++c) same = same && at(f, x, y)[c] == at(straight, x, y)[c];
+    require(same, "punteado con radio: un lado de esquinas rectas pinta como sin radios");
+  }
   if (failures) return 1;
-  std::printf("estilos de borde: %d grupos al azar (%llu pixeles, %llu pintados), tramos = oraculo = referencia; %llu pixeles de banda resueltos sin muestrear (punteado: %llu de %llu); con radios: %d grupos al azar (%llu pixeles pintados), tramos = oraculo = referencia; doble, groove, ridge, inset, outset, punteado y umbrales comprobados\n",
+  std::printf("estilos de borde: %d grupos al azar (%llu pixeles, %llu pintados), tramos = oraculo = referencia; %llu pixeles de banda resueltos sin muestrear (punteado: %llu de %llu); con radios: %d grupos al azar (%llu pixeles pintados), tramos = oraculo = referencia; doble, groove, ridge, inset, outset, punteado y umbrales comprobados; punteado con radios: %d grupos al azar (%d sin comparar), %llu pixeles pintados, %llu pixeles dudosos de %llu, %llu pixeles de banda resueltos sin muestrear (%llu cerca de un umbral)\n",
               groups, (unsigned long long)pixels, (unsigned long long)painted_pixels, (unsigned long long)band_total,
-              (unsigned long long)dotted_resolved, (unsigned long long)dotted_band, rounded_groups, (unsigned long long)rounded_painted);
+              (unsigned long long)dotted_resolved, (unsigned long long)dotted_band, rounded_groups, (unsigned long long)rounded_painted,
+              dotted_groups, dotted_skipped, (unsigned long long)dotted_painted, (unsigned long long)dotted_unsure, (unsigned long long)(dotted_unsure + dotted_compared),
+              (unsigned long long)dotted_band_total, (unsigned long long)dotted_band_unsure);
   return 0;
 }

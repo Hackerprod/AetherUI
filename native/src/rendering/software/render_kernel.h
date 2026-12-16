@@ -5,6 +5,7 @@
 #include "rounded_shadow.h"
 #include "border_math.h"
 #include "rounded_dash.h"
+#include "rounded_dot.h"
 #ifdef AETHER_RESOLVED_SHADOW
 #include "resolved_shadow.h"
 #endif
@@ -51,6 +52,7 @@ inline constexpr resolved::BackendCapabilities cpu_capabilities=[]{
  c.rounded_borders=true;            // T4.2, quinto paso: bordes por lado solidos con radios
  c.rounded_dashed_borders=true;     // T4.2, octavo paso: lados discontinuos con radios
  c.rounded_layered_borders=true;    // T4.4, tercer paso: doble, groove, ridge, inset y outset con radios
+ c.rounded_dotted_borders=true;     // T4.4, cuarto paso: punteado con radios
  c.rounded_shadows=true;            // T4.2, septimo paso: sombras exteriores con radios
  c.nested_rounded_clips=true;       // T4.7, primer paso: recortes redondeados anidados
  c.borders_in_rounded_clip=true;    // T4.7, primer paso: bordes bajo recorte redondeado
@@ -83,7 +85,7 @@ struct Corners { double x[4]{},y[4]{}; };
 // que no mueve sus elementos mientras viva el plan.
 struct CurvedClip { Rect original{}; double radius{}; bool elliptic{}; Corners corners{}; const CurvedClip* outer{}; };
 struct ClipState { Rect bounds; CurvedClip curve; };
-template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; prep::Radii inner_corners{}; bool inner_elliptic{}; bool round_shadow{}; rounded_shadow::Radii shadow_radii{}; rounded_shadow::Radii hole_radii{}; const rounded_dash::Geometry* dash{}; };
+template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; prep::Radii inner_corners{}; bool inner_elliptic{}; bool round_shadow{}; rounded_shadow::Radii shadow_radii{}; rounded_shadow::Radii hole_radii{}; const rounded_dash::Geometry* dash{}; const rounded_dot::Dots* dot_geo{}; };
 inline Rect intersect(Rect a, Rect b) noexcept {
  return {std::max(a.l,b.l),std::max(a.t,b.t),std::min(a.r,b.r),std::min(a.b,b.b)};
 }
@@ -326,6 +328,9 @@ inline constexpr std::uint64_t cpu_cost_factor(CostKind k) noexcept {
   case CostKind::dash_band_pixels: return 16*4;
   case CostKind::shadow_clip_lines: return 16*256;
   case CostKind::shadow_clip_pixels: return 64;
+  // Una biseccion de unos 55 pasos sobre la longitud de arco (cada uno, una
+  // evaluacion de arc como las de dash_arc_pixels, 32 unidades).
+  case CostKind::dot_centers: return 64*32;
   case CostKind::count: break;
  }
  return 1;
@@ -738,9 +743,11 @@ inline int dash_columns(const prep::BorderGroup& g,const rounded_dash::Geometry*
 // su tramo recto. Se cobran como dash_band_pixels en vez de border_edge_pixels.
 // T4.4, segundo paso: tambien el interior de banda de un lado doble, groove,
 // ridge, inset u outset (border_math::layered), que el oraculo resuelve con 16
-// tonos, uno por fila o columna de muestras (esos estilos solo van sin radios).
+// tonos, uno por fila o columna de muestras (con radios tambien, T4.4 tercer
+// paso: fuera de las cajas de esquina el contorno es el de lado recto). Cuarto
+// paso: el punteado con radios cuenta con los discos de rounded_dot.
 inline std::uint64_t dash_band_pixels(const prep::BorderGroup& g,Rect o,Rect in,Rect r,bool curved,const CurvedClip& clip,
-                                      const rounded_dash::Geometry* geo,double dx,double dy) noexcept {
+                                      const rounded_dash::Geometry* geo,const rounded_dot::Dots* dots,double dx,double dy) noexcept {
  if(empty(r))return 0;
  const auto dashed=[&](int s){const auto& d=g.sides[s];return d.present && (d.style==AETHER_BORDER_STYLE_DASHED || d.style==AETHER_BORDER_STYLE_DOTTED || border_math::layered(d.style));};
  if(!dashed(0)&&!dashed(1)&&!dashed(2)&&!dashed(3))return 0;
@@ -756,8 +763,11 @@ inline std::uint64_t dash_band_pixels(const prep::BorderGroup& g,Rect o,Rect in,
   if(g.sides[s].style==AETHER_BORDER_STYLE_DOTTED) {
    // Punteado: solo los pixeles que dot_block resuelve enteros (con las mismas
    // posiciones de muestra que el oraculo); el resto se cobra como muestreado.
-   for(int x=m.a;x<m.b;++x)if(border_math::dot_block(g,s,(double(x)+(0+.5)*1.0/16)-dx,(double(x)+(15+.5)*1.0/16)-dx,
-                                                        (double(y)+(0+.5)*1.0/16)-dy,(double(y)+(15+.5)*1.0/16)-dy)>=0)++n;
+   // Con radios, los discos de rounded_dot (rounded_dot::block).
+   for(int x=m.a;x<m.b;++x) {
+    const double x0=(double(x)+(0+.5)*1.0/16)-dx,x1=(double(x)+(15+.5)*1.0/16)-dx,y0=(double(y)+(0+.5)*1.0/16)-dy,y1=(double(y)+(15+.5)*1.0/16)-dy;
+    if((dots?rounded_dot::block(*dots,g,s,x0,x1,y0,y1):border_math::dot_block(g,s,x0,x1,y0,y1))>=0)++n;
+   }
    return;
   }
   for(int x=m.a;x<m.b;++x)if(dash_straight(geo,s,x,y,dx,dy))++n;
@@ -819,6 +829,9 @@ template<class Storage> struct FramePlan {
  // T4.2, octavo paso: geometria del discontinuo de cada grupo redondeado con
  // lados discontinuos; DrawData::dash apunta aqui (misma razon que curves).
  std::deque<rounded_dash::Geometry> dashes;
+ // T4.4, cuarto paso: centros de los puntos de cada grupo redondeado con lados
+ // punteados; DrawData::dot_geo apunta aqui.
+ std::deque<rounded_dot::Dots> dots;
  FrameCost cost{};
  explicit FramePlan(Storage& storage):lookup(storage.template vector<std::pair<Key,std::shared_ptr<const Mask>>>()),draws(storage.template vector<Draw>()){}
 };
@@ -1125,7 +1138,8 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      if(!caps.rounded_borders || !caps.rounded_shapes)return refuse(Refusal::border_radii);
      for(const auto& side:group->sides)if(side.present && side.style!=AETHER_BORDER_STYLE_SOLID &&
         !(side.style==AETHER_BORDER_STYLE_DASHED && caps.rounded_dashed_borders) &&
-        !(border_math::layered(side.style) && caps.rounded_layered_borders))return refuse(Refusal::border_radii);
+        !(border_math::layered(side.style) && caps.rounded_layered_borders) &&
+        !(side.style==AETHER_BORDER_STYLE_DOTTED && caps.rounded_dotted_borders))return refuse(Refusal::border_radii);
      if(!radii_fit(corners_of(group->outer_radii),o.r-o.l,o.b-o.t))return refuse(Refusal::border_radii);
      if(!empty(in) && !radii_fit(corners_of(group->inner_radii),in.r-in.l,in.b-in.t))return refuse(Refusal::border_radii);
     }
@@ -1155,8 +1169,22 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
         return refuse(Refusal::dashed_border);
       }
      }
+     // T4.4, cuarto paso: con radios, los centros de los puntos de cada lado
+     // punteado que toca una esquina redondeada (rounded_dot.h).
+     bool dotted=false;
+     for(const auto& side:group->sides)if(side.present && side.style==AETHER_BORDER_STYLE_DOTTED)dotted=true;
+     rounded_dot::Dots dot_geo;
+     if(curved && dotted) {
+      switch(rounded_dot::make(*group,caps.dashed_max_segments,dot_geo)) {
+       case rounded_dot::Build::radii: return refuse(Refusal::border_radii);
+       case rounded_dot::Build::too_many: return refuse(Refusal::dashed_border);
+       case rounded_dot::Build::ok: break;
+      }
+      for(int s=0;s<4;++s)if(dot_geo.sides[std::size_t(s)].rounded && 2*dot_geo.sides[std::size_t(s)].radius<caps.dashed_min_thickness)
+       return refuse(Refusal::dashed_border);
+     }
      const auto n=pixel_count(r),quick=quick_border_pixels(*group,o,in,r,curved,curve);
-     const auto band=dash_band_pixels(*group,o,in,r,curved,curve,curved && dashed?&geo:nullptr,displacement_x,displacement_y);
+     const auto band=dash_band_pixels(*group,o,in,r,curved,curve,curved && dashed?&geo:nullptr,curved && dotted?&dot_geo:nullptr,displacement_x,displacement_y);
      if(!charge(work,plan.cost,CostKind::border_pixels,n) || !charge(work,plan.cost,CostKind::border_edge_pixels,n-quick-band) ||
         !charge(work,plan.cost,CostKind::dash_band_pixels,band))return {Status::limit_exceeded,FrameStatus::ok,index,work};
      Draw d{r,intersect(current,in),{},index};d.original=o;d.inner_original=in;d.border=group;d.displacement_x=displacement_x;d.displacement_y=displacement_y;d.clip=curve;
@@ -1174,6 +1202,10 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
        const std::uint64_t arc_pixels=rounded_dash::arc_charge(*group,{o.l,o.t,o.r,o.b},{in.l,in.t,in.r,in.b}).count({r.l,r.t,r.r,r.b});
        if(!charge(work,plan.cost,CostKind::dash_arc_pixels,arc_pixels))return {Status::limit_exceeded,FrameStatus::ok,index,work};
        plan.dashes.push_back(geo);d.dash=&plan.dashes.back();
+      }
+      if(dotted) {
+       if(!charge(work,plan.cost,CostKind::dot_centers,dot_geo.evaluations))return {Status::limit_exceeded,FrameStatus::ok,index,work};
+       plan.dots.push_back(std::move(dot_geo));d.dot_geo=&plan.dots.back();
       }
      }
      draws.push_back(d);
@@ -1584,7 +1616,7 @@ template<class Mask,class Gradient> bool same_draw(const DrawData<Mask,Gradient>
   a.elliptic==b.elliptic&&(!a.elliptic||same_radii(a.corners,b.corners))&&
   a.inner_elliptic==b.inner_elliptic&&(!a.inner_elliptic||same_radii(a.inner_corners,b.inner_corners))&&
   a.round_shadow==b.round_shadow&&(!a.round_shadow||(same_shadow_radii(a.shadow_radii,b.shadow_radii)&&same_shadow_radii(a.hole_radii,b.hole_radii)))&&
-  (a.dash==nullptr)==(b.dash==nullptr);
+  (a.dash==nullptr)==(b.dash==nullptr)&&(a.dot_geo==nullptr)==(b.dot_geo==nullptr);
 }
 // Filas que cambian entre dos listas de dibujo (T2.5). Los dibujos iguales del
 // principio y del final se saltan; los del medio, de las dos listas, dan las
@@ -2032,7 +2064,9 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         const int k=16*dash_columns(*draw.border,draw.dash,band,x,y,draw.displacement_x,draw.displacement_y);
         for(int i=0;i<k;++i){const double a=s.color.a;sums[0]+=s.color.b*a;sums[1]+=s.color.g*a;sums[2]+=s.color.r*a;sums[3]+=a;}
        } else if(band>=0 && draw.border->sides[band].style==AETHER_BORDER_STYLE_DOTTED &&
-                 (dots=border_math::dot_block(*draw.border,band,b.l+(0+.5)*(b.r-b.l)/16-draw.displacement_x,b.l+(15+.5)*(b.r-b.l)/16-draw.displacement_x,
+                 (dots=draw.dot_geo?rounded_dot::block(*draw.dot_geo,*draw.border,band,b.l+(0+.5)*(b.r-b.l)/16-draw.displacement_x,b.l+(15+.5)*(b.r-b.l)/16-draw.displacement_x,
+                                                       b.t+(0+.5)*(b.b-b.t)/16-draw.displacement_y,b.t+(15+.5)*(b.b-b.t)/16-draw.displacement_y):
+                                   border_math::dot_block(*draw.border,band,b.l+(0+.5)*(b.r-b.l)/16-draw.displacement_x,b.l+(15+.5)*(b.r-b.l)/16-draw.displacement_x,
                                               b.t+(0+.5)*(b.b-b.t)/16-draw.displacement_y,b.t+(15+.5)*(b.b-b.t)/16-draw.displacement_y))>=0) {
         // T4.4, segundo paso: pixel de banda punteado entero dentro de un punto
         // o entero fuera (dash_band_pixels); la misma suma que el oraculo.
@@ -2081,10 +2115,13 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         const double a=s.color.a;
         if(s.style!=AETHER_BORDER_STYLE_SOLID && s.style!=AETHER_BORDER_STYLE_DASHED) {
          // T4.4: punteado, doble, groove, ridge, inset y outset. Cada muestra
-         // pinta o no y lleva su tono. Con radios (tercer paso; el punteado con
-         // radios se rechaza antes) el doble y el relieve se parten por
-         // contornos redondeados intermedios (border_math::shade_rounded).
-         const double f=curved?border_math::shade_rounded(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y):
+         // pinta o no y lleva su tono. Con radios (tercer paso) el doble y el
+         // relieve se parten por contornos redondeados intermedios
+         // (border_math::shade_rounded) y (cuarto paso) el punteado son los
+         // discos de rounded_dot.
+         const double f=s.style==AETHER_BORDER_STYLE_DOTTED && draw.dot_geo?
+                          (rounded_dot::paints(*draw.dot_geo,*draw.border,side,px-draw.displacement_x,py-draw.displacement_y)?1.0:0.0):
+                        curved?border_math::shade_rounded(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y):
                                border_math::shade(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y);
          if(!(f>0))continue;
          sums[0]+=std::clamp(double(s.color.b)*f,0.0,1.0)*a;sums[1]+=std::clamp(double(s.color.g)*f,0.0,1.0)*a;

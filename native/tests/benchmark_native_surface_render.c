@@ -109,6 +109,7 @@ static double scale_px(int frame) {return 8.0+0.125*(double)(((frame%SCALE_STEPS
 #define STYLES ".card{border-width:6px 4px 5px 3px;border-style:dotted double groove ridge;border-color:#4f46e5 #94a3b8 #0f172a #06b6d4}.nav{border:3px inset #64748b}.logo{border:4px outset #64748b}"
 /* T4.4, tercer paso: los mismos sin punteado y con radios por esquina y elipticos. */
 #define STYLES_ROUND ".card{border-width:6px 4px 5px 3px;border-style:double groove ridge double;border-color:#4f46e5 #94a3b8 #0f172a #06b6d4;border-radius:18px 8px 14px 4px/12px 16px 6px 10px}.nav{border:3px inset #64748b;border-radius:8px}.logo{border:4px outset #64748b;border-radius:14px}"
+#define STYLES_DOT_ROUND ".card{border-width:6px 4px 5px 3px;border-style:dotted dotted dotted double;border-color:#4f46e5 #94a3b8 #0f172a #06b6d4;border-radius:18px 8px 14px 4px/12px 16px 6px 10px}.nav{border:3px dotted #64748b;border-radius:8px}.logo{border:4px dotted #64748b;border-radius:50%}"
 static const BenchScene scenes[]={
     {"planos","cajas de color sin texto",0,
         "<body><div class='app'><div class='side'><div class='logo'></div><div class='nav'></div><div class='nav'></div><div class='nav on'></div><div class='nav'></div></div><div class='main'><div class='top'></div><div class='grid'><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div><div class='card'><div class='bar'></div></div></div><div class='panel'></div></div></div></body>",
@@ -141,6 +142,7 @@ static const BenchScene scenes[]={
     {"bordes_discontinuos","bordes discontinuos en las tarjetas, sin texto ni radios",0,PLAIN,BASE DASHED,NULL},
     {"bordes_estilos","bordes punteados, dobles, groove, ridge, inset y outset, sin texto ni radios",0,PLAIN,BASE STYLES,NULL},
     {"bordes_estilos_radio","bordes dobles, groove, ridge, inset y outset con radios, sin texto",0,PLAIN,BASE STYLES_ROUND,NULL},
+    {"bordes_punteado_radio","bordes punteados con radios por esquina, elipticos y en circulo, sin texto",0,PLAIN,BASE STYLES_DOT_ROUND,NULL},
     {"discontinuos_radio","bordes discontinuos en las tarjetas, sin texto, radio uniforme",0,PLAIN,BASE RADIUS("16px") DASHED,NULL},
     {"discontinuos_esquina","bordes discontinuos en las tarjetas, sin texto, radios distintos por esquina y elipticos",0,PLAIN,BASE RADIUS("24px 6px 16px 2px / 12px 18px 6px 24px") DASHED,NULL},
     {"bordes_lados","bordes de color y grosor distintos por lado sin texto, esquinas rectas",0,PLAIN,BASE SIDES,NULL},

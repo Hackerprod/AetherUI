@@ -86,6 +86,7 @@ struct BackendCapabilities {
  bool rounded_borders{};            // grupos de bordes con esquinas redondeadas
  bool rounded_dashed_borders{};     // lados discontinuos en grupos con esquinas redondeadas (T4.2)
  bool rounded_layered_borders{};    // doble, groove, ridge, inset y outset con esquinas redondeadas (T4.4)
+ bool rounded_dotted_borders{};     // punteado con esquinas redondeadas (T4.4, cuarto paso)
  bool borders_in_rounded_clip{};
  std::uint32_t border_styles{};     // un bit por AETHER_BORDER_STYLE_*
  double dashed_min_thickness{};     // grosor de un lado discontinuo
@@ -125,6 +126,7 @@ inline constexpr BackendCapabilities narrow(const BackendCapabilities& a,const B
  r.rounded_borders=a.rounded_borders&&b.rounded_borders;
  r.rounded_dashed_borders=a.rounded_dashed_borders&&b.rounded_dashed_borders;
  r.rounded_layered_borders=a.rounded_layered_borders&&b.rounded_layered_borders;
+ r.rounded_dotted_borders=a.rounded_dotted_borders&&b.rounded_dotted_borders;
  r.borders_in_rounded_clip=a.borders_in_rounded_clip&&b.borders_in_rounded_clip;
  r.border_styles=a.border_styles&b.border_styles;
  r.dashed_min_thickness=std::max(a.dashed_min_thickness,b.dashed_min_thickness);
@@ -145,7 +147,7 @@ inline constexpr BackendCapabilities narrow(const BackendCapabilities& a,const B
 inline constexpr bool operator==(const BackendCapabilities& a,const BackendCapabilities& b) noexcept {
  return a.dpi_mask==b.dpi_mask && a.affine_transforms==b.affine_transforms && a.non_uniform_radii==b.non_uniform_radii && a.non_uniform_fills==b.non_uniform_fills && a.non_uniform_clips==b.non_uniform_clips && a.non_uniform_gradients==b.non_uniform_gradients && a.non_uniform_strokes==b.non_uniform_strokes &&
   a.rounded_shapes==b.rounded_shapes && a.rounded_clips==b.rounded_clips &&
-  a.nested_rounded_clips==b.nested_rounded_clips && a.rounded_borders==b.rounded_borders && a.rounded_dashed_borders==b.rounded_dashed_borders && a.rounded_layered_borders==b.rounded_layered_borders &&
+  a.nested_rounded_clips==b.nested_rounded_clips && a.rounded_borders==b.rounded_borders && a.rounded_dashed_borders==b.rounded_dashed_borders && a.rounded_layered_borders==b.rounded_layered_borders && a.rounded_dotted_borders==b.rounded_dotted_borders &&
   a.borders_in_rounded_clip==b.borders_in_rounded_clip && a.border_styles==b.border_styles &&
   a.dashed_min_thickness==b.dashed_min_thickness && a.dashed_max_thickness==b.dashed_max_thickness &&
   a.dashed_max_segments==b.dashed_max_segments && a.inset_shadows==b.inset_shadows && a.rounded_shadows==b.rounded_shadows &&

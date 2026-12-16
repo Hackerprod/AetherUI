@@ -96,6 +96,7 @@ int main() {
   require(cpu.rounded_borders, "bordes por lado solidos con radios (T4.2)");
   require(cpu.rounded_dashed_borders, "bordes discontinuos con radios (T4.2, octavo paso)");
   require(cpu.rounded_layered_borders, "doble, groove, ridge, inset y outset con radios (T4.4, tercer paso)");
+  require(cpu.rounded_dotted_borders, "punteado con radios (T4.4, cuarto paso)");
   require(cpu.rounded_shadows, "sombras exteriores con radios (T4.2)");
   require(cpu.nested_rounded_clips && cpu.borders_in_rounded_clip, "recortes redondeados anidados y bordes bajo ellos (T4.7)");
   require(cpu.shadows_in_rounded_clip, "sombras rectangulares bajo recorte redondeado (T4.7)");
@@ -172,14 +173,36 @@ int main() {
   for (int style : {AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_DOUBLE, AETHER_BORDER_STYLE_GROOVE,
                     AETHER_BORDER_STYLE_RIDGE, AETHER_BORDER_STYLE_INSET, AETHER_BORDER_STYLE_OUTSET}) {
     painted("estilo de borde recto (T4.4)", {border(style, 4)}, &cpu);
-    // Con radios (tercer paso): doble, groove, ridge, inset y outset se pintan;
-    // sin la capacidad, o el punteado, se rechazan con su motivo, nunca como solido.
+    // Con radios (tercer paso: doble, groove, ridge, inset y outset; cuarto paso:
+    // punteado) se pintan; sin su capacidad se rechazan con su motivo, nunca
+    // como solido.
     auto curved = border(style, 4); curved.outer_radii = radii(5); curved.inner_radii = radii(1);
-    if (style == AETHER_BORDER_STYLE_DOTTED) refused("punteado con radios", {curved}, R::border_radii);
-    else {
-      painted("estilo de borde con radios (T4.4, tercer paso)", {curved}, &cpu);
-      auto no_layered = cpu; no_layered.rounded_layered_borders = false;
-      refused("estilo de borde con radios sin la capacidad", {curved}, R::border_radii, &no_layered);
+    painted("estilo de borde con radios (T4.4)", {curved}, &cpu);
+    auto without = cpu;
+    if (style == AETHER_BORDER_STYLE_DOTTED) without.rounded_dotted_borders = false;
+    else without.rounded_layered_borders = false;
+    refused("estilo de borde con radios sin la capacidad", {curved}, R::border_radii, &without);
+    if (style == AETHER_BORDER_STYLE_DOTTED) {
+      // Punteado con radios mas fino que el discontinuo mas fino: rechazo.
+      auto thin = border(style, 1.0f / 128); thin.outer_radii = radii(5); thin.inner_radii = radii(4.99f);
+      refused("punteado con radios finisimo", {thin}, R::dashed_border);
+      // Esquinas cuyos tramos se pisan en la linea media del punteado. Con los
+      // radios interiores de CSS (exterior menos grosor) no pasa; este grupo trae
+      // radios interiores pequenos: la esquina de radio 115 acaba en x = 125 y la
+      // de la derecha, sin curva media (radio 5, lado de 20), empieza en 120. No
+      // hay reparto con la regla: rechazo y no un reparto inventado.
+      auto overlap = border(style, 4); overlap.inner = {14, 14, 96, 72};
+      overlap.outer_radii = {115, 20, 5, 5, 0, 0, 0, 0}; overlap.inner_radii = radii(1);
+      refused("punteado con esquinas que se pisan", {overlap}, R::border_radii);
+      // Circulos punteados (border-radius:50%) con coordenadas fraccionarias: el
+      // tramo recto es cero y no debe salir negativo por redondeo del float.
+      for (float x : {10.3f, 17.77f, 101.1f}) {
+        const float d = 33.3f, half = d / 2, wd = 3;
+        auto circle = border(style, wd);
+        circle.outer = {x, x * 0.7f, d, d}; circle.inner = {x + wd, x * 0.7f + wd, d - 2 * wd, d - 2 * wd};
+        circle.outer_radii = radii(half); circle.inner_radii = radii(half - wd);
+        painted("circulo punteado", {circle}, &cpu);
+      }
     }
   }
   refused("borde discontinuo finisimo", {border(AETHER_BORDER_STYLE_DASHED, 1.0f / 128)}, R::dashed_border);
@@ -318,8 +341,8 @@ int main() {
     require(resolved::narrow(cpu, c) == cpu, "la interseccion con algo mas amplio es la CPU");
     refused("transformacion con tabla amplia", {p::PushTransform{{2, 0, 0, 2, 0, 0}}, p::PopTransform{}}, R::transform, &c);
     refused("desenfoque 100 con tabla amplia", {shadow(blur(100))}, R::shadow_blur, &c);
-    auto curved = border(AETHER_BORDER_STYLE_DOTTED, 4); curved.outer_radii = radii(5); curved.inner_radii = radii(1);
-    refused("punteado con radios y tabla amplia", {curved}, R::border_radii, &c);
+    auto inset = blur(6); inset.inset = true;
+    refused("sombra interior con tabla amplia", {shadow(inset)}, R::shadow_shape, &c);
     painted("escena con tabla amplia", scene, &c);
   }
 

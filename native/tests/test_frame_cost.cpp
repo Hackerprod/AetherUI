@@ -40,6 +40,7 @@ std::uint64_t factor(K k) {
     case K::shadow_clip_lines: return 16 * 256;
     case K::shadow_clip_pixels: return 64;
     case K::shadow_clip_tests: return 36;
+    case K::dot_centers: return 64 * 32;
     case K::count: break;
   }
   return 0;
@@ -74,6 +75,12 @@ p::BorderGroup rounded_dashed(float x, float y, float w, float h, float width, f
   b.sides[0].style = AETHER_BORDER_STYLE_DASHED;
   return b;
 }
+p::BorderGroup rounded_dotted(float x, float y, float w, float h, float width, float r) {
+  auto b = border(x, y, w, h, width);
+  b.outer_radii = radii(r); b.inner_radii = radii(r - width);
+  b.sides[2].style = AETHER_BORDER_STYLE_DOTTED;
+  return b;
+}
 p::BoxShadow shadow(float x, float y, float w, float h, p::Radii r = {}) {
   return {{x, y, w, h}, r, aether_shadow{3, 4, 6, 1, {.1f, .2f, .6f, .8f}, 0}};
 }
@@ -94,6 +101,7 @@ int main() {
       gradient(10, 60, 80, 30, 6),
       border(100, 60, 80, 40, 4),
       rounded_dashed(125, 105, 70, 40, 3, 10),
+      rounded_dotted(60, 150, 50, 40, 3, 9),
       shadow(20, 110, 60, 40),
       shadow(20, 160, 60, 30, radii(8)),
       p::BeginOpacity{1, 0, .5f},
@@ -113,7 +121,7 @@ int main() {
                     K::border_edge_pixels, K::shadow_lines, K::shadow_pixels, K::clip_pixels,
                     K::clip_corner_samples, K::shadow_corner_evaluations, K::shadow_corner_terms,
                     K::dash_arc_pixels, K::dash_band_pixels, K::shadow_clip_lines, K::shadow_clip_pixels,
-                    K::shadow_clip_tests};
+                    K::shadow_clip_tests, K::dot_centers};
   for (auto k : used) if (all.cost[k] == 0) { std::fprintf(stderr, "FAIL: tipo %u sin cuentas\n", unsigned(k)); return 1; }
   require(all.cost[K::target_pixels] == 200u * 200u, "el objetivo cuenta un pixel por pixel");
 

@@ -20,6 +20,7 @@ enum class CostKind : unsigned {
  shadow_clip_lines, // T4.7: columnas y filas de una sombra bajo recorte redondeado (32 integrales cada una)
  shadow_clip_pixels, // T4.7: pixeles de sombra no centrales al recorte redondeado (256 celdas)
  shadow_clip_tests, // T4.7: pixel de sombra en una caja de esquina de una curva del recorte (sus cuatro vertices)
+ dot_centers, // T4.4: centro de un punto colocado en una esquina redondeada (biseccion sobre el arco) o esquina media tabulada
  count
 };
 struct FrameCost {

@@ -205,6 +205,13 @@ static const Directed directed[]={
         ".b{margin:6.5px 3.25px;height:30px;border-style:double groove ridge double;border-width:7.5px 6px 9px 2px;border-color:#c30 #9ab rgba(0,120,0,.6) #fc0;border-radius:20px 4px 12px 9px/10px 14px 6px 16px}"
         ".c{margin-top:5px;height:22px;border-style:inset outset outset inset;border-width:3.25px 1.5px 5px 4px;border-color:#888 #4a7 #c60 rgba(30,30,200,.7);border-radius:11px}"
         ".d{margin-top:5px;height:26px;border-style:groove solid ridge outset;border-width:8px 1.5px 6.5px 5px;border-color:#909 #0aa #333 #e80;border-radius:2px 30px;background:#eef}"},
+    /* T4.4, cuarto paso: punteado con radios por esquina y elipticos, solo o junto
+     * a otros estilos, con transparencia y bajo un recorte redondeado. */
+    {"punteado con radios",BOXES,"body{background:#fff}.o{padding:3.5px;width:150px;overflow:hidden;border-radius:16px 6px 22px 10px/12px 8px 18px 14px;background:#f6f6f0}"
+        ".a{height:28px;border:4.5px dotted #36c;border-radius:18px}"
+        ".b{margin:6.5px 3.25px;height:30px;border-style:dotted groove dotted double;border-width:6px 3px 9px 2px;border-color:#c30 #9ab rgba(0,120,0,.6) #fc0;border-radius:20px 4px 12px 0/10px 14px 6px 0}"
+        ".c{margin-top:5px;height:22px;border-style:dotted solid dotted inset;border-width:3.25px 1.5px 5px 4px;border-color:#888 #4a7 #c60 rgba(30,30,200,.7);border-radius:11px}"
+        ".d{margin-top:5px;height:26px;border:3px dotted rgba(200,0,0,.6);border-radius:2px 24px;background:#eef}"},
     /* T4.7, segundo paso: sombras rectangulares bajo un recorte con radios por
      * esquina y elipticos, bajo dos recortes anidados y sin desenfoque. */
     {"sombras bajo recorte redondeado",
