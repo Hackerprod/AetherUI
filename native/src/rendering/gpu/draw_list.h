@@ -38,10 +38,14 @@ struct ShapeInstance {
 // Tipo de figura (flags[2]). Un grupo de bordes (border) reutiliza los campos:
 //  rect: caja exterior recortada; original: caja exterior; inner_original:
 //  caja interior; inner: grosor de los lados arriba, derecha, abajo e
-//  izquierda (calculado en double); radii_x, radii_y, inner_radii_x e
-//  inner_radii_y: color b, g, r, a en [0, 1] de cada lado en ese orden, sin
-//  cuantizar, como lo suma la CPU; flags[3]: estilo de cada lado
-//  (AETHER_BORDER_STYLE_*, 0 si falta) en los bits 8s..8s+7. color no se usa.
+//  izquierda (calculado en double); radii_x, radii_y: radios de las esquinas
+//  exteriores; inner_radii_x, inner_radii_y: los de la caja interior (cero
+//  con esquinas rectas); flags[0]: 1 si el grupo tiene radios (la CPU lo
+//  trata entonces como figura con esquinas aunque algún radio sea 0);
+//  flags[3]: estilo de cada lado (AETHER_BORDER_STYLE_*, 0 si falta) en los
+//  bits 8s..8s+7; color[0]: primer texel del registro del grupo en
+//  DrawList::data, cuyos 4 primeros texels son el color b, g, r, a en
+//  [0, 1] de cada lado, sin cuantizar, como lo suma la CPU.
 enum class ShapeKind : std::uint32_t { shape = 0, border = 1 };
 
 static_assert(sizeof(ShapeInstance) == 176, "ShapeInstance debe coincidir con Shape de shape.hlsl");
@@ -59,12 +63,21 @@ struct Command {
   std::uint32_t source{};  // operación del cuadro resuelto que la originó
 };
 
+// Ancho en texels de la textura de datos (DrawList::data).
+inline constexpr std::uint32_t data_width = 1024;
+
 struct DrawList {
   std::uint32_t width{}, height{};
   std::vector<ShapeInstance> shapes;
   std::vector<Command> commands;
+  // Datos por grupo que no caben en la instancia, en texels de 4 float: el
+  // dispositivo los sube a una textura de data_width texels por fila y el
+  // pixel shader los lee por índice (vkd3d no compila Buffer<> ni
+  // StructuredBuffer, una Texture2D sí). Siempre un múltiplo de 4 floats.
+  std::vector<float> data;
   std::uint32_t max_layer_depth{};
-  void clear() noexcept { width = height = 0; shapes.clear(); commands.clear(); max_layer_depth = 0; }
+  void clear() noexcept { width = height = 0; shapes.clear(); commands.clear(); data.clear(); max_layer_depth = 0; }
+  std::size_t data_texels() const noexcept { return data.size() / 4; }
   // Número de llamadas de dibujo que hará un dispositivo: una por orden de figuras
   // y una por composición de capa.
   std::size_t draw_calls() const noexcept {

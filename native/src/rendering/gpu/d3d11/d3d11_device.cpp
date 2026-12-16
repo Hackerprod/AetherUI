@@ -245,7 +245,10 @@ class D3D11Device final : public Device {
     if (!rtv || list.width != target.width() || list.height != target.height()) return DeviceStatus::invalid;
     for (const auto& c : list.commands)
       if (c.kind == CommandKind::shapes && (c.first > list.shapes.size() || c.count > list.shapes.size() - c.first)) return DeviceStatus::invalid;
+    if (list.data.size() % 4 != 0 || list.data_texels() > std::size_t(D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) * data_width)
+      return DeviceStatus::invalid;
     if (const auto s = upload(list); s != DeviceStatus::ok) return s;
+    if (const auto s = upload_data(list); s != DeviceStatus::ok) return s;
     if (const auto s = ensure_layers(list.width, list.height, list.max_layer_depth); s != DeviceStatus::ok) return s;
 
     auto* ctx = context_.get();
@@ -432,6 +435,43 @@ class D3D11Device final : public Device {
     return DeviceStatus::ok;
   }
 
+  // Sube DrawList::data a la textura de datos (data_width texels de 4 float
+  // por fila). Se recrea cuando hacen falta más filas; siempre hay una, para
+  // que el shader tenga algo enlazado aunque el cuadro no traiga datos.
+  DeviceStatus upload_data(const DrawList& list) {
+    const std::size_t texels = list.data_texels();
+    const std::size_t rows = std::max<std::size_t>(1, (texels + data_width - 1) / data_width);
+    if (rows > data_rows_) {
+      std::size_t capacity = 1;
+      while (capacity < rows) capacity *= 2;
+      D3D11_TEXTURE2D_DESC d{};
+      d.Width = data_width;
+      d.Height = UINT(capacity);
+      d.MipLevels = 1;
+      d.ArraySize = 1;
+      d.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+      d.SampleDesc.Count = 1;
+      d.Usage = D3D11_USAGE_DYNAMIC;
+      d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+      d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+      data_srv_.reset();
+      data_.reset();
+      data_rows_ = 0;
+      if (auto s = check(device_->CreateTexture2D(&d, nullptr, data_.put())); s != DeviceStatus::ok) return s;
+      if (auto s = check(device_->CreateShaderResourceView(data_.get(), nullptr, data_srv_.put())); s != DeviceStatus::ok) return s;
+      data_rows_ = capacity;
+    }
+    if (!texels) return DeviceStatus::ok;
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (auto s = check(context_->Map(data_.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m)); s != DeviceStatus::ok) return s;
+    for (std::size_t row = 0; row * data_width < texels; ++row) {
+      const std::size_t n = std::min<std::size_t>(data_width, texels - row * data_width);
+      std::memcpy(static_cast<std::uint8_t*>(m.pData) + row * m.RowPitch, list.data.data() + row * data_width * 4, n * 4 * sizeof(float));
+    }
+    context_->Unmap(data_.get(), 0);
+    return DeviceStatus::ok;
+  }
+
   void bind_shapes() {
     auto* ctx = context_.get();
     ctx->IASetInputLayout(input_layout_.get());
@@ -441,6 +481,8 @@ class D3D11Device final : public Device {
     ctx->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
     ctx->VSSetShader(shape_vs_.get(), nullptr, 0);
     ctx->PSSetShader(shape_ps_.get(), nullptr, 0);
+    ID3D11ShaderResourceView* data = data_srv_.get();
+    ctx->PSSetShaderResources(1, 1, &data);
   }
 
   Com<ID3D11Device> device_;
@@ -451,6 +493,9 @@ class D3D11Device final : public Device {
   Com<ID3D11PixelShader> shape_ps_, composite_ps_;
   Com<ID3D11InputLayout> input_layout_;
   Com<ID3D11Buffer> constants_, instances_;
+  Com<ID3D11Texture2D> data_;
+  Com<ID3D11ShaderResourceView> data_srv_;
+  std::size_t data_rows_{};
   Com<ID3D11BlendState> blend_;
   Com<ID3D11RasterizerState> rasterizer_;
   std::size_t instance_capacity_{};

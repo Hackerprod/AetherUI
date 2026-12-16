@@ -46,6 +46,31 @@ inline p::BorderGroup border(p::Rect outer, float t, int style, p::Color color) 
   return border(outer, {t, t, t, t}, {style, style, style, style}, {color, color, color, color});
 }
 
+// Radios de un grupo como los da CSS: los exteriores, y los interiores
+// encogidos en cada eje lo que mide el lado que los acorta, sin bajar de 0.
+inline p::BorderGroup with_radii(p::BorderGroup g, p::Radii r) {
+  const float top = g.inner.y - g.outer.y, left = g.inner.x - g.outer.x;
+  const float right = g.outer.x + g.outer.width - g.inner.x - g.inner.width, bottom = g.outer.y + g.outer.height - g.inner.y - g.inner.height;
+  const auto in = [](float v, float t) { return std::max(0.0f, v - t); };
+  g.outer_radii = r;
+  p::Radii q{in(r.top_left_x, left),     in(r.top_left_y, top),       in(r.top_right_x, right),   in(r.top_right_y, top),
+             in(r.bottom_right_x, right), in(r.bottom_right_y, bottom), in(r.bottom_left_x, left), in(r.bottom_left_y, bottom)};
+  // Si un radio exterior pasa de su grosor y el vecino no, el par interior
+  // puede no caber en la caja interior: se reduce como manda CSS, todos por
+  // el mismo factor.
+  float f = 1;
+  const auto limit = [&](float a, float b, float side) { if (a + b > side) f = std::min(f, side / (a + b) * .999f); };
+  limit(q.top_left_x, q.top_right_x, g.inner.width);
+  limit(q.bottom_left_x, q.bottom_right_x, g.inner.width);
+  limit(q.top_left_y, q.bottom_left_y, g.inner.height);
+  limit(q.top_right_y, q.bottom_right_y, g.inner.height);
+  if (f < 1)
+    q = {q.top_left_x * f,     q.top_left_y * f,     q.top_right_x * f,   q.top_right_y * f,
+         q.bottom_right_x * f, q.bottom_right_y * f, q.bottom_left_x * f, q.bottom_left_y * f};
+  g.inner_radii = q;
+  return g;
+}
+
 // Generador con semilla fija: las mismas escenas en cualquier plataforma.
 struct Random {
   std::uint32_t seed = 12345;
@@ -129,6 +154,36 @@ inline std::vector<Scene> scenes(int random_count = 60) {
     same("bordes en una capa", {bg, p::BeginOpacity{1, 0, .6f}, border({20, 20, 100, 70}, 9, AETHER_BORDER_STYLE_GROOVE, tan),
                                 p::Fill{{50, 40, 30, 20}, {}, red}, p::EndOpacity{1}},
          false);
+    // T6.4, tercer paso: bordes con radios (lisos, doble, groove, ridge, inset
+    // y outset), circulares, elípticos y por esquina.
+    same("bordes lisos con radio", {bg, with_radii(border({10, 10, 60, 40}, 3, AETHER_BORDER_STYLE_SOLID, black), radii(10)),
+                                     with_radii(border({80, 10, 70, 50}, {2, 6, 9, 4}, {4, 4, 4, 4}, {red, blue, green, black}), radii(14)),
+                                     with_radii(border({10, 60, 60, 50}, {6, 0, 6, 4}, {4, 4, 4, 0}, {red, red, blue, green}), radii(8))}, false);
+    same("bordes con radios elipticos y por esquina",
+         {bg, with_radii(border({8.5f, 6.25f, 70, 50}, {4, 7, 3, 9}, {4, 4, 4, 4}, {red, blue, green, tan}), {20, 10, 5, 15, 30, 25, 0, 0}),
+          with_radii(border({88, 8, 64, 48}, 5, AETHER_BORDER_STYLE_SOLID, blue), {30, 20, 30, 20, 30, 20, 30, 20}),
+          with_radii(border({12, 64, 50, 50}, 18, AETHER_BORDER_STYLE_SOLID, green), radii(12)),
+          with_radii(border({80.3f, 62.7f, 72.4f, 51.1f}, {1.5f, 2.25f, 3.5f, 0.75f}, {4, 4, 4, 4}, {black, red, blue, green}), {6, 18, 24, 4, 2, 2, 12, 30})}, false);
+    {
+      std::vector<p::Command> rounded_styles{bg};
+      const int all[]{AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_DOUBLE, AETHER_BORDER_STYLE_GROOVE, AETHER_BORDER_STYLE_RIDGE,
+                      AETHER_BORDER_STYLE_INSET, AETHER_BORDER_STYLE_OUTSET, AETHER_BORDER_STYLE_DOUBLE, AETHER_BORDER_STYLE_GROOVE};
+      for (int k = 0; k < 8; ++k) {
+        const float t = k < 6 ? 7.0f : 2.5f;
+        const p::Radii r = k % 3 == 0 ? radii(14) : k % 3 == 1 ? p::Radii{16, 8, 6, 12, 16, 8, 6, 12} : p::Radii{4, 4, 17, 17, 4, 4, 17, 17};
+        rounded_styles.push_back(with_radii(border({float(3 + 39 * (k % 4)), float(5 + 57 * (k / 4)), 35.5f, 51.25f}, {t, t * .75f, t, t * 1.25f},
+                                                   {all[k], all[k], all[k], all[k]}, {k % 2 ? tan : blue, red, green, black}),
+                                            r));
+      }
+      same("bordes con radios de cada estilo", std::move(rounded_styles), false);
+    }
+    same("bordes con radios recortados en una capa",
+         {bg, p::PushClip{{15.5f, 12, 120, 70}, radii(0)}, p::BeginOpacity{1, 0, .7f},
+          with_radii(border({5, 5, 90, 60}, {10, 4, 6, 12}, {AETHER_BORDER_STYLE_RIDGE, AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_OUTSET, AETHER_BORDER_STYLE_DOUBLE},
+                            {tan, blue, red, green}),
+                     {25, 15, 10, 30, 40, 20, 5, 5}),
+          p::EndOpacity{1}, p::PushTransform{{1, 0, 0, 1, 7.25f, 3.5f}},
+          with_radii(border({90, 50, 50, 40}, 6, AETHER_BORDER_STYLE_GROOVE, black), radii(20)), p::PopTransform{}, p::PopClip{}}, false);
     out.push_back({"bordes densidad 1.25", {bg, border({10.5f, 10.5f, 60, 40}, 3, AETHER_BORDER_STYLE_DOTTED, black)}, false, 1.25f});
   }
 
@@ -193,6 +248,40 @@ inline std::vector<Scene> scenes(int random_count = 60) {
     }
     if (clipped) cmds.push_back(p::PopClip{});
     out.push_back({"bordes aleatorios " + std::to_string(scene), std::move(cmds), false, 1});
+  }
+  // Bordes aleatorios con radios (T6.4, tercer paso), otra semilla. Sin
+  // discontinuo ni punteado, que con radios la GPU todavía no pinta.
+  Random rrnd{4242};
+  for (int scene = 0; scene < random_count / 2; ++scene) {
+    std::vector<p::Command> cmds{bg};
+    const int count = 3 + int(rrnd.next() % 6);
+    for (int i = 0; i < count; ++i) {
+      const auto grid = [](float v) { return std::round(v * 64) / 64; };
+      const float x = grid(rrnd.range(-20, float(width))), y = grid(rrnd.range(-20, float(height))), w = grid(rrnd.range(4, 100)),
+                  h = grid(rrnd.range(4, 80));
+      std::array<float, 4> t{};
+      std::array<int, 4> st{};
+      std::array<p::Color, 4> col{};
+      static constexpr int styles[]{0, AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_DOUBLE, AETHER_BORDER_STYLE_GROOVE,
+                                    AETHER_BORDER_STYLE_RIDGE, AETHER_BORDER_STYLE_INSET, AETHER_BORDER_STYLE_OUTSET};
+      for (int s = 0; s < 4; ++s) {
+        t[std::size_t(s)] = rrnd.next() % 6 == 0 ? 0.0f : grid(rrnd.range(.25f, 14));
+        st[std::size_t(s)] = styles[rrnd.next() % 8];
+        col[std::size_t(s)] = rrnd.color();
+      }
+      if (t[1] + t[3] >= w) t[1] = t[3] = grid(w * .3f);
+      if (t[0] + t[2] >= h) t[0] = t[2] = grid(h * .3f);
+      // Radios que caben: cada par de un mismo lado suma como mucho el lado.
+      float r[8];
+      for (float& v : r) v = rrnd.next() % 5 == 0 ? 0.0f : grid(rrnd.range(0, 30));
+      if (rrnd.next() % 2) { r[1] = r[0]; r[3] = r[2]; r[5] = r[4]; r[7] = r[6]; }  // circulares
+      const auto fit = [&](int a, int b, float side) {
+        if (r[a] + r[b] > side) { const float k = side / (r[a] + r[b]); r[a] = grid(r[a] * k * .99f); r[b] = grid(r[b] * k * .99f); }
+      };
+      fit(0, 2, w); fit(6, 4, w); fit(1, 7, h); fit(3, 5, h);
+      cmds.push_back(with_radii(border({x, y, w, h}, t, st, col), {r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]}));
+    }
+    out.push_back({"bordes con radios aleatorios " + std::to_string(scene), std::move(cmds), false, 1});
   }
   return out;
 }

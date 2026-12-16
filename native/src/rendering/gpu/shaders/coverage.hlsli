@@ -128,7 +128,7 @@ AE_INLINE AePixel ae_layer(uint b, uint g, uint r, uint a, uint op) {
 AE_INLINE uint ae_over(uint src, uint dst, uint sa) { return src + ae_mul(dst, 255u - sa); }
 
 
-// ---- Bordes por lado con esquinas rectas (T6.4, segundo paso) ---------------
+// ---- Bordes por lado (T6.4, segundo y tercer paso) ---------------------------
 //
 // Lo mismo que el bucle de muestras de la CPU para un BorderGroup sin radios
 // (software/render_kernel.h y software/border_math.h): 16 x 16 muestras por
@@ -161,6 +161,9 @@ struct AeBorder {
   float b2; float g2; float r2; float a2;
   float b3; float g3; float r3; float a3;
   uint styles;   // estilo del lado s en los bits 8s..8s+7
+  // T6.4, tercer paso: radios exteriores e interiores. curved: el grupo tiene
+  // radios y la CPU lo pinta como figura con esquinas (d.elliptic).
+  AeCorners oc; AeCorners ic; uint curved;
 };
 
 AE_INLINE float ae_pick(float v0, float v1, float v2, float v3, int s) {
@@ -250,6 +253,84 @@ AE_INLINE float ae_shade_side(AeBorder g, int s, uint style, float x, float y) {
   return 1.0f;
 }
 
+// ---- Bordes con radios (T6.4, tercer paso) -----------------------------------
+//
+// render_kernel.h, rounded_border_owner: fuera de la caja interior abierta,
+// el lado de border_math::owner; dentro, solo las cajas de esquina del hueco,
+// donde decide la diagonal de esa esquina (del vértice exterior al interior)
+// con el mismo desempate y sin los lados de grosor 0.
+AE_INLINE int ae_rounded_owner(AeBorder g, float x, float y) {
+  float il = g.inner.l, it = g.inner.t, ir = g.inner.r, ib = g.inner.b;
+  if (!(x > il && x < ir && y > it && y < ib)) return ae_owner(g, x, y);
+  int k = -1;
+  if (x < il + g.ic.x0 && y < it + g.ic.y0) k = 0;
+  else if (x > ir - g.ic.x1 && y < it + g.ic.y1) k = 1;
+  else if (x > ir - g.ic.x2 && y > ib - g.ic.y2) k = 2;
+  else if (x < il + g.ic.x3 && y > ib - g.ic.y3) k = 3;
+  if (k < 0) return -1;
+  int next = k, previous = (k + 3) % 4;
+  bool has_next = ae_thickness(g, next) > 0.0f, has_previous = ae_thickness(g, previous) > 0.0f;
+  if (!has_next && !has_previous) return -1;
+  if (!has_previous) return next;
+  if (!has_next) return previous;
+  float ax = ae_vertex_x(g.outer, k), ay = ae_vertex_y(g.outer, k);
+  float bx = ae_vertex_x(g.inner, k), by = ae_vertex_y(g.inner, k);
+  if (next < previous) return ae_edge(bx, by, ax, ay, x, y) ? next : previous;
+  return ae_edge(ax, ay, bx, by, x, y) ? previous : next;
+}
+
+// Lo que border_math::inside_inset encoge cada lado: un tercio (kind 0), dos
+// tercios (1) o la mitad (2) de su grosor.
+AE_INLINE float ae_inset_amount(AeBorder g, int s, uint kind) {
+  float w = ae_thickness(g, s);
+  if (kind == 0u) return w / 3.0f;
+  if (kind == 1u) return w - w / 3.0f;
+  return w / 2.0f;
+}
+
+// La muestra cae fuera de la elipse (rx, ry) de centro (cx, cy).
+AE_INLINE bool ae_inset_cut(float x, float y, float cx, float cy, float rx, float ry) {
+  float dx = x - cx, dy = y - cy;
+  return dx * dx * (ry * ry) + dy * dy * (rx * rx) > (rx * rx) * (ry * ry);
+}
+
+// border_math::inside_inset: dentro del contorno intermedio, la caja exterior
+// encogida en cada lado lo que da kind y cada radio exterior menos lo que
+// encoge el lado que lo acorta, sin bajar de 0.
+AE_INLINE bool ae_inside_inset(AeBorder g, uint kind, float x, float y) {
+  float wt = ae_inset_amount(g, 0, kind), wr = ae_inset_amount(g, 1, kind);
+  float wb = ae_inset_amount(g, 2, kind), wl = ae_inset_amount(g, 3, kind);
+  if (!(ae_depth(g, 0, x, y) >= wt && ae_depth(g, 1, x, y) >= wr && ae_depth(g, 2, x, y) >= wb && ae_depth(g, 3, x, y) >= wl))
+    return false;
+  float l = g.outer.l + wl, t = g.outer.t + wt, r = g.outer.r - wr, b = g.outer.b - wb;
+  float rx0 = max(0.0f, g.oc.x0 - wl), rx1 = max(0.0f, g.oc.x1 - wr), rx2 = max(0.0f, g.oc.x2 - wr), rx3 = max(0.0f, g.oc.x3 - wl);
+  float ry0 = max(0.0f, g.oc.y0 - wt), ry1 = max(0.0f, g.oc.y1 - wt), ry2 = max(0.0f, g.oc.y2 - wb), ry3 = max(0.0f, g.oc.y3 - wb);
+  float cx0 = l + rx0, cx1 = r - rx1, cx2 = r - rx2, cx3 = l + rx3;
+  float cy0 = t + ry0, cy1 = t + ry1, cy2 = b - ry2, cy3 = b - ry3;
+  if (x < cx0 && y < cy0 && ae_inset_cut(x, y, cx0, cy0, rx0, ry0)) return false;
+  if (x > cx1 && y < cy1 && ae_inset_cut(x, y, cx1, cy1, rx1, ry1)) return false;
+  if (x > cx2 && y > cy2 && ae_inset_cut(x, y, cx2, cy2, rx2, ry2)) return false;
+  if (x < cx3 && y > cy3 && ae_inset_cut(x, y, cx3, cy3, rx3, ry3)) return false;
+  return true;
+}
+
+// border_math::shade_rounded: el doble y el relieve se parten por contornos
+// redondeados intermedios; el resto, como ae_shade_side.
+AE_INLINE float ae_shade_rounded(AeBorder g, int s, uint style, float x, float y) {
+  float t = ae_thickness(g, s);
+  bool top_left = s == 0 || s == 3;
+  if (style == AE_DOUBLE) {
+    if (!(t >= 3.0f)) return 1.0f;
+    return !ae_inside_inset(g, 0u, x, y) || ae_inside_inset(g, 1u, x, y) ? 1.0f : 0.0f;
+  }
+  if (style == AE_GROOVE || style == AE_RIDGE) {
+    if (!(t >= 2.0f)) return 1.0f;
+    bool dark = style == AE_GROOVE ? top_left : !top_left;
+    return (!ae_inside_inset(g, 2u, x, y)) == dark ? 0.65f : 1.35f;
+  }
+  return ae_shade_side(g, s, style, x, y);
+}
+
 // band_side de la CPU: lado cuyo interior de banda contiene el píxel entero.
 AE_INLINE int ae_band_side(AeRect o, AeRect hole, float x, float y) {
   float l = x, r = x + 1.0f, t = y, b = y + 1.0f;
@@ -269,11 +350,19 @@ AE_INLINE AePixel ae_border_shade(AeBorder g, float x, float y) {
   p.b = 0u; p.g = 0u; p.r = 0u; p.a = 0u;
   AeRect b = ae_intersect(g.rect, ae_rect(x, y, x + 1.0f, y + 1.0f));
   if (ae_empty(b)) return p;
-  // Píxel entero dentro de la caja interior: no pinta.
-  if (b.l >= g.inner.l && b.r <= g.inner.r && b.t >= g.inner.t && b.b <= g.inner.b) return p;
+  bool curved = g.curved != 0u;
+  // Píxel entero dentro de la caja interior (y, con radios, fuera de sus
+  // cajas de esquina): no pinta.
+  if (b.l >= g.inner.l && b.r <= g.inner.r && b.t >= g.inner.t && b.b <= g.inner.b && (!curved || ae_outside_corners(b, g.inner, g.ic)))
+    return p;
   float sb = 0.0f, sg = 0.0f, sr = 0.0f, sa = 0.0f;
   float w = b.r - b.l, h = b.b - b.t;
-  int band = b.l == x && b.r == x + 1.0f && b.t == y && b.b == y + 1.0f ? ae_band_side(g.outer, g.inner, x, y) : -1;
+  // Interior de banda: píxel entero entre las prolongaciones de la caja
+  // interior y, con radios, fuera de las cajas de esquina exteriores. Ahí las
+  // 256 muestras están en el anillo y son del lado de la banda.
+  int band = b.l == x && b.r == x + 1.0f && b.t == y && b.b == y + 1.0f && (!curved || ae_outside_corners(b, g.outer, g.oc))
+                 ? ae_band_side(g.outer, g.inner, x, y)
+                 : -1;
   uint band_style = band >= 0 ? ae_border_style(g, band) : 0u;
   AE_BRANCH if (band >= 0 && (band_style == 0u || band_style == AE_SOLID)) {
     // Interior de banda de un lado liso o ausente: las 256 muestras son de él.
@@ -291,8 +380,14 @@ AE_INLINE AePixel ae_border_shade(AeBorder g, float x, float y) {
         // En el interior de banda todas las muestras son del lado `band`.
         int side = band;
         if (side < 0) {
-          if (px >= g.inner.l && px <= g.inner.r && py >= g.inner.t && py <= g.inner.b) continue;
-          side = ae_owner(g, px, py);
+          if (curved) {
+            if (!ae_corner_inside(g.outer, g.oc, px, py)) continue;
+            if (px >= g.inner.l && px <= g.inner.r && py >= g.inner.t && py <= g.inner.b && ae_corner_inside(g.inner, g.ic, px, py)) continue;
+            side = ae_rounded_owner(g, px, py);
+          } else {
+            if (px >= g.inner.l && px <= g.inner.r && py >= g.inner.t && py <= g.inner.b) continue;
+            side = ae_owner(g, px, py);
+          }
           if (side < 0) continue;
         }
         uint style = ae_border_style(g, side);
@@ -303,7 +398,9 @@ AE_INLINE AePixel ae_border_shade(AeBorder g, float x, float y) {
         float cg = ae_pick(g.g0, g.g1, g.g2, g.g3, side);
         float cr = ae_pick(g.r0, g.r1, g.r2, g.r3, side);
         if (style != AE_SOLID && style != AE_DASHED) {
-          float f = ae_shade_side(g, side, style, px, py);
+          // En el interior de banda la CPU usa el tono de los lados rectos
+          // (es el mismo que el redondeado ahí).
+          float f = curved && band < 0 ? ae_shade_rounded(g, side, style, px, py) : ae_shade_side(g, side, style, px, py);
           if (!(f > 0.0f)) continue;
           cb = clamp(cb * f, 0.0f, 1.0f);
           cg = clamp(cg * f, 0.0f, 1.0f);

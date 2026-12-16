@@ -36,7 +36,15 @@ hlsl_code::AeShape load(const ShapeInstance& s) {
   return o;
 }
 
-hlsl_code::AeBorder load_border(const ShapeInstance& s) {
+hlsl_code::AeCorners load_corners(const float* x, const float* y) {
+  hlsl_code::AeCorners c;
+  c.x0 = x[0]; c.x1 = x[1]; c.x2 = x[2]; c.x3 = x[3];
+  c.y0 = y[0]; c.y1 = y[1]; c.y2 = y[2]; c.y3 = y[3];
+  return c;
+}
+
+// Como to_border de shape.hlsl: los colores salen de DrawList::data.
+hlsl_code::AeBorder load_border(const ShapeInstance& s, const std::vector<float>& data) {
   using namespace hlsl_code;
   const auto rect = [](const float* v) { return ae_rect(v[0], v[1], v[2], v[3]); };
   AeBorder g;
@@ -44,11 +52,15 @@ hlsl_code::AeBorder load_border(const ShapeInstance& s) {
   g.outer = rect(s.original);
   g.inner = rect(s.inner_original);
   g.t0 = s.inner[0]; g.t1 = s.inner[1]; g.t2 = s.inner[2]; g.t3 = s.inner[3];
-  g.b0 = s.radii_x[0]; g.g0 = s.radii_x[1]; g.r0 = s.radii_x[2]; g.a0 = s.radii_x[3];
-  g.b1 = s.radii_y[0]; g.g1 = s.radii_y[1]; g.r1 = s.radii_y[2]; g.a1 = s.radii_y[3];
-  g.b2 = s.inner_radii_x[0]; g.g2 = s.inner_radii_x[1]; g.r2 = s.inner_radii_x[2]; g.a2 = s.inner_radii_x[3];
-  g.b3 = s.inner_radii_y[0]; g.g3 = s.inner_radii_y[1]; g.r3 = s.inner_radii_y[2]; g.a3 = s.inner_radii_y[3];
+  const float* c = data.data() + std::size_t(s.color[0]) * 4;
+  g.b0 = c[0]; g.g0 = c[1]; g.r0 = c[2]; g.a0 = c[3];
+  g.b1 = c[4]; g.g1 = c[5]; g.r1 = c[6]; g.a1 = c[7];
+  g.b2 = c[8]; g.g2 = c[9]; g.r2 = c[10]; g.a2 = c[11];
+  g.b3 = c[12]; g.g3 = c[13]; g.r3 = c[14]; g.a3 = c[15];
   g.styles = s.flags[3];
+  g.oc = load_corners(s.radii_x, s.radii_y);
+  g.ic = load_corners(s.inner_radii_x, s.inner_radii_y);
+  g.curved = s.flags[0];
   return g;
 }
 
@@ -82,7 +94,7 @@ std::vector<std::uint8_t> emulate(const DrawList& list) {
       const auto& s = list.shapes[k];
       const bool border = s.flags[2] == std::uint32_t(ShapeKind::border);
       const AeShape shape = border ? AeShape{} : load(s);
-      const AeBorder group = border ? load_border(s) : AeBorder{};
+      const AeBorder group = border ? load_border(s, list.data) : AeBorder{};
       // Igual que el rasterizador: solo los píxeles de la caja dentro de la ventana.
       const int x0 = s.box[0] < 0 ? 0 : s.box[0], y0 = s.box[1] < 0 ? 0 : s.box[1];
       const int x1 = s.box[2] > int(w) ? int(w) : s.box[2], y1 = s.box[3] > int(h) ? int(h) : s.box[3];

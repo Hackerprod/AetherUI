@@ -39,6 +39,9 @@ struct EncodeResult {
 // de vídeo sin medida.
 inline constexpr std::uint32_t max_layer_depth = 8;
 inline constexpr std::size_t max_shapes = 1u << 20;
+// Texels de DrawList::data: 16384 filas de data_width, el alto máximo de una
+// textura de Direct3D 11.
+inline constexpr std::size_t max_data_texels = std::size_t(16384) * 1024;
 
 // `list` se vacía y se rellena; en caso de error queda vacía.
 EncodeResult encode(const resolved::Frame& frame, DrawList& list,

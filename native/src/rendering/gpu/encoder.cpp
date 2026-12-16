@@ -246,17 +246,32 @@ class Encoder {
   }
 
   // Grupo de bordes: las reglas de admisión de la CPU en su orden (radios,
-  // coordenadas, estilos y límites del discontinuo). Con esquinas rectas se
-  // pinta; con radios todavía no (rounded_borders falta en las capacidades).
+  // coordenadas, estilos y límites del discontinuo). Con radios se pintan los
+  // lados lisos, doble, groove, ridge, inset y outset; el discontinuo y el
+  // punteado con radios todavía no (faltan sus capacidades).
   Failure borders(const rs::Operation& o) {
     const auto& v = f_.borders[o.payload];
     const bool curved = !zero(v.outer_radii) || !zero(v.inner_radii);
-    if (curved) return refuse(Refusal::border_radii);  // como la CPU sin rounded_borders
     double dx, dy;
     Box clip;
     bool displaced;
     if (!place(o, dx, dy, clip, displaced)) return refuse(Refusal::transform);
     const Box outer = translated(v.outer, dx, dy), inner = translated(v.inner, dx, dy);
+    const Corners oc = corners_of(v.outer_radii), ic = corners_of(v.inner_radii);
+    if (curved) {
+      using S = rs::BorderStyle;
+      if (!caps_.rounded_borders || !caps_.rounded_shapes) return refuse(Refusal::border_radii);
+      for (const auto& side : v.sides) {
+        const S style = side.style;
+        if (style == S::none || style == S::solid) continue;
+        const bool layered = style == S::double_line || style == S::groove || style == S::ridge || style == S::inset || style == S::outset;
+        if (!(style == S::dashed && caps_.rounded_dashed_borders) && !(layered && caps_.rounded_layered_borders) &&
+            !(style == S::dotted && caps_.rounded_dotted_borders))
+          return refuse(Refusal::border_radii);
+      }
+      if (!radii_fit(oc, outer.r - outer.l, outer.b - outer.t)) return refuse(Refusal::border_radii);
+      if (!empty(inner) && !radii_fit(ic, inner.r - inner.l, inner.b - inner.t)) return refuse(Refusal::border_radii);
+    }
     if (empty(outer) || empty(inner) || !bounded(outer) || !bounded(inner) || inner.l < outer.l || inner.r > outer.r || inner.t < outer.t ||
         inner.b > outer.b)
       return refuse(Refusal::coordinates);
@@ -275,11 +290,28 @@ class Encoder {
     const Box r = intersect(clip, outer);
     if (empty(r)) return {};
     // Píxeles que recorre la CPU (floor..ceil de r) menos los que quedan
-    // enteros dentro de la caja interior, que no pintan: hasta cuatro tiras
-    // (arriba, abajo, izquierda, derecha) sin píxeles en común.
+    // enteros dentro del hueco, que no pintan: hasta cuatro tiras (arriba,
+    // abajo, izquierda, derecha) sin píxeles en común. Con radios, el hueco
+    // que se salta es la caja interior sin las columnas (o las filas) de sus
+    // cajas de esquina, la de las dos que deja más área; el resto de píxeles
+    // del hueco los descarta el shader.
+    Box hole = inner;
+    if (curved) {
+      const Box across{inner.l + std::max(ic.x[0], ic.x[3]), inner.t, inner.r - std::max(ic.x[1], ic.x[2]), inner.b};
+      const Box down{inner.l, inner.t + std::max(ic.y[0], ic.y[1]), inner.r, inner.b - std::max(ic.y[2], ic.y[3])};
+      const auto area = [](Box b) { return empty(b) ? 0.0 : (b.r - b.l) * (b.b - b.t); };
+      hole = area(across) >= area(down) ? across : down;
+    }
     const double X0 = std::floor(r.l), Y0 = std::floor(r.t), X1 = std::ceil(r.r), Y1 = std::ceil(r.b);
-    const double hx0 = std::max(X0, std::ceil(inner.l)), hy0 = std::max(Y0, std::ceil(inner.t));
-    const double hx1 = std::min(X1, std::floor(inner.r)), hy1 = std::min(Y1, std::floor(inner.b));
+    const double hx0 = std::max(X0, std::ceil(hole.l)), hy0 = std::max(Y0, std::ceil(hole.t));
+    const double hx1 = std::min(X1, std::floor(hole.r)), hy1 = std::min(Y1, std::floor(hole.b));
+    // Registro del grupo en DrawList::data: el color de cada lado.
+    if (out_.data_texels() + 4 > max_data_texels) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    const auto record = std::uint32_t(out_.data_texels());
+    for (int k = 0; k < 4; ++k) {
+      const auto& c = v.sides[std::size_t(k)].color;
+      out_.data.insert(out_.data.end(), {float(c.b), float(c.g), float(c.r), float(c.a)});
+    }
     std::uint32_t styles = 0;
     for (int side = 0; side < 4; ++side) styles |= std::uint32_t(v.sides[std::size_t(side)].style) << (8 * side);
     const auto strip = [&](double x0, double y0, double x1, double y1) -> Failure {
@@ -299,15 +331,15 @@ class Encoder {
       local(r, s.rect);
       local(outer, s.original);
       local(inner, s.inner_original);
-      for (int k = 0; k < 4; ++k) s.inner[k] = float(thickness[k]);
-      float* colors[4]{s.radii_x, s.radii_y, s.inner_radii_x, s.inner_radii_y};
       for (int k = 0; k < 4; ++k) {
-        const auto& c = v.sides[std::size_t(k)].color;
-        colors[k][0] = float(c.b);
-        colors[k][1] = float(c.g);
-        colors[k][2] = float(c.r);
-        colors[k][3] = float(c.a);
+        s.inner[k] = float(thickness[k]);
+        s.radii_x[k] = float(oc.x[k]);
+        s.radii_y[k] = float(oc.y[k]);
+        s.inner_radii_x[k] = float(ic.x[k]);
+        s.inner_radii_y[k] = float(ic.y[k]);
       }
+      s.color[0] = record;
+      s.flags[0] = curved ? 1u : 0u;
       s.flags[2] = std::uint32_t(ShapeKind::border);
       s.flags[3] = styles;
       push(o, s);

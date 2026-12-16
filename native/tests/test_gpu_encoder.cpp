@@ -141,10 +141,10 @@ int main() {
     const auto& c = g::gpu_capabilities;
     require(c.dpi_mask == 15 && c.rounded_shapes && c.non_uniform_fills && c.non_uniform_strokes && c.border_styles == s::capabilities().border_styles &&
                 c.dashed_min_thickness == s::capabilities().dashed_min_thickness && c.dashed_max_thickness == s::capabilities().dashed_max_thickness &&
-                c.dashed_max_segments == s::capabilities().dashed_max_segments,
+                c.dashed_max_segments == s::capabilities().dashed_max_segments && c.rounded_borders && c.rounded_layered_borders,
             "capacidades admitidas");
-    require(!c.affine_transforms && !c.rounded_clips && !c.non_uniform_clips && !c.non_uniform_gradients && !c.rounded_borders &&
-                !c.rounded_dashed_borders && !c.rounded_layered_borders && !c.rounded_dotted_borders && !c.borders_in_rounded_clip && !c.inset_shadows && !c.rounded_shadows && c.shadow_max_blur == 0 && !c.blurred_text_shadows,
+    require(!c.affine_transforms && !c.rounded_clips && !c.non_uniform_clips && !c.non_uniform_gradients &&
+                !c.rounded_dashed_borders && !c.rounded_dotted_borders && !c.borders_in_rounded_clip && !c.inset_shadows && !c.rounded_shadows && c.shadow_max_blur == 0 && !c.blurred_text_shadows,
             "capacidades que la gpu aun no pinta");
     // Los límites numéricos de lo que la GPU no pinta valen 0; el resto tiene que
     // estar también en la CPU.
@@ -170,12 +170,16 @@ int main() {
     require(cpu(frame, &g::gpu_capabilities, 1.75f).result.refused == R::dpi && run_gpu(frame, 1.75).result.refused == R::dpi, "densidad no admitida");
   }
   {
-    // Bordes: con radios todavía no; discontinuo fuera de límites y sin hueco, como la CPU.
-    auto b = gpu_scenes::border({10, 10, 50, 30}, 2, AETHER_BORDER_STYLE_SOLID, {0, 0, 0, 1});
-    b.outer_radii = radii(6);
-    b.inner_radii = radii(4);
-    refused("bordes con radios", {background, b}, R::border_radii, 1);
-    not_yet("bordes con radios", {background, b}, 1);
+    // Bordes: discontinuo y punteado con radios todavía no; radios que no
+    // caben, discontinuo fuera de límites y sin hueco, como la CPU.
+    for (const int style : {AETHER_BORDER_STYLE_DASHED, AETHER_BORDER_STYLE_DOTTED}) {
+      auto b = gpu_scenes::with_radii(gpu_scenes::border({10, 10, 50, 30}, {2, 2, 2, 2}, {4, style, 4, 4}, {}), radii(6));
+      refused("bordes con radios y lado discontinuo o punteado", {background, b}, R::border_radii, 1);
+      not_yet("bordes con radios y lado discontinuo o punteado", {background, b}, 1);
+    }
+    refused("bordes con radios que no caben",
+            {background, gpu_scenes::with_radii(gpu_scenes::border({10, 10, 50, 30}, 2, AETHER_BORDER_STYLE_SOLID, {0, 0, 0, 1}), {30, 5, 30, 5, 0, 0, 0, 0})},
+            R::border_radii, 1);
     refused("discontinuo demasiado fino", {background, gpu_scenes::border({10, 10, 50, 30}, 1.0f / 128, AETHER_BORDER_STYLE_DASHED, {0, 0, 0, 1})},
             R::dashed_border, 1);
     refused("borde sin hueco", {background, gpu_scenes::border({10, 10, 50, 30}, {15, 2, 15, 2}, {4, 4, 4, 4}, {}), p::Fill{{0, 0, 5, 5}, {}, {0, 0, 0, 1}}},

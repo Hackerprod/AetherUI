@@ -29,7 +29,12 @@ inline constexpr resolved::BackendCapabilities gpu_capabilities = [] {
   c.dashed_min_thickness = 1.0 / 64;
   c.dashed_max_thickness = 8192;
   c.dashed_max_segments = 4096;
-  // Pendiente: bordes y recortes redondeados, sombras, degradados, imágenes y
+  // T6.4, tercer paso: grupos de bordes con radios: lados lisos, doble,
+  // groove, ridge, inset y outset. El discontinuo y el punteado con radios
+  // (rounded_dashed_borders, rounded_dotted_borders) todavía no.
+  c.rounded_borders = true;
+  c.rounded_layered_borders = true;
+  // Pendiente: discontinuo y punteado con radios, recortes redondeados, sombras, degradados, imágenes y
   // texto (T6.4 a T6.9). Hasta entonces esos cuadros se rechazan.
   return c;
 }();

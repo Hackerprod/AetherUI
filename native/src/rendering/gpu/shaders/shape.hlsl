@@ -1,5 +1,5 @@
 // Figuras del backend GPU (T6.3, T6.4): rellenos y trazos con o sin esquinas
-// y grupos de bordes con esquinas rectas.
+// y grupos de bordes con o sin radios.
 //
 // Una llamada dibuja un tramo de figuras: una tira de cuatro vértices por
 // figura (dos triángulos) sobre su caja de píxeles, con los datos de la figura
@@ -12,6 +12,12 @@
 // Los atributos siguen el layout de gpu::ShapeInstance (draw_list.h), en el
 // mismo orden; el input layout de d3d11/d3d11_device.cpp los nombra.
 #include "coverage.hlsli"
+
+// Datos por grupo que no caben en la instancia (gpu::DrawList::data): una
+// fila de 1024 texels de 4 float tras otra (gpu::data_width).
+Texture2D<float4> data : register(t1);
+
+float4 fetch(uint i) { return data.Load(int3(int(i & 1023u), int(i >> 10), 0)); }
 
 cbuffer Frame : register(b0) {
   float2 target_size;  // píxeles del destino
@@ -83,11 +89,15 @@ AeBorder to_border(VsOut s) {
   g.outer = to_rect(s.original);
   g.inner = to_rect(s.inner_original);
   g.t0 = s.inner.x; g.t1 = s.inner.y; g.t2 = s.inner.z; g.t3 = s.inner.w;
-  g.b0 = s.radii_x.x; g.g0 = s.radii_x.y; g.r0 = s.radii_x.z; g.a0 = s.radii_x.w;
-  g.b1 = s.radii_y.x; g.g1 = s.radii_y.y; g.r1 = s.radii_y.z; g.a1 = s.radii_y.w;
-  g.b2 = s.inner_radii_x.x; g.g2 = s.inner_radii_x.y; g.r2 = s.inner_radii_x.z; g.a2 = s.inner_radii_x.w;
-  g.b3 = s.inner_radii_y.x; g.g3 = s.inner_radii_y.y; g.r3 = s.inner_radii_y.z; g.a3 = s.inner_radii_y.w;
+  float4 c0 = fetch(s.color.x), c1 = fetch(s.color.x + 1u), c2 = fetch(s.color.x + 2u), c3 = fetch(s.color.x + 3u);
+  g.b0 = c0.x; g.g0 = c0.y; g.r0 = c0.z; g.a0 = c0.w;
+  g.b1 = c1.x; g.g1 = c1.y; g.r1 = c1.z; g.a1 = c1.w;
+  g.b2 = c2.x; g.g2 = c2.y; g.r2 = c2.z; g.a2 = c2.w;
+  g.b3 = c3.x; g.g3 = c3.y; g.r3 = c3.z; g.a3 = c3.w;
   g.styles = s.flags.w;
+  g.oc = to_corners(s.radii_x, s.radii_y);
+  g.ic = to_corners(s.inner_radii_x, s.inner_radii_y);
+  g.curved = s.flags.x;
   return g;
 }
 

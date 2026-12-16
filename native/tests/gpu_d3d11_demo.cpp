@@ -94,11 +94,17 @@ std::vector<p::Command> scene(float t, float w, float h) {
   c.push_back(p::Fill{{w / 2 - 170 + dx, h / 2 - 100, 340, 200}, radii(18), {.95f, .95f, .97f, 1}});
   c.push_back(p::Stroke{{w / 2 - 170 + dx, h / 2 - 100, 340, 200}, radii(18), 2, {.3f, .45f, .85f, 1}});
   c.push_back(p::Fill{{w / 2 + 40 + dx, h / 2 + 50, 110, 34}, radii(17), {.3f, .45f, .85f, 1}});
-  // Muestrario de estilos de borde con esquinas rectas.
+  // Muestrario de estilos de borde.
   const int styles[]{AETHER_BORDER_STYLE_DASHED, AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_DOUBLE, AETHER_BORDER_STYLE_GROOVE,
                      AETHER_BORDER_STYLE_RIDGE, AETHER_BORDER_STYLE_INSET, AETHER_BORDER_STYLE_OUTSET};
   for (int k = 0; k < 7; ++k)
     c.push_back(gpu_scenes::border({w / 2 - 150 + dx + 42 * float(k), h / 2 - 70, 36, 36}, 5, styles[k], {.55f, .6f, .75f, 1}));
+  // Y con radios: liso, doble, groove, ridge, inset y outset.
+  const int rounded[]{AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_DOUBLE, AETHER_BORDER_STYLE_GROOVE, AETHER_BORDER_STYLE_RIDGE,
+                      AETHER_BORDER_STYLE_INSET, AETHER_BORDER_STYLE_OUTSET};
+  for (int k = 0; k < 6; ++k)
+    c.push_back(gpu_scenes::with_radii(gpu_scenes::border({w / 2 - 150 + dx + 42 * float(k), h / 2 - 26, 36, 36}, 6, rounded[k], {.55f, .6f, .75f, 1}),
+                                       k % 2 ? p::Radii{14, 8, 14, 8, 14, 8, 14, 8} : radii(12)));
   c.push_back(p::EndOpacity{1});
   return c;
 }
