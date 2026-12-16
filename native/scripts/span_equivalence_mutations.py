@@ -28,9 +28,9 @@ FONTS = [str(ROOT / "tests/fixtures/fonts/DejaVuSans.ttf"), str(ROOT / "tests/fi
 # (nombre, archivo, texto original, texto mutado, numero de apariciones esperado)
 MUTATIONS = [
     ("sombra bajo recorte redondeado: los tramos no suman celdas", KERNEL,
-     "if(off&&!round) {", "if(false&&off&&!round) {", 1),
+     "if(off&&!rt) {", "if(false&&off&&!rt) {", 1),
     ("sombra con radio bajo recorte redondeado: los tramos no suman subceldas", KERNEL,
-     "if(round&&off) {", "if(false&&round&&off) {", 1),
+     "if(rt&&off) {", "if(false&&rt&&off) {", 1),
     ("sombra con radio: los tramos dan 0 a un pixel antes de los enteros dentro de B", KERNEL,
      "in_a=std::max(inside.first,central_clip.a)", "in_a=std::max(inside.first-1,central_clip.a)", 1),
     ("sombra con radio: la rama por pixel da 0 a un pixel antes de los enteros dentro de B", KERNEL,
@@ -63,7 +63,7 @@ MUTATIONS = [
      "const bool plain_skip=!special&&!clip_row&&row_excluded==row_all;",
      "const bool plain_skip=!clip_row&&row_excluded==row_all;", 1),
     ("sombra con radios: el tramo pinta la esquina como rectangulo", KERNEL,
-     "         covered=round->cover(x,y,covered,scratch[std::size_t(x-x0)],row_all);",
+     "          covered=rt->cover(x-ox,y-oy,covered,scratch[std::size_t(x-x0)],row_all);",
      "         (void)row_all;", 1),
     ("sombra: el tramo excluido se ensancha una columna", KERNEL,
      "skip[1]=x0+int(j);}", "skip[1]=x0+int(j)+1;}", 1),

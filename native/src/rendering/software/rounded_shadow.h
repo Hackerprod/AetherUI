@@ -24,6 +24,7 @@
 // Sin desenfoque (sigma 0) la cobertura es el area de S menos B, con 16x16
 // muestras en los pixeles que tocan una caja de esquina de S o de B.
 #include <array>
+#include <optional>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -84,9 +85,13 @@ inline double bump(double lo,double hi,double v,double s) noexcept {
 inline constexpr double far=9;
 #ifdef RS_COUNT
 inline unsigned long long rs_calls=0;
+// Prueba de sombras repetidas: el plan no reutiliza tablas (todo lo demas igual).
+inline bool rs_no_reuse=false;
 // Terminos por pixel de las muescas: hechos en notch, y cobrados en la zona a un
 // pixel que fue por subceldas (sampled_cover tiene su propio cobro).
 inline unsigned long long rs_terms=0,rs_terms_unused=0;
+// Busquedas resueltas en la memoria de arco de unas tablas compartidas.
+inline unsigned long long rs_memo_hits=0;
 #define RS_TICK ++rs_calls;
 #else
 #define RS_TICK
@@ -581,7 +586,7 @@ public:
 #ifdef RS_COUNT
    for(int k=0;k<4;++k)if(in_zone(k,x,y)){const int* v=win_v(k,y);const int* g=win_h(k,x);rs_terms_unused+=1+unsigned(v[1]-v[0])+unsigned(g[1]-g[0]);}
 #endif
-   return sampled_cover(x,y,p,arc(p));
+   return memo_values?remembered(x,y,p):sampled_cover(x,y,p,arc(p));
   }
   double all=0,ex=0;notch(x,y,all,ex);
   if(h==Hole::none)return all_x*all_y-all;
@@ -648,7 +653,32 @@ public:
   return a<e?std::pair<int,int>{a,e}:std::pair<int,int>{x1,x1};
  }
  std::size_t node_count() const noexcept {return nodes;}
+ // Sombras repetidas (T4.2, undecimo paso): unas tablas que pintan varios
+ // dibujos iguales en coordenadas locales guardan la cobertura de cada pixel de
+ // arco (los que integran por subceldas) por su indice local, en el orden en que
+ // se pintan. Otro dibujo con las mismas tablas que pide el mismo pixel recibe
+ // ese numero sin evaluar nada: sampled_cover es una funcion de las tablas y del
+ // pixel (las caches de fila y de columna guardan los valores que calcularia de
+ // nuevo), asi que es el mismo numero bit a bit.
+ void remember(V values,I keys) {memo_values.emplace(std::move(values));memo_keys.emplace(std::move(keys));}
+ std::size_t remembered_count() const noexcept {return memo_keys?memo_keys->size():0;}
 private:
+ double remembered(int x,int y,Box p) noexcept {
+  auto& k=*memo_keys;auto& v=*memo_values;
+  const int key=(y-y0)*(x1-x0)+(x-x0);
+  const auto at=std::lower_bound(k.begin(),k.end(),key);
+  if(at!=k.end()&&*at==key){
+#ifdef RS_COUNT
+   ++rs_memo_hits;
+#endif
+   return v[std::size_t(at-k.begin())];
+  }
+  const double value=sampled_cover(x,y,p,arc(p));
+  // Solo se agrega al final: la lista sigue ordenada y la busqueda vale.
+  if(at==k.end()){k.push_back(key);v.push_back(value);}
+  return value;
+ }
+ std::optional<V> memo_values;std::optional<I> memo_keys;
  V pos,edge,weight,cells,sub;I wins;
  Box s{},b{},r{};Radii sr{},br{};double sigma{};bool b_round{},s_round{};
  int x0{},x1{},y0{},y1{};

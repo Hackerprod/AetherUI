@@ -295,6 +295,11 @@ int main(int argc,char** argv) {
              * derecha queda transparente, la biblioteca ha ignorado la escala de pantalla y
              * la medida no es comparable con otra que si llena el cuadro. */
             const int covers=info.byte_count>=4&&pixels[info.byte_count-1]!=0;
+            /* AETHER_BENCH_DUMP=ruta: guarda los bytes del ultimo cuadro para compararlo
+             * pixel a pixel con otra version (la suma de control solo mira uno de cada 4099). */
+            {const char* dump=getenv("AETHER_BENCH_DUMP");
+             if(dump&&*dump){FILE* f=fopen(dump,"wb");if(!f)DIE("no se puede escribir %s",dump);
+              if(fwrite(pixels,1,(size_t)info.byte_count,f)!=(size_t)info.byte_count)DIE("escritura incompleta");fclose(f);}}
             free(pixels);
             printf(", \"estado\": \"ok\", \"primer_cuadro_ms\": %.3f, \"p50_ms\": %.3f, \"p95_ms\": %.3f, \"p99_ms\": %.3f, \"min_ms\": %.3f, \"max_ms\": %.3f, \"media_ms\": %.3f, \"copia_p50_ms\": %.3f, \"trabajo\": %llu, \"glifos\": %u, \"suma_control\": %lu, \"llena_el_cuadro\": %s, \"residente_mib\": %.1f, \"pico_proceso_mib\": %.1f}",
                 first,percentile(times,frames,.50),percentile(times,frames,.95),percentile(times,frames,.99),times[0],times[frames-1],sum/frames,copies[4],last_work,last_glyphs,checksum,covers?"true":"false",status_mib("VmRSS:"),status_mib("VmHWM:"));
