@@ -1,4 +1,4 @@
-// T3.2, T3.4 y T3.7 en el host de texto de la ruta general: altura x de OS/2,
+// T3.2, T3.3, T3.4 y T3.7 en el host de texto de la ruta general: altura x de OS/2,
 // kerning (GPOS con prioridad sobre `kern`), opcion desactivada sin cambio de
 // avances, ancho pintado igual al medido por palabras y lectura robusta de
 // tablas de kerning rotas; selectores de variacion, planos suplementarios y
@@ -266,6 +266,41 @@ int main(int argc,char** argv) {
    CHECK(f&&!f->variations);
    if(f){const auto l=h.shape("\xE2\x9D\xA4\xEF\xB8\x8F",*f,10.0);CHECK(l.glyphs.size()==1&&l.glyphs[0].glyph==7&&l.missing==0);}
    for(std::size_t cut=0;cut<typo400.size();cut+=2)(void)tt::VariationMap::read(std::span<const std::uint8_t>(typo400.data(),cut));
+  }
+ }
+
+ // T3.3: compuestos con escala (U+00C5: 0.5, desplazado 100) y matriz (U+00C6:
+ // x' = x + 0.25*y). Contorno igual al de 'A' transformado a mano.
+ {
+  TextHost h;CHECK(h.add_font("AetherTypo",400,typo400)==TextHost::AddStatus::ok);
+  auto* f=h.select("AetherTypo",400);
+  if(f) {
+   const auto base=f->face->outline(2),scaled=f->face->outline(10),matrix=f->face->outline(11);
+   using O=std::shared_ptr<const tt::Outline>;
+   CHECK(std::holds_alternative<O>(base)&&std::holds_alternative<O>(scaled)&&std::holds_alternative<O>(matrix));
+   if(std::holds_alternative<O>(base)&&std::holds_alternative<O>(scaled)&&std::holds_alternative<O>(matrix)) {
+    const auto& a=*std::get<O>(base);const auto& sc=*std::get<O>(scaled);const auto& mx=*std::get<O>(matrix);
+    CHECK(a.segments.size()==sc.segments.size()&&a.segments.size()==mx.segments.size()&&a.contours.size()==sc.contours.size());
+    bool same=true;
+    const auto eq=[](tt::Point p,double x,double y){return std::abs(p.x-x)<1e-9&&std::abs(p.y-y)<1e-9;};
+    for(std::size_t i=0;i<a.segments.size()&&i<sc.segments.size()&&i<mx.segments.size();++i){
+     const auto& s0=a.segments[i];
+     same&=sc.segments[i].kind==s0.kind&&eq(sc.segments[i].from,s0.from.x*0.5+100,s0.from.y*0.5)&&eq(sc.segments[i].to,s0.to.x*0.5+100,s0.to.y*0.5);
+     same&=mx.segments[i].kind==s0.kind&&eq(mx.segments[i].from,s0.from.x+0.25*s0.from.y,s0.from.y)&&eq(mx.segments[i].to,s0.to.x+0.25*s0.to.y,s0.to.y);
+    }
+    CHECK(same);
+    CHECK(sc.bounds.x_min==125&&sc.bounds.y_min==0&&sc.bounds.x_max==375&&sc.bounds.y_max==350&&sc.metrics.advance==400);
+    CHECK(mx.bounds.x_min==50&&mx.bounds.x_max==725&&mx.bounds.y_max==700&&mx.metrics.advance==700);
+   }
+   // Se pintan: hay mascara con tinta.
+   auto inst=h.instance(*f,24*64);
+   for(std::uint16_t g:{std::uint16_t(10),std::uint16_t(11)}){
+    const auto m=inst?h.mask(*f,inst,g,0):nullptr;
+    bool ink=false;if(m)for(auto v:m->bytes)ink|=v!=0;
+    CHECK(m&&ink);
+   }
+   const auto l=h.shape("\xC3\x85\xC3\x86",*f,10.0);
+   CHECK(l.glyphs.size()==2&&l.missing==0);NEAR(l.width,11.0);
   }
  }
 

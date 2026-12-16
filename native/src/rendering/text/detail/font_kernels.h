@@ -2,6 +2,7 @@
 #include "../truetype_cmap.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 #include <span>
 #include <new>
@@ -118,8 +119,9 @@ struct FontKernel {
   if(count<0){
    run.check();auto out=S::make_outline(face.source_,face.units_,std::uint16_t(glyph_id));
    std::size_t cursor=10;bool more=true,instructions=false,unsupported=false,has_bounds=false,has_provider=false;
-   Bounds actual{};Metrics provider_metrics{};
-   struct Component {std::uint16_t flags,id;std::int32_t x,y;};
+   Bounds actual{};Metrics provider_metrics{};bool any_transformed=false;
+   // Matriz 2x2 del componente en F2Dot14 (T3.3): x' = a*x + c*y, y' = b*x + d*y.
+   struct Component {std::uint16_t flags,id;std::int32_t x,y;double a{1},b{0},c{0},d{1};bool transformed{};};
    std::array<Component,256> components{};std::size_t component_count=0;
    // Validate the entire local record sequence before reporting unsupported payloads.
    while(more){
@@ -133,10 +135,19 @@ struct FontKernel {
     else {const auto bx=g.u8(cursor),by=g.u8(cursor+1);x=bx<128?bx:int(bx)-256;y=by<128?by:int(by)-256;cursor+=2;}
     if(!xy&&!component_count)throw Error::malformed;
     const std::size_t matrix_bytes=(flags&128)?8:(flags&64)?4:(flags&8)?2:0;
-    g.range(cursor,matrix_bytes);cursor+=matrix_bytes;
+    g.range(cursor,matrix_bytes);
+    const auto f2=[&](std::size_t at){return double(std::int16_t(g.u16(at)))/16384.0;};
+    Component component{flags,id,x,y};
+    if(flags&8){component.a=component.d=f2(cursor);}
+    else if(flags&64){component.a=f2(cursor);component.d=f2(cursor+2);}
+    else if(flags&128){component.a=f2(cursor);component.b=f2(cursor+2);component.c=f2(cursor+4);component.d=f2(cursor+6);}
+    component.transformed=component.a!=1||component.b!=0||component.c!=0||component.d!=1;
+    cursor+=matrix_bytes;
     if(id>=face.glyphs_)throw Error::malformed;
-    unsupported|=!xy||matrices||((flags&0x1800)==0x1800);
-    components[component_count++]={flags,id,x,y};more=flags&32;instructions|=flags&256;
+    // Anclaje por puntos (sin ARGS_ARE_XY_VALUES) y las dos banderas de
+    // desplazamiento a la vez siguen sin admitirse.
+    unsupported|=!xy||((flags&0x1800)==0x1800);
+    components[component_count++]=component;more=flags&32;instructions|=flags&256;
    }
    if(instructions){const auto n=g.u16(cursor);cursor+=2;g.range(cursor,n);}
    if(unsupported)throw Error::unsupported;
@@ -154,7 +165,20 @@ struct FontKernel {
     // Each child has validated original-point bounds; translating their union
     // preserves off-curve extrema that segment endpoints alone would lose.
     auto shifted=[](std::int16_t v,std::int32_t d){const std::int64_t n=std::int64_t(v)+d;if(n<-32768||n>32767)throw Error::unsupported;return std::int16_t(n);};
-    const Bounds b{shifted(child->bounds.x_min,c.x),shifted(child->bounds.y_min,c.y),shifted(child->bounds.x_max,c.x),shifted(child->bounds.y_max,c.y)};
+    // Con matriz: desplazamiento sin escalar salvo SCALED_COMPONENT_OFFSET
+    // (como FreeType); la caja sale de los puntos transformados.
+    double ox=c.x,oy=c.y;
+    if(c.transformed&&(c.flags&0x800)){ox=c.a*c.x+c.c*c.y;oy=c.b*c.x+c.d*c.y;}
+    const auto map=[&](Point p){return Point{c.a*p.x+c.c*p.y+ox,c.b*p.x+c.d*p.y+oy};};
+    Bounds b{};
+    if(c.transformed){
+     any_transformed=true;
+     double x0=1e300,y0=1e300,x1=-1e300,y1=-1e300;
+     const auto grow=[&](Point p){p=map(p);x0=std::min(x0,p.x);y0=std::min(y0,p.y);x1=std::max(x1,p.x);y1=std::max(y1,p.y);};
+     for(const auto& seg:child->segments){run.tick();grow(seg.from);grow(seg.to);if(seg.kind==SegmentKind::quadratic)grow(seg.control);}
+     const auto clamp16=[](double v){if(!(v>=-32768&&v<=32767))throw Error::unsupported;return std::int16_t(v);};
+     b={clamp16(std::floor(x0)),clamp16(std::floor(y0)),clamp16(std::ceil(x1)),clamp16(std::ceil(y1))};
+    } else b={shifted(child->bounds.x_min,c.x),shifted(child->bounds.y_min,c.y),shifted(child->bounds.x_max,c.x),shifted(child->bounds.y_max,c.y)};
     if(!has_bounds){actual=b;has_bounds=true;}else{actual.x_min=std::min(actual.x_min,b.x_min);actual.y_min=std::min(actual.y_min,b.y_min);actual.x_max=std::max(actual.x_max,b.x_max);actual.y_max=std::max(actual.y_max,b.y_max);}
     if(child->segments.size()>max_segments-out->segments.size()||child->contours.size()>max_contours-out->contours.size())throw Error::limit_exceeded;
     const auto base=out->segments.size();
@@ -164,12 +188,19 @@ struct FontKernel {
     run.check();out->segments.reserve(base+child->segments.size());
     if(out->contours.size()+child->contours.size()>out->contours.capacity())for(std::size_t n=0;n<out->contours.size();++n)run.tick();
     run.check();out->contours.reserve(out->contours.size()+child->contours.size());
-    for(auto seg:child->segments){run.tick();seg.from.x+=c.x;seg.from.y+=c.y;seg.to.x+=c.x;seg.to.y+=c.y;if(seg.kind==SegmentKind::quadratic){seg.control.x+=c.x;seg.control.y+=c.y;}out->segments.push_back(seg);}
+    if(c.transformed)for(auto seg:child->segments){run.tick();seg.from=map(seg.from);seg.to=map(seg.to);if(seg.kind==SegmentKind::quadratic)seg.control=map(seg.control);out->segments.push_back(seg);}
+    else for(auto seg:child->segments){run.tick();seg.from.x+=c.x;seg.from.y+=c.y;seg.to.x+=c.x;seg.to.y+=c.y;if(seg.kind==SegmentKind::quadratic){seg.control.x+=c.x;seg.control.y+=c.y;}out->segments.push_back(seg);}
     for(auto contour:child->contours){run.tick();contour.first_segment+=base;out->contours.push_back(contour);}
    }
    if(has_bounds){
     if(bounds.x_min>bounds.x_max||bounds.y_min>bounds.y_max)throw Error::malformed;
-    if(actual.x_min!=bounds.x_min||actual.y_min!=bounds.y_min||actual.x_max!=bounds.x_max||actual.y_max!=bounds.y_max)throw Error::unsupported;
+    if(any_transformed){
+     // Puntos transformados no enteros: la caja de la cabecera la redondeo
+     // el compilador; se admite una unidad de diferencia y manda la cabecera.
+     const auto off=[](std::int16_t a,std::int16_t h){return std::abs(int(a)-int(h))>1;};
+     if(off(actual.x_min,bounds.x_min)||off(actual.y_min,bounds.y_min)||off(actual.x_max,bounds.x_max)||off(actual.y_max,bounds.y_max))throw Error::unsupported;
+     actual=bounds;
+    } else if(actual.x_min!=bounds.x_min||actual.y_min!=bounds.y_min||actual.x_max!=bounds.x_max||actual.y_max!=bounds.y_max)throw Error::unsupported;
     metrics.pp1=std::int32_t(actual.x_min)-metrics.lsb;
     if(has_provider&&(provider_metrics.advance!=metrics.advance||provider_metrics.pp1!=metrics.pp1))throw Error::unsupported;
    }else if(metrics.lsb)throw Error::unsupported;
