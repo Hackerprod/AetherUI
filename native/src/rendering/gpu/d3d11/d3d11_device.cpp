@@ -1,0 +1,515 @@
+// Dispositivo Direct3D 11 del backend GPU (T6.1, T6.2, T6.3). Ver d3d11_device.h.
+//
+// Por cuadro: una subida del búfer de instancias (las figuras de la lista, no
+// píxeles), una limpieza del destino y una llamada de dibujo por tramo de
+// figuras y por composición de capa. Nada se lee de vuelta salvo en
+// OffscreenTarget::read_pixels, que es solo para pruebas.
+//
+// Estados fijos: tira de triángulos, sin búfer de índices ni de profundidad,
+// sin recorte por tijera (cada figura ya trae su recorte), sin descarte de
+// caras y mezcla ONE / INV_SRC_ALPHA en color y alfa, que con los valores del
+// pixel shader reproduce src + mul(dst, 255 - sa) de la CPU.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include "d3d11_device.h"
+
+#include "../gpu_capabilities.h"
+#include "../shaders/compiled/composite_ps.h"
+#include "../shaders/compiled/composite_vs.h"
+#include "../shaders/compiled/shape_ps.h"
+#include "../shaders/compiled/shape_vs.h"
+
+#include <d3d11.h>
+#include <d3d11sdklayers.h>
+#include <dxgi1_2.h>
+#include <windows.h>
+
+#include <algorithm>
+#include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace aether::rendering::gpu::d3d11 {
+namespace {
+
+// Puntero COM mínimo (sin WRL, para no depender de su disponibilidad en MinGW).
+template <class T>
+class Com {
+ public:
+  Com() = default;
+  Com(const Com& o) : p_(o.p_) { if (p_) p_->AddRef(); }
+  Com(Com&& o) noexcept : p_(std::exchange(o.p_, nullptr)) {}
+  Com& operator=(Com o) noexcept { std::swap(p_, o.p_); return *this; }
+  ~Com() { reset(); }
+  void reset() { if (p_) { p_->Release(); p_ = nullptr; } }
+  T* get() const { return p_; }
+  T* operator->() const { return p_; }
+  T** put() { reset(); return &p_; }
+  explicit operator bool() const { return p_ != nullptr; }
+  template <class U>
+  Com<U> as() const {
+    Com<U> u;
+    if (p_) p_->QueryInterface(__uuidof(U), reinterpret_cast<void**>(u.put()));
+    return u;
+  }
+ private:
+  T* p_{};
+};
+
+DeviceStatus status_of(HRESULT hr) {
+  if (SUCCEEDED(hr)) return DeviceStatus::ok;
+  if (hr == E_OUTOFMEMORY) return DeviceStatus::out_of_memory;
+  if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG ||
+      hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR)
+    return DeviceStatus::device_lost;
+  if (hr == E_INVALIDARG) return DeviceStatus::invalid;
+  return DeviceStatus::failed;
+}
+
+std::string utf8(const wchar_t* text) {
+  const int n = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
+  if (n <= 1) return {};
+  std::string out(std::size_t(n - 1), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, text, -1, out.data(), n, nullptr, nullptr);
+  return out;
+}
+
+struct FrameConstants {
+  float target_size[2];
+  std::uint32_t first_shape;
+  std::uint32_t layer_opacity;
+};
+static_assert(sizeof(FrameConstants) == 16);
+
+// Textura de color con su vista de destino (y de recurso si es una capa).
+struct Surface {
+  Com<ID3D11Texture2D> texture;
+  Com<ID3D11RenderTargetView> rtv;
+  Com<ID3D11ShaderResourceView> srv;
+};
+
+class D3D11Device;
+
+class D3D11Offscreen final : public OffscreenTarget {
+ public:
+  D3D11Offscreen(D3D11Device& device, std::uint32_t w, std::uint32_t h) : device_(device), width_(w), height_(h) {}
+  std::uint32_t width() const noexcept override { return width_; }
+  std::uint32_t height() const noexcept override { return height_; }
+  DeviceStatus read_pixels(std::vector<std::uint8_t>& bgra) override;
+  Surface surface;
+  Com<ID3D11Texture2D> staging;
+ private:
+  D3D11Device& device_;
+  std::uint32_t width_, height_;
+};
+
+class D3D11Swapchain final : public SwapchainTarget {
+ public:
+  D3D11Swapchain(D3D11Device& device, std::uint32_t w, std::uint32_t h) : device_(device), width_(w), height_(h) {}
+  std::uint32_t width() const noexcept override { return width_; }
+  std::uint32_t height() const noexcept override { return height_; }
+  DeviceStatus resize(std::uint32_t width, std::uint32_t height) override;
+  DeviceStatus present(PresentMode mode) override;
+  const char* model() const noexcept override { return model_; }
+  DeviceStatus bind_back_buffer();
+  Com<IDXGISwapChain> chain;
+  Com<ID3D11RenderTargetView> rtv;
+  const char* model_{"?"};
+ private:
+  D3D11Device& device_;
+  std::uint32_t width_, height_;
+};
+
+class D3D11Device final : public Device {
+ public:
+  DeviceStatus create(const Options& options) {
+    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+    UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    if (options.debug_layer) flags |= D3D11_CREATE_DEVICE_DEBUG;
+    HRESULT hr = E_FAIL;
+    D3D_FEATURE_LEVEL level{};
+    const auto attempt = [&](D3D_DRIVER_TYPE type) {
+      hr = D3D11CreateDevice(nullptr, type, nullptr, flags, levels, UINT(std::size(levels)), D3D11_SDK_VERSION, device_.put(), &level,
+                             context_.put());
+      // Sistemas sin 11_1 en el runtime responden E_INVALIDARG a la lista con 11_1.
+      if (hr == E_INVALIDARG)
+        hr = D3D11CreateDevice(nullptr, type, nullptr, flags, levels + 1, 1, D3D11_SDK_VERSION, device_.put(), &level, context_.put());
+      return SUCCEEDED(hr);
+    };
+    bool created = false;
+    if (options.adapter != Adapter::warp) created = attempt(D3D_DRIVER_TYPE_HARDWARE);
+    if (!created && options.adapter != Adapter::hardware) created = attempt(D3D_DRIVER_TYPE_WARP);
+    if (!created) {
+      info_.last_error = std::uint32_t(hr);
+      return hr == DXGI_ERROR_UNSUPPORTED ? DeviceStatus::unsupported : status_of(hr);
+    }
+    info_.api = "Direct3D 11";
+    info_.feature_level = std::uint32_t(level);
+    if (auto dxgi = device_.as<IDXGIDevice>()) {
+      Com<IDXGIAdapter> adapter;
+      if (SUCCEEDED(dxgi->GetAdapter(adapter.put()))) {
+        DXGI_ADAPTER_DESC desc{};
+        if (SUCCEEDED(adapter->GetDesc(&desc))) {
+          info_.adapter = utf8(desc.Description);
+          info_.vendor_id = desc.VendorId;
+          info_.device_id = desc.DeviceId;
+          info_.dedicated_video_memory = desc.DedicatedVideoMemory;
+          // WARP se presenta como "Microsoft Basic Render Driver" (vendor 0x1414, device 0x8c).
+          info_.software = desc.VendorId == 0x1414 && desc.DeviceId == 0x8c;
+        }
+        adapter->GetParent(__uuidof(IDXGIFactory), reinterpret_cast<void**>(factory_.put()));
+      }
+    }
+    if (options.debug_layer) info_queue_ = device_.as<ID3D11InfoQueue>();
+    return create_pipeline();
+  }
+
+  resolved::BackendCapabilities capabilities() const noexcept override { return gpu_capabilities; }
+  const DeviceInfo& info() const noexcept override { return info_; }
+
+  std::unique_ptr<OffscreenTarget> create_offscreen(std::uint32_t w, std::uint32_t h, DeviceStatus& status) override {
+    status = DeviceStatus::invalid;
+    if (!valid_size(w, h)) return nullptr;
+    auto t = std::make_unique<D3D11Offscreen>(*this, w, h);
+    status = create_surface(w, h, false, t->surface);
+    if (status != DeviceStatus::ok) return nullptr;
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = w;
+    d.Height = h;
+    d.MipLevels = d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_STAGING;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    status = check(device_->CreateTexture2D(&d, nullptr, t->staging.put()));
+    return status == DeviceStatus::ok ? std::move(t) : nullptr;
+  }
+
+  std::unique_ptr<SwapchainTarget> create_swapchain(void* window, std::uint32_t w, std::uint32_t h, DeviceStatus& status) override {
+    status = DeviceStatus::invalid;
+    if (!window || !valid_size(w, h) || !factory_) return nullptr;
+    const HWND hwnd = static_cast<HWND>(window);
+    auto t = std::make_unique<D3D11Swapchain>(*this, w, h);
+    // Modelo flip (T6.2): Windows 10 en adelante con FLIP_DISCARD, Windows 8 con
+    // FLIP_SEQUENTIAL; si ninguno está, el modelo clásico con copia del DWM.
+    if (auto factory2 = factory_.as<IDXGIFactory2>()) {
+      DXGI_SWAP_CHAIN_DESC1 d{};
+      d.Width = w;
+      d.Height = h;
+      d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+      d.SampleDesc.Count = 1;
+      d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+      d.BufferCount = 2;
+      d.Scaling = DXGI_SCALING_STRETCH;
+      d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+      for (const auto effect : {DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL}) {
+        d.SwapEffect = effect;
+        Com<IDXGISwapChain1> chain;
+        if (SUCCEEDED(factory2->CreateSwapChainForHwnd(device_.get(), hwnd, &d, nullptr, nullptr, chain.put()))) {
+          t->chain = chain.as<IDXGISwapChain>();
+          t->model_ = effect == DXGI_SWAP_EFFECT_FLIP_DISCARD ? "flip-discard" : "flip-sequential";
+          break;
+        }
+      }
+    }
+    if (!t->chain) {
+      DXGI_SWAP_CHAIN_DESC d{};
+      d.BufferDesc.Width = w;
+      d.BufferDesc.Height = h;
+      d.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+      d.SampleDesc.Count = 1;
+      d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+      d.BufferCount = 1;
+      d.OutputWindow = hwnd;
+      d.Windowed = TRUE;
+      d.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+      status = check(factory_->CreateSwapChain(device_.get(), &d, t->chain.put()));
+      if (status != DeviceStatus::ok) return nullptr;
+      t->model_ = "discard";
+    }
+    // La ventana es del llamador: DXGI no tiene que cambiar a pantalla completa con Alt+Intro.
+    factory_->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+    status = t->bind_back_buffer();
+    return status == DeviceStatus::ok ? std::move(t) : nullptr;
+  }
+
+  DeviceStatus render(const DrawList& list, Target& target) override {
+    ID3D11RenderTargetView* rtv = nullptr;
+    if (auto* o = dynamic_cast<D3D11Offscreen*>(&target)) rtv = o->surface.rtv.get();
+    else if (auto* s = dynamic_cast<D3D11Swapchain*>(&target)) rtv = s->rtv.get();
+    if (!rtv || list.width != target.width() || list.height != target.height()) return DeviceStatus::invalid;
+    for (const auto& c : list.commands)
+      if (c.kind == CommandKind::shapes && (c.first > list.shapes.size() || c.count > list.shapes.size() - c.first)) return DeviceStatus::invalid;
+    if (const auto s = upload(list); s != DeviceStatus::ok) return s;
+    if (const auto s = ensure_layers(list.width, list.height, list.max_layer_depth); s != DeviceStatus::ok) return s;
+
+    auto* ctx = context_.get();
+    const float clear[4] = {0, 0, 0, 0};
+    ctx->ClearRenderTargetView(rtv, clear);
+    D3D11_VIEWPORT viewport{0, 0, float(list.width), float(list.height), 0, 1};
+    ctx->RSSetViewports(1, &viewport);
+    ctx->RSSetState(rasterizer_.get());
+    ctx->OMSetBlendState(blend_.get(), nullptr, 0xffffffffu);
+    ctx->OMSetDepthStencilState(nullptr, 0);
+    FrameConstants k{{float(list.width), float(list.height)}, 0, 255};
+    ctx->UpdateSubresource(constants_.get(), 0, nullptr, &k, 0, 0);
+    ID3D11Buffer* cb = constants_.get();
+    ctx->VSSetConstantBuffers(0, 1, &cb);
+    ctx->PSSetConstantBuffers(0, 1, &cb);
+    ctx->OMSetRenderTargets(1, &rtv, nullptr);
+
+    std::vector<ID3D11RenderTargetView*> stack{rtv};
+    bool shapes_bound = false;
+    for (const auto& c : list.commands) {
+      if (c.kind == CommandKind::shapes) {
+        if (!shapes_bound) {
+          bind_shapes();
+          shapes_bound = true;
+        }
+        ctx->DrawInstanced(4, c.count, 0, c.first);
+      } else if (c.kind == CommandKind::begin_layer) {
+        ID3D11RenderTargetView* layer = layers_[stack.size() - 1].rtv.get();
+        ctx->ClearRenderTargetView(layer, clear);
+        ctx->OMSetRenderTargets(1, &layer, nullptr);
+        stack.push_back(layer);
+      } else {
+        const std::size_t depth = stack.size() - 1;  // capa que se cierra: layers_[depth - 1]
+        stack.pop_back();
+        ID3D11RenderTargetView* below = stack.back();
+        ctx->OMSetRenderTargets(1, &below, nullptr);
+        k.layer_opacity = c.opacity;
+        ctx->UpdateSubresource(constants_.get(), 0, nullptr, &k, 0, 0);
+        ctx->IASetInputLayout(nullptr);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(composite_vs_.get(), nullptr, 0);
+        ctx->PSSetShader(composite_ps_.get(), nullptr, 0);
+        ID3D11ShaderResourceView* srv = layers_[depth - 1].srv.get();
+        ctx->PSSetShaderResources(0, 1, &srv);
+        ctx->Draw(3, 0);
+        ID3D11ShaderResourceView* none = nullptr;
+        ctx->PSSetShaderResources(0, 1, &none);
+        shapes_bound = false;
+      }
+    }
+    ID3D11RenderTargetView* unbound = nullptr;
+    ctx->OMSetRenderTargets(1, &unbound, nullptr);
+    return check(device_->GetDeviceRemovedReason());
+  }
+
+  std::vector<std::string> take_messages() {
+    std::vector<std::string> out;
+    if (!info_queue_) return out;
+    const UINT64 n = info_queue_->GetNumStoredMessages();
+    for (UINT64 i = 0; i < n; ++i) {
+      SIZE_T size = 0;
+      if (FAILED(info_queue_->GetMessage(i, nullptr, &size)) || !size) continue;
+      std::vector<char> buffer(size);
+      auto* m = reinterpret_cast<D3D11_MESSAGE*>(buffer.data());
+      if (SUCCEEDED(info_queue_->GetMessage(i, m, &size)) && m->Severity <= D3D11_MESSAGE_SEVERITY_WARNING)
+        out.emplace_back(m->pDescription, m->DescriptionByteLength ? m->DescriptionByteLength - 1 : 0);
+    }
+    info_queue_->ClearStoredMessages();
+    return out;
+  }
+
+  DeviceStatus check(HRESULT hr) {
+    if (FAILED(hr)) info_.last_error = std::uint32_t(hr);
+    return status_of(hr);
+  }
+  ID3D11Device* device() const { return device_.get(); }
+  ID3D11DeviceContext* context() const { return context_.get(); }
+
+ private:
+  static bool valid_size(std::uint32_t w, std::uint32_t h) {
+    return w > 0 && h > 0 && w <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION && h <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+  }
+
+  DeviceStatus create_pipeline() {
+    if (auto s = check(device_->CreateVertexShader(shaders::shape_vs, sizeof shaders::shape_vs, nullptr, shape_vs_.put())); s != DeviceStatus::ok) return s;
+    if (auto s = check(device_->CreatePixelShader(shaders::shape_ps, sizeof shaders::shape_ps, nullptr, shape_ps_.put())); s != DeviceStatus::ok) return s;
+    if (auto s = check(device_->CreateVertexShader(shaders::composite_vs, sizeof shaders::composite_vs, nullptr, composite_vs_.put())); s != DeviceStatus::ok)
+      return s;
+    if (auto s = check(device_->CreatePixelShader(shaders::composite_ps, sizeof shaders::composite_ps, nullptr, composite_ps_.put())); s != DeviceStatus::ok)
+      return s;
+    // Atributos por instancia en el orden y con los desplazamientos de ShapeInstance.
+    const auto f4 = DXGI_FORMAT_R32G32B32A32_FLOAT;
+    const D3D11_INPUT_ELEMENT_DESC layout[] = {
+        {"RECT", 0, f4, 0, UINT(offsetof(ShapeInstance, rect)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"ORIGINAL", 0, f4, 0, UINT(offsetof(ShapeInstance, original)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"RADII_X", 0, f4, 0, UINT(offsetof(ShapeInstance, radii_x)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"RADII_Y", 0, f4, 0, UINT(offsetof(ShapeInstance, radii_y)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"INNER", 0, f4, 0, UINT(offsetof(ShapeInstance, inner)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"INNER_ORIGINAL", 0, f4, 0, UINT(offsetof(ShapeInstance, inner_original)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"INNER_RADII_X", 0, f4, 0, UINT(offsetof(ShapeInstance, inner_radii_x)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"INNER_RADII_Y", 0, f4, 0, UINT(offsetof(ShapeInstance, inner_radii_y)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"COLOR", 0, DXGI_FORMAT_R32G32B32A32_UINT, 0, UINT(offsetof(ShapeInstance, color)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"FLAGS", 0, DXGI_FORMAT_R32G32B32A32_UINT, 0, UINT(offsetof(ShapeInstance, flags)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"BOX", 0, DXGI_FORMAT_R32G32B32A32_SINT, 0, UINT(offsetof(ShapeInstance, box)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
+    };
+    if (auto s = check(device_->CreateInputLayout(layout, UINT(std::size(layout)), shaders::shape_vs, sizeof shaders::shape_vs, input_layout_.put()));
+        s != DeviceStatus::ok)
+      return s;
+    D3D11_BUFFER_DESC cb{};
+    cb.ByteWidth = sizeof(FrameConstants);
+    cb.Usage = D3D11_USAGE_DEFAULT;
+    cb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    if (auto s = check(device_->CreateBuffer(&cb, nullptr, constants_.put())); s != DeviceStatus::ok) return s;
+    D3D11_BLEND_DESC b{};
+    auto& rt = b.RenderTarget[0];
+    rt.BlendEnable = TRUE;
+    rt.SrcBlend = rt.SrcBlendAlpha = D3D11_BLEND_ONE;
+    rt.DestBlend = rt.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    rt.BlendOp = rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    if (auto s = check(device_->CreateBlendState(&b, blend_.put())); s != DeviceStatus::ok) return s;
+    D3D11_RASTERIZER_DESC r{};
+    r.FillMode = D3D11_FILL_SOLID;
+    r.CullMode = D3D11_CULL_NONE;
+    r.DepthClipEnable = TRUE;
+    return check(device_->CreateRasterizerState(&r, rasterizer_.put()));
+  }
+
+  DeviceStatus create_surface(std::uint32_t w, std::uint32_t h, bool shader_resource, Surface& s) {
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = w;
+    d.Height = h;
+    d.MipLevels = d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | (shader_resource ? UINT(D3D11_BIND_SHADER_RESOURCE) : 0u);
+    if (auto st = check(device_->CreateTexture2D(&d, nullptr, s.texture.put())); st != DeviceStatus::ok) return st;
+    if (auto st = check(device_->CreateRenderTargetView(s.texture.get(), nullptr, s.rtv.put())); st != DeviceStatus::ok) return st;
+    if (shader_resource) return check(device_->CreateShaderResourceView(s.texture.get(), nullptr, s.srv.put()));
+    return DeviceStatus::ok;
+  }
+
+  // Capas: una textura por nivel de anidamiento, del tamaño del destino, que se
+  // reutilizan entre cuadros.
+  DeviceStatus ensure_layers(std::uint32_t w, std::uint32_t h, std::uint32_t depth) {
+    if (layer_width_ != w || layer_height_ != h) {
+      layers_.clear();
+      layer_width_ = w;
+      layer_height_ = h;
+    }
+    while (layers_.size() < depth) {
+      Surface s;
+      if (auto st = create_surface(w, h, true, s); st != DeviceStatus::ok) return st;
+      layers_.push_back(std::move(s));
+    }
+    return DeviceStatus::ok;
+  }
+
+  // Sube las figuras del cuadro al búfer de instancias (crece por potencias de dos).
+  DeviceStatus upload(const DrawList& list) {
+    const std::size_t n = list.shapes.size();
+    if (!n) return DeviceStatus::ok;
+    if (n > instance_capacity_) {
+      std::size_t capacity = 256;
+      while (capacity < n) capacity *= 2;
+      if (capacity * sizeof(ShapeInstance) > D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM * 1024ull * 1024ull) return DeviceStatus::out_of_memory;
+      D3D11_BUFFER_DESC d{};
+      d.ByteWidth = UINT(capacity * sizeof(ShapeInstance));
+      d.Usage = D3D11_USAGE_DYNAMIC;
+      d.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+      d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+      instances_.reset();
+      if (auto s = check(device_->CreateBuffer(&d, nullptr, instances_.put())); s != DeviceStatus::ok) {
+        instance_capacity_ = 0;
+        return s;
+      }
+      instance_capacity_ = capacity;
+    }
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (auto s = check(context_->Map(instances_.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m)); s != DeviceStatus::ok) return s;
+    std::memcpy(m.pData, list.shapes.data(), n * sizeof(ShapeInstance));
+    context_->Unmap(instances_.get(), 0);
+    return DeviceStatus::ok;
+  }
+
+  void bind_shapes() {
+    auto* ctx = context_.get();
+    ctx->IASetInputLayout(input_layout_.get());
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    ID3D11Buffer* vb = instances_.get();
+    const UINT stride = sizeof(ShapeInstance), offset = 0;
+    ctx->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
+    ctx->VSSetShader(shape_vs_.get(), nullptr, 0);
+    ctx->PSSetShader(shape_ps_.get(), nullptr, 0);
+  }
+
+  Com<ID3D11Device> device_;
+  Com<ID3D11DeviceContext> context_;
+  Com<IDXGIFactory> factory_;
+  Com<ID3D11InfoQueue> info_queue_;
+  Com<ID3D11VertexShader> shape_vs_, composite_vs_;
+  Com<ID3D11PixelShader> shape_ps_, composite_ps_;
+  Com<ID3D11InputLayout> input_layout_;
+  Com<ID3D11Buffer> constants_, instances_;
+  Com<ID3D11BlendState> blend_;
+  Com<ID3D11RasterizerState> rasterizer_;
+  std::size_t instance_capacity_{};
+  std::vector<Surface> layers_;
+  std::uint32_t layer_width_{}, layer_height_{};
+  DeviceInfo info_;
+};
+
+DeviceStatus D3D11Offscreen::read_pixels(std::vector<std::uint8_t>& bgra) {
+  auto* ctx = device_.context();
+  ctx->CopyResource(staging.get(), surface.texture.get());
+  D3D11_MAPPED_SUBRESOURCE m{};
+  if (auto s = device_.check(ctx->Map(staging.get(), 0, D3D11_MAP_READ, 0, &m)); s != DeviceStatus::ok) return s;
+  bgra.resize(std::size_t(width_) * height_ * 4);
+  for (std::uint32_t y = 0; y < height_; ++y)
+    std::memcpy(bgra.data() + std::size_t(y) * width_ * 4, static_cast<const std::uint8_t*>(m.pData) + std::size_t(y) * m.RowPitch, std::size_t(width_) * 4);
+  ctx->Unmap(staging.get(), 0);
+  return DeviceStatus::ok;
+}
+
+DeviceStatus D3D11Swapchain::bind_back_buffer() {
+  Com<ID3D11Texture2D> back;
+  if (auto s = device_.check(chain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(back.put()))); s != DeviceStatus::ok) return s;
+  return device_.check(device_.device()->CreateRenderTargetView(back.get(), nullptr, rtv.put()));
+}
+
+DeviceStatus D3D11Swapchain::resize(std::uint32_t w, std::uint32_t h) {
+  if (w == 0 || h == 0) return DeviceStatus::invalid;  // ventana minimizada: quien llama no pinta
+  if (w == width_ && h == height_) return DeviceStatus::ok;
+  // El búfer trasero no puede tener referencias vivas al redimensionar.
+  rtv.reset();
+  device_.context()->OMSetRenderTargets(0, nullptr, nullptr);
+  device_.context()->Flush();
+  if (auto s = device_.check(chain->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0)); s != DeviceStatus::ok) return s;
+  width_ = w;
+  height_ = h;
+  return bind_back_buffer();
+}
+
+DeviceStatus D3D11Swapchain::present(PresentMode mode) {
+  const HRESULT hr = chain->Present(mode == PresentMode::vsync ? 1 : 0, 0);
+  if (hr == DXGI_STATUS_OCCLUDED) return DeviceStatus::ok;  // ventana tapada o minimizada: nada que mostrar
+  // Con flip, Direct3D 11 rota los búferes por debajo: el 0 sigue siendo el
+  // trasero y la vista de destino sigue valiendo.
+  return device_.check(hr);
+}
+
+}  // namespace
+
+std::unique_ptr<Device> create_device(const Options& options, DeviceStatus& status) {
+  auto device = std::make_unique<D3D11Device>();
+  status = device->create(options);
+  if (status != DeviceStatus::ok) return nullptr;
+  return device;
+}
+
+std::vector<std::string> debug_messages(Device& device) {
+  if (auto* d = dynamic_cast<D3D11Device*>(&device)) return d->take_messages();
+  return {};
+}
+
+}  // namespace aether::rendering::gpu::d3d11

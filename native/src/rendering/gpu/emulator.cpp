@@ -1,0 +1,85 @@
+// Emulador del backend GPU (T6.1). Ver emulator.h.
+#include "emulator.h"
+
+#include "shaders/hlsl_compat.h"
+
+namespace aether::rendering::gpu {
+namespace hlsl_code {
+using namespace aether::rendering::gpu::hlsl;
+#include "shaders/coverage.hlsli"
+}  // namespace hlsl_code
+
+namespace {
+
+hlsl_code::AeShape load(const ShapeInstance& s) {
+  using namespace hlsl_code;
+  const auto rect = [](const float* v) { return ae_rect(v[0], v[1], v[2], v[3]); };
+  const auto corners = [](const float* x, const float* y) {
+    AeCorners c;
+    c.x0 = x[0]; c.x1 = x[1]; c.x2 = x[2]; c.x3 = x[3];
+    c.y0 = y[0]; c.y1 = y[1]; c.y2 = y[2]; c.y3 = y[3];
+    return c;
+  };
+  AeShape o;
+  o.rect = rect(s.rect);
+  o.original = rect(s.original);
+  o.outer = corners(s.radii_x, s.radii_y);
+  o.outer_rounded = s.flags[0];
+  o.inner = rect(s.inner);
+  o.inner_original = rect(s.inner_original);
+  o.hole = corners(s.inner_radii_x, s.inner_radii_y);
+  o.inner_rounded = s.flags[1];
+  o.b = s.color[0];
+  o.g = s.color[1];
+  o.r = s.color[2];
+  o.a = s.color[3];
+  return o;
+}
+
+}  // namespace
+
+std::vector<std::uint8_t> emulate(const DrawList& list) {
+  using namespace hlsl_code;
+  const std::size_t w = list.width, h = list.height, size = w * h * 4;
+  std::vector<std::vector<std::uint8_t>> stack;
+  stack.emplace_back(size, std::uint8_t(0));
+  for (const auto& c : list.commands) {
+    if (c.kind == CommandKind::begin_layer) {
+      stack.emplace_back(size, std::uint8_t(0));
+      continue;
+    }
+    if (c.kind == CommandKind::end_layer) {
+      const auto layer = std::move(stack.back());
+      stack.pop_back();
+      auto& dst = stack.back();
+      for (std::size_t i = 0; i < size; i += 4) {
+        const AePixel p = ae_layer(layer[i], layer[i + 1], layer[i + 2], layer[i + 3], c.opacity);
+        dst[i] = std::uint8_t(ae_over(p.b, dst[i], p.a));
+        dst[i + 1] = std::uint8_t(ae_over(p.g, dst[i + 1], p.a));
+        dst[i + 2] = std::uint8_t(ae_over(p.r, dst[i + 2], p.a));
+        dst[i + 3] = std::uint8_t(ae_over(p.a, dst[i + 3], p.a));
+      }
+      continue;
+    }
+    auto& dst = stack.back();
+    for (std::uint32_t k = c.first; k < c.first + c.count; ++k) {
+      const auto& s = list.shapes[k];
+      const AeShape shape = load(s);
+      // Igual que el rasterizador: solo los píxeles de la caja dentro de la ventana.
+      const int x0 = s.box[0] < 0 ? 0 : s.box[0], y0 = s.box[1] < 0 ? 0 : s.box[1];
+      const int x1 = s.box[2] > int(w) ? int(w) : s.box[2], y1 = s.box[3] > int(h) ? int(h) : s.box[3];
+      for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) {
+          const AePixel p = ae_shade(shape, float(x - s.box[0]), float(y - s.box[1]));
+          auto* d = dst.data() + (std::size_t(y) * w + std::size_t(x)) * 4;
+          d[0] = std::uint8_t(ae_over(p.b, d[0], p.a));
+          d[1] = std::uint8_t(ae_over(p.g, d[1], p.a));
+          d[2] = std::uint8_t(ae_over(p.r, d[2], p.a));
+          d[3] = std::uint8_t(ae_over(p.a, d[3], p.a));
+        }
+    }
+  }
+  return std::move(stack.front());
+}
+
+}  // namespace aether::rendering::gpu

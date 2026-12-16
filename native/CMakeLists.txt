@@ -145,6 +145,10 @@ option(AETHER_RESOLVED_PLAN "Build the software rasterizer's paint plan from the
 if(AETHER_RESOLVED_PLAN)
     add_compile_definitions(AETHER_RESOLVED_PLAN)
 endif()
+# Fase 6 (render propio): backend GPU con Direct3D 11, solo en Windows. Las
+# pruebas que no necesitan GPU se compilan siempre con las demás.
+option(AETHER_GPU_D3D11 "Build the own renderer's Direct3D 11 backend, self-test and demo (Windows)" OFF)
+include(src/rendering/gpu/gpu.cmake)
 if(AETHER_EFFECT_CAPTURE)
     target_compile_definitions(aether_core PRIVATE AETHER_EFFECT_CAPTURE=1)
 endif()

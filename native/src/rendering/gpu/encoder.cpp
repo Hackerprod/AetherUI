@@ -1,0 +1,307 @@
+// Codificador del backend GPU (T6.1). Ver encoder.h.
+//
+// Las reglas de admisión copian las de la CPU (software/render_kernel.h,
+// plan_events) para rellenos, trazos, recortes, transformaciones y capas, en
+// el mismo orden, para que los dos backends rechacen los mismos cuadros por el
+// mismo motivo mientras compartan capacidades. Las cuentas se hacen en double,
+// como en la CPU, y solo al final se pasan a float locales al origen entero de
+// cada figura.
+#include "encoder.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <vector>
+
+namespace aether::rendering::gpu {
+namespace {
+
+using resolved::Refusal;
+namespace rs = aether::rendering::resolved;
+
+struct Box { double l, t, r, b; };
+struct Corners { double x[4]{}, y[4]{}; };
+
+Box intersect(Box a, Box b) noexcept { return {std::max(a.l, b.l), std::max(a.t, b.t), std::min(a.r, b.r), std::min(a.b, b.b)}; }
+bool empty(Box r) noexcept { return r.r <= r.l || r.b <= r.t; }
+bool bounded(Box r) noexcept {
+  const auto ok = [](double v) { return std::isfinite(v) && std::abs(v) <= 65536; };
+  return ok(r.l) && ok(r.t) && ok(r.r) && ok(r.b);
+}
+Box translated(const rs::Rect& r, double dx, double dy) noexcept {
+  return {r.x + dx, r.y + dy, r.x + r.width + dx, r.y + r.height + dy};
+}
+bool uniform(const rs::Radii& r) noexcept {
+  const double v = r.top_left.x;
+  return r.top_left.y == v && r.top_right.x == v && r.top_right.y == v && r.bottom_right.x == v && r.bottom_right.y == v &&
+         r.bottom_left.x == v && r.bottom_left.y == v;
+}
+bool zero(const rs::Radii& r) noexcept { return uniform(r) && r.top_left.x == 0; }
+Corners corners_of(const rs::Radii& r) noexcept {
+  return {{r.top_left.x, r.top_right.x, r.bottom_right.x, r.bottom_left.x}, {r.top_left.y, r.top_right.y, r.bottom_right.y, r.bottom_left.y}};
+}
+// Igual que radii_fit de la CPU: lados positivos y radios reducidos por la
+// regla de CSS, con la holgura del redondeo en float de esa reducción.
+bool radii_fit(const Corners& c, double w, double h) noexcept {
+  if (!(w > 0 && h > 0)) return false;
+  for (int k = 0; k < 4; ++k)
+    if (!(c.x[k] >= 0 && c.y[k] >= 0 && std::isfinite(c.x[k]) && std::isfinite(c.y[k]))) return false;
+  const double slack = 1 + 1e-5;
+  return !(c.x[0] + c.x[1] > w * slack || c.x[3] + c.x[2] > w * slack || c.y[0] + c.y[3] > h * slack || c.y[1] + c.y[2] > h * slack);
+}
+bool translation(const rs::Matrix& m) noexcept { return m.m11 == 1 && m.m12 == 0 && m.m21 == 0 && m.m22 == 1; }
+unsigned byte(double v) noexcept { return unsigned(std::floor(v * 255 + 0.5)); }
+
+struct Failure {
+  EncodeStatus status{EncodeStatus::ok};
+  Refusal why{Refusal::none};
+  std::uint32_t operation{}, source{std::numeric_limits<std::uint32_t>::max()};
+};
+
+class Encoder {
+ public:
+  Encoder(const rs::Frame& f, DrawList& out, const rs::BackendCapabilities& caps) : f_(f), out_(out), caps_(caps) {}
+
+  EncodeResult run() {
+    out_.clear();
+    if (rs::validate(f_)) return {EncodeStatus::invalid};
+    out_.width = f_.width;
+    out_.height = f_.height;
+    viewport_ = {0, 0, double(f_.width), double(f_.height)};
+    if (!caps_.admits_dpi(f_.device_scale)) return fail_now(EncodeStatus::unsupported, Refusal::dpi, 0, 0);
+    // Transformaciones y recortes se rechazan, como en la CPU, en el comando
+    // que los abre aunque nada se dibuje dentro: se apunta el primero y gana
+    // el que llegue antes en el orden de entrada.
+    Failure early;
+    for (std::size_t i = 1; i < f_.transforms.size(); ++i) {
+      const auto& t = f_.transforms[i];
+      if (!translation(t.local) || !translation(t.device)) { note(early, Refusal::transform, t.source); continue; }
+      if (t.scroll == rs::none && (!offset_ok(t.local.dx) || !offset_ok(t.local.dy) || !offset_ok(t.device.dx) || !offset_ok(t.device.dy)))
+        note(early, Refusal::coordinates, t.source);
+    }
+    clip_boxes_.resize(f_.clips.size());
+    for (std::size_t i = 0; i < f_.clips.size(); ++i) {
+      const auto& c = f_.clips[i];
+      const auto& m = f_.transforms[c.transform].device;
+      const Box parent = c.parent == rs::none ? viewport_ : clip_boxes_[c.parent];
+      const Box own = translated(c.rect, m.dx, m.dy);
+      clip_boxes_[i] = intersect(parent, own);
+      if (!translation(m)) continue;  // ya apuntado en su transformación
+      if ((c.transform != 0 || m.dx != 0 || m.dy != 0) && !bounded(own)) { note(early, Refusal::coordinates, c.source); continue; }
+      if (!zero(c.radii)) {
+        const bool even = uniform(c.radii);
+        const double radius = even ? c.radii.top_left.x : 0;
+        bool ok = caps_.rounded_clips;
+        if (!even) ok = ok && caps_.non_uniform_clips && radii_fit(corners_of(c.radii), c.rect.width, c.rect.height);
+        else ok = ok && c.rect.width > 0 && c.rect.height > 0 && 2 * radius <= std::min(c.rect.width, c.rect.height);
+        // Admitidos o no, los recortes redondeados todavía no se pintan en la GPU.
+        note(early, ok ? Refusal::command : Refusal::radii, c.source);
+      }
+    }
+
+    std::vector<std::uint32_t> layers;  // opacidad (byte) de cada capa abierta
+    for (std::size_t i = 0; i < f_.operations.size(); ++i) {
+      const auto& o = f_.operations[i];
+      if (early.status != EncodeStatus::ok && early.source <= o.source) return finish(early);
+      current_ = std::uint32_t(i);
+      source_ = o.source;
+      Failure failed;
+      switch (o.kind) {
+        case rs::OperationKind::begin_layer:
+          if (layers.size() >= max_layer_depth) { failed = {EncodeStatus::limit_exceeded, Refusal::none, current_, source_}; break; }
+          layers.push_back(byte(o.opacity));
+          out_.max_layer_depth = std::max<std::uint32_t>(out_.max_layer_depth, std::uint32_t(layers.size()));
+          out_.commands.push_back({CommandKind::begin_layer, 0, 0, layers.back(), o.source});
+          break;
+        case rs::OperationKind::end_layer:
+          out_.commands.push_back({CommandKind::end_layer, 0, 0, layers.back(), o.source});
+          layers.pop_back();
+          break;
+        case rs::OperationKind::fill: failed = fill(o); break;
+        case rs::OperationKind::stroke: failed = stroke(o); break;
+        default: failed = refuse(Refusal::command); break;
+      }
+      if (failed.status != EncodeStatus::ok) {
+        if (early.status != EncodeStatus::ok && early.source < failed.source) return finish(early);
+        return finish(failed);
+      }
+    }
+    if (early.status != EncodeStatus::ok) return finish(early);
+    return {};
+  }
+
+ private:
+  static bool offset_ok(double v) noexcept { return std::isfinite(v) && std::abs(v) <= 65536; }
+  void note(Failure& f, Refusal why, std::uint32_t source) const {
+    if (f.status == EncodeStatus::ok || source < f.source) {
+      f.status = EncodeStatus::unsupported;
+      f.why = why;
+      f.source = source;
+      // La operación que se informa es la primera que sale del comando o de
+      // después de él.
+      f.operation = std::uint32_t(f_.operations.size());
+      for (std::size_t i = 0; i < f_.operations.size(); ++i)
+        if (f_.operations[i].source >= source) { f.operation = std::uint32_t(i); break; }
+    }
+  }
+  EncodeResult fail_now(EncodeStatus s, Refusal why, std::uint32_t op, std::uint32_t source) {
+    out_.clear();
+    return {s, why, op, source};
+  }
+  EncodeResult finish(const Failure& f) { return fail_now(f.status, f.why, f.operation, f.source); }
+  Failure refuse(Refusal why) const { return {EncodeStatus::unsupported, why, current_, source_}; }
+
+  // Recorte rectangular de la operación y su traslación. Falla si la
+  // transformación no es una traslación (ya apuntado al principio).
+  bool place(const rs::Operation& o, double& dx, double& dy, Box& clip, bool& displaced) const {
+    const auto& m = f_.transforms[o.transform].device;
+    if (!translation(m)) return false;
+    dx = m.dx;
+    dy = m.dy;
+    displaced = o.transform != 0 || dx != 0 || dy != 0;
+    clip = o.clip == rs::none ? viewport_ : clip_boxes_[o.clip];
+    return true;
+  }
+
+  Failure fill(const rs::Operation& o) {
+    const auto& v = f_.fills[o.payload];
+    if (v.paint.kind != rs::PaintKind::solid || o.opacity != 1) return refuse(Refusal::command);  // degradados: T6.6
+    const bool even = uniform(v.radii);
+    const double radius = even ? v.radii.top_left.x : 0;
+    const Corners c = corners_of(v.radii);
+    if (!even) {
+      if (!caps_.non_uniform_fills || !caps_.rounded_shapes || !radii_fit(c, v.rect.width, v.rect.height)) return refuse(Refusal::radii);
+    } else if (radius > 0 && (!caps_.rounded_shapes || v.rect.width <= 0 || v.rect.height <= 0 ||
+                              2 * radius > std::min(v.rect.width, v.rect.height))) {
+      return refuse(Refusal::radii);
+    }
+    double dx, dy;
+    Box clip;
+    bool displaced;
+    if (!place(o, dx, dy, clip, displaced)) return refuse(Refusal::transform);
+    const Box original = translated(v.rect, dx, dy);
+    if (displaced && !bounded(original)) return refuse(Refusal::coordinates);
+    const bool rounded = !even || radius > 0;
+    // Precisión del float (propia de la GPU): una figura redondeada se mide
+    // contra su caja original, que tiene que estar en el rango de la ventana.
+    if (rounded && !bounded(original)) return refuse(Refusal::coordinates);
+    const Box r = intersect(clip, original);
+    if (empty(r)) return {};
+    return emit(o, v.paint.color, r, original, rounded ? &c : nullptr, {}, {}, nullptr);
+  }
+
+  Failure stroke(const rs::Operation& o) {
+    const auto& v = f_.strokes[o.payload];
+    if (v.paint.kind != rs::PaintKind::solid || o.opacity != 1) return refuse(Refusal::command);
+    const bool even = uniform(v.radii);
+    const double radius = even ? v.radii.top_left.x : 0;
+    const Corners c = corners_of(v.radii);
+    if (!even) {
+      if (!caps_.non_uniform_strokes || !caps_.rounded_shapes || !radii_fit(c, v.rect.width, v.rect.height)) return refuse(Refusal::radii);
+    } else if (radius > 0 && (!caps_.rounded_shapes || v.rect.width <= 0 || v.rect.height <= 0 ||
+                              2 * radius > std::min(v.rect.width, v.rect.height))) {
+      return refuse(Refusal::radii);
+    }
+    if (!(v.width > 0)) return {};
+    // Una línea central sin área puede ser un borde grueso de CSS cuya caja no
+    // se puede reconstruir: se rechaza, nunca se omite (como la CPU).
+    if (v.rect.width == 0 || v.rect.height == 0) return refuse(Refusal::degenerate_stroke);
+    double dx, dy;
+    Box clip;
+    bool displaced;
+    if (!place(o, dx, dy, clip, displaced)) return refuse(Refusal::transform);
+    const Box center = translated(v.rect, dx, dy);
+    const double half = v.width / 2;
+    const Box original{center.l - half, center.t - half, center.r + half, center.b + half};
+    const Box inner_original{center.l + half, center.t + half, center.r - half, center.b - half};
+    if (displaced && (!bounded(original) || !bounded(inner_original))) return refuse(Refusal::coordinates);
+    Corners out{}, in{};
+    bool rounded = false, inner_rounded = false;
+    if (!even) {
+      rounded = inner_rounded = true;
+      for (int k = 0; k < 4; ++k)
+        if (c.x[k] > 0 && c.y[k] > 0) {
+          out.x[k] = c.x[k] + half;
+          out.y[k] = c.y[k] + half;
+          in.x[k] = std::max(c.x[k] - half, 0.0);
+          in.y[k] = std::max(c.y[k] - half, 0.0);
+        }
+      if (!empty(inner_original) && !radii_fit(in, inner_original.r - inner_original.l, inner_original.b - inner_original.t))
+        return refuse(Refusal::radii);
+    } else if (radius > 0) {
+      const double outer_radius = radius + half, inner_radius = std::max(radius - half, 0.0);
+      rounded = true;
+      inner_rounded = inner_radius > 0;
+      for (int k = 0; k < 4; ++k) {
+        out.x[k] = out.y[k] = outer_radius;
+        in.x[k] = in.y[k] = inner_radius;
+      }
+    }
+    if ((rounded && !bounded(original)) || (inner_rounded && !bounded(inner_original))) return refuse(Refusal::coordinates);
+    const Box outer = intersect(clip, original);
+    if (empty(outer)) return {};
+    const Box inner = intersect(clip, inner_original);
+    return emit(o, v.paint.color, outer, original, rounded ? &out : nullptr, inner, inner_original, inner_rounded ? &in : nullptr);
+  }
+
+  Failure emit(const rs::Operation& o, const rs::Color& color, Box rect, Box original, const Corners* outer, Box inner,
+               Box inner_original, const Corners* hole) {
+    if (out_.shapes.size() >= max_shapes) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    ShapeInstance s{};
+    // Los mismos píxeles que recorre la CPU: de floor(l) a ceil(r).
+    const double x0 = std::floor(rect.l), y0 = std::floor(rect.t), x1 = std::ceil(rect.r), y1 = std::ceil(rect.b);
+    s.box[0] = std::int32_t(x0);
+    s.box[1] = std::int32_t(y0);
+    s.box[2] = std::int32_t(x1);
+    s.box[3] = std::int32_t(y1);
+    const auto local = [&](Box b, float* to) {
+      to[0] = float(b.l - x0);
+      to[1] = float(b.t - y0);
+      to[2] = float(b.r - x0);
+      to[3] = float(b.b - y0);
+    };
+    local(rect, s.rect);
+    // Sin esquinas solo cuenta el recorte; la caja original no se lee.
+    local(outer ? original : rect, s.original);
+    if (outer)
+      for (int k = 0; k < 4; ++k) {
+        s.radii_x[k] = float(outer->x[k]);
+        s.radii_y[k] = float(outer->y[k]);
+      }
+    if (!empty(inner)) {
+      local(inner, s.inner);
+      local(hole ? inner_original : inner, s.inner_original);
+      if (hole)
+        for (int k = 0; k < 4; ++k) {
+          s.inner_radii_x[k] = float(hole->x[k]);
+          s.inner_radii_y[k] = float(hole->y[k]);
+        }
+    }
+    s.color[0] = byte(color.b);
+    s.color[1] = byte(color.g);
+    s.color[2] = byte(color.r);
+    s.color[3] = byte(color.a);
+    s.flags[0] = outer ? 1u : 0u;
+    s.flags[1] = hole && !empty(inner) ? 1u : 0u;
+    const auto index = std::uint32_t(out_.shapes.size());
+    out_.shapes.push_back(s);
+    if (!out_.commands.empty() && out_.commands.back().kind == CommandKind::shapes) ++out_.commands.back().count;
+    else out_.commands.push_back({CommandKind::shapes, index, 1, 255, o.source});
+    return {};
+  }
+
+  const rs::Frame& f_;
+  DrawList& out_;
+  rs::BackendCapabilities caps_;
+  Box viewport_{};
+  std::vector<Box> clip_boxes_;
+  std::uint32_t current_{}, source_{};
+};
+
+}  // namespace
+
+EncodeResult encode(const resolved::Frame& frame, DrawList& list, const resolved::BackendCapabilities& caps) {
+  return Encoder(frame, list, resolved::narrow(caps, gpu_capabilities)).run();
+}
+
+}  // namespace aether::rendering::gpu

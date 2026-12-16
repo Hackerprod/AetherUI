@@ -1,0 +1,48 @@
+// Codificador del backend GPU (T6.1): cuadro resuelto -> lista de dibujo.
+//
+// Recorre resolved::Frame en orden y produce gpu::DrawList: una figura por
+// relleno o trazo, ya trasladada a píxeles de dispositivo y recortada por su
+// cadena de recortes, con las mismas reglas de admisión que la CPU
+// (software/render_kernel.h, plan_events) para lo que comparten. No toca
+// ningún API gráfico, así que se prueba en Linux contra la CPU a través del
+// emulador (emulator.h).
+//
+// Lo que la GPU todavía no pinta se rechaza con el motivo de
+// resolved::Refusal y el índice de la operación; las capacidades efectivas son
+// la intersección de gpu_capabilities con las que pase quien llama.
+#ifndef AETHER_RENDERING_GPU_ENCODER_H
+#define AETHER_RENDERING_GPU_ENCODER_H
+
+#include "draw_list.h"
+#include "gpu_capabilities.h"
+#include "../resolved/resolved_frame.h"
+#include <cstdint>
+
+namespace aether::rendering::gpu {
+
+enum class EncodeStatus : std::uint8_t {
+  ok,
+  invalid,         // el cuadro no pasa resolved::validate
+  unsupported,     // rechazo con motivo (refused)
+  limit_exceeded,  // más capas anidadas o más figuras de las que admite el backend
+};
+
+struct EncodeResult {
+  EncodeStatus status{EncodeStatus::ok};
+  resolved::Refusal refused{resolved::Refusal::none};
+  std::uint32_t operation{};  // operación que falló
+  std::uint32_t source{};     // su comando de entrada (Operation::source)
+};
+
+// Límites propios. Las capas: como la CPU (8 anidadas). Las figuras: el
+// tamaño del búfer de instancias se acota para que un cuadro no pida memoria
+// de vídeo sin medida.
+inline constexpr std::uint32_t max_layer_depth = 8;
+inline constexpr std::size_t max_shapes = 1u << 20;
+
+// `list` se vacía y se rellena; en caso de error queda vacía.
+EncodeResult encode(const resolved::Frame& frame, DrawList& list,
+                    const resolved::BackendCapabilities& caps = gpu_capabilities);
+
+}  // namespace aether::rendering::gpu
+#endif
