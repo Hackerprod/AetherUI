@@ -867,6 +867,52 @@ int main() {
       if (!ref.unsure[k / 4]) worst = std::max(worst, std::abs(int(bytes[k]) - int(oracle[k])));
     require(worst == 0, "radio interior de todo el ancho: la referencia da los mismos bytes");
   }
+  // 6e. (octavo paso) rounded_uniform_owner: cuando da un lado (o -1), es el
+  // de rounded_border_owner en las 256 muestras del pixel, desplazadas como
+  // las pasa el bucle. Grupos al azar con posiciones de 1/8, lados de grosor 0,
+  // radios interiores por esquina y elipticos, y desplazamientos fraccionarios.
+  {
+    namespace k = s::render_kernel;
+    std::mt19937 rng6e(20261217);
+    std::uniform_real_distribution<double> v(0, 1);
+    long uniform_side = 0, uniform_none = 0, mixed = 0, inside_box = 0;
+    int mismatches = 0;
+    for (int n = 0; n < 120; ++n) {
+      const float ox = float(std::floor(v(rng6e) * 120) / 8), oy = float(std::floor(v(rng6e) * 120) / 8);
+      const float ow = float(12 + std::floor(v(rng6e) * 600) / 8), oh = float(12 + std::floor(v(rng6e) * 600) / 8);
+      double th[4];
+      for (double& t : th) t = v(rng6e) < .15 ? 0 : 1 + std::floor(v(rng6e) * 40) / 4;
+      if (th[0] + th[2] >= oh - 2) th[0] = th[2] = 2;
+      if (th[1] + th[3] >= ow - 2) th[1] = th[3] = 2;
+      auto g = group({ox, oy, ow, oh}, th[0], th[1], th[2], th[3]);
+      const double iw = g.inner.width, ih = g.inner.height;
+      p::Radii& q = g.inner_radii;
+      for (float* r : {&q.top_left_x, &q.top_right_x, &q.bottom_right_x, &q.bottom_left_x}) *r = v(rng6e) < .2 ? 0.f : float(v(rng6e) * iw / 2);
+      for (float* r : {&q.top_left_y, &q.top_right_y, &q.bottom_right_y, &q.bottom_left_y}) *r = v(rng6e) < .2 ? 0.f : float(v(rng6e) * ih / 2);
+      const k::Corners inner = k::corners_of(g.inner_radii);
+      const double dx = n % 3 == 0 ? 0 : (n % 7) * .375 - 1.125, dy = n % 3 == 0 ? 0 : 1.25 - (n % 5) * .5;
+      for (int y = int(std::floor(oy + dy)) - 1; y <= int(std::ceil(oy + oh + dy)); ++y)
+        for (int x = int(std::floor(ox + dx)) - 1; x <= int(std::ceil(ox + ow + dx)); ++x) {
+          const k::Rect b{double(x), double(y), double(x) + 1, double(y) + 1};
+          const double x0 = b.l + (0 + .5) * (b.r - b.l) / 16, x1 = b.l + (15 + .5) * (b.r - b.l) / 16;
+          const double y0 = b.t + (0 + .5) * (b.b - b.t) / 16, y1 = b.t + (15 + .5) * (b.b - b.t) / 16;
+          const int u = k::rounded_uniform_owner(g, inner, x0 - dx, x1 - dx, y0 - dy, y1 - dy);
+          if (u == -2) { ++mixed; continue; }
+          if (u >= 0) ++uniform_side; else ++uniform_none;
+          const double il = g.inner.x, it = g.inner.y, ir = il + g.inner.width, ib = it + g.inner.height;
+          if (u >= 0 && x0 - dx > il && x1 - dx < ir && y0 - dy > it && y1 - dy < ib) ++inside_box;
+          for (int sy = 0; sy < 16; ++sy) for (int sx = 0; sx < 16; ++sx) {
+            const double px = b.l + (sx + .5) * (b.r - b.l) / 16, py = b.t + (sy + .5) * (b.b - b.t) / 16;
+            if (k::rounded_border_owner(g, inner, px - dx, py - dy) != u && mismatches++ < 5)
+              std::fprintf(stderr, "FAIL lado uniforme grupo %d pixel %d,%d muestra %d,%d: %d\n", n, x, y, sx, sy, u);
+          }
+        }
+    }
+    require(mismatches == 0, "rounded_uniform_owner = rounded_border_owner en las 256 muestras");
+    require(uniform_side > 10000 && uniform_none > 1000 && mixed > 1000 && inside_box > 1000, "hay pixeles de un lado (tambien en las cajas de esquina), sin lado y mixtos");
+    std::printf("lado uniforme con radios: %ld pixeles de un lado (%ld en cajas de esquina), %ld sin lado, %ld mixtos\n",
+                uniform_side, inside_box, uniform_none, mixed);
+  }
   if (failures) return 1;
   std::printf("estilos de borde: %d grupos al azar (%llu pixeles, %llu pintados), tramos = oraculo = referencia; %llu pixeles de banda resueltos sin muestrear (punteado: %llu de %llu); con radios: %d grupos al azar (%llu pixeles pintados), tramos = oraculo = referencia; doble, groove, ridge, inset, outset, punteado y umbrales comprobados; punteado con radios: %d grupos al azar (%d sin comparar), %llu pixeles pintados, %llu pixeles dudosos de %llu, %llu pixeles de banda resueltos sin muestrear (%llu cerca de un umbral), %d grupos trasladados iguales a su referencia movida; juntas por contornos intermedios iguales en %d esquinas rectas de grosores distintos; punteado fino con radios: %d grupos, %d pixeles de banda con dos discos\n",
               groups, (unsigned long long)pixels, (unsigned long long)painted_pixels, (unsigned long long)band_total,

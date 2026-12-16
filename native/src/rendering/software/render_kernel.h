@@ -159,7 +159,7 @@ inline bool radii_fit(const Corners& c,double w,double h) noexcept {
 }
 // Lo que corner_inside prueba para la esquina k: el punto esta en su caja y
 // fuera de su elipse. Mismas operaciones, en el mismo orden.
-inline bool corner_cut(Rect o,const Corners& c,int k,double px,double py) noexcept {
+AETHER_KERNEL_INLINE bool corner_cut(Rect o,const Corners& c,int k,double px,double py) noexcept {
  switch(k) {
   case 0: return px<o.l+c.x[0] && py<o.t+c.y[0] && !in_ellipse(px-(o.l+c.x[0]),py-(o.t+c.y[0]),c.x[0],c.y[0]);
   case 1: return px>o.r-c.x[1] && py<o.t+c.y[1] && !in_ellipse(px-(o.r-c.x[1]),py-(o.t+c.y[1]),c.x[1],c.y[1]);
@@ -684,6 +684,48 @@ inline int rounded_border_owner(const prep::BorderGroup& g,const Corners& inner,
  if(next<previous)return border_math::edge(b[k],a[k],x,y)>=0?next:previous;
  return border_math::edge(a[k],b[k],x,y)>=0?previous:next;
 }
+// T4.4, octavo paso: lado unico de rounded_border_owner en las 256 muestras de
+// un pixel, -1 si ninguna tiene lado, o -2 si no se puede asegurar (el bucle de
+// muestras decide). x0,x1,y0,y1 son las muestras extremas, ya desplazadas como
+// las pasa el bucle. Cada condicion de rounded_border_owner es monotona en x y
+// en y por separado (comparaciones con constantes y funciones de arista), asi
+// que sobre la rejilla basta mirar las 4 muestras extremas: (a) si la rejilla
+// queda fuera de la caja interior abierta, todas van a border_math::owner y
+// decide uniform_border_owner; (b) si las 4 extremas estan dentro de la caja
+// abierta y eligen la misma esquina k, todas la eligen (cada caja de esquina es
+// un cuadrante: una muestra dentro arrastra a una extrema, y las 4 extremas
+// dentro arrastran a todas), y si la diagonal da el mismo signo en las 4, lo da
+// en todas.
+inline int rounded_uniform_owner(const prep::BorderGroup& g,const Corners& inner,double x0,double x1,double y0,double y1) noexcept {
+ const auto o=g.outer,i=g.inner;
+ const double il=i.x,it=i.y,ir=double(i.x)+i.width,ib=double(i.y)+i.height;
+ if(x1<=il || x0>=ir || y1<=it || y0>=ib) return uniform_border_owner(g,x0,x1,y0,y1);
+ const double xs[]{x0,x1},ys[]{y0,y1};
+ int k=-3;
+ for(double y:ys)for(double x:xs) {
+  if(!(x>il && x<ir && y>it && y<ib)) return -2;
+  int kk=-1;
+  if(x<il+inner.x[0] && y<it+inner.y[0])kk=0;
+  else if(x>ir-inner.x[1] && y<it+inner.y[1])kk=1;
+  else if(x>ir-inner.x[2] && y>ib-inner.y[2])kk=2;
+  else if(x<il+inner.x[3] && y>ib-inner.y[3])kk=3;
+  if(k==-3)k=kk; else if(k!=kk) return -2;
+ }
+ if(k<0)return -1;
+ const border_math::Point a[]{ {o.x,o.y},{double(o.x)+o.width,o.y},{double(o.x)+o.width,double(o.y)+o.height},{o.x,double(o.y)+o.height} };
+ const border_math::Point b[]{ {il,it},{ir,it},{ir,ib},{il,ib} };
+ const int next=k,previous=(k+3)%4;
+ const bool has_next=border_math::thickness(g,next)>0,has_previous=border_math::thickness(g,previous)>0;
+ if(!has_next && !has_previous)return -1;
+ if(!has_previous)return next;
+ if(!has_next)return previous;
+ int side=-3;
+ for(double y:ys)for(double x:xs) {
+  const int here=next<previous?(border_math::edge(b[k],a[k],x,y)>=0?next:previous):(border_math::edge(a[k],b[k],x,y)>=0?previous:next);
+  if(side==-3)side=here; else if(side!=here) return -2;
+ }
+ return side;
+}
 // Lado cuyo interior de banda contiene el pixel entero [x,x+1)x[y,y+1), o -1:
 // banda superior o inferior entre las verticales de la caja interior, banda
 // izquierda o derecha entre sus horizontales. Ahi las diagonales de las
@@ -828,6 +870,28 @@ inline std::uint64_t dash_band_pixels(const prep::BorderGroup& g,Rect o,Rect in,
 // dot_block y rounded_dot::block dan 0 solo si ninguna de las 256 muestras cae
 // en un disco de ese lado, la muestra de un lado ausente no pinta, y ninguna
 // muestra puede ser de otro lado.
+// T4.4, octavo paso: lo que el bucle de muestras de un pixel con radios
+// prueba en cada muestra, decidido una vez cuando es igual en las 256. Las
+// muestras extremas (las mismas que corners_area) bastan porque corner_cut es
+// monotona en cada coordenada dentro de la caja de su esquina:
+// box_outer_whole, ninguna muestra cortada por las esquinas exteriores;
+// box_inner_none, ninguna dentro de la figura interior; los 3 bits bajos son
+// el lado comun mas 2 (0 si no hay uno, rounded_uniform_owner). box_no_side:
+// ninguna muestra tiene lado. Fuera de render_frame para no cargar el bucle
+// de los bordes rectos.
+inline constexpr int box_plain=0,box_outer_whole=8,box_inner_none=16,box_no_side=-1;
+AETHER_KERNEL_NOINLINE inline int corner_box(const prep::BorderGroup& g,const Rect& original,const Rect& inner_original,const Corners& outer,const Corners& inner,
+                                             double x0,double x1,double y0,double y1,double dx,double dy) noexcept {
+ const double near_x[4]{x0,x1,x1,x0},near_y[4]{y0,y0,y1,y1},far_x[4]{x1,x0,x0,x1},far_y[4]{y1,y1,y0,y0};
+ const int uniform=rounded_uniform_owner(g,inner,x0-dx,x1-dx,y0-dy,y1-dy);
+ if(uniform==-1)return box_no_side;
+ bool outer_whole=true;
+ for(int k=0;k<4;++k)if(corner_cut(original,outer,k,near_x[k],near_y[k]))outer_whole=false;
+ bool inner_none=empty(inner_original) || x1<inner_original.l || x0>inner_original.r || y1<inner_original.t || y0>inner_original.b;
+ for(int k=0;k<4 && !inner_none;++k)if(corner_cut(inner_original,inner,k,far_x[k],far_y[k]))inner_none=true;
+ return (uniform+2)|(outer_whole?box_outer_whole:0)|(inner_none?box_inner_none:0);
+}
+
 AETHER_KERNEL_NOINLINE inline bool dotted_gap(const prep::BorderGroup& g,const rounded_dot::Dots* dots,bool curved,const Corners& inner,
                        double x0,double x1,double y0,double y1) noexcept {
  // Grupos sin lados punteados: nada que mirar (el resto cuesta en cada pixel
@@ -2198,7 +2262,21 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         // filas, con las mismas operaciones y el mismo orden de suma que el
         // bucle de muestras.
         single_disk_sums(draw.border->sides[band].color,draw.dot_geo->sides[std::size_t(band)].r2,b,draw.displacement_x,draw.displacement_y,cx,cy,sums);
-       } else
+       } else {
+       // T4.4, octavo paso: con radios y fuera del interior de banda, lo que el
+       // bucle prueba en cada muestra se decide una vez por pixel cuando es
+       // igual en las 256 (mismas muestras extremas que corners_area y
+       // rounded_uniform_owner): ninguna muestra cortada por las esquinas
+       // exteriores (outer_whole), ninguna dentro de la figura interior
+       // (inner_none) y un mismo lado para todas (uniform, -2 si no).
+       int box=box_plain;
+       if(curved && band<0 && !clipped) {
+        box=corner_box(*draw.border,draw.original,draw.inner_original,outer_corners,inner_corners,b.l+(0+.5)*(b.r-b.l)/16,b.l+(15+.5)*(b.r-b.l)/16,
+                    b.t+(0+.5)*(b.b-b.t)/16,b.t+(15+.5)*(b.b-b.t)/16,draw.displacement_x,draw.displacement_y);
+        // Sin lado en ninguna muestra: el pixel queda igual (mul(p,255) == p).
+        if(box==box_no_side)return Status::ok;
+       }
+       const auto* const sides=draw.border->sides.data();
        for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
         const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
         if(clipped && !clip_contains(draw.clip,px,py))continue;
@@ -2209,16 +2287,16 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         int side=band;
         if(side<0) {
          if(curved) {
-          if(!corner_inside(draw.original,outer_corners,px,py))continue;
-          if(contains(draw.inner_original,0,px,py) && corner_inside(draw.inner_original,inner_corners,px,py))continue;
-          side=rounded_border_owner(*draw.border,inner_corners,px-draw.displacement_x,py-draw.displacement_y);
+          if(!(box&box_outer_whole) && !corner_inside(draw.original,outer_corners,px,py))continue;
+          if(!(box&box_inner_none) && contains(draw.inner_original,0,px,py) && corner_inside(draw.inner_original,inner_corners,px,py))continue;
+          side=(box&7)>=2?(box&7)-2:rounded_border_owner(*draw.border,inner_corners,px-draw.displacement_x,py-draw.displacement_y);
          } else {
           if(contains(draw.inner_original,0,px,py))continue;
           side=border_math::owner(*draw.border,px-draw.displacement_x,py-draw.displacement_y);
          }
         }
-        if(side<0 || !draw.border->sides[side].present)continue;
-        const auto& s=draw.border->sides[side];
+        if(side<0 || !sides[side].present)continue;
+        const auto& s=sides[side];
         if(s.style==AETHER_BORDER_STYLE_DASHED && !(draw.dash?rounded_dash::dash(*draw.dash,side,px-draw.displacement_x,py-draw.displacement_y):
            border_math::dash(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y)))continue;
         const double a=s.color.a;
@@ -2237,6 +2315,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
          sums[2]+=std::clamp(double(s.color.r)*f,0.0,1.0)*a;sums[3]+=a;continue;
         }
         sums[0]+=s.color.b*a;sums[1]+=s.color.g*a;sums[2]+=s.color.r*a;sums[3]+=a;
+       }
        }
        const double scale=(b.r-b.l)*(b.b-b.t)/256;
        const unsigned sa=byte(std::clamp(sums[3]*scale,0.0,1.0)),inv=255-sa;
