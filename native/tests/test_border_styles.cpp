@@ -42,6 +42,12 @@
 //     en una esquina circular, los puntos siguen la curva y el punto del corte
 //     queda entero; y un lado cuyas dos esquinas son rectas pinta los mismos
 //     bytes que en el mismo grupo sin radios.
+//     Tambien se cuenta aparte dash_band_pixels: los pixeles de banda que el
+//     atajo resuelve enteros con los discos de la referencia.
+//  7. (quinto paso) juntas en esquinas rectas con grosores distintos: en los
+//     grupos de la parte 1, una referencia que parte el doble y el relieve por
+//     contornos intermedios (cajas encogidas, el modelo de los navegadores) en
+//     vez de por profundidad relativa da los mismos bytes que el nucleo.
 #include "../src/rendering/software/software_renderer.h"
 #include "../src/rendering/software/render_kernel.h"
 #include <algorithm>
@@ -88,6 +94,9 @@ struct Ref {
   // derecha, abajo a la izquierda.
   double orx[4], ory[4], irx[4], iry[4];
   bool rounded = false;
+  // Quinto paso: sin radios, el doble y el relieve tambien por contornos
+  // intermedios (cajas encogidas), el modelo de los navegadores.
+  bool contours = false;
   const p::BorderGroup& g;
   // Cuarto paso: centros de los puntos de cada lado punteado que toca una
   // esquina exterior redondeada (en coordenadas del grupo).
@@ -267,14 +276,14 @@ struct Ref {
     }
     if (style == AETHER_BORDER_STYLE_DOUBLE) {
       if (w < 3) return 1;
-      if (!rounded) return d < w / 3 || d >= w - w / 3 ? 1 : 0;
+      if (!rounded && !contours) return d < w / 3 || d >= w - w / 3 ? 1 : 0;
       const double outer[4]{t[0] / 3, t[1] / 3, t[2] / 3, t[3] / 3}, inner[4]{t[0] - t[0] / 3, t[1] - t[1] / 3, t[2] - t[2] / 3, t[3] - t[3] / 3};
       return !in_contour(outer, x, y) || in_contour(inner, x, y) ? 1 : 0;
     }
     if (style == AETHER_BORDER_STYLE_GROOVE || style == AETHER_BORDER_STYLE_RIDGE) {
       if (w < 2) return 1;
       const double half[4]{t[0] / 2, t[1] / 2, t[2] / 2, t[3] / 2};
-      const bool outer_half = rounded ? !in_contour(half, x, y) : d < w / 2;
+      const bool outer_half = rounded || contours ? !in_contour(half, x, y) : d < w / 2;
       const bool outer_dark = style == AETHER_BORDER_STYLE_GROOVE ? top_left : !top_left;
       return outer_half == outer_dark ? .65 : 1.35;
     }
@@ -347,6 +356,7 @@ int main() {
   const int styles[] = {AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_DOUBLE, AETHER_BORDER_STYLE_GROOVE,
                         AETHER_BORDER_STYLE_RIDGE, AETHER_BORDER_STYLE_INSET, AETHER_BORDER_STYLE_OUTSET};
   // 1. Al azar: tramos = oraculo = referencia.
+  int contour_worst = 0, uneven_joins = 0;
   int groups = 0; std::uint64_t pixels = 0, painted_pixels = 0, band_total = 0, dotted_band = 0, dotted_resolved = 0; int worst = 0, differing = 0;
   for (int n = 0; n < 400; ++n) {
     const auto coord = [&](float scale) { return n % 2 == 0 ? u(rng) * scale : std::floor(u(rng) * scale * 8) / 8; };
@@ -362,6 +372,23 @@ int main() {
       ++failures; continue;
     }
     const auto spans = paint({g}, false), oracle = paint({g}, true), ref = Ref(g).frame();
+    {
+      // 7. (quinto paso) Juntas en esquinas rectas con grosores distintos: la
+      // referencia por contornos intermedios (cajas encogidas un tercio, dos
+      // tercios o la mitad del grosor de cada lado, como los navegadores) da
+      // los mismos bytes que el reparto por profundidad relativa del nucleo.
+      // En una esquina recta la diagonal de la propiedad pasa por el vertice de
+      // cada caja encogida, asi que las dos franjas se encuentran en ella.
+      Ref c(g); c.contours = true;
+      const auto by_contours = c.frame();
+      int here = 0;
+      for (std::size_t k = 0; k < by_contours.size(); ++k) here = std::max(here, std::abs(int(by_contours[k]) - int(oracle[k])));
+      contour_worst = std::max(contour_worst, here);
+      static constexpr int a[]{0, 0, 2, 2}, b[]{3, 1, 1, 3};
+      const auto layered = [&](int k) { const auto& d = g.sides[k]; return d.present && ((d.style == AETHER_BORDER_STYLE_DOUBLE && t[k] >= 3) ||
+                                         ((d.style == AETHER_BORDER_STYLE_GROOVE || d.style == AETHER_BORDER_STYLE_RIDGE) && t[k] >= 2)); };
+      for (int k = 0; k < 4; ++k) if (layered(a[k]) && layered(b[k]) && std::abs(t[a[k]] - t[b[k]]) > .5) ++uneven_joins;
+    }
     {
       // 4. Cobro, pixel a pixel con las definiciones de aqui.
       const Ref f(g);
@@ -424,6 +451,8 @@ int main() {
   }
   require(groups > 300, "grupos suficientes");
   require(worst == 0, "la referencia da los mismos bytes");
+  require(contour_worst == 0, "juntas: la referencia por contornos intermedios da los mismos bytes que el nucleo");
+  require(uneven_joins > 50, "juntas: esquinas rectas entre doble o relieve de grosores distintos suficientes");
   if (worst) std::fprintf(stderr, "  %d bytes distintos, diferencia maxima %d\n", differing, worst);
 
   const p::Color red{.8f, .2f, .1f, 1}, blue{.1f, .3f, .9f, 1};
@@ -752,10 +781,10 @@ int main() {
     require(same, "punteado con radio: un lado de esquinas rectas pinta como sin radios");
   }
   if (failures) return 1;
-  std::printf("estilos de borde: %d grupos al azar (%llu pixeles, %llu pintados), tramos = oraculo = referencia; %llu pixeles de banda resueltos sin muestrear (punteado: %llu de %llu); con radios: %d grupos al azar (%llu pixeles pintados), tramos = oraculo = referencia; doble, groove, ridge, inset, outset, punteado y umbrales comprobados; punteado con radios: %d grupos al azar (%d sin comparar), %llu pixeles pintados, %llu pixeles dudosos de %llu, %llu pixeles de banda resueltos sin muestrear (%llu cerca de un umbral)\n",
+  std::printf("estilos de borde: %d grupos al azar (%llu pixeles, %llu pintados), tramos = oraculo = referencia; %llu pixeles de banda resueltos sin muestrear (punteado: %llu de %llu); con radios: %d grupos al azar (%llu pixeles pintados), tramos = oraculo = referencia; doble, groove, ridge, inset, outset, punteado y umbrales comprobados; punteado con radios: %d grupos al azar (%d sin comparar), %llu pixeles pintados, %llu pixeles dudosos de %llu, %llu pixeles de banda resueltos sin muestrear (%llu cerca de un umbral); juntas por contornos intermedios iguales en %d esquinas rectas de grosores distintos\n",
               groups, (unsigned long long)pixels, (unsigned long long)painted_pixels, (unsigned long long)band_total,
               (unsigned long long)dotted_resolved, (unsigned long long)dotted_band, rounded_groups, (unsigned long long)rounded_painted,
               dotted_groups, dotted_skipped, (unsigned long long)dotted_painted, (unsigned long long)dotted_unsure, (unsigned long long)(dotted_unsure + dotted_compared),
-              (unsigned long long)dotted_band_total, (unsigned long long)dotted_band_unsure);
+              (unsigned long long)dotted_band_total, (unsigned long long)dotted_band_unsure, uneven_joins);
   return 0;
 }
