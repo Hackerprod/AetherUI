@@ -84,6 +84,9 @@ inline double bump(double lo,double hi,double v,double s) noexcept {
 inline constexpr double far=9;
 #ifdef RS_COUNT
 inline unsigned long long rs_calls=0;
+// Terminos por pixel de las muescas: hechos en notch, y cobrados en la zona a un
+// pixel que fue por subceldas (sampled_cover tiene su propio cobro).
+inline unsigned long long rs_terms=0,rs_terms_unused=0;
 #define RS_TICK ++rs_calls;
 #else
 #define RS_TICK
@@ -341,6 +344,7 @@ struct Work {
  std::uint64_t sampled{};  // pixeles del arco de B integrados por subceldas
  std::uint64_t clipped{};  // pixeles no centrales al recorte que suman subceldas
  std::uint64_t samples{};  // pixeles muestreados sin desenfoque
+ std::uint64_t pixel_terms{};  // parte de terms: el termino y las ventanas de cada pixel de zona
  std::size_t doubles{};    // memoria de las tablas
 };
 
@@ -448,10 +452,23 @@ public:
    // bordes, pixel entero y parte en B. Un eje compartido no se calcula.
    if(q.own_x){w.entries+=ex*(1+f);w.terms+=2*nx*f;}
    if(q.own_y){w.entries+=ey*(1+f);w.terms+=2*ny*f;}
-   w.terms+=nx*ny;
-   for(int y=q.ya;y<q.yb;++y){const int* v=wins.data()+q.w_v+2*std::size_t(y-q.ya);w.terms+=nx*std::uint64_t(v[1]-v[0]);}
-   for(int x=q.xa;x<q.xb;++x){const int* h=wins.data()+q.w_h+2*std::size_t(x-q.xa);w.terms+=ny*std::uint64_t(h[1]-h[0]);}
+   w.pixel_terms+=nx*ny;
+   for(int y=q.ya;y<q.yb;++y){const int* v=wins.data()+q.w_v+2*std::size_t(y-q.ya);w.pixel_terms+=nx*std::uint64_t(v[1]-v[0]);}
+   for(int x=q.xa;x<q.xb;++x){const int* h=wins.data()+q.w_h+2*std::size_t(x-q.xa);w.pixel_terms+=ny*std::uint64_t(h[1]-h[0]);}
   }
+  // Pixeles enteros dentro de B (inside_hole): el pintado no llama a cover y no
+  // hace sus terminos en ninguna esquina.
+  for(int y=y0;y<y1;++y){
+   const auto [a,e]=inside_hole(y);if(a>=e)continue;
+   for(int k=0;k<4;++k){
+    const Zone& q=z[k];if(!q.some()||y<q.ya||y>=q.yb)continue;
+    const int xa=std::max(a,q.xa),xb=std::min(e,q.xb);if(xa>=xb)continue;
+    const int* v=win_v(k,y);
+    w.pixel_terms-=std::uint64_t(xb-xa)*(1+std::uint64_t(v[1]-v[0]));
+    for(int x=xa;x<xb;++x){const int* h=win_h(k,x);w.pixel_terms-=std::uint64_t(h[1]-h[0]);}
+   }
+  }
+  w.terms+=w.pixel_terms;
   // Con recorte, los pixeles no centrales a el van por clipped_cover y no por
   // cover: se cuentan una vez, con su propio arco.
   std::vector<std::pair<int,int>> central;
@@ -560,7 +577,12 @@ public:
    return (p.r-p.l)*(p.b-p.t)*inside/256;
   }
   const Hole h=b_round?hole_of(p,b,br):Hole::rect;
-  if(h==Hole::sampled)return sampled_cover(x,y,p,arc(p));
+  if(h==Hole::sampled){
+#ifdef RS_COUNT
+   for(int k=0;k<4;++k)if(in_zone(k,x,y)){const int* v=win_v(k,y);const int* g=win_h(k,x);rs_terms_unused+=1+unsigned(v[1]-v[0])+unsigned(g[1]-g[0]);}
+#endif
+   return sampled_cover(x,y,p,arc(p));
+  }
   double all=0,ex=0;notch(x,y,all,ex);
   if(h==Hole::none)return all_x*all_y-all;
   if(all==0&&ex==0)return rect;
@@ -602,6 +624,28 @@ public:
   }
   if(wins.data()[win_count+row_slots+std::size_t(x-x0)]<0)return std::numeric_limits<double>::quiet_NaN();
   return sampled_cover(x,y,p,arc(p,clip));
+ }
+ // Pixeles [a,b) de la fila y que caen enteros dentro de B: sus cuatro vertices
+ // dentro de la figura de B (convexa), decididos con el tramo de fila de B
+ // (shape_row) en el borde de arriba y en el de abajo del pixel, solo donde no
+ // hay duda. Con desenfoque su cobertura es 0 exacto: el pixel esta en el
+ // rectangulo de B, asi que la sombra rectangular resta su total (rect = 0), el
+ // hueco es Hole::rect y cada factor de muesca de la parte en B es el mismo
+ // numero que el del pixel entero (all = ex). El pintado no llama a cover ahi y
+ // el plan no cobra sus terminos; un pixel dudoso cerca del arco sigue por cover,
+ // que da lo mismo. Sin desenfoque no se usa (cover muestrea y work lo cuenta).
+ std::pair<int,int> inside_hole(int y) const noexcept {
+  if(!(sigma>0))return {x1,x1};
+  const Row t=shape_row(b,br,row_lo(y)),u=shape_row(b,br,row_hi(y));
+  const double lo=std::max(t.lo+t.eps,u.lo+u.eps),hi=std::min(t.hi-t.eps,u.hi-u.eps);
+  if(!(hi>lo))return {x1,x1};
+  const double fa=std::ceil(lo),fb=std::floor(hi);
+  if(!(fa<double(x1))||!(fb>double(x0)))return {x1,x1};
+  int a=std::max(x0,int(fa)-1);
+  while(a<x1&&col_lo(a)<lo)++a;
+  int e=std::min(x1,int(fb)+1);
+  while(e>a&&col_hi(e-1)>hi)--e;
+  return a<e?std::pair<int,int>{a,e}:std::pair<int,int>{x1,x1};
  }
  std::size_t node_count() const noexcept {return nodes;}
 private:
@@ -738,6 +782,9 @@ private:
    const double* rva=cells.data()+q.v_row+j*nv;const double* rve=rva+ny*nv;
    const double* cva=cells.data()+q.v_col+i*nv;const double* cve=cva+nx*nv;
    for(int w=v[0];w<v[1];++w){all+=rva[w]*cva[w];ex+=rve[w]*cve[w];}
+#ifdef RS_COUNT
+   {const int* g=win_h(k,x);rs_terms+=1+unsigned(v[1]-v[0])+unsigned(g[1]-g[0]);}
+#endif
    const int* h=win_h(k,x);
    const double* cha=cells.data()+q.h_col+i*nh;const double* che=cha+nx*nh;
    const double* rha=cells.data()+q.h_row+j*nh;const double* rhe=rha+ny*nh;

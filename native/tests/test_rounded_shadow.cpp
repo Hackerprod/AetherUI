@@ -113,19 +113,41 @@ double shape_rect(Box S, const rs::Corner* cs, Box q, double s) {
 int main() {
     std::mt19937 rng(20261215);
     // 1 y 2: cobro igual a lo hecho, y la cache de filas no cambia los bits.
-    std::uint64_t pixels = 0, evaluations = 0;
+    // Como el pintado, los pixeles enteros dentro de B (inside_hole) no llaman a
+    // cover y valen 0; la pasada al reves si llama a cover en ellos y tiene que
+    // dar ese 0 exacto. Los terminos por pixel hechos (mas los cobrados a pixeles
+    // que fueron por subceldas) son los cobrados.
+    std::uint64_t pixels = 0, evaluations = 0, inside_pixels = 0, missed = 0, terms = 0;
     for (int t = 0; t < 120; ++t) {
         const Figure f = random_figure(rng, t);
         Tables tab = make(f);
         const rs::Work w = tab.work();
         rs::rs_calls = 0;
+        rs::rs_terms = 0;
+        rs::rs_terms_unused = 0;
         tab.fill();
         std::vector<double> got;
         for (int y = f.y0; y < f.y1; ++y) {
             if (!tab.special_row(y)) continue;
-            for (int x = f.x0; x < f.x1; ++x) got.push_back(cover(tab, f, x, y));
+            const auto in = tab.inside_hole(y);
+            for (int x = f.x0; x < f.x1; ++x) {
+                const double lo = std::max(double(x), f.r.l), hi = std::min(double(x) + 1, f.r.r);
+                const double tl = std::max(double(y), f.r.t), th = std::min(double(y) + 1, f.r.b);
+                const bool four = rs::shape_in(f.b, f.br, lo, tl) && rs::shape_in(f.b, f.br, hi, tl) &&
+                                  rs::shape_in(f.b, f.br, lo, th) && rs::shape_in(f.b, f.br, hi, th);
+                if (x >= in.first && x < in.second) {
+                    check(f.sigma > 0 && four, "inside_hole da un pixel que no esta entero dentro de B", t);
+                    got.push_back(0.0);
+                    ++inside_pixels;
+                } else {
+                    if (f.sigma > 0 && four) ++missed;
+                    got.push_back(cover(tab, f, x, y));
+                }
+            }
         }
         check(rs::rs_calls == w.entries, "las evaluaciones cobradas no son las hechas", t);
+        check(rs::rs_terms + rs::rs_terms_unused == w.pixel_terms, "los terminos por pixel cobrados no son los hechos", t);
+        terms += rs::rs_terms;
         evaluations += rs::rs_calls;
         Tables back = make(f);
         back.fill();
@@ -144,8 +166,11 @@ int main() {
         pixels += i;
         check(same, "recorrer la fila al reves cambia la cobertura", t);
     }
-    std::printf("cobro: 120 figuras, %llu pixeles de filas especiales, %llu evaluaciones, todas cobradas\n",
-                (unsigned long long)pixels, (unsigned long long)evaluations);
+    std::printf("cobro: 120 figuras, %llu pixeles de filas especiales, %llu evaluaciones, todas cobradas; %llu terminos por pixel\n",
+                (unsigned long long)pixels, (unsigned long long)evaluations, (unsigned long long)terms);
+    std::printf("dentro de B: %llu pixeles sin cover, 0 exacto al llamarla; %llu enteros dentro que siguen por cover (pegados al arco)\n",
+                (unsigned long long)inside_pixels, (unsigned long long)missed);
+    check(inside_pixels > 0, "ningun pixel entero dentro de B", 0);
 
     // 3: contra la verdad. Unos pocos pixeles por figura, de cada clase.
     double worst[3]{0, 0, 0};

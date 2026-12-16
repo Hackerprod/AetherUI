@@ -2046,7 +2046,11 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        if(shadow_clipped){const Span c=shadow_clip_central(draw.clip,y,x0,x1);off=x<c.a||x>=c.b;}
        if(round && off && !round->needs_cells(x,y,shadow_clip))off=false;
        if(round && off)covered=round->clipped_cover(x,y,shadow_clip);
-       else if(round && round->special_row(y))covered=round->cover(x,y,covered,scratch[x-x0],scratch[2*nx+y-y0]);
+       else if(round && round->special_row(y)){
+        // Pixel entero dentro de B: cobertura 0 exacta (inside_hole), sin cover.
+        const auto in=round->inside_hole(y);
+        covered=x>=in.first&&x<in.second?0.0:round->cover(x,y,covered,scratch[x-x0],scratch[2*nx+y-y0]);
+       }
        if(!shadow_math::bounded(covered,1))return Status::numeric_error;
        if(off && !round){const Status s=clipped_shadow(x,y,covered);if(s!=Status::ok)return s;}
       } else if(rounded(draw.clip) && !central(b,draw.clip)) {
@@ -2187,11 +2191,18 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        // comprobacion; ahi no se salta lo que queda bajo la caja, porque bajo una
        // esquina redondeada el rectangulo de la caja no es la caja.
        const bool special=round && round->special_row(y);
+       // Pixeles de la fila enteros dentro de B: cobertura 0 exacta sin cover.
+       const std::pair<int,int> inside=special?round->inside_hole(y):std::pair<int,int>{x1,x1};
        // Bajo recorte redondeado, fuera del tramo central [c.a,c.b) cada pixel suma
        // sus celdas (la misma funcion del oraculo); en esas filas no se salta nada.
        const Span central_clip=shadow_clipped?shadow_clip_central(draw.clip,y,x0,x1):whole;
        const bool clip_row=central_clip.a!=x0||central_clip.b!=x1;
-       const int skip_a=!special&&!clip_row&&row_excluded==row_all?shadow_skip[0]:x1,skip_b=!special&&!clip_row&&row_excluded==row_all?shadow_skip[1]:x1;
+       // Sin esquina se salta lo que queda bajo la caja; en una fila especial se
+       // salta lo entero dentro de B que cae en el tramo central del recorte
+       // (ahi no hay celdas que sumar y la cobertura es 0 exacta).
+       const bool plain_skip=!special&&!clip_row&&row_excluded==row_all;
+       const int in_a=std::max(inside.first,central_clip.a),in_b=std::min(inside.second,central_clip.b);
+       const int skip_a=plain_skip?shadow_skip[0]:(in_a<in_b?in_a:x1),skip_b=plain_skip?shadow_skip[1]:(in_a<in_b?in_b:x1);
        for(;x<x1;++x,p+=4) {
         if(x==skip_a){p+=std::size_t(skip_b-x)*4;x=skip_b;if(x>=x1)break;}
         double covered=shadow_math::cover(scratch[std::size_t(x-x0)],row_all,scratch[nx+std::size_t(x-x0)],row_excluded);
@@ -2200,8 +2211,11 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
          covered=round->clipped_cover(x,y,shadow_clip);
          if(!shadow_math::bounded(covered,1)){failure=Status::numeric_error;break;}
         } else if(special) {
-         covered=round->cover(x,y,covered,scratch[std::size_t(x-x0)],row_all);
-         if(!shadow_math::bounded(covered,1)){failure=Status::numeric_error;break;}
+         if(x>=inside.first&&x<inside.second) covered=0;
+         else {
+          covered=round->cover(x,y,covered,scratch[std::size_t(x-x0)],row_all);
+          if(!shadow_math::bounded(covered,1)){failure=Status::numeric_error;break;}
+         }
         }
         if(off&&!round) {
          failure=clipped_shadow(x,y,covered);
