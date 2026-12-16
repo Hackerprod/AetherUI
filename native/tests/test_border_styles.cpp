@@ -15,6 +15,11 @@
 //     solido, byte a byte);
 //  3. que con radios se rechazan con motivo y que bajo un recorte redondeado
 //     se pintan igual por tramos que por oraculo.
+//  4. (segundo paso) el cobro: dash_band_pixels cuenta exactamente los pixeles
+//     enteros del interior de banda de un lado doble, groove, ridge, inset u
+//     outset (ademas de los discontinuos, que aqui no hay), y
+//     border_edge_pixels el resto del anillo que no es hueco ni banda de un lado
+//     solido o ausente; contado aqui pixel a pixel, por tramos y por oraculo.
 #include "../src/rendering/software/software_renderer.h"
 #include "../src/rendering/software/render_kernel.h"
 #include <algorithm>
@@ -166,7 +171,7 @@ int main() {
   const int styles[] = {AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_DOUBLE, AETHER_BORDER_STYLE_GROOVE,
                         AETHER_BORDER_STYLE_RIDGE, AETHER_BORDER_STYLE_INSET, AETHER_BORDER_STYLE_OUTSET};
   // 1. Al azar: tramos = oraculo = referencia.
-  int groups = 0; std::uint64_t pixels = 0, painted_pixels = 0; int worst = 0, differing = 0;
+  int groups = 0; std::uint64_t pixels = 0, painted_pixels = 0, band_total = 0, dotted_band = 0, dotted_resolved = 0; int worst = 0, differing = 0;
   for (int n = 0; n < 400; ++n) {
     const auto coord = [&](float scale) { return n % 2 == 0 ? u(rng) * scale : std::floor(u(rng) * scale * 8) / 8; };
     const p::Rect outer{coord(60) - 10, coord(40) - 10, 12 + coord(150), 12 + coord(110)};
@@ -181,6 +186,58 @@ int main() {
       ++failures; continue;
     }
     const auto spans = paint({g}, false), oracle = paint({g}, true), ref = Ref(g).frame();
+    {
+      // 4. Cobro, pixel a pixel con las definiciones de aqui.
+      const Ref f(g);
+      const double rl = std::max(0.0, f.ol), rr = std::min(double(W), f.orr), rt = std::max(0.0, f.ot), rb = std::min(double(H), f.ob);
+      std::uint64_t band = 0, quick = 0;
+      for (int y = int(std::ceil(rt)); y + 1 <= rb; ++y)
+        for (int x = int(std::ceil(rl)); x + 1 <= rr; ++x) {
+          const double l = x, r = x + 1.0, t = y, bt = y + 1.0;
+          if (l >= f.il && r <= f.ir && t >= f.it && bt <= f.ib) { ++quick; continue; }
+          int side = -1;
+          if (l >= f.il && r <= f.ir && t >= f.ot && bt <= f.it) side = 0;
+          else if (l >= f.il && r <= f.ir && t >= f.ib && bt <= f.ob) side = 2;
+          else if (t >= f.it && bt <= f.ib && l >= f.ol && r <= f.il) side = 3;
+          else if (t >= f.it && bt <= f.ib && l >= f.ir && r <= f.orr) side = 1;
+          if (side < 0) continue;
+          const auto& d = g.sides[side];
+          if (!d.present || d.style == AETHER_BORDER_STYLE_SOLID) ++quick;
+          else if (d.style != AETHER_BORDER_STYLE_DOTTED) ++band;
+          else {
+            // Punteado: el pixel se resuelve entero si su primera y su ultima
+            // columna de muestras eligen el mismo punto (el centro mas cercano
+            // de Ref::dots) y, con los extremos de las muestras, o todo el
+            // rectangulo de muestras cabe en el disco o ni su punto mas cercano
+            // llega. Que esa respuesta es la de las 256 muestras lo comprueban
+            // los bytes contra la referencia muestra a muestra.
+            const double a0 = (side % 2 == 0 ? x : y) + .5 / 16, a1 = (side % 2 == 0 ? x : y) + 15.5 / 16;
+            const double d0 = side == 0 ? y + .5 / 16 - f.ot : side == 2 ? f.ob - (y + 15.5 / 16) : side == 3 ? x + .5 / 16 - f.ol : f.orr - (x + 15.5 / 16);
+            const double d1 = side == 0 ? y + 15.5 / 16 - f.ot : side == 2 ? f.ob - (y + .5 / 16) : side == 3 ? x + 15.5 / 16 - f.ol : f.orr - (x + .5 / 16);
+            const double origin = side % 2 == 0 ? f.ol : f.ot, w = f.t[side];
+            const auto centers = f.dots(side);
+            const auto nearest = [&](double u) { std::size_t k = 0; for (std::size_t i = 1; i < centers.size(); ++i) if (std::abs(u - centers[i]) <= std::abs(u - centers[k])) k = i; return k; };
+            const std::size_t k0 = nearest(a0 - origin), k1 = nearest(a1 - origin);
+            if (k0 == k1) {
+              const double e0 = a0 - origin - centers[k0], e1 = a1 - origin - centers[k0], v0 = d0 - w / 2, v1 = d1 - w / 2;
+              const double far = std::max(e0 * e0, e1 * e1) + std::max(v0 * v0, v1 * v1);
+              const double near = (e0 <= 0 && e1 >= 0 ? 0 : std::min(e0 * e0, e1 * e1)) + (v0 <= 0 && v1 >= 0 ? 0 : std::min(v0 * v0, v1 * v1));
+              if (far <= w * w / 4 || near > w * w / 4) { ++band; ++dotted_resolved; }
+            }
+            ++dotted_band;
+          }
+        }
+      for (bool reference : {false, true}) {
+        const auto r = render({g}, reference, nullptr);
+        const auto ring = r.cost[s::CostKind::border_pixels], edge = r.cost[s::CostKind::border_edge_pixels], charged = r.cost[s::CostKind::dash_band_pixels];
+        require(charged == band, reference ? "oraculo: dash_band_pixels = banda de los estilos por profundidad" : "tramos: dash_band_pixels = banda de los estilos por profundidad");
+        require(edge == ring - quick - band, "border_edge_pixels = anillo - hueco - banda simple - banda por profundidad");
+        if (charged != band || edge != ring - quick - band)
+          std::fprintf(stderr, "  grupo %d: banda %llu cobrada %llu, anillo %llu rapidos %llu muestreados %llu\n", n, (unsigned long long)band,
+                       (unsigned long long)charged, (unsigned long long)ring, (unsigned long long)quick, (unsigned long long)edge);
+      }
+      band_total += band;
+    }
     require(spans == oracle, "tramos = oraculo");
     for (std::size_t i = 0; i < ref.size(); ++i) {
       const int d = std::abs(int(ref[i]) - int(oracle[i]));
@@ -278,7 +335,8 @@ int main() {
     }
   }
   if (failures) return 1;
-  std::printf("estilos de borde: %d grupos al azar (%llu pixeles, %llu pintados), tramos = oraculo = referencia; doble, groove, ridge, inset, outset, punteado y umbrales comprobados\n",
-              groups, (unsigned long long)pixels, (unsigned long long)painted_pixels);
+  std::printf("estilos de borde: %d grupos al azar (%llu pixeles, %llu pintados), tramos = oraculo = referencia; %llu pixeles de banda resueltos sin muestrear (punteado: %llu de %llu); doble, groove, ridge, inset, outset, punteado y umbrales comprobados\n",
+              groups, (unsigned long long)pixels, (unsigned long long)painted_pixels, (unsigned long long)band_total,
+              (unsigned long long)dotted_resolved, (unsigned long long)dotted_band);
   return 0;
 }

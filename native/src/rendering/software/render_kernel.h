@@ -735,10 +735,13 @@ inline int dash_columns(const prep::BorderGroup& g,const rounded_dash::Geometry*
 // Pixeles de r que el oraculo resuelve con ese atajo: interior de banda (el
 // mismo recorrido que quick_border_pixels) de un lado discontinuo, dentro de
 // su tramo recto. Se cobran como dash_band_pixels en vez de border_edge_pixels.
+// T4.4, segundo paso: tambien el interior de banda de un lado doble, groove,
+// ridge, inset u outset (border_math::layered), que el oraculo resuelve con 16
+// tonos, uno por fila o columna de muestras (esos estilos solo van sin radios).
 inline std::uint64_t dash_band_pixels(const prep::BorderGroup& g,Rect o,Rect in,Rect r,bool curved,const CurvedClip& clip,
                                       const rounded_dash::Geometry* geo,double dx,double dy) noexcept {
  if(empty(r))return 0;
- const auto dashed=[&](int s){const auto& d=g.sides[s];return d.present && d.style==AETHER_BORDER_STYLE_DASHED;};
+ const auto dashed=[&](int s){const auto& d=g.sides[s];return d.present && (d.style==AETHER_BORDER_STYLE_DASHED || d.style==AETHER_BORDER_STYLE_DOTTED || border_math::layered(d.style));};
  if(!dashed(0)&&!dashed(1)&&!dashed(2)&&!dashed(3))return 0;
  const auto oc=corners_of(g.outer_radii);
  const Span whole{int(std::floor(r.l)),int(std::ceil(r.r))};
@@ -747,7 +750,16 @@ inline std::uint64_t dash_band_pixels(const prep::BorderGroup& g,Rect o,Rect in,
  const auto count=[&](int s,Span band,double a,double b,int y){
   if(!dashed(s))return;
   const Span m=meet(band,a,b);
-  if(some(m))for(int x=m.a;x<m.b;++x)if(dash_straight(geo,s,x,y,dx,dy))++n;
+  if(!some(m))return;
+  if(border_math::layered(g.sides[s].style)){n+=std::uint64_t(m.b-m.a);return;}
+  if(g.sides[s].style==AETHER_BORDER_STYLE_DOTTED) {
+   // Punteado: solo los pixeles que dot_block resuelve enteros (con las mismas
+   // posiciones de muestra que el oraculo); el resto se cobra como muestreado.
+   for(int x=m.a;x<m.b;++x)if(border_math::dot_block(g,s,(double(x)+(0+.5)*1.0/16)-dx,(double(x)+(15+.5)*1.0/16)-dx,
+                                                        (double(y)+(0+.5)*1.0/16)-dy,(double(y)+(15+.5)*1.0/16)-dy)>=0)++n;
+   return;
+  }
+  for(int x=m.a;x<m.b;++x)if(dash_straight(geo,s,x,y,dx,dy))++n;
  };
  for(int y=int(std::floor(r.t)),end=int(std::ceil(r.b));y<end;++y) {
   const Span f=full_pixels(r,y,whole);
@@ -2005,6 +2017,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        const bool clipped=rounded(draw.clip) && !central(b,draw.clip);
        const int band=!clipped && b.l==x && b.r==double(x)+1 && b.t==y && b.b==double(y)+1 &&
           (!curved || some(corners_central(draw.original,outer_corners,y,{x,x+1})))?band_side(draw.original,draw.inner_original,x,y):-1;
+       int dots=0; // punteado: lo que da border_math::dot_block en el atajo de banda
        if(band>=0 && (!draw.border->sides[band].present || draw.border->sides[band].style==AETHER_BORDER_STYLE_SOLID)) {
         if(!draw.border->sides[band].present)return Status::ok;
         const auto& s=draw.border->sides[band];
@@ -2016,6 +2029,36 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         const auto& s=draw.border->sides[band];
         const int k=16*dash_columns(*draw.border,draw.dash,band,x,y,draw.displacement_x,draw.displacement_y);
         for(int i=0;i<k;++i){const double a=s.color.a;sums[0]+=s.color.b*a;sums[1]+=s.color.g*a;sums[2]+=s.color.r*a;sums[3]+=a;}
+       } else if(band>=0 && draw.border->sides[band].style==AETHER_BORDER_STYLE_DOTTED &&
+                 (dots=border_math::dot_block(*draw.border,band,b.l+(0+.5)*(b.r-b.l)/16-draw.displacement_x,b.l+(15+.5)*(b.r-b.l)/16-draw.displacement_x,
+                                              b.t+(0+.5)*(b.b-b.t)/16-draw.displacement_y,b.t+(15+.5)*(b.b-b.t)/16-draw.displacement_y))>=0) {
+        // T4.4, segundo paso: pixel de banda punteado entero dentro de un punto
+        // o entero fuera (dash_band_pixels); la misma suma que el oraculo.
+        const auto& s=draw.border->sides[band];
+        const double a=s.color.a;
+        const double tb=std::clamp(double(s.color.b)*1.0,0.0,1.0)*a,tg=std::clamp(double(s.color.g)*1.0,0.0,1.0)*a,tr=std::clamp(double(s.color.r)*1.0,0.0,1.0)*a;
+        for(int k=0;k<dots;++k){sums[0]+=tb;sums[1]+=tg;sums[2]+=tr;sums[3]+=a;}
+       } else if(band>=0 && border_math::layered(draw.border->sides[band].style)) {
+        // T4.4, segundo paso: doble, groove, ridge, inset y outset en interior de
+        // banda (dash_band_pixels). El tono de una muestra solo depende de su
+        // fila (lados 0 y 2) o de su columna (1 y 3): 16 tonos con la misma
+        // posicion que el bucle de muestras y la misma suma, en el mismo orden.
+        const auto& s=draw.border->sides[band];
+        const double a=s.color.a;
+        double term[16][3];bool paints[16];
+        for(int i=0;i<16;++i) {
+         const double px=b.l+(i+.5)*(b.r-b.l)/16,py=b.t+(i+.5)*(b.b-b.t)/16;
+         const double f=border_math::shade(*draw.border,band,px-draw.displacement_x,py-draw.displacement_y);
+         paints[i]=f>0;
+         term[i][0]=std::clamp(double(s.color.b)*f,0.0,1.0)*a;term[i][1]=std::clamp(double(s.color.g)*f,0.0,1.0)*a;
+         term[i][2]=std::clamp(double(s.color.r)*f,0.0,1.0)*a;
+        }
+        const bool by_row=band%2==0;
+        for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
+         const int i=by_row?sy:sx;
+         if(!paints[i])continue;
+         sums[0]+=term[i][0];sums[1]+=term[i][1];sums[2]+=term[i][2];sums[3]+=a;
+        }
        } else
        for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
         const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;

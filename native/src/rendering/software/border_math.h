@@ -54,6 +54,45 @@ inline bool dot(const p::BorderGroup& g,int side,double x,double y) noexcept {
 // los lados oscuros de inset y la mitad exterior oscura de groove. Factores y
 // umbrales (double desde 3 px de grosor, groove y ridge desde 2; por debajo,
 // el color sin tono) son los de los backends de Direct2D y Cairo.
+// T4.4, segundo paso: un pixel de interior de banda de un lado punteado, dado
+// por la primera y la ultima posicion de sus muestras (x0..x1, y0..y1, con las
+// mismas expresiones que el bucle de muestras). Devuelve 256 si las 256 caen
+// dentro de un mismo punto, 0 si ninguna cae en un punto, y -1 si hay que
+// mirarlas una a una. Es exacto, no una aproximacion: el indice del punto es
+// monotono en la coordenada a lo largo, asi que si la primera y la ultima
+// columna eligen el mismo punto lo eligen todas; e = u - c y v son monotonos
+// en la posicion, y cuadrado, suma y comparacion con redondeo correcto tambien
+// lo son, de modo que el maximo (o el minimo) de e*e + v*v sobre las 256
+// muestras, calculado como dot(), esta acotado por el de los extremos.
+inline int dot_block(const p::BorderGroup& g,int side,double x0,double x1,double y0,double y1) noexcept {
+ const double t=thickness(g,side),length=side%2==0?g.outer.width:g.outer.height;
+ const bool along_x=side%2==0;
+ const double ua=along_x?x0-g.outer.x:y0-g.outer.y,ub=along_x?x1-g.outer.x:y1-g.outer.y;
+ const double va=depth(g,side,x0,y0)-t/2,vb=depth(g,side,x1,y1)-t/2;
+ double c=length/2;
+ if(length>t) {
+  const double n=std::max(1.0,std::floor((length-t)/(2*t)+.5)),q=(length-t)/n;
+  const double ka=std::clamp(std::floor((ua-t/2)/q+.5),0.0,n),kb=std::clamp(std::floor((ub-t/2)/q+.5),0.0,n);
+  if(ka!=kb)return -1;
+  c=t/2+q*ka;
+ }
+ const double ea=ua-c,eb=ub-c;
+ const double e_max=std::max(ea*ea,eb*eb),v_max=std::max(va*va,vb*vb);
+ const double e_min=ea<=0&&eb>=0?0.0:std::min(ea*ea,eb*eb),v_min=(va<=0&&vb>=0)||(vb<=0&&va>=0)?0.0:std::min(va*va,vb*vb);
+ const double r=t*t/4;
+ if(e_max+v_max<=r)return 256;
+ if(e_min+v_min>r)return 0;
+ return -1;
+}
+// T4.4, segundo paso: estilos cuyo tono solo depende de la profundidad de la
+// muestra en su lado (doble, groove, ridge) o de nada (inset, outset). En lados
+// rectos la profundidad de los lados 0 y 2 solo depende de y, y la de 1 y 3
+// solo de x, asi que en un pixel de interior de banda basta un tono por fila o
+// por columna de muestras.
+inline bool layered(int style) noexcept {
+ return style==AETHER_BORDER_STYLE_DOUBLE||style==AETHER_BORDER_STYLE_GROOVE||style==AETHER_BORDER_STYLE_RIDGE||
+        style==AETHER_BORDER_STYLE_INSET||style==AETHER_BORDER_STYLE_OUTSET;
+}
 inline double shade(const p::BorderGroup& g,int side,double x,double y) noexcept {
  const int style=g.sides[side].style;
  const double t=thickness(g,side);

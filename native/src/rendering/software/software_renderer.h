@@ -16,7 +16,7 @@ enum class CostKind : unsigned {
  shadow_lines, shadow_pixels, glyph_pixels, filtered_glyph_pixels, image_pixels, clip_pixels, clip_corner_samples,
  shadow_corner_evaluations, shadow_corner_terms,
  dash_arc_pixels, // T4.2: pixeles donde un lado discontinuo mide su posicion en arco de esquina
- dash_band_pixels, // T4.2: interior de banda de un lado discontinuo en su tramo recto (16 evaluaciones)
+ dash_band_pixels, // T4.2: interior de banda de un lado discontinuo en su tramo recto (16 evaluaciones); T4.4: tambien de un lado doble, groove, ridge, inset u outset (16 tonos)
  shadow_clip_lines, // T4.7: columnas y filas de una sombra bajo recorte redondeado (32 integrales cada una)
  shadow_clip_pixels, // T4.7: pixeles de sombra no centrales al recorte redondeado (256 celdas)
  shadow_clip_tests, // T4.7: pixel de sombra en una caja de esquina de una curva del recorte (sus cuatro vertices)
