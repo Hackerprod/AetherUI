@@ -69,6 +69,7 @@ TextHost::AddStatus TextHost::add_font(std::string_view family,int weight,std::v
   // la caja del glifo 'x' (lo de siempre).
   if(entry->tables.has_x_height)entry->x_height_units=double(entry->tables.x_height);
  }
+ entry->variations=tt::VariationMap::read(entry->source->byte_view());
  faces_.push_back(std::move(entry));
  lines_.clear(); // otra cara puede cambiar la seleccion y el respaldo
  generation_=next_generation();
@@ -97,15 +98,44 @@ TextHost::Face* TextHost::select(std::string_view list,int weight) noexcept {
    else if(std::any_of(faces_.begin(),faces_.end(),[&](const auto& f){return f->family==key;}))family=&key;
   }
   const std::string& chosen=family?*family:faces_.front()->family;
-  Face* best=nullptr;int best_distance=0;
-  for(const auto& f:faces_) if(f->family==chosen) {
-   // Distancia de peso con sesgo CSS: >=600 prefiere caras mas pesadas, <600 mas ligeras.
-   int d=std::abs(f->weight-weight)*2;
-   if((weight>=600&&f->weight<weight)||(weight<600&&f->weight>weight))++d;
-   if(!best||d<best_distance){best=f.get();best_distance=d;}
-  }
+  auto* best=best_face(chosen,weight);
   return best?best:faces_.front().get();
  } catch(...) {return faces_.front().get();}
+}
+TextHost::Face* TextHost::best_face(std::string_view family,int weight) noexcept {
+ Face* best=nullptr;int best_distance=0;
+ for(const auto& f:faces_) if(f->family==family) {
+  // Distancia de peso con sesgo CSS: >=600 prefiere caras mas pesadas, <600 mas ligeras.
+  int d=std::abs(f->weight-weight)*2;
+  if((weight>=600&&f->weight<weight)||(weight<600&&f->weight>weight))++d;
+  if(!best||d<best_distance){best=f.get();best_distance=d;}
+ }
+ return best;
+}
+void TextHost::set_fallback_families(std::vector<std::string> families) {
+ std::vector<std::string> clean;
+ for(auto& f:families){auto t=lower(trim(f));if(!t.empty()&&t.size()<64&&clean.size()<64)clean.push_back(std::move(t));}
+ if(clean==fallback_)return;
+ fallback_=std::move(clean);
+ lines_.clear();
+ generation_=next_generation();
+}
+void TextHost::fallback_order(std::vector<Face*>& out,const Face& primary,std::string_view list) {
+ out.clear();
+ const auto add=[&](Face* f){if(f&&f!=&primary&&std::find(out.begin(),out.end(),f)==out.end())out.push_back(f);};
+ const auto family=[&](std::string_view name){
+  auto key=lower(trim(name));
+  if(key.empty())return;
+  if(const auto alias=aliases_.find(key);alias!=aliases_.end())key=alias->second;
+  add(best_face(key,primary.weight));
+ };
+ while(!list.empty()) {
+  const auto comma=list.find(',');
+  family(list.substr(0,comma));
+  list=comma==std::string_view::npos?std::string_view{}:list.substr(comma+1);
+ }
+ for(const auto& f:fallback_)family(f);
+ for(const auto& f:faces_)add(f.get());
 }
 TextHost::LineMetrics TextHost::line_metrics(const Face& f,double size_px) noexcept {
  const double scale=size_px/double(f.vertical.units_per_em);
@@ -144,26 +174,59 @@ const tt::Kerning* TextHost::kerning_of(Face& f) noexcept {
  if(!f.kerning_read){f.kerning_read=true;f.kerning=tt::Kerning::read(f.source->byte_view());}
  return f.kerning&&!f.kerning->empty()?f.kerning.get():nullptr;
 }
-TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_px) {
+TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_px,std::string_view family_list) {
  Line line;line.glyphs.reserve(utf8.size());
  std::vector<std::uint32_t> scripts; // escritura de cada glifo, solo con kerning
  if(kerning_)scripts.reserve(utf8.size());
+ std::vector<Face*> order;bool order_ready=false; // reserva, calculada solo si hace falta
+ const auto fallback=[&]()->const std::vector<Face*>&{
+  if(!order_ready){fallback_order(order,primary,family_list);order_ready=true;}
+  return order;
+ };
+ const auto set_glyph=[&](ShapedGlyph& g,Face* face,std::uint16_t id)->bool{
+  const auto& info=glyph(*face,id);
+  if(!info.ok)return false;
+  const double advance=double(info.advance)*size_px/double(face->vertical.units_per_em);
+  line.width+=advance-g.advance;
+  g.face=face;g.glyph=id;g.advance=advance;g.drawable=info.drawable;
+  return true;
+ };
+ std::uint32_t base=0;bool has_base=false; // caracter del ultimo glifo, para los selectores
  for(std::size_t i=0;i<utf8.size();) {
   const auto cluster=std::uint32_t(i);
   std::uint32_t cp=decode_utf8(utf8,i);
+  if(tt::VariationMap::selector(cp)) {
+   // No se pinta ni cuenta como ausente: elige la forma del caracter anterior.
+   if(has_base&&!line.glyphs.empty()) {
+    auto& g=line.glyphs.back();
+    const auto here=g.face->variations?g.face->variations->find(base,cp):tt::VariationMap::Result{};
+    if(here.kind==tt::VariationMap::Kind::glyph)set_glyph(g,g.face,here.glyph);
+    else if(here.kind==tt::VariationMap::Kind::none)
+     for(std::size_t c=0;c<=fallback().size();++c) {
+      Face* other=c==0?&primary:fallback()[c-1];
+      if(other==g.face||!other->variations)continue;
+      const auto r=other->variations->find(base,cp);
+      if(r.kind==tt::VariationMap::Kind::none)continue;
+      std::uint16_t id=r.glyph;
+      if(r.kind==tt::VariationMap::Kind::default_glyph){const auto mapped=lookup(*other,base);if(!mapped)continue;id=std::uint16_t(mapped-1);}
+      if(set_glyph(g,other,id))break;
+     }
+   }
+   has_base=false; // un segundo selector seguido no aplica
+   continue;
+  }
   if(zero_width(cp))continue;
   if(cp=='\t'||cp=='\n'||cp=='\r')cp=' ';
   Face* face=&primary;std::uint32_t id=lookup(primary,cp);
-  if(!id) for(const auto& candidate:faces_) {
-   if(candidate.get()==&primary)continue;
-   if(const auto other=lookup(*candidate,cp)){face=candidate.get();id=other;break;}
-  }
+  if(!id) for(Face* candidate:fallback())
+   if(const auto other=lookup(*candidate,cp)){face=candidate;id=other;break;}
   if(!id&&cp==0x00A0){id=lookup(primary,' ');}
   bool missing=false;
   if(!id){missing=true;id=1;} // .notdef de la cara primaria
   const auto* info=&glyph(*face,std::uint16_t(id-1));
   if(!info->ok&&!missing){missing=true;face=&primary;info=&glyph(primary,0);}
   if(missing)++line.missing;
+  has_base=!missing&&info->ok;base=cp;
   if(!info->ok)continue;
   const double advance=double(info->advance)*size_px/double(face->vertical.units_per_em);
   line.glyphs.push_back({face,std::uint16_t(missing?0:id-1),cluster,advance,info->drawable});
@@ -342,7 +405,7 @@ aether_text_metrics_t TextHost::measure(const char* text,const aether_computed_s
   double width=0;std::size_t lines=1;
   if(text&&*text) {
    const std::string_view view(text);
-   auto line=shape(view,*face,size);
+   auto line=shape(view,*face,size,family);
    width=line.width;
    if(max_width>0&&std::isfinite(max_width)&&width>double(max_width)) {
     // Ajuste codicioso por espacios, solo para el contrato heredado con ancho

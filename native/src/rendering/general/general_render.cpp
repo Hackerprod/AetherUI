@@ -492,7 +492,7 @@ bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& 
  const double size=double(size_26_6)/64;
  auto* primary=host.select(*in.family,in.weight);
  if(!primary)return false;
- auto line=host.shape(*in.text,*primary,size);
+ auto line=host.shape(*in.text,*primary,size,*in.family);
  report.missing_glyphs+=line.missing;
  const double spacing=std::isfinite(in.spacing)?double(in.spacing):0;
  const double width=line.width+spacing*double(line.glyphs.size());

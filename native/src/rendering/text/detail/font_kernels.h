@@ -248,7 +248,8 @@ struct FontKernel {
    v.p=r.u16(a);v.e=r.u16(a+2);v.offset=r.u32(a+4);v.priority=rank(v.p,v.e);
    if(v.offset<directory)throw CmapError::malformed;
    r.bounds(v.offset,2);
-   if(v.offset%2)throw CmapError::unsupported;
+   // El estandar no exige desplazamientos pares: fontTools deja impar la
+   // subtabla que sigue a una de formato 14 (T3.7). Se lee byte a byte.
    v.format=r.u16(v.offset);++w.records;
    if(v.priority==4)continue;
    if(v.format!=(v.priority<2?12:4))throw CmapError::unsupported;

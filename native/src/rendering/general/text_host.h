@@ -10,6 +10,7 @@
 #include "../text/real_font_metrics.h"
 #include "../text/font_tables.h"
 #include "../text/font_kerning.h"
+#include "../text/cmap_variations.h"
 #include "../text/shaped_run.h"
 #include "pointer_set.h"
 #include <cstdint>
@@ -50,6 +51,8 @@ public:
   // Kerning de la cara (T3.4), leido la primera vez que hace falta.
   std::shared_ptr<const tt::Kerning> kerning;
   bool kerning_read{};
+  // Secuencias de variacion (cmap formato 14, T3.7); nullptr si no trae.
+  std::shared_ptr<const tt::VariationMap> variations;
  };
  struct LineMetrics { double ascent{}, descent{}, gap{}; double natural()const noexcept{return ascent+descent+gap;} };
  struct ShapedGlyph { Face* face{}; std::uint16_t glyph{}; std::uint32_t cluster{}; double advance{}; bool drawable{}; };
@@ -70,7 +73,20 @@ public:
  // Con kerning activo, el ajuste de cada par va sumado al avance del primer
  // glifo (y al del segundo lo que GPOS le asigne), asi que medir y pintar con
  // la misma linea da el mismo ancho.
- Line shape(std::string_view utf8,Face& primary,double size_px);
+ //
+ // Reserva (T3.7) de un caracter que la cara primaria no tiene, en este orden:
+ // las demas familias de `family_list` (lista CSS, cada una con el peso mas
+ // cercano al de la primaria), la cadena del anfitrion (set_fallback_families)
+ // y, por ultimo, todas las caras en orden de registro. Si nadie lo tiene, el
+ // glifo de caracter ausente de la primaria, contado en `missing`.
+ // Un selector de variacion no se pinta: elige la forma del caracter anterior
+ // (cmap formato 14) en su cara o, si su cara no tiene esa secuencia, en la
+ // primera cara de la reserva que la tenga.
+ Line shape(std::string_view utf8,Face& primary,double size_px,std::string_view family_list={});
+ // Cadena de reserva configurable por el anfitrion (familias, en orden). Cambiarla
+ // cambia la generacion y vacia las lineas colocadas.
+ void set_fallback_families(std::vector<std::string> families);
+ const std::vector<std::string>& fallback_families()const noexcept{return fallback_;}
  // Kerning entre pares (T3.4). Desactivado por defecto: el layout del motor
  // solo mide igual que se pinta cuando usa este host para medir (roadmap,
  // regla de la fase 3). Cambiarlo cambia la generacion y vacia las lineas.
@@ -126,6 +142,9 @@ private:
  std::uint64_t evictions_{};
  std::uint64_t generation_{next_generation()};
  bool kerning_{};
+ std::vector<std::string> fallback_; // en minusculas
+ Face* best_face(std::string_view family,int weight) noexcept;
+ void fallback_order(std::vector<Face*>& out,const Face& primary,std::string_view family_list);
  const tt::Kerning* kerning_of(Face&) noexcept;
  void apply_kerning(Line&,std::vector<std::uint32_t>& scripts,double size_px);
  static std::uint64_t next_generation() noexcept;

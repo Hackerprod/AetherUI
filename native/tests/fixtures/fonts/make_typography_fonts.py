@@ -110,7 +110,7 @@ latin = {"space": (300, 0, 0), "A": (600, 700, 0), "V": (600, 700, 0), "T": (550
          "x": (500, 500, 0), "heart": (800, 650, 0), "heart_emoji": (900, 750, 0), "grin": (1000, 720, 0)}
 latin_cmap = {0x20: "space", 0x41: "A", 0x56: "V", 0x54: "T", 0x6F: "o", 0x78: "x", 0x2764: "heart",
               0x1F600: "grin"}
-heart_uvs = [(0xFE0E, 0x2764, None), (0xFE0F, 0x2764, "heart_emoji")]
+heart_uvs = [(0x2764, 0xFE0E, None), (0x2764, 0xFE0F, "heart_emoji")]  # (caracter, selector, glifo)
 fea_400 = """
 languagesystem DFLT dflt;
 languagesystem latn dflt;

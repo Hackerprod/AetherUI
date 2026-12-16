@@ -1,7 +1,8 @@
-// T3.2 y T3.4 en el host de texto de la ruta general: altura x de OS/2,
+// T3.2, T3.4 y T3.7 en el host de texto de la ruta general: altura x de OS/2,
 // kerning (GPOS con prioridad sobre `kern`), opcion desactivada sin cambio de
 // avances, ancho pintado igual al medido por palabras y lectura robusta de
-// tablas de kerning rotas.
+// tablas de kerning rotas; selectores de variacion, planos suplementarios y
+// orden de la cadena de reserva.
 #include "../src/rendering/general/text_host.h"
 #include <cmath>
 #include <cstdio>
@@ -184,6 +185,88 @@ int main(int argc,char** argv) {
    k->apply(g,0,a);
   }
   CHECK(ok);
+ }
+
+ // T3.7: selectores de variacion, planos suplementarios y cadena de reserva.
+ {
+  const auto legacy=slurp(dir+"/aethertypo-legacy.ttf");
+  TextHost h;
+  CHECK(h.add_font("AetherFallback",400,fallback)==TextHost::AddStatus::ok);
+  CHECK(h.add_font("DejaVu Sans",400,dejavu)==TextHost::AddStatus::ok);
+  CHECK(h.add_font("AetherTypo",400,typo400)==TextHost::AddStatus::ok);
+  CHECK(h.add_font("AetherTypoLegacy",400,legacy)==TextHost::AddStatus::ok);
+  auto* fb=h.select("AetherFallback",400);auto* at=h.select("AetherTypo",400);auto* dj=h.select("DejaVu Sans",400);
+  CHECK(fb&&at&&dj&&fb!=at);
+  if(fb&&at&&dj) {
+   CHECK(at->variations&&at->variations->selectors()==2&&!fb->variations&&!dj->variations);
+   // Corazon U+2764 en la cara que lo tiene; FE0F pide la forma emoji.
+   const char heart[]="\xE2\x9D\xA4",heart_emoji[]="\xE2\x9D\xA4\xEF\xB8\x8F",heart_text[]="\xE2\x9D\xA4\xEF\xB8\x8E";
+   {
+    auto l=h.shape(heart_emoji,*at,10.0);
+    CHECK(l.glyphs.size()==1&&l.missing==0&&l.glyphs[0].glyph==8);NEAR(l.width,9.0);
+    l=h.shape(heart_text,*at,10.0);
+    CHECK(l.glyphs.size()==1&&l.missing==0&&l.glyphs[0].glyph==7);NEAR(l.width,8.0);
+    l=h.shape(heart,*fb,10.0);
+    CHECK(l.glyphs.size()==1&&l.glyphs[0].face==fb);NEAR(l.width,7.0);
+    // La cara del corazon no tiene la secuencia: la toma la primera de la reserva que si.
+    l=h.shape(heart_emoji,*fb,10.0,"AetherFallback");
+    CHECK(l.glyphs.size()==1&&l.missing==0&&l.glyphs[0].face==at&&l.glyphs[0].glyph==8);NEAR(l.width,9.0);
+    // Selector sin secuencia en ninguna cara: se ignora, no sale como ausente.
+    l=h.shape("x\xEF\xB8\x8F",*at,10.0);
+    CHECK(l.glyphs.size()==1&&l.missing==0);NEAR(l.width,5.0);
+    l=h.shape("\xEF\xB8\x8F",*at,10.0);
+    CHECK(l.glyphs.empty()&&l.missing==0);
+    // Selector de un plano suplementario (U+E0100) tambien se reconoce.
+    l=h.shape("x\xF3\xA0\x84\x80",*at,10.0);
+    CHECK(l.glyphs.size()==1&&l.missing==0);
+   }
+   // Plano suplementario: U+1F600 de la primaria (AetherTypo, 1000) o de la reserva.
+   {
+    auto l=h.shape("\xF0\x9F\x98\x80",*at,10.0);
+    CHECK(l.glyphs.size()==1&&l.glyphs[0].face==at&&l.missing==0);NEAR(l.width,10.0);
+    l=h.shape("\xF0\x9F\x98\x80",*fb,10.0);
+    CHECK(l.glyphs.size()==1&&l.glyphs[0].face==fb&&l.missing==0);
+   }
+   // Orden de la reserva para 'x', que AetherFallback no tiene.
+   const double dejavu_x=1212*10.0/2048;
+   NEAR(h.shape("x",*fb,10.0).width,dejavu_x);                           // orden de registro
+   NEAR(h.shape("x",*fb,10.0,"AetherFallback, AetherTypo").width,5.0);   // lista CSS
+   NEAR(h.shape("x",*fb,10.0,"AetherFallback, \"AetherTypo\", serif").width,5.0);
+   const auto before=h.generation();
+   h.set_fallback_families({"AetherTypo"," AetherTypoLegacy "});
+   CHECK(h.generation()!=before&&h.fallback_families().size()==2&&h.fallback_families()[0]=="aethertypo");
+   NEAR(h.shape("x",*fb,10.0).width,5.0);                                // cadena del anfitrion
+   NEAR(h.shape("x",*fb,10.0,"AetherFallback, DejaVu Sans").width,dejavu_x); // la lista CSS va antes
+   auto st=style("AetherFallback, DejaVu Sans",10.f,400);
+   NEAR(h.measure("x",&st,-1.f,0.f).width,float(dejavu_x));
+   // Tres fuentes en una linea: Alfa de la primaria, x de la cadena, emoji de la primaria.
+   const auto l=h.shape("\xCE\x91x\xF0\x9F\x98\x80\xE2\x9D\xA4\xEF\xB8\x8F",*fb,10.0,"AetherFallback");
+   CHECK(l.glyphs.size()==4&&l.missing==0);
+   if(l.glyphs.size()==4)CHECK(l.glyphs[0].face==fb&&l.glyphs[1].face==at&&l.glyphs[2].face==fb&&l.glyphs[3].face==at);
+   // Caracter que nadie tiene: glifo de ausente de la primaria, contado.
+   const auto none=h.shape("\xE1\x9A\xA0",*fb,10.0);
+   CHECK(none.glyphs.size()==1&&none.missing==1&&none.glyphs[0].glyph==0&&none.glyphs[0].face==fb);
+  }
+  // Subtabla 14 rota: la fuente sigue valiendo, sin variaciones.
+  {
+   auto bad=typo400;std::size_t off{},len{};
+   CHECK(table(bad,"cmap",off,len));
+   // Busca el registro (0,5) y rompe el formato de su subtabla.
+   const auto u16=[&](std::size_t a){return std::size_t(bad[a])<<8|bad[a+1];};
+   bool broken=false;
+   for(std::size_t r=0;r<u16(off+2);++r) if(u16(off+4+r*8)==0&&u16(off+6+r*8)==5) {
+    const std::size_t sub=off+((u16(off+8+r*8)<<16)|u16(off+10+r*8));
+    bad[sub+1]=13;broken=true;
+   }
+   CHECK(broken);
+   bool malformed=false;
+   CHECK(!tt::VariationMap::read(bad,&malformed)&&malformed);
+   TextHost h;CHECK(h.add_font("AetherTypo",400,bad)==TextHost::AddStatus::ok);
+   auto* f=h.select("AetherTypo",400);
+   CHECK(f&&!f->variations);
+   if(f){const auto l=h.shape("\xE2\x9D\xA4\xEF\xB8\x8F",*f,10.0);CHECK(l.glyphs.size()==1&&l.glyphs[0].glyph==7&&l.missing==0);}
+   for(std::size_t cut=0;cut<typo400.size();cut+=2)(void)tt::VariationMap::read(std::span<const std::uint8_t>(typo400.data(),cut));
+  }
  }
 
  std::printf("text-typography: %d/%d comprobaciones\n",checks-failures,checks);
