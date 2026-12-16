@@ -883,6 +883,9 @@ inline std::uint64_t dash_band_pixels(const prep::BorderGroup& g,Rect o,Rect in,
 // (shade_rounded_block): 0 si no lo hay; si no, el indice en box_shade.
 inline constexpr int box_plain=0,box_outer_whole=8,box_inner_none=16,box_no_side=-1,box_shade_shift=5;
 inline constexpr double box_shade[5]{0,0.0,.65,1.0,1.35};
+// Decimo paso: valor de los bits de tono que marca un lado comun punteado (sus
+// discos los decide corner_dot_sums).
+inline constexpr int box_dotted=5;
 AETHER_KERNEL_NOINLINE inline int corner_box(const prep::BorderGroup& g,const Rect& original,const Rect& inner_original,const Corners& outer,const Corners& inner,
                                              double x0,double x1,double y0,double y1,double dx,double dy) noexcept {
  const double near_x[4]{x0,x1,x1,x0},near_y[4]{y0,y0,y1,y1},far_x[4]{x1,x0,x0,x1},far_y[4]{y1,y1,y0,y0};
@@ -896,7 +899,7 @@ AETHER_KERNEL_NOINLINE inline int corner_box(const prep::BorderGroup& g,const Re
  if(uniform>=0 && g.sides[uniform].present && border_math::layered_rounded(g.sides[uniform].style)) {
   const double f=border_math::shade_rounded_block(g,uniform,x0-dx,x1-dx,y0-dy,y1-dy);
   shade=f==0.0?1:f==.65?2:f==1.0?3:f==1.35?4:0;
- }
+ } else if(uniform>=0 && g.sides[uniform].present && g.sides[uniform].style==AETHER_BORDER_STYLE_DOTTED)shade=box_dotted;
  return (uniform+2)|(outer_whole?box_outer_whole:0)|(inner_none?box_inner_none:0)|(shade<<box_shade_shift);
 }
 
@@ -914,6 +917,75 @@ AETHER_KERNEL_NOINLINE inline void corner_uniform_sums(Rect b,Rect original,cons
   if(!(box&box_outer_whole) && !corner_inside(original,outer,px,py))continue;
   if(!(box&box_inner_none) && contains(inner_original,0,px,py) && corner_inside(inner_original,inner,px,py))continue;
   sums[0]+=tb;sums[1]+=tg;sums[2]+=tr;sums[3]+=a;
+ }
+}
+
+// T4.4, decimo paso: lo mismo para un lado comun punteado con discos de
+// rounded_dot. Con las muestras extremas, rounded_dot::block decide si ninguna
+// muestra cae en un disco (nada que sumar) o si caen todas en el mismo (tono 1
+// en todas, corner_uniform_sums). Si no, y un solo disco es candidato para el
+// intervalo de muestras (rounded_dot::only), la prueba de cada muestra es la
+// de ese disco, con la distancia separada en columnas y filas como
+// single_disk_sums; si hay mas, paints en cada muestra. Mismas pruebas de
+// cobertura, mismos terminos y mismo orden de suma que el bucle de muestras.
+AETHER_KERNEL_NOINLINE inline void corner_dot_sums(Rect b,Rect original,const Corners& outer,Rect inner_original,const Corners& inner,int box,
+                                                   const rounded_dot::Dots& dots,const prep::BorderGroup& g,int side,double dx,double dy,double* sums) noexcept {
+ const double x0=b.l+(0+.5)*(b.r-b.l)/16-dx,x1=b.l+(15+.5)*(b.r-b.l)/16-dx,y0=b.t+(0+.5)*(b.b-b.t)/16-dy,y1=b.t+(15+.5)*(b.b-b.t)/16-dy;
+ const int whole=rounded_dot::block(dots,g,side,x0,x1,y0,y1);
+ if(whole==0)return;
+ const auto& s=g.sides[std::size_t(side)];
+ if(whole==256){corner_uniform_sums(b,original,outer,inner_original,inner,box,s,1.0,sums);return;}
+ const double a=s.color.a;
+ const double tb=std::clamp(double(s.color.b)*1.0,0.0,1.0)*a,tg=std::clamp(double(s.color.g)*1.0,0.0,1.0)*a,tr=std::clamp(double(s.color.r)*1.0,0.0,1.0)*a;
+ const auto& sd=dots.sides[std::size_t(side)];
+ double cx=0,cy=0;
+ if(sd.rounded && rounded_dot::only(dots,side,side%2==0?x0:y0,side%2==0?x1:y1,cx,cy)==1) {
+  double ex2[16],ey2[16];
+  for(int i=0;i<16;++i) {
+   const double ex=(b.l+(i+.5)*(b.r-b.l)/16-dx)-cx,ey=(b.t+(i+.5)*(b.b-b.t)/16-dy)-cy;
+   ex2[i]=ex*ex;ey2[i]=ey*ey;
+  }
+  for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
+   const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
+   if(!(box&box_outer_whole) && !corner_inside(original,outer,px,py))continue;
+   if(!(box&box_inner_none) && contains(inner_original,0,px,py) && corner_inside(inner_original,inner,px,py))continue;
+   if(!(ex2[sx]+ey2[sy]<=sd.r2))continue;
+   sums[0]+=tb;sums[1]+=tg;sums[2]+=tr;sums[3]+=a;
+  }
+  return;
+ }
+ for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
+  const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
+  if(!(box&box_outer_whole) && !corner_inside(original,outer,px,py))continue;
+  if(!(box&box_inner_none) && contains(inner_original,0,px,py) && corner_inside(inner_original,inner,px,py))continue;
+  if(!rounded_dot::paints(dots,g,side,px-dx,py-dy))continue;
+  sums[0]+=tb;sums[1]+=tg;sums[2]+=tr;sums[3]+=a;
+ }
+}
+
+// Reparto de los pixeles con bits de tono de corner_box: tono comun
+// (corner_uniform_sums) o lado comun punteado con discos de rounded_dot
+// (corner_dot_sums). Un punteado sin discos de rounded_dot hace lo que haria
+// el bucle de muestras con su lado: cobertura y shade_rounded en cada una.
+// Fuera de render_frame y con el dibujo entero como argumento, para no cargar
+// el bucle de los bordes rectos.
+template<class Draw> AETHER_KERNEL_NOINLINE void corner_sums(const Draw& draw,Rect b,const Corners& outer,const Corners& inner,int box,double* sums) noexcept {
+ const int t=box>>box_shade_shift,side=(box&7)-2;
+ const auto& s=draw.border->sides[std::size_t(side)];
+ if(t!=box_dotted) {corner_uniform_sums(b,draw.original,outer,draw.inner_original,inner,box,s,box_shade[t],sums);return;}
+ if(draw.dot_geo) {
+  corner_dot_sums(b,draw.original,outer,draw.inner_original,inner,box,*draw.dot_geo,*draw.border,side,draw.displacement_x,draw.displacement_y,sums);
+  return;
+ }
+ const double a=s.color.a;
+ for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
+  const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
+  if(!(box&box_outer_whole) && !corner_inside(draw.original,outer,px,py))continue;
+  if(!(box&box_inner_none) && contains(draw.inner_original,0,px,py) && corner_inside(draw.inner_original,inner,px,py))continue;
+  const double f=border_math::shade_rounded(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y);
+  if(!(f>0))continue;
+  sums[0]+=std::clamp(double(s.color.b)*f,0.0,1.0)*a;sums[1]+=std::clamp(double(s.color.g)*f,0.0,1.0)*a;
+  sums[2]+=std::clamp(double(s.color.r)*f,0.0,1.0)*a;sums[3]+=a;
  }
 }
 
@@ -2304,8 +2376,9 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        const auto* const sides=draw.border->sides.data();
        // Noveno paso: lado y tono comunes a las 256 muestras; solo queda la
        // cobertura de cada una, fuera de render_frame.
+       // Decimo paso: con un lado comun punteado, sus discos (corner_sums).
        if(box>>box_shade_shift)
-        corner_uniform_sums(b,draw.original,outer_corners,draw.inner_original,inner_corners,box,sides[(box&7)-2],box_shade[box>>box_shade_shift],sums);
+        corner_sums(draw,b,outer_corners,inner_corners,box,sums);
        else for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
         const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
         if(clipped && !clip_contains(draw.clip,px,py))continue;

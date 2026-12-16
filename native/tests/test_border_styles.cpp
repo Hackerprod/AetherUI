@@ -54,6 +54,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <random>
 #include <vector>
@@ -957,6 +958,103 @@ int main() {
     require(mismatches == 0, "inset_block y shade_rounded_block = inside_inset y shade_rounded en las 256 muestras");
     require(inside > 10000 && outside > 10000 && mixed_inset > 1000 && known > 10000 && unknown > 1000, "hay pixeles dentro, fuera, mixtos, de tono comun y sin el");
     std::printf("tono comun con radios: %ld dentro, %ld fuera, %ld mixtos; %ld tonos comunes, %ld por muestra\n", inside, outside, mixed_inset, known, unknown);
+  }
+  // 6g. (decimo paso) corner_dot_sums: en los pixeles de caja de esquina cuyo
+  // lado comun es punteado (bits de tono box_dotted de corner_box), la suma es
+  // la del bucle de muestras con cobertura y rounded_dot::paints, bit a bit.
+  // Grupos al azar en octavos con radios exteriores por esquina y elipticos,
+  // lados punteados (algunos ausentes o de grosor 0) y desplazamientos
+  // fraccionarios.
+  {
+    namespace k = s::render_kernel;
+    std::mt19937 rng6g(20261219);
+    std::uniform_real_distribution<double> v(0, 1);
+    long dotted_boxes = 0, none = 0, whole = 0, single = 0, several = 0, groups6g = 0, ties = 0;
+    int mismatches = 0;
+    for (int n = 0; n < 160; ++n) {
+      const bool tie_group = n % 4 == 3;
+      float ox = float(std::floor(v(rng6g) * 80) / 8), oy = float(std::floor(v(rng6g) * 80) / 8);
+      float ow = float(30 + std::floor(v(rng6g) * 600) / 8), oh = float(30 + std::floor(v(rng6g) * 600) / 8);
+      if (tie_group) {
+        ox = float(std::floor(v(rng6g) * 10) + (1 + 2 * std::floor(v(rng6g) * 16)) / 32);
+        oy = float(std::floor(v(rng6g) * 10) + (1 + 2 * std::floor(v(rng6g) * 16)) / 32);
+        ow = float(2.5 + 5 * (6 + std::floor(v(rng6g) * 30))); oh = float(2.5 + 5 * (6 + std::floor(v(rng6g) * 22)));
+      }
+      double th[4];
+      for (double& t : th) t = v(rng6g) < .08 ? 0 : 1 + std::floor(v(rng6g) * 40) / 4;
+      // Un grupo de cada cuatro busca empates exactos con el borde del disco:
+      // grosor 2,5 (radio 1,25, el triangulo 0,75-1-1,25), caja en 1/32 impares
+      // con lados de 2,5 + 5 m y radios exteriores menores que medio grosor:
+      // la linea media de la esquina no es curva, el paso entre centros es 5 y
+      // los centros y las muestras caen en la misma rejilla.
+      if (tie_group) for (double& t : th) t = 2.5;
+      if (th[0] + th[2] >= oh - 2) th[0] = th[2] = 3;
+      if (th[1] + th[3] >= ow - 2) th[1] = th[3] = 3;
+      auto g = group({ox, oy, ow, oh}, th[0], th[1], th[2], th[3]);
+      for (auto& side : g.sides) side = {v(rng6g) > .05, AETHER_BORDER_STYLE_DOTTED, p::Color{.2f, .6f, .9f, .8f}};
+      float rx[4], ry[4];
+      for (int c = 0; c < 4; ++c) {
+        const double pick = v(rng6g);
+        rx[c] = pick < .12 ? 0.f : float(v(rng6g) * ow * .49);
+        ry[c] = pick < .12 ? 0.f : pick < .5 ? std::min(rx[c], float(oh * .49)) : float(v(rng6g) * oh * .49);
+      }
+      if (rx[n % 4] == 0) { rx[n % 4] = float(ow * .3); ry[n % 4] = float(oh * .25); }
+      if (tie_group) for (int c = 0; c < 4; ++c) rx[c] = ry[c] = .5f;
+      auto& o = g.outer_radii;
+      o.top_left_x = rx[0]; o.top_left_y = ry[0]; o.top_right_x = rx[1]; o.top_right_y = ry[1];
+      o.bottom_right_x = rx[2]; o.bottom_right_y = ry[2]; o.bottom_left_x = rx[3]; o.bottom_left_y = ry[3];
+      const auto less = [](float r, double w) { return float(std::max(0.0, double(r) - w)); };
+      auto& q = g.inner_radii;
+      q.top_left_x = less(rx[0], th[3]); q.top_left_y = less(ry[0], th[0]); q.top_right_x = less(rx[1], th[1]); q.top_right_y = less(ry[1], th[0]);
+      q.bottom_right_x = less(rx[2], th[1]); q.bottom_right_y = less(ry[2], th[2]); q.bottom_left_x = less(rx[3], th[3]); q.bottom_left_y = less(ry[3], th[2]);
+      s::rounded_dot::Dots dots;
+      if (s::rounded_dot::make(g, 4096, dots) != s::rounded_dot::Build::ok) continue;
+      ++groups6g;
+      const k::Corners outer = k::corners_of(g.outer_radii), inner = k::corners_of(g.inner_radii);
+      const double dx = n % 3 == 0 || tie_group ? 0 : (n % 7) * .375 - 1.125, dy = n % 3 == 0 || tie_group ? 0 : 1.25 - (n % 5) * .5;
+      const k::Rect original{ox + dx, oy + dy, ox + ow + dx, oy + oh + dy};
+      const k::Rect inner_original{g.inner.x + dx, g.inner.y + dy, double(g.inner.x) + g.inner.width + dx, double(g.inner.y) + g.inner.height + dy};
+      for (int y = int(std::floor(oy + dy)) - 1; y <= int(std::ceil(oy + oh + dy)); ++y)
+        for (int x = int(std::floor(ox + dx)) - 1; x <= int(std::ceil(ox + ow + dx)); ++x) {
+          const k::Rect b{double(x), double(y), double(x) + 1, double(y) + 1};
+          const double x0 = b.l + (0 + .5) * (b.r - b.l) / 16, x1 = b.l + (15 + .5) * (b.r - b.l) / 16;
+          const double y0 = b.t + (0 + .5) * (b.b - b.t) / 16, y1 = b.t + (15 + .5) * (b.b - b.t) / 16;
+          const int box = k::corner_box(g, original, inner_original, outer, inner, x0, x1, y0, y1, dx, dy);
+          if (box == k::box_no_side || (box >> k::box_shade_shift) != k::box_dotted) continue;
+          ++dotted_boxes;
+          const int side = (box & 7) - 2;
+          const int blk = s::rounded_dot::block(dots, g, side, x0 - dx, x1 - dx, y0 - dy, y1 - dy);
+          double cx = 0, cy = 0;
+          if (blk == 0) ++none; else if (blk == 256) ++whole;
+          else if (s::rounded_dot::only(dots, side, side % 2 == 0 ? x0 - dx : y0 - dy, side % 2 == 0 ? x1 - dx : y1 - dy, cx, cy) == 1) {
+            ++single;
+            const double r2 = dots.sides[std::size_t(side)].r2;
+            for (int sy = 0; sy < 16; ++sy) for (int sx = 0; sx < 16; ++sx) {
+              const double ex = (b.l + (sx + .5) * (b.r - b.l) / 16 - dx) - cx, ey = (b.t + (sy + .5) * (b.b - b.t) / 16 - dy) - cy;
+              if (ex * ex + ey * ey == r2) ++ties;
+            }
+          } else ++several;
+          double fast[4]{}, slow[4]{};
+          k::corner_dot_sums(b, original, outer, inner_original, inner, box, dots, g, side, dx, dy, fast);
+          const auto& sd = g.sides[std::size_t(side)];
+          const double a = sd.color.a;
+          for (int sy = 0; sy < 16; ++sy) for (int sx = 0; sx < 16; ++sx) {
+            const double px = b.l + (sx + .5) * (b.r - b.l) / 16, py = b.t + (sy + .5) * (b.b - b.t) / 16;
+            if (!k::corner_inside(original, outer, px, py)) continue;
+            if (k::contains(inner_original, 0, px, py) && k::corner_inside(inner_original, inner, px, py)) continue;
+            if (k::rounded_border_owner(g, inner, px - dx, py - dy) != side) continue;
+            if (!s::rounded_dot::paints(dots, g, side, px - dx, py - dy)) continue;
+            slow[0] += std::clamp(double(sd.color.b) * 1.0, 0.0, 1.0) * a; slow[1] += std::clamp(double(sd.color.g) * 1.0, 0.0, 1.0) * a;
+            slow[2] += std::clamp(double(sd.color.r) * 1.0, 0.0, 1.0) * a; slow[3] += a;
+          }
+          if (std::memcmp(fast, slow, sizeof fast) != 0 && mismatches++ < 5)
+            std::fprintf(stderr, "FAIL discos por pixel grupo %d pixel %d,%d lado %d: %.17g frente a %.17g\n", n, x, y, side, fast[3], slow[3]);
+        }
+    }
+    require(mismatches == 0, "corner_dot_sums = bucle de muestras con paints, bit a bit");
+    require(groups6g > 120 && none > 1000 && whole > 1000 && single > 1000 && several > 100 && ties > 1000, "hay pixeles sin disco, de un disco entero, de un disco (con muestras en el borde exacto) y de varios");
+    std::printf("discos por pixel con radios: %ld grupos, %ld pixeles de caja de esquina punteados: %ld sin disco, %ld enteros, %ld de un disco (%ld muestras en el borde exacto), %ld de varios\n",
+                groups6g, dotted_boxes, none, whole, single, ties, several);
   }
   if (failures) return 1;
   std::printf("estilos de borde: %d grupos al azar (%llu pixeles, %llu pintados), tramos = oraculo = referencia; %llu pixeles de banda resueltos sin muestrear (punteado: %llu de %llu); con radios: %d grupos al azar (%llu pixeles pintados), tramos = oraculo = referencia; doble, groove, ridge, inset, outset, punteado y umbrales comprobados; punteado con radios: %d grupos al azar (%d sin comparar), %llu pixeles pintados, %llu pixeles dudosos de %llu, %llu pixeles de banda resueltos sin muestrear (%llu cerca de un umbral), %d grupos trasladados iguales a su referencia movida; juntas por contornos intermedios iguales en %d esquinas rectas de grosores distintos; punteado fino con radios: %d grupos, %d pixeles de banda con dos discos\n",
