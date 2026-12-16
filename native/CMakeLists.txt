@@ -651,6 +651,21 @@ if(AETHERUI_BUILD_TESTS)
     set_target_properties(aether_elliptic_fill_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.b2-elliptic-fill COMMAND aether_elliptic_fill_test)
 
+    # T4.4: estilos de borde punteado, doble, groove, ridge, inset y outset en
+    # lados rectos; tramos = oraculo = referencia aparte, y lo que se ve.
+    add_executable(aether_border_styles_test tests/test_border_styles.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_border_styles_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_border_styles_test PRIVATE cxx_std_20)
+    set_target_properties(aether_border_styles_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.b2-border-styles COMMAND aether_border_styles_test)
+
     # T4.7: recortes redondeados anidados y bordes bajo un recorte redondeado;
     # cobertura igual a las muestras del nucleo, sin fugas, tramos = oraculo.
     add_executable(aether_nested_rounded_clip_test tests/test_nested_rounded_clip.cpp

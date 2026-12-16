@@ -54,7 +54,9 @@ inline constexpr resolved::BackendCapabilities cpu_capabilities=[]{
  c.nested_rounded_clips=true;       // T4.7, primer paso: recortes redondeados anidados
  c.borders_in_rounded_clip=true;    // T4.7, primer paso: bordes bajo recorte redondeado
  c.shadows_in_rounded_clip=true;    // T4.7, pasos segundo y tercero: sombras rectangulares y con radio bajo recorte redondeado
- c.border_styles=(1u<<AETHER_BORDER_STYLE_SOLID)|(1u<<AETHER_BORDER_STYLE_DASHED);
+ c.border_styles=(1u<<AETHER_BORDER_STYLE_SOLID)|(1u<<AETHER_BORDER_STYLE_DASHED)|(1u<<AETHER_BORDER_STYLE_DOTTED)|
+  (1u<<AETHER_BORDER_STYLE_DOUBLE)|(1u<<AETHER_BORDER_STYLE_GROOVE)|(1u<<AETHER_BORDER_STYLE_RIDGE)|
+  (1u<<AETHER_BORDER_STYLE_INSET)|(1u<<AETHER_BORDER_STYLE_OUTSET);
  c.dashed_min_thickness=1.0/64;c.dashed_max_thickness=8192;c.dashed_max_segments=4096;
  c.shadow_max_extent=8192;c.shadow_max_blur=64;c.shadow_min_blur=1;
  c.text_shadow_max_offset=8192;
@@ -2031,7 +2033,16 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         const auto& s=draw.border->sides[side];
         if(s.style==AETHER_BORDER_STYLE_DASHED && !(draw.dash?rounded_dash::dash(*draw.dash,side,px-draw.displacement_x,py-draw.displacement_y):
            border_math::dash(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y)))continue;
-        const double a=s.color.a;sums[0]+=s.color.b*a;sums[1]+=s.color.g*a;sums[2]+=s.color.r*a;sums[3]+=a;
+        const double a=s.color.a;
+        if(s.style!=AETHER_BORDER_STYLE_SOLID && s.style!=AETHER_BORDER_STYLE_DASHED) {
+         // T4.4: punteado, doble, groove, ridge, inset y outset (lados rectos;
+         // con radios se rechazan antes). Cada muestra pinta o no y lleva su tono.
+         const double f=border_math::shade(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y);
+         if(!(f>0))continue;
+         sums[0]+=std::clamp(double(s.color.b)*f,0.0,1.0)*a;sums[1]+=std::clamp(double(s.color.g)*f,0.0,1.0)*a;
+         sums[2]+=std::clamp(double(s.color.r)*f,0.0,1.0)*a;sums[3]+=a;continue;
+        }
+        sums[0]+=s.color.b*a;sums[1]+=s.color.g*a;sums[2]+=s.color.r*a;sums[3]+=a;
        }
        const double scale=(b.r-b.l)*(b.b-b.t)/256;
        const unsigned sa=byte(std::clamp(sums[3]*scale,0.0,1.0)),inv=255-sa;

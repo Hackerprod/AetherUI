@@ -649,7 +649,7 @@ Reason explain(const Command& c) noexcept {
  }
  if(const auto* g=std::get_if<p::BorderGroup>(&c)) {
   if(rounded(g->outer_radii)||rounded(g->inner_radii))return Reason::border_rounded;
-  for(const auto& side:g->sides)if(side.present&&side.style!=AETHER_BORDER_STYLE_SOLID&&side.style!=AETHER_BORDER_STYLE_DASHED)return Reason::border_style;
+  for(const auto& side:g->sides)if(side.present&&!software::capabilities().admits_border_style(std::uint32_t(side.style)))return Reason::border_style;
   return Reason::none;
  }
  return Reason::none;

@@ -86,7 +86,10 @@ int main() {
   require(cpu.non_uniform_clips, "recortes con radios por esquina o elipticos (T4.2)");
   require(cpu.non_uniform_gradients, "degradados con radios por esquina o elipticos (T4.2)");
   require(cpu.non_uniform_strokes, "trazos con radios por esquina o elipticos (T4.2)");
-  require(cpu.border_styles == ((1u << AETHER_BORDER_STYLE_SOLID) | (1u << AETHER_BORDER_STYLE_DASHED)), "bordes solido y discontinuo");
+  require(cpu.border_styles == ((1u << AETHER_BORDER_STYLE_SOLID) | (1u << AETHER_BORDER_STYLE_DASHED) | (1u << AETHER_BORDER_STYLE_DOTTED) |
+                                (1u << AETHER_BORDER_STYLE_DOUBLE) | (1u << AETHER_BORDER_STYLE_GROOVE) | (1u << AETHER_BORDER_STYLE_RIDGE) |
+                                (1u << AETHER_BORDER_STYLE_INSET) | (1u << AETHER_BORDER_STYLE_OUTSET)),
+          "bordes solido, discontinuo y, desde T4.4, punteado, doble, groove, ridge, inset y outset");
   require(cpu.dashed_min_thickness == 1.0 / 64 && cpu.dashed_max_thickness == 8192 && cpu.dashed_max_segments == 4096, "limites del discontinuo");
   require(cpu.shadow_max_extent == 8192 && cpu.shadow_max_blur == 64 && cpu.shadow_min_blur == 1, "limites de sombra");
   require(cpu.text_shadow_max_offset == 8192, "desplazamiento de sombra de texto");
@@ -165,7 +168,13 @@ int main() {
   painted("recorte redondeado anidado", {p::PushClip{{10, 10, 100, 100}, radii(10)}, p::PushClip{{20, 20, 50, 50}, radii(5)},
                                          p::Fill{{0, 0, 120, 120}, {}, {1, 0, 0, 1}}, p::PopClip{}, p::PopClip{}}, &cpu);
   refused("trazo sin area", {p::Stroke{{10, 10, 0, 40}, {}, 3, {0, 0, 0, 1}}}, R::degenerate_stroke);
-  refused("borde punteado", {border(AETHER_BORDER_STYLE_DOTTED, 4)}, R::border_style);
+  for (int style : {AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_DOUBLE, AETHER_BORDER_STYLE_GROOVE,
+                    AETHER_BORDER_STYLE_RIDGE, AETHER_BORDER_STYLE_INSET, AETHER_BORDER_STYLE_OUTSET}) {
+    painted("estilo de borde recto (T4.4)", {border(style, 4)}, &cpu);
+    // Con radios todavia no: se rechaza con su motivo, nunca como solido.
+    auto curved = border(style, 4); curved.outer_radii = radii(5); curved.inner_radii = radii(1);
+    refused("estilo de borde con radios", {curved}, R::border_radii);
+  }
   refused("borde discontinuo finisimo", {border(AETHER_BORDER_STYLE_DASHED, 1.0f / 128)}, R::dashed_border);
   {
     // T4.2, quinto paso: bordes por lado solidos con radios.
@@ -302,7 +311,8 @@ int main() {
     require(resolved::narrow(cpu, c) == cpu, "la interseccion con algo mas amplio es la CPU");
     refused("transformacion con tabla amplia", {p::PushTransform{{2, 0, 0, 2, 0, 0}}, p::PopTransform{}}, R::transform, &c);
     refused("desenfoque 100 con tabla amplia", {shadow(blur(100))}, R::shadow_blur, &c);
-    refused("punteado con tabla amplia", {border(AETHER_BORDER_STYLE_DOTTED, 4)}, R::border_style, &c);
+    auto curved = border(AETHER_BORDER_STYLE_DOTTED, 4); curved.outer_radii = radii(5); curved.inner_radii = radii(1);
+    refused("punteado con radios y tabla amplia", {curved}, R::border_radii, &c);
     painted("escena con tabla amplia", scene, &c);
   }
 

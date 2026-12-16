@@ -190,6 +190,13 @@ static const Directed directed[]={
     {"discontinuos con radios",BOXES,"body{background:#fff}.o{padding:9px;width:120px}.a{height:24px;border:2.5px dashed #36c;border-radius:7px}"
         ".b{margin:6.5px 3.25px;height:28px;border-style:dashed solid dashed dashed;border-width:3px 5.5px 2px 7px;border-color:#c30 #090 rgba(0,0,200,.6) #fc0;border-radius:10px 3px 7px 12px/6px 9px 4px 8px}"
         ".c{margin-top:5px;height:18px;border:4px dashed #909;border-radius:2px}.d{margin-top:5px;height:24px;overflow:hidden;border-radius:8px;border:2px dashed rgba(0,0,0,.7);background:#eef}"},
+    /* T4.4: estilos de borde punteado, doble, groove, ridge, inset y outset,
+     * con grosores fraccionarios, por debajo de los umbrales (doble de 2 px,
+     * groove de 1.5 px), mezclados por lado y bajo un recorte redondeado. */
+    {"estilos de borde",BOXES,"body{background:#fff}.o{padding:3.5px;width:150px;overflow:hidden;border-radius:16px 6px 22px 10px/12px 8px 18px 14px;background:#f6f6f0}.a{height:24px;border:4.5px dotted #36c}"
+        ".b{margin:6.5px 3.25px;height:30px;border-style:double groove ridge double;border-width:7.5px 6px 9px 2px;border-color:#c30 #9ab rgba(0,120,0,.6) #fc0}"
+        ".c{margin-top:5px;height:20px;border-style:inset outset outset inset;border-width:3.25px 1.5px 5px 4px;border-color:#888 #4a7 #c60 rgba(30,30,200,.7)}"
+        ".d{margin-top:5px;height:26px;border-style:dotted groove double ridge;border-width:3px 1.5px 6.5px 5px;border-color:#909 #0aa #333 #e80;background:#eef}"},
     /* T4.7, segundo paso: sombras rectangulares bajo un recorte con radios por
      * esquina y elipticos, bajo dos recortes anidados y sin desenfoque. */
     {"sombras bajo recorte redondeado",
