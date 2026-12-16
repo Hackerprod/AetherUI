@@ -158,6 +158,37 @@ inline bool inside_inset(const p::BorderGroup& g,Amount amount,double x,double y
  }
  return true;
 }
+// T4.4, noveno paso: inside_inset en las 256 muestras de un pixel, cuyas
+// coordenadas extremas son x0 <= x1 e y0 <= y1. 1: todas dentro; 0: todas
+// fuera; -1: no se sabe sin muestrear. Exacto en coma flotante: la
+// profundidad de cada lado es monotona en una coordenada, y en la caja de
+// cada esquina el termino de la elipse es monotono en |dx| y |dy|. Si una
+// muestra queda fuera por un lado, tambien la extrema menos profunda; si
+// queda fuera por una esquina, la extrema mas cercana al vertice esta en esa
+// caja y mas lejos del centro. Por eso, las cuatro extremas dentro implican
+// todas dentro. Todas fuera solo se afirma cuando una misma condicion falla
+// en la extrema mas favorable. Mismas expresiones que inside_inset.
+template<class Amount>
+inline int inset_block(const p::BorderGroup& g,Amount amount,double x0,double x1,double y0,double y1) noexcept {
+ if(inside_inset(g,amount,x0,y0) && inside_inset(g,amount,x1,y0) && inside_inset(g,amount,x0,y1) && inside_inset(g,amount,x1,y1))return 1;
+ const double wt=amount(0),wr=amount(1),wb=amount(2),wl=amount(3);
+ if(!(depth(g,0,x0,y1)>=wt) || !(depth(g,1,x0,y0)>=wr) || !(depth(g,2,x0,y0)>=wb) || !(depth(g,3,x1,y0)>=wl))return 0;
+ const auto& R=g.outer_radii;
+ const double l=double(g.outer.x)+wl,t=double(g.outer.y)+wt,r=double(g.outer.x)+g.outer.width-wr,b=double(g.outer.y)+g.outer.height-wb;
+ const double rx[4]{std::max(0.0,double(R.top_left_x)-wl),std::max(0.0,double(R.top_right_x)-wr),
+                    std::max(0.0,double(R.bottom_right_x)-wr),std::max(0.0,double(R.bottom_left_x)-wl)};
+ const double ry[4]{std::max(0.0,double(R.top_left_y)-wt),std::max(0.0,double(R.top_right_y)-wt),
+                    std::max(0.0,double(R.bottom_right_y)-wb),std::max(0.0,double(R.bottom_left_y)-wb)};
+ const double cx[4]{l+rx[0],r-rx[1],r-rx[2],l+rx[3]},cy[4]{t+ry[0],t+ry[1],b-ry[2],b-ry[3]};
+ // Muestra extrema mas cercana al centro de cada esquina y caja entera.
+ const double fx[4]{x1,x0,x0,x1},fy[4]{y1,y1,y0,y0};
+ const bool whole[4]{x1<cx[0]&&y1<cy[0],x0>cx[1]&&y1<cy[1],x0>cx[2]&&y0>cy[2],x1<cx[3]&&y0>cy[3]};
+ for(int k=0;k<4;++k)if(whole[k]) {
+  const double dx=fx[k]-cx[k],dy=fy[k]-cy[k];
+  if(dx*dx*(ry[k]*ry[k])+dy*dy*(rx[k]*rx[k])>(rx[k]*rx[k])*(ry[k]*ry[k]))return 0;
+ }
+ return -1;
+}
 // Tono de una muestra del lado `side` en un grupo con radios. El doble pinta
 // fuera del contorno a un tercio y dentro del de dos tercios; groove y ridge
 // oscurecen o aclaran la parte de fuera del contorno a la mitad; inset y outset
@@ -181,6 +212,40 @@ inline double shade_rounded(const p::BorderGroup& g,int side,double x,double y) 
   return (!inside_inset(g,half,x,y))==dark?.65:1.35;
  }
  default: return shade(g,side,x,y);
+ }
+}
+// Estilos cuyo tono con radios depende de contornos intermedios.
+inline bool layered_rounded(int style) noexcept {
+ return style==AETHER_BORDER_STYLE_DOUBLE || style==AETHER_BORDER_STYLE_GROOVE || style==AETHER_BORDER_STYLE_RIDGE;
+}
+// T4.4, noveno paso: el tono que shade_rounded da a todas las muestras del
+// lado `side` de un pixel (extremas x0 <= x1, y0 <= y1), o -1 si no es el
+// mismo en todas o no se sabe. Solo doble, groove y ridge; los mismos valores
+// que shade_rounded, bit a bit.
+inline double shade_rounded_block(const p::BorderGroup& g,int side,double x0,double x1,double y0,double y1) noexcept {
+ const int style=g.sides[side].style;
+ const double t=thickness(g,side);
+ const bool top_left=side==0||side==3;
+ switch(style) {
+ case AETHER_BORDER_STYLE_DOUBLE: {
+  if(!(t>=3))return 1;
+  const auto outer=[&](int s){return thickness(g,s)/3;};
+  const auto inner=[&](int s){const double w=thickness(g,s);return w-w/3;};
+  const int o=inset_block(g,outer,x0,x1,y0,y1);
+  if(o==0)return 1;
+  const int i=inset_block(g,inner,x0,x1,y0,y1);
+  if(i==1)return 1;
+  return o==1 && i==0?0.0:-1.0;
+ }
+ case AETHER_BORDER_STYLE_GROOVE: case AETHER_BORDER_STYLE_RIDGE: {
+  if(!(t>=2))return 1;
+  const bool dark=style==AETHER_BORDER_STYLE_GROOVE?top_left:!top_left;
+  const auto half=[&](int s){return thickness(g,s)/2;};
+  const int h=inset_block(g,half,x0,x1,y0,y1);
+  if(h<0)return -1;
+  return (h==0)==dark?.65:1.35;
+ }
+ default: return -1;
  }
 }
 inline bool dash(const p::BorderGroup& g,int side,double x,double y) noexcept {

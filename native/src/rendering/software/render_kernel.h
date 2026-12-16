@@ -879,7 +879,10 @@ inline std::uint64_t dash_band_pixels(const prep::BorderGroup& g,Rect o,Rect in,
 // el lado comun mas 2 (0 si no hay uno, rounded_uniform_owner). box_no_side:
 // ninguna muestra tiene lado. Fuera de render_frame para no cargar el bucle
 // de los bordes rectos.
-inline constexpr int box_plain=0,box_outer_whole=8,box_inner_none=16,box_no_side=-1;
+// Noveno paso: los bits desde box_shade_shift guardan el tono comun del lado
+// (shade_rounded_block): 0 si no lo hay; si no, el indice en box_shade.
+inline constexpr int box_plain=0,box_outer_whole=8,box_inner_none=16,box_no_side=-1,box_shade_shift=5;
+inline constexpr double box_shade[5]{0,0.0,.65,1.0,1.35};
 AETHER_KERNEL_NOINLINE inline int corner_box(const prep::BorderGroup& g,const Rect& original,const Rect& inner_original,const Corners& outer,const Corners& inner,
                                              double x0,double x1,double y0,double y1,double dx,double dy) noexcept {
  const double near_x[4]{x0,x1,x1,x0},near_y[4]{y0,y0,y1,y1},far_x[4]{x1,x0,x0,x1},far_y[4]{y1,y1,y0,y0};
@@ -889,7 +892,29 @@ AETHER_KERNEL_NOINLINE inline int corner_box(const prep::BorderGroup& g,const Re
  for(int k=0;k<4;++k)if(corner_cut(original,outer,k,near_x[k],near_y[k]))outer_whole=false;
  bool inner_none=empty(inner_original) || x1<inner_original.l || x0>inner_original.r || y1<inner_original.t || y0>inner_original.b;
  for(int k=0;k<4 && !inner_none;++k)if(corner_cut(inner_original,inner,k,far_x[k],far_y[k]))inner_none=true;
- return (uniform+2)|(outer_whole?box_outer_whole:0)|(inner_none?box_inner_none:0);
+ int shade=0;
+ if(uniform>=0 && g.sides[uniform].present && border_math::layered_rounded(g.sides[uniform].style)) {
+  const double f=border_math::shade_rounded_block(g,uniform,x0-dx,x1-dx,y0-dy,y1-dy);
+  shade=f==0.0?1:f==.65?2:f==1.0?3:f==1.35?4:0;
+ }
+ return (uniform+2)|(outer_whole?box_outer_whole:0)|(inner_none?box_inner_none:0)|(shade<<box_shade_shift);
+}
+
+// T4.4, noveno paso: suma de las muestras de un pixel de caja de esquina
+// cuyas 256 muestras son del mismo lado `s` con el mismo tono f (bits de tono
+// de corner_box): las mismas pruebas de cobertura y los mismos terminos, en
+// el mismo orden, que el bucle de muestras del oraculo.
+AETHER_KERNEL_NOINLINE inline void corner_uniform_sums(Rect b,Rect original,const Corners& outer,Rect inner_original,const Corners& inner,int box,
+                                                       const prep::BorderSide& s,double f,double* sums) noexcept {
+ if(!(f>0))return;
+ const double a=s.color.a;
+ const double tb=std::clamp(double(s.color.b)*f,0.0,1.0)*a,tg=std::clamp(double(s.color.g)*f,0.0,1.0)*a,tr=std::clamp(double(s.color.r)*f,0.0,1.0)*a;
+ for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
+  const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
+  if(!(box&box_outer_whole) && !corner_inside(original,outer,px,py))continue;
+  if(!(box&box_inner_none) && contains(inner_original,0,px,py) && corner_inside(inner_original,inner,px,py))continue;
+  sums[0]+=tb;sums[1]+=tg;sums[2]+=tr;sums[3]+=a;
+ }
 }
 
 AETHER_KERNEL_NOINLINE inline bool dotted_gap(const prep::BorderGroup& g,const rounded_dot::Dots* dots,bool curved,const Corners& inner,
@@ -2277,7 +2302,11 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         if(box==box_no_side)return Status::ok;
        }
        const auto* const sides=draw.border->sides.data();
-       for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
+       // Noveno paso: lado y tono comunes a las 256 muestras; solo queda la
+       // cobertura de cada una, fuera de render_frame.
+       if(box>>box_shade_shift)
+        corner_uniform_sums(b,draw.original,outer_corners,draw.inner_original,inner_corners,box,sides[(box&7)-2],box_shade[box>>box_shade_shift],sums);
+       else for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
         const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
         if(clipped && !clip_contains(draw.clip,px,py))continue;
         // T4.4, sexto paso: en el interior de banda (band_side) las 256
