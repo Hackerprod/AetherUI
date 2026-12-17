@@ -3,12 +3,20 @@
 
 #include "shaders/hlsl_compat.h"
 
+#include <algorithm>
+
 namespace aether::rendering::gpu {
 namespace hlsl_code {
 using namespace aether::rendering::gpu::hlsl;
 // Como ae_data de shape.hlsl: el float i de DrawList::data de la lista que se emula.
 inline thread_local const float* data_floats = nullptr;
 inline float ae_data(uint i) { return data_floats[i]; }
+// Como ae_atlas de shape.hlsl, sobre AtlasImage.
+inline thread_local const std::uint8_t* atlas_texels = nullptr;
+inline uint ae_atlas(uint page, uint x, uint y) {
+  return atlas_texels[(std::size_t(page) * atlas_page_size + y) * atlas_page_size + x];
+}
+#define AE_ATLAS 1
 // Discontinuo con radios según el grupo (en la GPU, un pixel shader para cada caso).
 #define AE_ARC_MODE 2
 #define AE_CLIP_MODE 1
@@ -83,10 +91,43 @@ hlsl_code::AeBorder load_border(const ShapeInstance& s, const std::vector<float>
   return g;
 }
 
+hlsl_code::AeGlyph load_glyph(const ShapeInstance& s) {
+  using namespace hlsl_code;
+  AeGlyph g;
+  g.rect = ae_rect(s.rect[0], s.rect[1], s.rect[2], s.rect[3]);
+  g.original = ae_rect(s.original[0], s.original[1], s.original[2], s.original[3]);
+  g.ax = uint(s.inner[0]);
+  g.ay = uint(s.inner[1]);
+  g.page = s.flags[0];
+  g.b = s.color[0];
+  g.g = s.color[1];
+  g.r = s.color[2];
+  g.a = s.color[3];
+  g.clip = load_clip(s);
+  return g;
+}
+
 }  // namespace
 
+bool AtlasImage::apply(const DrawList& list) {
+  if (!list.atlas.follows(last)) return false;
+  if (list.atlas.id != 0) last = list.atlas;
+  for (const auto& u : list.atlas_uploads)
+    for (std::uint32_t row = 0; row < u.height; ++row)
+      std::copy_n(u.bytes.data() + std::size_t(row) * u.width, u.width,
+                  texels.data() + (std::size_t(u.page) * atlas_page_size + u.y + row) * atlas_page_size + u.x);
+  return true;
+}
+
 std::vector<std::uint8_t> emulate(const DrawList& list) {
+  AtlasImage atlas;
+  return emulate(list, atlas);
+}
+
+std::vector<std::uint8_t> emulate(const DrawList& list, AtlasImage& atlas) {
   using namespace hlsl_code;
+  if (!atlas.apply(list)) return {};
+  atlas_texels = atlas.texels.data();
   data_floats = list.data.data();
   const std::size_t w = list.width, h = list.height, size = w * h * 4;
   std::vector<std::vector<std::uint8_t>> stack;
@@ -113,7 +154,9 @@ std::vector<std::uint8_t> emulate(const DrawList& list) {
     for (std::uint32_t k = c.first; k < c.first + c.count; ++k) {
       const auto& s = list.shapes[k];
       const bool border = s.flags[2] == std::uint32_t(ShapeKind::border);
-      const AeShape shape = border ? AeShape{} : load(s);
+      const bool glyph = s.flags[2] == std::uint32_t(ShapeKind::glyph);
+      const AeShape shape = border || glyph ? AeShape{} : load(s);
+      const AeGlyph mask = glyph ? load_glyph(s) : AeGlyph{};
       const AeBorder group = border ? load_border(s, list.data) : AeBorder{};
       // Igual que el rasterizador: solo los píxeles de la caja dentro de la ventana.
       const int x0 = s.box[0] < 0 ? 0 : s.box[0], y0 = s.box[1] < 0 ? 0 : s.box[1];
@@ -121,7 +164,7 @@ std::vector<std::uint8_t> emulate(const DrawList& list) {
       for (int y = y0; y < y1; ++y)
         for (int x = x0; x < x1; ++x) {
           const float lx = float(x - s.box[0]), ly = float(y - s.box[1]);
-          const AePixel p = border ? ae_border_shade(group, lx, ly) : ae_shade(shape, lx, ly);
+          const AePixel p = border ? ae_border_shade(group, lx, ly) : glyph ? ae_glyph_shade(mask, lx, ly) : ae_shade(shape, lx, ly);
           auto* d = dst.data() + (std::size_t(y) * w + std::size_t(x)) * 4;
           d[0] = std::uint8_t(ae_over(p.b, d[0], p.a));
           d[1] = std::uint8_t(ae_over(p.g, d[1], p.a));

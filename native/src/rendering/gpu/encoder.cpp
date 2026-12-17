@@ -11,9 +11,15 @@
 #include "../software/rounded_dash.h"
 #include "../software/rounded_dot.h"
 
+#include "../resolved/resolve.h"
+
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
+#include <map>
+#include <set>
+#include <tuple>
 #include <vector>
 
 namespace aether::rendering::gpu {
@@ -63,11 +69,18 @@ struct Failure {
 
 class Encoder {
  public:
-  Encoder(const rs::Frame& f, DrawList& out, const rs::BackendCapabilities& caps) : f_(f), out_(out), caps_(caps) {}
+  Encoder(const rs::Frame& f, DrawList& out, const rs::BackendCapabilities& caps, const GlyphInputs* glyphs)
+      : f_(f), out_(out), caps_(caps), glyphs_(glyphs) {}
 
   EncodeResult run() {
     out_.clear();
     if (rs::validate(f_)) return {EncodeStatus::invalid};
+    // T6.5: la lista de máscaras se valida antes de nada, como en la CPU.
+    if (glyphs_) {
+      atlas_ = glyphs_->atlas ? glyphs_->atlas : &local_atlas_;
+      atlas_->begin_frame();
+      if (const EncodeStatus s = index_masks(); s != EncodeStatus::ok) return {s};
+    }
     out_.width = f_.width;
     out_.height = f_.height;
     viewport_ = {0, 0, double(f_.width), double(f_.height)};
@@ -128,6 +141,7 @@ class Encoder {
         case rs::OperationKind::fill: failed = fill(o); break;
         case rs::OperationKind::stroke: failed = stroke(o); break;
         case rs::OperationKind::borders: failed = borders(o); break;
+        case rs::OperationKind::glyphs: failed = glyphs(o); break;
         default: failed = refuse(Refusal::command); break;
       }
       if (failed.status != EncodeStatus::ok) {
@@ -136,6 +150,7 @@ class Encoder {
       }
     }
     if (early.status != EncodeStatus::ok) return finish(early);
+    if (atlas_) out_.atlas = atlas_->commit();
     return {};
   }
 
@@ -154,6 +169,8 @@ class Encoder {
     }
   }
   EncodeResult fail_now(EncodeStatus s, Refusal why, std::uint32_t op, std::uint32_t source) {
+    // Las máscaras subidas en este cuadro no llegan al dispositivo.
+    if (atlas_ && !out_.atlas_uploads.empty()) atlas_->forget_frame();
     out_.clear();
     return {s, why, op, source};
   }
@@ -251,6 +268,112 @@ class Encoder {
     if (empty(outer)) return {};
     const Box inner = intersect(clip, inner_original);
     return emit(o, v.paint.color, outer, original, rounded ? &out : nullptr, inner, inner_original, inner_rounded ? &in : nullptr);
+  }
+
+  // ---- Texto (T6.5) -------------------------------------------------------
+  //
+  // Las mismas reglas que la rama Text/TextShadow de la CPU en su ruta
+  // general (render_kernel.h): rejilla de 1/64 con llround, la máscara de la
+  // fase de cada glifo, su caja entera desde los bearings y el recorte
+  // rectangular fraccionario. Las sombras de texto llegan como otra tirada
+  // con el origen desplazado; las de desenfoque cero son texto.
+  using MaskKey = std::tuple<const void*, std::uint32_t, std::uint32_t, unsigned, unsigned>;
+  EncodeStatus index_masks() {
+    if (glyphs_->masks.size() > text::max_frame_glyphs) return EncodeStatus::limit_exceeded;
+    std::set<MaskKey> seen;
+    std::uint64_t bytes = 0;
+    for (const auto& m : glyphs_->masks) {
+      if (!m) return EncodeStatus::invalid_mask;
+      // Repetida para la CPU: mismo objeto de fuente y misma clave.
+      if (!seen.insert({m->font.get(), m->glyph_id, m->flags, m->phase_x, m->phase_y}).second) return EncodeStatus::invalid_mask;
+      if (m->bytes.size() > text::max_mask_bytes - bytes) return EncodeStatus::limit_exceeded;
+      bytes += m->bytes.size();
+      const auto id = rs::detail::font_id(m->font->source_hash);
+      // Dos objetos de fuente con los mismos bytes, cara, tamaño y opciones
+      // dan la misma máscara: vale la primera.
+      masks_.emplace(GlyphKey{id.high, id.low, m->font->face_index, m->font->size_26_6, m->flags, m->glyph_id, m->phase_x, m->phase_y},
+                     m.get());
+    }
+    return EncodeStatus::ok;
+  }
+
+  Failure glyphs(const rs::Operation& o) {
+    const auto& v = f_.glyph_runs[o.payload];
+    if (!glyphs_) return refuse(Refusal::resource);
+    if (v.paint.kind != rs::PaintKind::solid || o.opacity != 1) return refuse(Refusal::command);
+    // Sombra con desenfoque: T6.7 (la GPU aún no publica blurred_text_shadows).
+    if (v.blur_radius != 0) return refuse(Refusal::text_shadow);
+    double dx, dy;
+    Box clip;
+    bool displaced;
+    if (!place(o, dx, dy, clip, displaced)) return refuse(Refusal::transform);
+    const auto grid = [](double n, std::int64_t& out) {
+      if (!std::isfinite(n) || std::abs(n) > 65536) return false;
+      out = std::int64_t(std::llround(n * 64));
+      return true;
+    };
+    std::int64_t bx, by;
+    if (!grid(v.origin_x + dx, bx) || !grid(v.origin_y + dy, by)) return refuse(Refusal::text_position);
+    const auto& font = f_.fonts[v.font];
+    const auto size = std::int32_t(std::llround(v.size * 64));
+    const auto floor64 = [](std::int64_t n) { return n / 64 - (n % 64 < 0); };
+    for (std::uint32_t k = 0; k < v.glyph_count; ++k) {
+      const auto& g = f_.glyphs[v.first_glyph + k];
+      if (++glyph_uses_ > text::max_frame_glyphs) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+      // El pluma de la CPU se acota en 2^40 unidades de 1/64.
+      if (!(std::abs(g.x) < 0x1p34 && std::abs(g.y) < 0x1p34)) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+      const std::int64_t x = bx + std::llround(g.x * 64), y = by + std::llround(g.y * 64);
+      const std::int64_t ix = floor64(x), iy = floor64(y);
+      const auto found = masks_.find(GlyphKey{font.id.high, font.id.low, font.face_index, size, v.style_flags, g.id,
+                                              std::uint32_t(x - ix * 64), std::uint32_t(y - iy * 64)});
+      if (found == masks_.end()) return {EncodeStatus::missing_mask, Refusal::none, current_, source_};
+      const text::GlyphMaskA8& m = *found->second;
+      const std::int64_t left = ix + m.bearing_left, top = iy - m.bearing_top;
+      const Box original{double(left), double(top), double(left + m.width), double(top + m.height)};
+      if (displaced && !bounded(original)) return refuse(Refusal::coordinates);
+      const Box r = intersect(clip, original);
+      if (empty(r)) continue;
+      // Precisión del float: la caja de la máscara, local a su píxel, en rango.
+      if (!bounded(original)) return refuse(Refusal::coordinates);
+      const auto slot = atlas_->place(found->first, m.width, m.height,
+                                      [&m](std::uint8_t* to) {
+                                        for (std::uint32_t row = 0; row < m.height; ++row)
+                                          std::memcpy(to + std::size_t(row) * m.width, m.bytes.data() + std::size_t(row) * m.stride, m.width);
+                                      },
+                                      out_.atlas_uploads);
+      if (!slot) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+      if (const Failure f = emit_glyph(o, v.paint.color, r, original, *slot); f.status != EncodeStatus::ok) return f;
+    }
+    return {};
+  }
+
+  Failure emit_glyph(const rs::Operation& o, const rs::Color& color, Box rect, Box original, AtlasSlot slot) {
+    if (out_.shapes.size() >= max_shapes) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    ShapeInstance s{};
+    const double x0 = std::floor(rect.l), y0 = std::floor(rect.t), x1 = std::ceil(rect.r), y1 = std::ceil(rect.b);
+    s.box[0] = std::int32_t(x0);
+    s.box[1] = std::int32_t(y0);
+    s.box[2] = std::int32_t(x1);
+    s.box[3] = std::int32_t(y1);
+    const auto local = [&](Box b, float* to) {
+      to[0] = float(b.l - x0);
+      to[1] = float(b.t - y0);
+      to[2] = float(b.r - x0);
+      to[3] = float(b.b - y0);
+    };
+    local(rect, s.rect);
+    local(original, s.original);
+    s.inner[0] = float(slot.x);
+    s.inner[1] = float(slot.y);
+    s.color[0] = byte(color.b);
+    s.color[1] = byte(color.g);
+    s.color[2] = byte(color.r);
+    s.color[3] = byte(color.a);
+    s.flags[0] = slot.page;
+    s.flags[2] = std::uint32_t(ShapeKind::glyph);
+    if (const Failure f = clip_chain(o, s); f.status != EncodeStatus::ok) return f;
+    push(o, s);
+    return {};
   }
 
   // Grupo de bordes: las reglas de admisión de la CPU en su orden (radios,
@@ -561,12 +684,21 @@ class Encoder {
   std::vector<Box> clip_boxes_;
   std::vector<ClipRecord> clip_records_;
   std::uint32_t current_{}, source_{};
+  const GlyphInputs* glyphs_{};
+  GlyphAtlas local_atlas_;
+  GlyphAtlas* atlas_{};
+  std::map<GlyphKey, const text::GlyphMaskA8*> masks_;
+  std::size_t glyph_uses_{};
 };
 
 }  // namespace
 
 EncodeResult encode(const resolved::Frame& frame, DrawList& list, const resolved::BackendCapabilities& caps) {
-  return Encoder(frame, list, resolved::narrow(caps, gpu_capabilities)).run();
+  return Encoder(frame, list, resolved::narrow(caps, gpu_capabilities), nullptr).run();
+}
+
+EncodeResult encode(const resolved::Frame& frame, DrawList& list, const GlyphInputs& glyphs, const resolved::BackendCapabilities& caps) {
+  return Encoder(frame, list, resolved::narrow(caps, gpu_capabilities), &glyphs).run();
 }
 
 }  // namespace aether::rendering::gpu

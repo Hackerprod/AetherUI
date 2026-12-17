@@ -5,6 +5,7 @@
 #pragma once
 
 #include <aether/rendering/preparation/paint_snapshot.hpp>
+#include "../src/rendering/text/glyph_mask_a8.h"
 
 #include <algorithm>
 #include <array>
@@ -18,11 +19,17 @@ namespace p = aether::rendering::preparation;
 
 inline constexpr std::uint32_t width = 160, height = 120;
 
+using Mask = std::shared_ptr<const text::GlyphMaskA8>;
+
 struct Scene {
   std::string name;
   std::vector<p::Command> commands;
   bool exact{};  // bordes enteros: idéntica byte a byte
   float dpi{1};
+  // T6.5: escenas de texto. La CPU las pinta con render_general y estas
+  // máscaras; la GPU las codifica con las mismas (gpu::GlyphInputs).
+  bool text{};
+  std::vector<Mask> masks;
 };
 
 inline p::Radii radii(float r) { return {r, r, r, r, r, r, r, r}; }
@@ -482,6 +489,165 @@ inline std::vector<Scene> scenes(int random_count = 60) {
     }
     for (auto it = closing.rbegin(); it != closing.rend(); ++it) cmds.push_back(*it);
     out.push_back({"recortes con radio aleatorios " + std::to_string(scene), std::move(cmds), false, 1});
+  }
+  return out;
+}
+
+// ---- Texto (T6.5) -------------------------------------------------------
+//
+// Fuentes sintéticas (bytes distintos, así su identidad también lo es) y
+// máscaras A8 aleatorias para cada glifo 1..3 y cada fase de 1/4 de píxel:
+// las posiciones de las escenas van en cuartos de píxel, así que solo hacen
+// falta las fases 0, 16, 32 y 48.
+struct TextKit {
+  std::shared_ptr<const text::FontInstance> fonts[2];
+  std::vector<Mask> masks;
+};
+inline TextKit text_kit() {
+  TextKit kit;
+  for (int f = 0; f < 2; ++f)
+    kit.fonts[f] = std::make_shared<const text::FontInstance>(std::vector<std::uint8_t>{std::uint8_t(1 + f)}, "SYNTHETIC_NOT_A_FONT", 0,
+                                                              640 + 64 * f, 0);
+  Random rnd{2468};
+  for (int f = 0; f < 2; ++f)
+    for (unsigned id = 1; id <= 3; ++id)
+      for (unsigned py = 0; py < 64; py += 16)
+        for (unsigned px = 0; px < 64; px += 16) {
+          const std::uint32_t w = 3 + rnd.next() % 10, h = 4 + rnd.next() % 11, stride = w + rnd.next() % 3;
+          const std::int32_t left = std::int32_t(rnd.next() % 5) - 2, top = 6 + std::int32_t(rnd.next() % 7);
+          std::vector<std::uint8_t> bytes(std::size_t(stride) * h);
+          for (auto& b : bytes) {
+            const auto v = rnd.next() % 8;
+            b = v == 0 ? 0 : v == 1 ? 255 : std::uint8_t(rnd.next() % 256);
+          }
+          kit.masks.push_back(std::make_shared<const text::GlyphMaskA8>(kit.fonts[f], id, 0, px, py, w, h, stride, left, top, std::move(bytes)));
+        }
+  // Un glifo vacío (espacio): máscara 0x0.
+  for (int f = 0; f < 2; ++f)
+    for (unsigned py = 0; py < 64; py += 16)
+      for (unsigned px = 0; px < 64; px += 16)
+        kit.masks.push_back(std::make_shared<const text::GlyphMaskA8>(kit.fonts[f], 4, 0, px, py, 0, 0, 0, 0, 0, std::vector<std::uint8_t>{}));
+  return kit;
+}
+
+// Tirada de glifos: avances y desplazamientos en 26.6, múltiplos de 16.
+inline std::shared_ptr<const text::ShapedRun> text_run(std::shared_ptr<const text::FontInstance> font, std::vector<text::Glyph> glyphs) {
+  std::string source(glyphs.size(), 'x');
+  for (std::size_t i = 0; i < glyphs.size(); ++i) glyphs[i].cluster = std::uint32_t(i);
+  if (source.empty()) source = " ";
+  return std::make_shared<const text::ShapedRun>(std::move(font), std::move(source), std::move(glyphs), aether_text_metrics_t{40, 14, 11});
+}
+inline p::Text text_at(std::shared_ptr<const text::ShapedRun> run, float x, float baseline, p::Color color) {
+  p::Text t{};
+  t.text = run->source;
+  t.rect = {x, baseline - 11, 40, 14};
+  t.font_family = "synthetic";
+  t.font_size = float(run->font->size_26_6) / 64;
+  t.font_weight = 400;
+  t.color = color;
+  t.native = p::NativeText{run, baseline};
+  return t;
+}
+inline p::TextShadow shadow_of(const p::Text& t, float dx, float dy, p::Color color) {
+  p::TextShadow s{};
+  s.text = t.text;
+  s.rect = t.rect;
+  s.font_family = t.font_family;
+  s.font_size = t.font_size;
+  s.font_weight = t.font_weight;
+  s.shadow.offset_x = dx;
+  s.shadow.offset_y = dy;
+  s.shadow.color = {color.r, color.g, color.b, color.a};
+  s.native = t.native;
+  return s;
+}
+
+inline std::vector<Scene> text_scenes(int random_count = 20) {
+  const auto kit = text_kit();
+  const auto bg = background();
+  std::vector<Scene> out;
+  const auto add = [&](std::string name, std::vector<p::Command> commands, bool exact) {
+    out.push_back({std::move(name), std::move(commands), exact, 1, true, kit.masks});
+  };
+  const auto word = [&](int f, std::initializer_list<unsigned> ids, std::int32_t advance) {
+    std::vector<text::Glyph> g;
+    for (unsigned id : ids) g.push_back({id, 0, advance, 0, 0, 0});
+    return text_run(kit.fonts[f], std::move(g));
+  };
+  const p::Color ink{.1f, .1f, .15f, 1}, red{.9f, .1f, .1f, .8f}, blue{.1f, .3f, .9f, .6f};
+  add("texto en la rejilla entera",
+      {bg, text_at(word(0, {1, 2, 3, 4, 1, 2}, 10 * 64), 8, 20, ink), text_at(word(1, {3, 3, 1}, 12 * 64), 30, 60, red)}, true);
+  add("texto con fases de un cuarto",
+      {bg, text_at(word(0, {1, 2, 3, 1, 2, 3}, 9 * 64 + 16), 8.25f, 20.5f, ink), text_at(word(1, {2, 1, 3, 2}, 11 * 64 + 48), 20.75f, 70.25f, blue),
+       p::Fill{{60, 40, 50, 30}, {}, {.9f, .8f, .2f, .5f}}, text_at(word(0, {3, 2, 1}, 7 * 64 + 32), 62.5f, 58.75f, red)},
+      false);
+  {
+    std::vector<text::Glyph> g{{1, 0, 10 * 64, 0, 16, -16}, {2, 0, 10 * 64, 32, 0, 48}, {3, 0, 10 * 64, -16, -32, 16}};
+    add("texto con desplazamientos por glifo", {bg, text_at(text_run(kit.fonts[0], g), 40.25f, 50, ink)}, false);
+  }
+  add("texto bajo recorte fraccionario",
+      {bg, p::PushClip{{10.3f, 12.6f, 70.45f, 20.2f}, {}}, text_at(word(0, {1, 2, 3, 1, 2, 3, 1}, 10 * 64), 8, 25, ink), p::PopClip{},
+       p::PushClip{{40.5f, 50.5f, 60, 40}, {}}, text_at(word(1, {3, 2, 1, 3, 2}, 11 * 64 + 16), 30.25f, 62.5f, red), p::PopClip{}},
+      false);
+  add("texto bajo recorte redondeado",
+      {bg, p::PushClip{{10.5f, 10.5f, 100, 50}, radii(20)}, p::Fill{{0, 0, 160, 120}, {}, {.85f, .9f, 1, 1}},
+       text_at(word(0, {1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2}, 9 * 64 + 48), 4, 22, ink), text_at(word(1, {2, 3, 1, 2, 3, 1, 2, 3, 1}, 11 * 64), 6.5f, 58.25f, red),
+       p::PopClip{}, p::PushClip{{70, 60, 80, 50}, {30, 5, 10, 25, 20, 5, 10, 15}}, p::PushClip{{60, 62.5f, 90, 40}, radii(12)},
+       text_at(word(0, {3, 1, 2, 3, 1, 2, 3}, 12 * 64), 62.25f, 75.75f, blue), text_at(word(1, {1, 1, 2, 2, 3}, 13 * 64 + 16), 66, 104.5f, ink),
+       p::PopClip{}, p::PopClip{}},
+      false);
+  add("texto en capa y trasladado",
+      {bg, p::BeginOpacity{1, 0, .6f}, text_at(word(0, {1, 2, 3, 2, 1}, 10 * 64), 10, 30, red), p::PushTransform{{1, 0, 0, 1, 3.25f, 5.5f}},
+       text_at(word(1, {3, 2, 1}, 12 * 64), 10, 30, blue), p::PopTransform{}, p::EndOpacity{1}, p::PushScroll{2, 0, 10.75f},
+       text_at(word(0, {2, 2, 3, 3}, 11 * 64), 50.5f, 90.25f, ink), p::PopScroll{}},
+      false);
+  {
+    const auto t = text_at(word(0, {1, 2, 3, 1, 2}, 10 * 64 + 32), 12.25f, 40.5f, ink);
+    const auto t2 = text_at(word(1, {3, 1, 2}, 12 * 64), 70, 90, {1, 1, 1, 1});
+    add("sombra de texto sin desenfoque", {bg, shadow_of(t, 1.5f, 2.25f, {0, 0, 0, .5f}), t, shadow_of(t2, -2, 1.75f, {.2f, .2f, .6f, .9f}), t2},
+        false);
+  }
+  add("texto en el borde de la ventana",
+      {bg, text_at(word(0, {1, 2, 3, 1, 2, 3}, 10 * 64), -6.5f, 6.25f, ink), text_at(word(1, {3, 2, 1, 3}, 12 * 64), 120.75f, 118.5f, red),
+       text_at(word(0, {2, 3}, 9 * 64), 150, 60, blue)},
+      false);
+  // Aleatorias: tiradas en cuartos de píxel con recortes (con y sin radio),
+  // traslaciones, capas, sombras sin desenfoque y figuras encima y debajo.
+  Random trnd{1357};
+  const auto quarter = [&](float lo, float hi) { return std::round(trnd.range(lo, hi) * 4) / 4; };
+  for (int scene = 0; scene < random_count; ++scene) {
+    std::vector<p::Command> cmds{bg};
+    std::vector<p::Command> closing;
+    if (trnd.next() % 2) {
+      const float x = quarter(-10, 60), y = quarter(-10, 50), w = quarter(40, 150), h = quarter(30, 100);
+      const float r = trnd.next() % 2 ? 0.0f : std::round(trnd.range(1, std::min(w, h) / 2) * 64) / 64;
+      cmds.push_back(p::PushClip{{x + (trnd.next() % 2 ? .3f : 0), y, w, h}, radii(r)});
+      closing.push_back(p::PopClip{});
+    }
+    if (trnd.next() % 3 == 0) {
+      cmds.push_back(p::PushTransform{{1, 0, 0, 1, quarter(-10, 10), quarter(-10, 10)}});
+      closing.push_back(p::PopTransform{});
+    }
+    const bool layer = trnd.next() % 4 == 0;
+    if (layer) cmds.push_back(p::BeginOpacity{1, 0, trnd.range(.2f, .9f)});
+    const int runs = 2 + int(trnd.next() % 4);
+    for (int i = 0; i < runs; ++i) {
+      if (trnd.next() % 4 == 0) {
+        const auto c = trnd.color();
+        cmds.push_back(p::Fill{{quarter(-10, 150), quarter(-10, 110), quarter(5, 60), quarter(5, 40)}, radii(0), c});
+      }
+      std::vector<text::Glyph> g;
+      const int n = 1 + int(trnd.next() % 10);
+      for (int k = 0; k < n; ++k)
+        g.push_back({1 + trnd.next() % 4, 0, std::int32_t(16 * (24 + trnd.next() % 40)), std::int32_t(16 * (int(trnd.next() % 5) - 2)) * (trnd.next() % 4 == 0),
+                     std::int32_t(16 * (int(trnd.next() % 5) - 2)), std::int32_t(16 * (int(trnd.next() % 5) - 2))});
+      const auto t = text_at(text_run(kit.fonts[trnd.next() % 2], std::move(g)), quarter(-20, 140), quarter(0, 125), trnd.color());
+      if (trnd.next() % 4 == 0) cmds.push_back(shadow_of(t, quarter(-4, 4), quarter(-4, 4), trnd.color()));
+      cmds.push_back(t);
+    }
+    if (layer) cmds.push_back(p::EndOpacity{1});
+    for (auto it = closing.rbegin(); it != closing.rend(); ++it) cmds.push_back(*it);
+    out.push_back({"texto aleatorio " + std::to_string(scene), std::move(cmds), false, 1, true, kit.masks});
   }
   return out;
 }

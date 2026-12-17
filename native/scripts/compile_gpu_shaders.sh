@@ -27,6 +27,8 @@ run border_arc.hlsl ps_border ps_5_0 border_arc_ps border_arc_ps.h
 run shape_clip.hlsl ps_main ps_5_0 shape_clip_ps shape_clip_ps.h
 run shape_clip.hlsl ps_border ps_5_0 border_clip_ps border_clip_ps.h
 run border_arc_clip.hlsl ps_border ps_5_0 border_arc_clip_ps border_arc_clip_ps.h
+run shape.hlsl ps_glyph ps_5_0 glyph_ps glyph_ps.h
+run shape_clip.hlsl ps_glyph ps_5_0 glyph_clip_ps glyph_clip_ps.h
 run composite.hlsl vs_main vs_5_0 composite_vs composite_vs.h
 run composite.hlsl ps_main ps_5_0 composite_ps composite_ps.h
 echo "shaders regenerados en $out"

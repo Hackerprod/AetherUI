@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -88,10 +89,13 @@ p::PreparedFrame prepare(std::vector<p::Command> commands) {
   return std::move(std::get<p::PreparedFrame>(r));
 }
 
-bool cpu(const p::PreparedFrame& frame, std::uint32_t w, std::uint32_t h, float dpi, std::vector<std::uint8_t>& pixels) {
+using Masks = std::vector<std::shared_ptr<const text::GlyphMaskA8>>;
+
+// Con máscaras (escenas de texto), la ruta general de la CPU.
+bool cpu(const p::PreparedFrame& frame, std::uint32_t w, std::uint32_t h, float dpi, std::vector<std::uint8_t>& pixels, const Masks* masks = nullptr) {
   FrameStore store;
   if (store.resize({int(w), int(h), dpi}) != FrameStatus::ok) return false;
-  if (s::render(store, frame).status != s::Status::ok) return false;
+  if ((masks ? s::render_general(store, frame, *masks) : s::render(store, frame)).status != s::Status::ok) return false;
   std::span<const std::uint8_t> view;
   Viewport v;
   std::uint64_t seq = 0;
@@ -100,10 +104,14 @@ bool cpu(const p::PreparedFrame& frame, std::uint32_t w, std::uint32_t h, float 
   return true;
 }
 
-bool encode(const p::PreparedFrame& frame, std::uint32_t w, std::uint32_t h, double dpi, g::DrawList& list) {
+// Con máscaras, el atlas dura entre escenas, como en una aplicación: cada
+// lista sube solo lo que el dispositivo todavía no tiene.
+bool encode(const p::PreparedFrame& frame, std::uint32_t w, std::uint32_t h, double dpi, g::DrawList& list, const Masks* masks = nullptr,
+            g::GlyphAtlas* atlas = nullptr) {
   auto r = resolved::resolve(frame, w, h, dpi);
   if (!std::holds_alternative<resolved::Frame>(r)) return false;
-  return g::encode(std::get<resolved::Frame>(r), list).status == g::EncodeStatus::ok;
+  const auto& resolved = std::get<resolved::Frame>(r);
+  return (masks ? g::encode(resolved, list, g::GlyphInputs{*masks, atlas}) : g::encode(resolved, list)).status == g::EncodeStatus::ok;
 }
 
 struct Diff {
@@ -240,15 +248,24 @@ int main(int argc, char** argv) {
   std::size_t compared = 0, gpu_cpu_differing = 0, gpu_emu_differing = 0, pixels = 0;
   unsigned gpu_cpu_max = 0, gpu_emu_max = 0;
   double gpu_ms = 0;
-  for (auto& scene : scenes::scenes(random_scenes)) {
+  // Figuras y después texto (T6.5), con un atlas que dura toda la pasada.
+  auto all_scenes = scenes::scenes(random_scenes);
+  for (auto& t : scenes::text_scenes(random_scenes / 3)) all_scenes.push_back(std::move(t));
+  g::GlyphAtlas atlas;
+  g::AtlasImage atlas_image;
+  std::size_t text_compared = 0, text_differing = 0, atlas_uploads = 0;
+  for (auto& scene : all_scenes) {
     const auto frame = prepare(std::move(scene.commands));
     std::vector<std::uint8_t> reference, emulated, painted;
     g::DrawList list;
-    if (!cpu(frame, W, H, scene.dpi, reference) || !encode(frame, W, H, scene.dpi, list)) {
+    const Masks* masks = scene.text ? &scene.masks : nullptr;
+    if (!cpu(frame, W, H, scene.dpi, reference, masks) || !encode(frame, W, H, scene.dpi, list, masks, &atlas)) {
       require(false, scene.name + ": la cpu o el codificador la rechazan");
+      atlas.clear();  // la lista no se dibuja: la cadena del atlas empieza de nuevo
       continue;
     }
-    emulated = g::emulate(list);
+    atlas_uploads += list.atlas_uploads.size();
+    emulated = g::emulate(list, atlas_image);
     auto* t = target_for(W, H);
     if (!t) break;
     const auto start = std::chrono::steady_clock::now();
@@ -267,8 +284,15 @@ int main(int argc, char** argv) {
     gpu_emu_differing += vs_emu.differing;
     gpu_cpu_max = std::max(gpu_cpu_max, vs_cpu.max);
     gpu_emu_max = std::max(gpu_emu_max, vs_emu.max);
+    if (scene.text) {
+      ++text_compared;
+      text_differing += vs_cpu.differing;
+    }
     bool ok = true;
-    if (scene.exact) ok &= vs_cpu.differing == 0;
+    // El texto mezcla cobertura parcial en la etapa fija de mezcla, que
+    // redondea a su manera: a 1/255 de la CPU como las figuras con borde
+    // suave, aunque la escena sea exacta en la emulación.
+    if (scene.exact && !scene.text) ok &= vs_cpu.differing == 0;
     ok &= vs_cpu.over8 == 0 && vs_cpu.over2 * 200 <= std::size_t(W) * H;
     require(ok, scene.name + ": " + std::to_string(vs_cpu.differing) + " pixeles distintos de la cpu, " + std::to_string(vs_cpu.over2) + " > 2/255, max " +
                     std::to_string(vs_cpu.max) + "/255");
@@ -280,6 +304,30 @@ int main(int argc, char** argv) {
   }
   std::printf("escenas: %zu, pixeles distintos de la cpu %zu de %zu (max %u/255), distintos de la emulacion %zu (max %u/255), %.2f ms por escena con lectura\n",
               compared, gpu_cpu_differing, pixels, gpu_cpu_max, gpu_emu_differing, gpu_emu_max, compared ? gpu_ms / double(compared) : 0.0);
+  std::printf("texto: %zu escenas, %zu pixeles distintos de la cpu; atlas: %zu mascaras subidas, %zu paginas\n", text_compared, text_differing,
+              atlas_uploads, std::size_t(atlas.pages()));
+  require(text_compared > 0, "hay escenas de texto");
+
+  // Una lista que no se dibuja rompe la cadena del atlas: el dispositivo
+  // rechaza la siguiente (invalid) y, vaciado el atlas, vuelve a ir bien.
+  {
+    auto text = scenes::text_scenes(0);
+    const Masks masks = text[1].masks;
+    const auto frame = prepare(std::move(text[1].commands));
+    g::DrawList skipped, next, fresh;
+    std::vector<std::uint8_t> reference, painted;
+    require(cpu(frame, W, H, 1, reference, &masks) && encode(frame, W, H, 1, skipped, &masks, &atlas) && encode(frame, W, H, 1, next, &masks, &atlas),
+            "atlas: codificar dos cuadros");
+    if (auto* t = target_for(W, H)) {
+      require(device->render(next, *t) == g::DeviceStatus::invalid, "atlas: el dispositivo rechaza una lista que salta un cuadro");
+      atlas.clear();
+      const bool drawn = encode(frame, W, H, 1, fresh, &masks, &atlas) && device->render(fresh, *t) == g::DeviceStatus::ok &&
+                         t->read_pixels(painted) == g::DeviceStatus::ok;
+      const auto d = drawn ? compare(painted, reference) : Diff{};
+      require(drawn && d.over2 == 0 && d.over8 == 0,
+              "atlas: tras vaciarlo, como la cpu (" + std::to_string(d.differing) + " pixeles distintos, max " + std::to_string(d.max) + "/255)");
+    }
+  }
 
   // El búfer de instancias crece: 20000 figuras en un cuadro de 1024x768,
   // comparadas con la emulación (mismo shader, misma aritmética).

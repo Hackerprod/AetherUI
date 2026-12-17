@@ -202,6 +202,57 @@ AE_INLINE AePixel ae_shade(AeShape s, float x, float y) {
   return p;
 }
 
+// ---- Glifos A8 (T6.5) ----------------------------------------------------------
+//
+// La rama de máscara de la CPU (render_kernel.h, draw.mask) en su ruta
+// general: el byte de la máscara en el píxel, filtrado por el área del píxel
+// dentro del recorte rectangular (filtered_a8, la identidad en un píxel
+// entero), bajo recorte redondeado multiplicado por las muestras de la
+// rejilla 16x16 que caen dentro ((mask * dentro + 128) / 256), y luego
+// sa = mul(alfa, mask) y los canales mul(canal, sa), como un relleno.
+// Quien incluye este archivo define AE_ATLAS y ae_atlas(página, x, y), el
+// byte de la máscara en el texel (x, y) de esa página del atlas.
+#ifdef AE_ATLAS
+struct AeGlyph {
+  AeRect rect; AeRect original;  // recortado y caja entera de la máscara
+  uint ax; uint ay; uint page;   // texel de la esquina de la máscara en el atlas
+  uint b; uint g; uint r; uint a;
+  AeClip clip;
+};
+
+AE_INLINE AePixel ae_glyph_shade(AeGlyph s, float x, float y) {
+  AePixel p;
+  p.b = 0u; p.g = 0u; p.r = 0u; p.a = 0u;
+  AeRect b = ae_intersect(s.rect, ae_rect(x, y, x + 1.0f, y + 1.0f));
+  if (ae_empty(b)) return p;
+  uint mask = ae_atlas(s.page, s.ax + uint(x - s.original.l), s.ay + uint(y - s.original.t));
+  float area = clamp((b.r - b.l) * (b.b - b.t), 0.0f, 1.0f);
+  mask = uint(clamp(floor(float(mask) * area + 0.5f), 0.0f, 255.0f));
+#if AE_CLIP_MODE != 0
+  AE_BRANCH if (s.clip.count > 0u && mask != 0u) {
+    if (!ae_clip_central(s.clip, b)) {
+      uint inside = 0u;
+      float w = b.r - b.l, h = b.b - b.t;
+      AE_LOOP for (uint sy = 0u; sy < 16u; ++sy) {
+        float py = b.t + (float(sy) + 0.5f) * h / 16.0f;
+        AE_LOOP for (uint sx = 0u; sx < 16u; ++sx) {
+          float px = b.l + (float(sx) + 0.5f) * w / 16.0f;
+          if (ae_clip_contains(s.clip, px, py)) inside = inside + 1u;
+        }
+      }
+      mask = (mask * inside + 128u) / 256u;
+    }
+  }
+#endif
+  uint sa = ae_mul(s.a, mask);
+  p.b = ae_mul(s.b, sa);
+  p.g = ae_mul(s.g, sa);
+  p.r = ae_mul(s.r, sa);
+  p.a = sa;
+  return p;
+}
+#endif
+
 // Composición de una capa con opacidad op (byte), canal a canal, como la CPU:
 // lo que la capa suma y el alfa que tapa el destino.
 AE_INLINE AePixel ae_layer(uint b, uint g, uint r, uint a, uint op) {

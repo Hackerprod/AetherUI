@@ -14,9 +14,13 @@
 #define AETHER_RENDERING_GPU_ENCODER_H
 
 #include "draw_list.h"
+#include "glyph_atlas.h"
 #include "gpu_capabilities.h"
 #include "../resolved/resolved_frame.h"
+#include "../text/glyph_mask_a8.h"
 #include <cstdint>
+#include <memory>
+#include <span>
 
 namespace aether::rendering::gpu {
 
@@ -25,6 +29,9 @@ enum class EncodeStatus : std::uint8_t {
   invalid,         // el cuadro no pasa resolved::validate
   unsupported,     // rechazo con motivo (refused)
   limit_exceeded,  // más capas anidadas o más figuras de las que admite el backend
+                   // (o glifos de un cuadro que no caben en el atlas)
+  missing_mask,    // T6.5: un glifo sin su máscara A8 (como la CPU)
+  invalid_mask,    // T6.5: máscara nula o repetida en la lista (como la CPU)
 };
 
 struct EncodeResult {
@@ -49,8 +56,20 @@ inline constexpr std::size_t dash_record_texels = 82;
 inline constexpr std::size_t dot_record_texels(std::size_t centers) { return 16 + (centers + 1) / 2; }
 inline constexpr std::size_t max_data_texels = std::size_t(16384) * 1024;
 
-// `list` se vacía y se rellena; en caso de error queda vacía.
+// T6.5: máscaras A8 del cuadro (las mismas que recibe la CPU en
+// render_general) y el atlas donde viven. Con `atlas` nulo se usa uno nuevo
+// en cada llamada y la lista sube todas las máscaras que usa; con un atlas
+// que dura entre cuadros solo se sube lo nuevo (DrawList::atlas_uploads).
+struct GlyphInputs {
+  std::span<const std::shared_ptr<const text::GlyphMaskA8>> masks;
+  GlyphAtlas* atlas{};
+};
+
+// `list` se vacía y se rellena; en caso de error queda vacía. Sin máscaras,
+// el texto se rechaza (Refusal::resource), como la CPU.
 EncodeResult encode(const resolved::Frame& frame, DrawList& list,
+                    const resolved::BackendCapabilities& caps = gpu_capabilities);
+EncodeResult encode(const resolved::Frame& frame, DrawList& list, const GlyphInputs& glyphs,
                     const resolved::BackendCapabilities& caps = gpu_capabilities);
 
 }  // namespace aether::rendering::gpu

@@ -133,6 +133,68 @@ void not_yet(const std::string& what, std::vector<p::Command> commands, std::siz
           what + ": la gpu da " + resolved::refusal_name(q.result.refused) + " en " + std::to_string(q.result.source));
 }
 
+std::size_t text_glyphs = 0;
+// T6.5: texto. La CPU con render_general y las máscaras; la GPU con las mismas.
+using Masks = std::vector<gpu_scenes::Mask>;
+Cpu cpu_text(const p::PreparedFrame& frame, const Masks* masks) {
+  FrameStore store;
+  if (store.resize({W, H, 1}) != FrameStatus::ok) { std::fprintf(stderr, "FAIL: resize\n"); std::exit(1); }
+  Cpu out;
+  out.result = masks ? s::render_general(store, frame, *masks) : s::render(store, frame);
+  std::span<const std::uint8_t> view; Viewport v; std::uint64_t seq = 0;
+  if (out.result.status == s::Status::ok && store.confirmed_view(view, v, seq) == FrameStatus::ok) out.pixels.assign(view.begin(), view.end());
+  return out;
+}
+resolved::Frame resolve_or_die(const p::PreparedFrame& frame) {
+  auto r = resolved::resolve(frame, W, H, 1);
+  if (!std::holds_alternative<resolved::Frame>(r)) { std::fprintf(stderr, "FAIL: resolve\n"); std::exit(1); }
+  return std::move(std::get<resolved::Frame>(r));
+}
+Gpu gpu_text(const p::PreparedFrame& frame, const Masks* masks, g::GlyphAtlas* atlas = nullptr) {
+  Gpu out;
+  const auto resolved = resolve_or_die(frame);
+  out.result = masks ? g::encode(resolved, out.list, g::GlyphInputs{*masks, atlas}) : g::encode(resolved, out.list);
+  if (out.result.status == g::EncodeStatus::ok) out.pixels = g::emulate(out.list);
+  return out;
+}
+void same_text(gpu_scenes::Scene& scene) {
+  const auto& what = scene.name;
+  const auto frame = prepare(std::move(scene.commands));
+  const auto c = cpu_text(frame, &scene.masks);
+  const auto q = gpu_text(frame, &scene.masks);
+  if (c.result.status != s::Status::ok || q.result.status != g::EncodeStatus::ok) {
+    require(false, what + ": estados cpu " + std::to_string(int(c.result.status)) + " (" + resolved::refusal_name(c.result.refused) +
+                       ") gpu " + std::to_string(int(q.result.status)) + " (" + resolved::refusal_name(q.result.refused) + ")");
+    return;
+  }
+  std::size_t glyphs = 0;
+  for (const auto& sh : q.list.shapes) glyphs += sh.flags[2] == std::uint32_t(g::ShapeKind::glyph);
+  text_glyphs += glyphs;
+  if (what.rfind("texto aleatorio", 0) != 0) require(glyphs > 0, what + ": la lista tiene glifos");
+  const auto d = compare(c.pixels, q.pixels);
+  ++compared_scenes;
+  compared_pixels += W * H;
+  differing_pixels += d.differing;
+  worst = std::max(worst, d.max);
+  if (scene.exact) require(d.differing == 0, what + ": " + std::to_string(d.differing) + " pixeles distintos (max " + std::to_string(d.max) + ")");
+  require(d.over8 == 0 && d.over2 * 200 <= std::size_t(W) * H,
+          what + ": " + std::to_string(d.over2) + " pixeles > 2/255, " + std::to_string(d.over8) + " > 8/255 (max " + std::to_string(d.max) + ")");
+}
+// Mismo estado (y motivo e índice si es un rechazo) en la CPU y en la GPU.
+void text_status(const std::string& what, std::vector<p::Command> commands, const Masks* masks, s::Status cs, g::EncodeStatus gs,
+                 R why = R::none, std::size_t index = 0) {
+  const auto frame = prepare(std::move(commands));
+  const auto c = cpu_text(frame, masks);
+  const auto q = gpu_text(frame, masks);
+  require(c.result.status == cs && (why == R::none || (c.result.refused == why && c.result.command_index == index)),
+          what + ": la cpu da " + std::to_string(int(c.result.status)) + " " + resolved::refusal_name(c.result.refused) + " en " +
+              std::to_string(c.result.command_index));
+  require(q.result.status == gs && (why == R::none || (q.result.refused == why && q.result.source == index)),
+          what + ": la gpu da " + std::to_string(int(q.result.status)) + " " + resolved::refusal_name(q.result.refused) + " en " +
+              std::to_string(q.result.source));
+  require(q.list.shapes.empty() && q.list.atlas_uploads.empty(), what + ": lista vacia");
+}
+
 }  // namespace
 
 int main() {
@@ -156,6 +218,10 @@ int main() {
 
   // 2 y 3. Escenas fijas y aleatorias (las mismas que gpu_d3d11_selftest).
   for (auto& scene : gpu_scenes::scenes()) same(scene);
+  // T6.5: texto con máscaras A8, fijas y aleatorias.
+  for (auto& scene : gpu_scenes::text_scenes()) same_text(scene);
+  std::printf("gpu-encoder: %zu glifos en las escenas de texto\n", text_glyphs);
+  require(text_glyphs > 200, "las escenas de texto pintan glifos");
 
   // 4. Rechazos con el mismo motivo e índice que la CPU con las capacidades de la GPU.
   refused("recorte con radio mayor que media caja", {background, p::PushClip{{10, 10, 50, 20}, radii(12)}, p::Fill{{0, 0, 20, 20}, {}, {1, 0, 0, 1}}, p::PopClip{}},
@@ -211,6 +277,119 @@ int main() {
     f.operations.pop_back();
     f.layers.pop_back();
     require(g::encode(f, list).status == g::EncodeStatus::ok && list.max_layer_depth == 8, "ocho capas anidadas");
+  }
+
+  // T6.5: atlas y rechazos del texto.
+  {
+    using gpu_scenes::text_kit; using gpu_scenes::text_run; using gpu_scenes::text_at; using gpu_scenes::shadow_of; using gpu_scenes::text_scenes;
+    const auto kit = text_kit();
+    const Masks& masks = kit.masks;
+    const auto run = [&](std::initializer_list<unsigned> ids) {
+      std::vector<text::Glyph> gl;
+      for (unsigned id : ids) gl.push_back({id, 0, 10 * 64, 0, 0, 0});
+      return text_run(kit.fonts[0], std::move(gl));
+    };
+    const p::Color ink{0, 0, 0, 1};
+    // Cuadro estable: con el mismo atlas la segunda lista no sube nada y pinta igual.
+    {
+      auto scenes = text_scenes(0);
+      // Las máscaras de la CPU van por objeto de fuente: las de la propia escena.
+      const Masks scene_masks = scenes[1].masks;
+      const auto frame = prepare(std::move(scenes[1].commands));
+      const auto resolved = resolve_or_die(frame);
+      g::GlyphAtlas atlas;
+      g::AtlasImage image;
+      g::DrawList first, second;
+      require(g::encode(resolved, first, g::GlyphInputs{scene_masks, &atlas}).status == g::EncodeStatus::ok, "atlas: primer cuadro");
+      const auto a = g::emulate(first, image);
+      const auto uploads = first.atlas_uploads.size();
+      require(uploads > 0 && uploads == atlas.glyphs() && atlas.pages() == 1, "atlas: el primer cuadro sube cada mascara usada una vez");
+      require(g::encode(resolved, second, g::GlyphInputs{scene_masks, &atlas}).status == g::EncodeStatus::ok, "atlas: segundo cuadro");
+      require(second.atlas_uploads.empty(), "atlas: el segundo cuadro no sube nada");
+      require(g::emulate(second, image) == a, "atlas: el segundo cuadro pinta lo mismo");
+      require(a == cpu_text(frame, &scene_masks).pixels, "atlas: igual que la cpu");
+      // Una lista que no se dibuja rompe la cadena: la siguiente se rechaza
+      // (su estado no sigue al último dibujado) hasta vaciar el atlas.
+      g::DrawList skipped, after;
+      require(g::encode(resolved, skipped, g::GlyphInputs{scene_masks, &atlas}).status == g::EncodeStatus::ok &&
+                  g::encode(resolved, after, g::GlyphInputs{scene_masks, &atlas}).status == g::EncodeStatus::ok,
+              "atlas: dos cuadros mas");
+      require(g::emulate(after, image).empty(), "atlas: una lista que salta un cuadro se rechaza");
+      atlas.clear();
+      g::DrawList fresh;
+      require(g::encode(resolved, fresh, g::GlyphInputs{scene_masks, &atlas}).status == g::EncodeStatus::ok && fresh.atlas.sequence == 1 &&
+                  !fresh.atlas_uploads.empty() && g::emulate(fresh, image) == a,
+              "atlas: tras vaciarlo vuelve a subir todo y pinta igual");
+      g::DrawList plain;
+      require(g::encode(resolve_or_die(prepare({background})), plain).status == g::EncodeStatus::ok && plain.atlas.id == 0 && !g::emulate(plain, image).empty(),
+              "atlas: una lista sin atlas no toca la cadena");
+    }
+    // Presión: máscaras grandes. 40 de 400x300 caben en 8 páginas a 6 por
+    // página (48); cuadros de 10 distintas obligan a desalojar páginas viejas y
+    // un cuadro de 60 no cabe (limit_exceeded, la lista vacía y el atlas sin sus entradas).
+    {
+      std::vector<std::shared_ptr<const text::GlyphMaskA8>> big;
+      for (unsigned i = 0; i < 60; ++i)
+        big.push_back(std::make_shared<const text::GlyphMaskA8>(kit.fonts[0], 100 + i, 0, 0, 0, 400, 300, 400, 0, 10,
+                                                                std::vector<std::uint8_t>(400 * 300, std::uint8_t(i + 1))));
+      const auto frame_of = [&](unsigned from, unsigned count) {
+        std::vector<text::Glyph> gl;
+        for (unsigned i = 0; i < count; ++i) gl.push_back({100 + from + i, 0, 0, 0, 0, 0});
+        return prepare({background, text_at(text_run(kit.fonts[0], std::move(gl)), 0, 20, {0, 0, 0, 1})});
+      };
+      g::GlyphAtlas atlas;
+      g::AtlasImage image;
+      bool ok = true;
+      for (unsigned k = 0; k < 6; ++k) {
+        const auto frame = frame_of(k * 10, 10);
+        const auto resolved = resolve_or_die(frame);
+        g::DrawList list;
+        ok &= g::encode(resolved, list, g::GlyphInputs{big, &atlas}).status == g::EncodeStatus::ok;
+        ok &= g::emulate(list, image) == cpu_text(frame, &big).pixels;
+      }
+      require(ok && atlas.evictions() > 0 && atlas.pages() == g::atlas_max_pages, "atlas: desalojo por paginas entre cuadros");
+      // Vuelve el primer cuadro: sus máscaras se desalojaron y se suben otra vez.
+      {
+        const auto frame = frame_of(0, 10);
+        g::DrawList list;
+        require(g::encode(resolve_or_die(frame), list, g::GlyphInputs{big, &atlas}).status == g::EncodeStatus::ok && !list.atlas_uploads.empty() &&
+                    g::emulate(list, image) == cpu_text(frame, &big).pixels,
+                "atlas: lo desalojado se vuelve a subir");
+      }
+      const auto glyphs_before = atlas.glyphs();
+      g::DrawList list;
+      const auto r = g::encode(resolve_or_die(frame_of(0, 60)), list, g::GlyphInputs{big, &atlas});
+      require(r.status == g::EncodeStatus::limit_exceeded && list.shapes.empty() && list.atlas_uploads.empty(), "atlas: un cuadro que no cabe");
+      require(atlas.glyphs() <= glyphs_before, "atlas: el cuadro que falla no deja entradas nuevas");
+      // Tras el fallo, un cuadro normal se pinta bien con el mismo atlas.
+      const auto frame = frame_of(20, 10);
+      g::DrawList again;
+      require(g::encode(resolve_or_die(frame), again, g::GlyphInputs{big, &atlas}).status == g::EncodeStatus::ok &&
+                  g::emulate(again, image) == cpu_text(frame, &big).pixels,
+              "atlas: despues del fallo");
+    }
+    // Rechazos y estados, como la CPU.
+    text_status("texto sin mascaras", {background, text_at(run({1, 2}), 10, 20, ink)}, nullptr, s::Status::unsupported, g::EncodeStatus::unsupported,
+                R::resource, 1);
+    {
+      Masks missing(masks.begin() + 1, masks.end());  // falta el glifo 1 de la fuente 0 en la fase 0
+      text_status("mascara que falta", {background, text_at(run({2, 1}), 10, 20, ink)}, &missing, s::Status::missing_mask, g::EncodeStatus::missing_mask);
+      Masks with_null = masks;
+      with_null.push_back(nullptr);
+      text_status("mascara nula", {background}, &with_null, s::Status::invalid_mask, g::EncodeStatus::invalid_mask);
+      Masks repeated = masks;
+      repeated.push_back(masks[3]);
+      text_status("mascara repetida", {background}, &repeated, s::Status::invalid_mask, g::EncodeStatus::invalid_mask);
+    }
+    {
+      const auto t = text_at(run({1, 2}), 10, 20, ink);
+      auto blurred = shadow_of(t, 2, 2, {0, 0, 0, .5f});
+      blurred.shadow.blur_radius = 3;
+      text_status("sombra de texto con desenfoque", {background, blurred, t}, &masks, s::Status::unsupported, g::EncodeStatus::unsupported,
+                  R::text_shadow, 1);
+      text_status("texto fuera del rango de coordenadas", {background, text_at(run({1, 2}), 66000, 20, ink)}, &masks, s::Status::unsupported,
+                  g::EncodeStatus::unsupported, R::text_position, 1);
+    }
   }
 
   // 5. Lotes: cada tramo de figuras sin capa es una llamada.

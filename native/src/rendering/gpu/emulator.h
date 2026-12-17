@@ -16,9 +16,22 @@
 
 namespace aether::rendering::gpu {
 
+// Copia en memoria de la textura del atlas de glifos (T6.5): las páginas que
+// el dispositivo guarda entre cuadros, con las subidas de cada lista.
+struct AtlasImage {
+  std::vector<std::uint8_t> texels = std::vector<std::uint8_t>(std::size_t(atlas_page_size) * atlas_page_size * atlas_max_pages);
+  AtlasState last{};
+  // Sube las máscaras nuevas de la lista; false si la lista supone un
+  // estado del atlas que esta copia no tiene (ver AtlasState).
+  bool apply(const DrawList& list);
+};
+
 // Pinta `list` sobre una superficie BGRA8 premultiplicada de arriba abajo,
-// limpia a transparente. Devuelve width*height*4 bytes.
+// limpia a transparente. Devuelve width*height*4 bytes. Sin atlas, las
+// máscaras salen solo de las subidas de esta lista (atlas nuevo por cuadro).
+// Con atlas, vacío si la lista no le sigue (como el dispositivo).
 std::vector<std::uint8_t> emulate(const DrawList& list);
+std::vector<std::uint8_t> emulate(const DrawList& list, AtlasImage& atlas);
 
 }  // namespace aether::rendering::gpu
 #endif

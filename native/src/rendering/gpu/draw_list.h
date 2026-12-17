@@ -16,6 +16,8 @@
 #ifndef AETHER_RENDERING_GPU_DRAW_LIST_H
 #define AETHER_RENDERING_GPU_DRAW_LIST_H
 
+#include "glyph_atlas.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -56,7 +58,13 @@ inline constexpr std::size_t clip_curve_texels = 4;
 //  bits 8s..8s+7; color[0]: primer texel del registro del grupo en
 //  DrawList::data, cuyos 4 primeros texels son el color b, g, r, a en
 //  [0, 1] de cada lado, sin cuantizar, como lo suma la CPU.
-enum class ShapeKind : std::uint32_t { shape = 0, border = 1 };
+//
+// T6.5: un glifo (glyph) es una máscara A8 del atlas (glyph_atlas.h):
+//  rect: píxeles del glifo dentro del recorte rectangular; original: caja
+//  entera de la máscara (enteros); inner[0], inner[1]: texel del atlas de su
+//  esquina superior izquierda; flags[0]: página del atlas; color: el del
+//  texto en bytes. El resto como una figura (clip incluido).
+enum class ShapeKind : std::uint32_t { shape = 0, border = 1, glyph = 2 };
 
 static_assert(sizeof(ShapeInstance) == 192, "ShapeInstance debe coincidir con Shape de shape.hlsl");
 
@@ -86,7 +94,22 @@ struct DrawList {
   // StructuredBuffer, una Texture2D sí). Siempre un múltiplo de 4 floats.
   std::vector<float> data;
   std::uint32_t max_layer_depth{};
-  void clear() noexcept { width = height = 0; shapes.clear(); commands.clear(); data.clear(); max_layer_depth = 0; }
+  // T6.5: rectángulos nuevos del atlas de glifos que el dispositivo tiene que
+  // subir antes de dibujar esta lista (en este orden). Con un atlas que dura
+  // entre cuadros, las listas se dibujan en el orden en que se codificaron;
+  // si una se salta, el dispositivo rechaza las siguientes (AtlasState) y
+  // quien llama vacía el atlas (GlyphAtlas::clear).
+  std::vector<AtlasUpload> atlas_uploads;
+  AtlasState atlas{};  // ver AtlasState: estado del atlas que supone la lista
+  void clear() noexcept {
+    width = height = 0;
+    shapes.clear();
+    commands.clear();
+    data.clear();
+    atlas_uploads.clear();
+    atlas = {};
+    max_layer_depth = 0;
+  }
   std::size_t data_texels() const noexcept { return data.size() / 4; }
   // Número de llamadas de dibujo que hará un dispositivo: una por orden de figuras
   // y una por composición de capa.

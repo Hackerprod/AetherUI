@@ -24,6 +24,11 @@ float ae_data(uint i) {
   return c == 0u ? v.x : c == 1u ? v.y : c == 2u ? v.z : v.w;
 }
 
+// T6.5: atlas de glifos A8 (gpu::GlyphAtlas), una página por capa del array.
+Texture2DArray<float> atlas : register(t2);
+uint ae_atlas(uint page, uint x, uint y) { return uint(atlas.Load(int4(int(x), int(y), int(page), 0)) * 255.0f + 0.5f); }
+#define AE_ATLAS 1
+
 #include "coverage.hlsli"
 
 
@@ -169,4 +174,23 @@ float4 ps_main(VsOut s) : SV_Target {
   a.a = s.color.w;
   a.clip = to_clip(s.clip);
   return color_of(ae_shade(a, x, y));
+}
+
+// T6.5: glifos A8 (ShapeKind::glyph, flags.z == 2), glyph_ps y glyph_clip_ps.
+float4 ps_glyph(VsOut s) : SV_Target {
+  int px = int(floor(s.position.x));
+  int py = int(floor(s.position.y));
+  float x = float(px - s.box.x), y = float(py - s.box.y);
+  AeGlyph g;
+  g.rect = to_rect(s.rect);
+  g.original = to_rect(s.original);
+  g.ax = uint(s.inner.x);
+  g.ay = uint(s.inner.y);
+  g.page = s.flags.x;
+  g.b = s.color.x;
+  g.g = s.color.y;
+  g.r = s.color.z;
+  g.a = s.color.w;
+  g.clip = to_clip(s.clip);
+  return color_of(ae_glyph_shade(g, x, y));
 }

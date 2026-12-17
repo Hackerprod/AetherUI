@@ -42,7 +42,10 @@ inline constexpr resolved::BackendCapabilities gpu_capabilities = [] {
   c.non_uniform_clips = true;
   c.nested_rounded_clips = true;
   c.borders_in_rounded_clip = true;
-  // Pendiente: sombras, degradados, imágenes y texto (T6.5 a T6.8).
+  // T6.5: texto con máscaras A8 y sombras de texto sin desenfoque, con el
+  // mismo límite de desplazamiento que la CPU.
+  c.text_shadow_max_offset = 8192;
+  // Pendiente: sombras, degradados e imágenes (T6.6 a T6.8).
   // Hasta entonces esos cuadros se rechazan.
   return c;
 }();

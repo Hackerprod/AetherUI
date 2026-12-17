@@ -1,9 +1,10 @@
 # Render propio: backend GPU con Direct3D 11 (Fase 6)
 
-Estado: T6.1 a T6.4 en marcha (T6.4: rellenos, trazos y bordes con esquinas
-rectas; faltan bordes con radios). Probado en Linux (pruebas sin GPU) y bajo Wine
-(Direct3D 11 de Wine sobre llvmpipe). **Nada de esto está probado todavía en
-Windows real**; la sección "Probar en Windows" dice cómo hacerlo.
+Estado: T6.1 a T6.4, T6.5 (texto con atlas de glifos A8) y T6.9 (recortes con
+radio) hechos en Linux y bajo Wine; faltan degradados, sombras e imágenes
+(T6.6 a T6.8). Probado en Linux (pruebas sin GPU) y bajo Wine (Direct3D 11 de
+Wine sobre llvmpipe). **Nada de esto está probado todavía en Windows real**; la
+sección "Probar en Windows" dice cómo hacerlo.
 
 ## Qué hay
 
@@ -11,13 +12,14 @@ Windows real**; la sección "Probar en Windows" dice cómo hacerlo.
 native/src/rendering/gpu/
   gpu_capabilities.h       capacidades que publica el backend (resolved::BackendCapabilities)
   draw_list.h              lista de dibujo: figuras por instancia y comandos (tramos, capas)
+  glyph_atlas.h            atlas de máscaras A8: estantes en páginas de 1024x1024, desalojo por página
   encoder.h/.cpp           cuadro resuelto -> lista de dibujo; mismas reglas y rechazos que la CPU
   emulator.h/.cpp          ejecuta en C++ la misma fuente que el pixel shader (solo pruebas)
   rhi/device.h             interfaz de dispositivo, destinos y presentación, sin tipos de D3D
   d3d11/d3d11_device.*     implementación Direct3D 11 (único sitio con tipos de D3D11 y DXGI)
   shaders/coverage.hlsli   matemática de cobertura y mezcla, compartida HLSL y C++
   shaders/hlsl_compat.h    lo mínimo de HLSL en C++ para compilar coverage.hlsli
-  shaders/shape.hlsl       figuras: VS de tira de 4 vértices por instancia, PS de rellenos y de bordes
+  shaders/shape.hlsl       figuras: VS de tira de 4 vértices por instancia, PS de rellenos, bordes y glifos
   shaders/border_arc.hlsl  PS de bordes con radios y lados discontinuos o punteados (AE_ARC_MODE 1)
   shaders/composite.hlsl   composición de capas con opacidad
   shaders/compiled/*.h     DXBC embebido (generado, va en el repositorio)
@@ -167,6 +169,44 @@ hueco y dentro de todas las curvas) y los bordes recortados pierden el atajo
 de banda y prueban cada muestra contra la cadena. Las capas no se recortan,
 como en la CPU.
 
+**Texto (T6.5).** El codificador recibe las mismas máscaras A8 que
+`software::render_general` (`gpu::GlyphInputs`: la lista de máscaras y, si se
+quiere conservar entre cuadros, un `GlyphAtlas`) y sigue las reglas de la rama
+general de texto de la CPU: posición de la rejilla en 1/64 de píxel con
+`llround`, fase de cuarto de píxel por glifo, caja de la máscara desde sus
+apoyos, recorte con la intersección del recorte activo. Cada glifo es una
+instancia `ShapeKind::glyph` con su caja recortada, la caja de la máscara, la
+posición de la máscara en el atlas y el color. Los rechazos son los de la CPU:
+sin máscaras `resource`, una que falta `missing_mask`, nula o repetida
+`invalid_mask`, pintura que no es sólida u opacidad de capa en el comando
+`command`, sombra con desenfoque `text_shadow`, posición fuera de ±65536
+`text_position`, demasiados glifos o bytes `limit_exceeded`.
+
+Las máscaras van al atlas por valor (fuente por su hash, cara, tamaño, opciones,
+glifo y fase), no por objeto: dos objetos de fuente con el mismo hash, cara,
+tamaño y opciones comparten máscara. El atlas tiene hasta 8 páginas de
+1024×1024 téxeles R8 (una `Texture2DArray` en el dispositivo) empaquetadas por
+estantes; cuando no cabe una máscara y no quedan páginas, vacía la página
+usada hace más tiempo que no use el cuadro actual. La lista lleva las subidas
+(`DrawList::atlas_uploads`) y el estado del atlas que supone
+(`DrawList::atlas`: identidad del atlas y número de cuadro). El dispositivo
+guarda las páginas entre cuadros y solo acepta una lista que sigue a la última
+que dibujó con ese atlas, la primera de un atlas o la misma otra vez; si quien
+llama codifica una lista y no la dibuja, la siguiente sale `invalid` y hay que
+vaciar el atlas (`GlyphAtlas::clear`) y volver a codificar. Si la codificación
+falla, el atlas olvida las entradas nuevas de ese cuadro.
+
+El pixel shader lee la máscara con `Load` (sin filtrado), aplica la cobertura
+de área de la caja recortada como la CPU (`floor(máscara × área + 0,5)`) y,
+dentro de un recorte con radio, si el píxel no es central, la misma cuenta de
+16×16 muestras que los rellenos. Diferencia conocida: la GPU no distingue una
+sombra de texto sin desenfoque del propio texto, así que no aplica el límite de
+desplazamiento de sombra de la CPU (`text_shadow_max_offset`, 8192 px); una
+sombra más lejos que eso se pinta en la GPU y se rechaza en la CPU.
+
+**Ocho pixel shaders.** Desde T6.5 se añaden `glyph_ps` (4 KB) y
+`glyph_clip_ps` (29 KB) a los seis de abajo.
+
 **Seis pixel shaders.** Las figuras dentro de un recorte con radio usan una
 variante `_clip` de cada shader (`AE_CLIP_MODE`), para que las que no tienen
 recorte no paguen ese código: `shape_clip_ps` (62 KB), `border_clip_ps`
@@ -196,7 +236,9 @@ elípticos; grupos de bordes con esquinas rectas en los ocho estilos de la CPU
 ausentes o de grosor distinto; bordes con radios en liso, discontinuo,
 punteado, doble, groove, ridge, inset y outset; recortes rectangulares y
 con radio (uniforme, por esquina, elíptico y anidados, con rellenos, trazos,
-bordes y capas dentro); traslaciones y scroll; capas de opacidad;
+bordes y capas dentro); texto de color sólido con máscaras A8 de la CPU,
+dentro de recortes rectangulares y con radio, en capas y con scroll; sombras
+de texto sin desenfoque; traslaciones y scroll; capas de opacidad;
 densidades 1, 1,25, 1,5 y 2.
 
 Rechaza con el mismo motivo y el mismo índice de comando que la CPU estrechada
@@ -204,13 +246,23 @@ a estas capacidades: transformaciones que no son traslaciones, radios de
 figuras o recortes que no caben, trazos degenerados, bordes cuyos radios no caben o cuyas esquinas
 punteadas se pisan (`border_radii`), discontinuos y punteados con radios fuera de límites, bordes sin hueco, densidad
 1,75, más de 8 capas anidadas. Lo que la CPU pinta y la GPU todavía no
-(sombras, degradados, texto, imágenes) sale como rechazo `command` en su
+(sombras, degradados, imágenes, texto con pintura que no es sólida) sale como rechazo `command` en su
 índice: quien llama puede caer a la CPU.
 
 ## Medidas
 
 Linux, GCC 13, `-O2 -ffp-contract=off`:
 
+- `aether.gpu-encoder`, T6.5: 28 escenas de texto más (8 fijas: rejilla
+  entera, fases de cuarto de píxel, desplazamientos por glifo, recorte
+  fraccionario, recortes con radio anidados y elípticos, capa con scroll,
+  sombra sin desenfoque, borde de la ventana; 20 aleatorias), 328 glifos:
+  emulación igual a la CPU en todos los píxeles. Más el atlas: un segundo
+  cuadro igual no sube nada y pinta igual; con máscaras de 400×300 en cuadros de
+  10, el atlas desaloja páginas y vuelve a subir lo desalojado; un cuadro que
+  no cabe da `limit_exceeded` sin dejar entradas; una lista que salta un cuadro
+  se rechaza. En total 272 escenas, 257 de 5.222.400 píxeles distintos de la
+  CPU, máximo 1/255 (los mismos de antes).
 - `aether.gpu-encoder`: 244 escenas de 160×120 (34 fijas, 15 de ellas de
   bordes, 8 con radios, 2 discontinuas y 2 punteadas, y 5 de recortes con
   radio; 60 aleatorias de figuras, 30 de bordes rectos, 30 de bordes con
@@ -219,12 +271,20 @@ Linux, GCC 13, `-O2 -ffp-contract=off`:
   dentro, con semilla fija). Emulación del shader frente a la CPU: 257 de
   4.684.800 píxeles con alguna diferencia, máximo 1/255. Más los rechazos con el motivo e índice de la CPU
   (punteado con radios demasiado fino, radios que no caben y recortes con radios que no caben incluidos), los comandos que la GPU aún no pinta y el límite de 8 capas.
-- `aether.gpu-shader-sources`: hashes y cabeceras DXBC de los nueve shaders.
+- `aether.gpu-shader-sources`: hashes y cabeceras DXBC de los once shaders.
 
 Wine 9.0 con wined3d sobre llvmpipe (Direct3D 11 de nivel 11_1 implementado
 sobre OpenGL en CPU), en una máquina virtual sin GPU:
 
-- `gpu_d3d11_selftest`: las 244 escenas pasan; frente a la CPU, 5.225 de
+- `gpu_d3d11_selftest`, T6.5: las 272 escenas pasan, las 28 de texto con un
+  atlas que dura toda la pasada (90 máscaras subidas, 1 página). Texto frente a
+  la CPU: 46 píxeles distintos, máximo 1/255. La emulación del texto es exacta;
+  la diferencia viene de la etapa fija de mezcla del dispositivo, que redondea
+  la cobertura parcial a su manera, igual que en las figuras con borde suave.
+  En total 5.271 de 5.222.400 píxeles distintos de la CPU y 5.014 de la
+  emulación, máximo 1/255. Un cuadro que salta otro sale `invalid` en el
+  dispositivo y, vaciado el atlas, vuelve a pintar como la CPU.
+- `gpu_d3d11_selftest`, antes de T6.5: las 244 escenas pasan; frente a la CPU, 5.225 de
   4.684.800 píxeles distintos, máximo 1/255; frente a la emulación, 4.968,
   máximo 1/255. 20.000 figuras en 1024×768 iguales a la emulación salvo 1/255.
   Cadena de intercambio flip-discard, 30 presentaciones con y sin vsync, cambio
@@ -252,8 +312,9 @@ hardware; sin ella, WARP.
    `cmake -S native -B build -DAETHER_GPU_D3D11=ON` y
    `cmake --build build --config Release --target gpu_d3d11_selftest gpu_d3d11_demo`.
 2. `gpu_d3d11_selftest.exe` en una consola. Debe terminar en `OK` con código 0.
-   Imprime el adaptador, cuántos píxeles difieren de la CPU y el máximo, el
-   tiempo de 20.000 figuras y el modelo de presentación. Si algo falla,
+   Imprime el adaptador, cuántos píxeles difieren de la CPU y el máximo, una
+   línea `texto:` con las escenas de texto y el atlas, el tiempo de 20.000
+   figuras y el modelo de presentación. Si algo falla,
    `gpu_d3d11_selftest.exe --dump fallos` guarda en `fallos\` las imágenes de la
    CPU y de Direct3D de cada escena que no pasa.
 3. `gpu_d3d11_selftest.exe --warp` para el rasterizador por software de Windows.
