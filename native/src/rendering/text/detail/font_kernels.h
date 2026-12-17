@@ -9,6 +9,17 @@
 namespace aether::rendering::text::truetype::detail {
 namespace outline_detail {
 
+// Caja de la cabecera frente a la de los puntos (T3.3): los compiladores de
+// fuentes (FontForge en DejaVu) la redondean desde los extremos de las curvas y
+// puede sobrar o faltar una unidad por lado. Se admite esa unidad; mas es dano.
+inline bool near_header(const Bounds& a,const Bounds& h) noexcept {
+ const auto ok=[](std::int16_t x,std::int16_t y){return std::abs(int(x)-int(y))<=1;};
+ return ok(a.x_min,h.x_min)&&ok(a.y_min,h.y_min)&&ok(a.x_max,h.x_max)&&ok(a.y_max,h.y_max);
+}
+inline Bounds enclosing(const Bounds& a,const Bounds& b) noexcept {
+ return {std::min(a.x_min,b.x_min),std::min(a.y_min,b.y_min),std::max(a.x_max,b.x_max),std::max(a.y_max,b.y_max)};
+}
+
 struct Run {
  Cancellation* cancel; Work& work; std::size_t since{}; bool bounded{};
  void check(){++work.cancel_checks;since=0;if(cancel&&cancel->cancelled())throw Error::cancelled;}
@@ -119,7 +130,7 @@ struct FontKernel {
   if(count<0){
    run.check();auto out=S::make_outline(face.source_,face.units_,std::uint16_t(glyph_id));
    std::size_t cursor=10;bool more=true,instructions=false,unsupported=false,has_bounds=false,has_provider=false;
-   Bounds actual{};Metrics provider_metrics{};bool any_transformed=false;
+   Bounds actual{};Metrics provider_metrics{};
    // Matriz 2x2 del componente en F2Dot14 (T3.3): x' = a*x + c*y, y' = b*x + d*y.
    struct Component {std::uint16_t flags,id;std::int32_t x,y;double a{1},b{0},c{0},d{1};bool transformed{};};
    std::array<Component,256> components{};std::size_t component_count=0;
@@ -158,7 +169,10 @@ struct FontKernel {
     const auto c=components[i];auto child=self(self,c.id,depth+1);
     const bool empty=child->contours.empty();
     if(c.flags&512){
-     if(has_provider||empty||c.x||c.y)throw Error::unsupported;
+     // USE_MY_METRICS (T3.3): como FreeType, las metricas son las del hijo sin
+     // su desplazamiento; solo se admiten si coinciden con hmtx (mas abajo), asi
+     // que el desplazamiento no cambia nada. Varios proveedores deben coincidir.
+     if(empty||(has_provider&&(provider_metrics.advance!=child->metrics.advance||provider_metrics.pp1!=child->metrics.pp1)))throw Error::unsupported;
      has_provider=true;provider_metrics=child->metrics;
     }
     if(empty)continue;
@@ -172,7 +186,6 @@ struct FontKernel {
     const auto map=[&](Point p){return Point{c.a*p.x+c.c*p.y+ox,c.b*p.x+c.d*p.y+oy};};
     Bounds b{};
     if(c.transformed){
-     any_transformed=true;
      double x0=1e300,y0=1e300,x1=-1e300,y1=-1e300;
      const auto grow=[&](Point p){p=map(p);x0=std::min(x0,p.x);y0=std::min(y0,p.y);x1=std::max(x1,p.x);y1=std::max(y1,p.y);};
      for(const auto& seg:child->segments){run.tick();grow(seg.from);grow(seg.to);if(seg.kind==SegmentKind::quadratic)grow(seg.control);}
@@ -194,14 +207,12 @@ struct FontKernel {
    }
    if(has_bounds){
     if(bounds.x_min>bounds.x_max||bounds.y_min>bounds.y_max)throw Error::malformed;
-    if(any_transformed){
-     // Puntos transformados no enteros: la caja de la cabecera la redondeo
-     // el compilador; se admite una unidad de diferencia y manda la cabecera.
-     const auto off=[](std::int16_t a,std::int16_t h){return std::abs(int(a)-int(h))>1;};
-     if(off(actual.x_min,bounds.x_min)||off(actual.y_min,bounds.y_min)||off(actual.x_max,bounds.x_max)||off(actual.y_max,bounds.y_max))throw Error::unsupported;
-     actual=bounds;
-    } else if(actual.x_min!=bounds.x_min||actual.y_min!=bounds.y_min||actual.x_max!=bounds.x_max||actual.y_max!=bounds.y_max)throw Error::unsupported;
-    metrics.pp1=std::int32_t(actual.x_min)-metrics.lsb;
+    // Con matrices los puntos no son enteros y la caja ya va redondeada hacia
+    // fuera; en ambos casos se admite una unidad de diferencia con la cabecera.
+    if(!near_header(actual,bounds))throw Error::unsupported;
+    // pp1 sale de la caja de la cabecera, como en FreeType.
+    metrics.pp1=std::int32_t(bounds.x_min)-metrics.lsb;
+    actual=enclosing(actual,bounds);
     if(has_provider&&(provider_metrics.advance!=metrics.advance||provider_metrics.pp1!=metrics.pp1))throw Error::unsupported;
    }else if(metrics.lsb)throw Error::unsupported;
    out->bounds=actual;out->metrics=metrics;run.check();return out;
@@ -235,8 +246,8 @@ struct FontKernel {
   work.points_decoded+=points;
   Bounds actual{std::int16_t(decoded[0].x),std::int16_t(decoded[0].y),std::int16_t(decoded[0].x),std::int16_t(decoded[0].y)};
   for(const auto& p:decoded){run.tick();actual.x_min=std::min(actual.x_min,std::int16_t(p.x));actual.y_min=std::min(actual.y_min,std::int16_t(p.y));actual.x_max=std::max(actual.x_max,std::int16_t(p.x));actual.y_max=std::max(actual.y_max,std::int16_t(p.y));}
-  if(actual.x_min!=bounds.x_min||actual.y_min!=bounds.y_min||actual.x_max!=bounds.x_max||actual.y_max!=bounds.y_max)throw Error::unsupported;
-  metrics.pp1=std::int32_t(actual.x_min)-metrics.lsb;
+  if(!near_header(actual,bounds))throw Error::unsupported;
+  metrics.pp1=std::int32_t(bounds.x_min)-metrics.lsb;actual=enclosing(actual,bounds);
   run.check();auto out=S::make_outline(face.source_,face.units_,std::uint16_t(glyph_id));out->metrics=metrics;out->bounds=actual;
   run.check();out->segments.reserve(std::min(max_segments,points*2));run.check();out->contours.reserve(count);
   auto append=[&](SegmentKind kind,Point from,Point control,Point to){run.tick();if(work.segments_retained>=max_segments)throw Error::limit_exceeded;out->segments.push_back({kind,from,control,to});++work.segments_retained;};

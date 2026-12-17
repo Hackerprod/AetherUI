@@ -4,6 +4,7 @@
 // tablas de kerning rotas; selectores de variacion, planos suplementarios y
 // orden de la cadena de reserva.
 #include "../src/rendering/general/text_host.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -304,6 +305,57 @@ int main(int argc,char** argv) {
   }
  }
 
+
+ // T3.3 (resto): DejaVu entera. Las cajas de cabecera que el compilador
+ // redondeo una unidad hacia fuera y USE_MY_METRICS con desplazamiento ya no se
+ // rechazan; pp1 sigue a la cabecera, como FreeType.
+ {
+  using O=std::shared_ptr<const tt::Outline>;
+  for(const auto* bytes:{&dejavu,&dejavu_bold}){
+   const auto fr=tt::ValidatedFace::create(std::make_shared<const aether::rendering::text::FontSource>(*bytes));
+   CHECK(std::holds_alternative<std::shared_ptr<const tt::ValidatedFace>>(fr));
+   if(!std::holds_alternative<std::shared_ptr<const tt::ValidatedFace>>(fr))continue;
+   const auto& face=*std::get<std::shared_ptr<const tt::ValidatedFace>>(fr);
+   std::size_t ok=0;
+   for(std::uint32_t g=0;g<face.glyph_count();++g)ok+=std::holds_alternative<O>(face.outline(g));
+   CHECK(ok==face.glyph_count());
+  }
+  const auto fr=tt::ValidatedFace::create(std::make_shared<const aether::rendering::text::FontSource>(dejavu));
+  if(std::holds_alternative<std::shared_ptr<const tt::ValidatedFace>>(fr)){
+   const auto& face=*std::get<std::shared_ptr<const tt::ValidatedFace>>(fr);
+   // Glifo 1574: cabecera xMin 107, puntos desde 108, lsb 107. La caja que se
+   // entrega abarca ambas y pp1 = 107-107 = 0.
+   const auto g=face.outline(1574);CHECK(std::holds_alternative<O>(g));
+   if(std::holds_alternative<O>(g)){const auto& o=*std::get<O>(g);CHECK(o.bounds.x_min==107&&o.metrics.pp1==0&&o.metrics.lsb==107);
+    double xmin=1e9;for(const auto& sg:o.segments)xmin=std::min({xmin,sg.from.x,sg.to.x,sg.kind==tt::SegmentKind::quadratic?sg.control.x:sg.to.x});NEAR(xmin,108.0);}
+   // Glifo 806: compuesto con USE_MY_METRICS en un componente desplazado 15
+   // unidades; avance de hmtx (693) y el hijo coincide.
+   const auto c=face.outline(806);CHECK(std::holds_alternative<O>(c));
+   if(std::holds_alternative<O>(c))CHECK(std::get<O>(c)->metrics.advance==693&&!std::get<O>(c)->segments.empty());
+  }
+  // Una cabecera que difiere en dos unidades sigue siendo dano: se rechaza ese
+  // glifo y solo ese. Se toca la xMin del glifo 1574 en una copia.
+  std::size_t head=0,hl=0,loca=0,ll=0,glyf=0,gl=0;
+  CHECK(table(dejavu,"head",head,hl)&&table(dejavu,"loca",loca,ll)&&table(dejavu,"glyf",glyf,gl));
+  const auto u16=[](const std::vector<std::uint8_t>& f,std::size_t a){return std::size_t(f[a])<<8|f[a+1];};
+  const bool long_loca=u16(dejavu,head+50)!=0;
+  const auto at=[&](std::size_t g){return long_loca?(u16(dejavu,loca+4*g)<<16|u16(dejavu,loca+4*g+2)):2*u16(dejavu,loca+2*g);};
+  for(const int delta:{1,-1,2,-2}){
+   auto bent=dejavu;const std::size_t x=glyf+at(1574)+2;
+   const int v=std::int16_t(u16(bent,x))+delta;bent[x]=std::uint8_t((v>>8)&255);bent[x+1]=std::uint8_t(v&255);
+   const auto br=tt::ValidatedFace::create(std::make_shared<const aether::rendering::text::FontSource>(bent));
+   CHECK(std::holds_alternative<std::shared_ptr<const tt::ValidatedFace>>(br));
+   if(!std::holds_alternative<std::shared_ptr<const tt::ValidatedFace>>(br))continue;
+   const auto& bf=*std::get<std::shared_ptr<const tt::ValidatedFace>>(br);
+   const auto r=bf.outline(1574);
+   // Cabecera 108 (+1) o 106 (-1): a una unidad de los puntos (108). 109 y 105 no.
+   const int hdr=107+delta;const bool near=std::abs(hdr-108)<=1;
+   CHECK(std::holds_alternative<O>(r)==near);
+   if(!near)CHECK(std::get<tt::Error>(r)==tt::Error::unsupported);
+   if(std::holds_alternative<O>(r))CHECK(std::get<O>(r)->metrics.pp1==hdr-107&&std::get<O>(r)->bounds.x_min==std::min(hdr,108));
+   CHECK(std::holds_alternative<O>(bf.outline(1573)));
+  }
+ }
 
  // T3.6: estilo de la cara, emparejamiento de CSS Fonts 4 y cursiva sintetica.
  {

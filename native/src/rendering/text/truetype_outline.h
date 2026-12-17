@@ -15,8 +15,9 @@ struct Contour { std::size_t first_segment{}, segment_count{}; };
 struct Metrics { std::uint16_t advance{}; std::int16_t lsb{}; std::int32_t pp1{}; };
 struct Bounds { std::int16_t x_min{},y_min{},x_max{},y_max{}; };
 // Design units, Y up, unhinted; no shaping, scaling, masks or rasterization.
-// Composite profile: integer XY translations only, depth <=16 edges, <=256
-// expanded references. Outline limits are aggregate, including repeated DAG leaves.
+// Composite profile: XY offsets with optional 2x2 matrix, USE_MY_METRICS when it
+// agrees with hmtx, depth <=16 edges, <=256 expanded references. Header boxes
+// may differ from the points by one unit per side; pp1 follows the header. Outline limits are aggregate, including repeated DAG leaves.
 // Segment cap is defensive (dominated by the point cap for admitted geometry).
 class Outline final {
  friend struct detail::FontKernel;
