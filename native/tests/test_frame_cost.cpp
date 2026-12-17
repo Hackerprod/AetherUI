@@ -41,6 +41,8 @@ std::uint64_t factor(K k) {
     case K::shadow_clip_pixels: return 64;
     case K::shadow_clip_tests: return 36;
     case K::dot_centers: return 64 * 32;
+    case K::dash_cut_evaluations: return 32;
+    case K::dash_cut_pixels: return 256 * 4;
     case K::count: break;
   }
   return 0;
@@ -121,7 +123,7 @@ int main() {
                     K::border_edge_pixels, K::shadow_lines, K::shadow_pixels, K::clip_pixels,
                     K::clip_corner_samples, K::shadow_corner_evaluations, K::shadow_corner_terms,
                     K::dash_arc_pixels, K::dash_band_pixels, K::shadow_clip_lines, K::shadow_clip_pixels,
-                    K::shadow_clip_tests, K::dot_centers};
+                    K::shadow_clip_tests, K::dot_centers, K::dash_cut_evaluations, K::dash_cut_pixels};
   for (auto k : used) if (all.cost[k] == 0) { std::fprintf(stderr, "FAIL: tipo %u sin cuentas\n", unsigned(k)); return 1; }
   require(all.cost[K::target_pixels] == 200u * 200u, "el objetivo cuenta un pixel por pixel");
 

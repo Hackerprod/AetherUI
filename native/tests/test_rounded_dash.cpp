@@ -229,14 +229,14 @@ double dash_margin(double u, double period) {
 }
 
 constexpr int W = 180, H = 140;
-struct Out { std::vector<std::uint8_t> pixels; std::uint64_t work{}, arc{}, band{}, ring{}, edge{}; s::Status status{}; resolved::Refusal refused{}; };
+struct Out { std::vector<std::uint8_t> pixels; std::uint64_t work{}, arc{}, cut{}, band{}, ring{}, edge{}; s::Status status{}; resolved::Refusal refused{}; };
 Out paint(std::vector<p::Command> commands, bool reference) {
   FrameStore store;
   if (store.resize({W, H, 1}) != FrameStatus::ok) { std::fprintf(stderr, "FAIL resize\n"); std::exit(1); }
   auto prepared = p::prepare(p::Snapshot{std::move(commands)});
   if (!std::holds_alternative<p::PreparedFrame>(prepared)) { std::fprintf(stderr, "FAIL prepare\n"); std::exit(1); }
   const auto r = s::render_general(store, std::get<p::PreparedFrame>(prepared), {}, nullptr, reference);
-  Out out; out.status = r.status; out.refused = r.refused; out.work = r.pixel_budget; out.arc = r.cost[s::CostKind::dash_arc_pixels]; out.band = r.cost[s::CostKind::dash_band_pixels]; out.ring = r.cost[s::CostKind::border_pixels]; out.edge = r.cost[s::CostKind::border_edge_pixels];
+  Out out; out.status = r.status; out.refused = r.refused; out.work = r.pixel_budget; out.arc = r.cost[s::CostKind::dash_arc_pixels]; out.cut = r.cost[s::CostKind::dash_cut_pixels]; out.band = r.cost[s::CostKind::dash_band_pixels]; out.ring = r.cost[s::CostKind::border_pixels]; out.edge = r.cost[s::CostKind::border_edge_pixels];
   if (r.status != s::Status::ok) return out;
   std::span<const std::uint8_t> view; Viewport v; std::uint64_t seq = 0;
   if (store.confirmed_view(view, v, seq) != FrameStatus::ok) { std::fprintf(stderr, "FAIL view\n"); std::exit(1); }
@@ -459,8 +459,11 @@ int main() {
             require(ac.hits(x, y, 1u << k) == 1, "el cobro cubre cada pixel que evalua el arco", t);
           }
         }
-        if (any_dashed) require(oracle.arc == charged, "cobro de dash_arc_pixels = suma de ArcCharge", t);
-        else require(oracle.arc == 0 && charged == 0, "sin lados discontinuos no se cobra arco", t);
+        // Decimotercer paso: cada pixel de esquina va a dash_cut_pixels, y a
+        // dash_arc_pixels solo si alguna muestra puede ir a la regla exacta.
+        if (any_dashed) require(oracle.cut == charged && oracle.arc <= charged,
+                                "cobro de dash_arc_pixels y dash_cut_pixels = suma de ArcCharge", t);
+        else require(oracle.arc == 0 && oracle.cut == 0 && charged == 0, "sin lados discontinuos no se cobra arco", t);
         total_needed += needed; total_charged += charged;
       }
       require(mismatched <= 2, "cobertura igual a las muestras del nucleo", t);

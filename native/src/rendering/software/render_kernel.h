@@ -429,6 +429,13 @@ inline constexpr std::uint64_t cpu_cost_factor(CostKind k) noexcept {
   // Una biseccion de unos 55 pasos sobre la longitud de arco (cada uno, una
   // evaluacion de arc como las de dash_arc_pixels, 32 unidades).
   case CostKind::dot_centers: return 64*32;
+  // T4.2, decimotercer paso: cada evaluacion de arc al buscar un corte o el
+  // estado de un intervalo, 32 unidades como las de dash_arc_pixels.
+  case CostKind::dash_cut_evaluations: return 32;
+  // Busqueda de corte por muestra: dos productos por corte visitado, unas 4
+  // unidades como una muestra de borde (medido: unas 100 instrucciones frente
+  // a unas 790 de una evaluacion de arc, que vale 32).
+  case CostKind::dash_cut_pixels: return 256*4;
   case CostKind::count: break;
  }
  return 1;
@@ -438,6 +445,20 @@ inline constexpr std::uint64_t cpu_cost_factor(CostKind k) noexcept {
 inline bool charge(std::uint64_t& total,FrameCost& cost,CostKind k,std::uint64_t count) noexcept {
  if(!charge(total,count,cpu_cost_factor(k),cost.limit)) {cost.exceeded=k;return false;}
  cost.counts[unsigned(k)]+=count;return true;
+}
+// T4.2, decimotercer paso: cobro de un grupo discontinuo con radios. Cada
+// pixel de esquina se cobra como busqueda de corte (dash_cut_pixels) y, ademas,
+// como evaluacion de arco los que pueden mandar alguna muestra a la regla
+// exacta (ArcCharge::exact); mas las evaluaciones de arc al buscar los cortes.
+// Fuera de linea para no cambiar el codigo del planificador en escenas sin
+// bordes discontinuos con radios (en linea, sombras subia un 0,3 %).
+AETHER_DASH_NOINLINE inline bool charge_rounded_dash(const prep::BorderGroup& group,Rect o,Rect in,Rect r,const rounded_dash::Geometry& geo,
+                                                     double dx,double dy,std::uint64_t& work,FrameCost& cost) noexcept {
+ const auto ac=rounded_dash::arc_charge(group,{o.l,o.t,o.r,o.b},{in.l,in.t,in.r,in.b});
+ const auto per=ac.corners({r.l,r.t,r.r,r.b}),exact=ac.exact(geo,{r.l,r.t,r.r,r.b},dx,dy);
+ const std::uint64_t cut_pixels=per[0]+per[1]+per[2]+per[3],arc_pixels=exact[0]+exact[1]+exact[2]+exact[3];
+ return charge(work,cost,CostKind::dash_arc_pixels,arc_pixels) && charge(work,cost,CostKind::dash_cut_pixels,cut_pixels) &&
+        charge(work,cost,CostKind::dash_cut_evaluations,geo.evaluations);
 }
 inline bool translation(prep::Matrix m) noexcept {return m.m11==1 && m.m12==0 && m.m21==0 && m.m22==1 && std::isfinite(m.dx) && std::isfinite(m.dy);}
 inline bool bounded_offset(double n) noexcept {return std::isfinite(n) && std::abs(n)<=65536;}
@@ -1493,13 +1514,15 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      bool dashed=false;
      for(const auto& side:group->sides)if(side.present && side.style==AETHER_BORDER_STYLE_DASHED)dashed=true;
      // Con radios, un lado discontinuo mide su posicion en arco (rounded_dash.h).
-     rounded_dash::Geometry geo;
+     // Solo en grupos con radios y lados discontinuos: con los cortes, Geometry
+     // tiene vectores y construirla en cada grupo de borde se notaba.
+     std::optional<rounded_dash::Geometry> geo;
      if(curved && dashed) {
       geo=rounded_dash::make(*group);
       for(int s=0;s<4;++s) {
        const auto& side=group->sides[std::size_t(s)];
        const double w=border_math::thickness(*group,s);
-       if(side.present && side.style==AETHER_BORDER_STYLE_DASHED && w>0 && geo.sides[std::size_t(s)].length/(6*w)>caps.dashed_max_segments)
+       if(side.present && side.style==AETHER_BORDER_STYLE_DASHED && w>0 && geo->sides[std::size_t(s)].length/(6*w)>caps.dashed_max_segments)
         return refuse(Refusal::dashed_border);
       }
      }
@@ -1518,7 +1541,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
        return refuse(Refusal::dashed_border);
      }
      const auto n=pixel_count(r),quick=quick_border_pixels(*group,o,in,r,curved,curve);
-     const auto band=dash_band_pixels(*group,o,in,r,curved,curve,curved && dashed?&geo:nullptr,curved && dotted?&dot_geo:nullptr,displacement_x,displacement_y);
+     const auto band=dash_band_pixels(*group,o,in,r,curved,curve,curved && dashed?&*geo:nullptr,curved && dotted?&dot_geo:nullptr,displacement_x,displacement_y);
      if(!charge(work,plan.cost,CostKind::border_pixels,n) || !charge(work,plan.cost,CostKind::border_edge_pixels,n-quick-band) ||
         !charge(work,plan.cost,CostKind::dash_band_pixels,band))return {Status::limit_exceeded,FrameStatus::ok,index,work};
      Draw d{r,intersect(current,in),{},index};d.original=o;d.inner_original=in;d.border=group;d.displacement_x=displacement_x;d.displacement_y=displacement_y;d.clip=curve;d.dotted=dotted;
@@ -1533,9 +1556,12 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
        // Las muestras de las esquinas redondeadas de un lado discontinuo miden
        // su posicion en arco: se cobran los pixeles que pueden tener alguna
        // (rounded_dash::ArcCharge), una vez por esquina.
-       const std::uint64_t arc_pixels=rounded_dash::arc_charge(*group,{o.l,o.t,o.r,o.b},{in.l,in.t,in.r,in.b}).count({r.l,r.t,r.r,r.b});
-       if(!charge(work,plan.cost,CostKind::dash_arc_pixels,arc_pixels))return {Status::limit_exceeded,FrameStatus::ok,index,work};
-       plan.dashes.push_back(geo);d.dash=&plan.dashes.back();
+       // T4.2, decimotercer paso: cada pixel de esquina se cobra como busqueda
+       // de corte (dash_cut_pixels) y, ademas, como evaluacion de arco los que
+       // pueden mandar alguna muestra a la regla exacta (ArcCharge::exact).
+       if(!charge_rounded_dash(*group,o,in,r,*geo,displacement_x,displacement_y,work,plan.cost))
+        return {Status::limit_exceeded,FrameStatus::ok,index,work};
+       plan.dashes.push_back(std::move(*geo));d.dash=&plan.dashes.back();
       }
       if(dotted) {
        if(!charge(work,plan.cost,CostKind::dot_centers,dot_geo.evaluations))return {Status::limit_exceeded,FrameStatus::ok,index,work};
