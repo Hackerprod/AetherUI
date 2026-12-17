@@ -45,9 +45,9 @@ std::uint64_t TextHost::next_generation() noexcept {
  static std::atomic<std::uint64_t> counter{0};
  return counter.fetch_add(1,std::memory_order_relaxed)+1;
 }
-TextHost::AddStatus TextHost::add_font(std::string_view family,int weight,std::vector<std::uint8_t> bytes) {
+TextHost::AddStatus TextHost::add_font(std::string_view family,int weight,std::vector<std::uint8_t> bytes,int style) {
  family=trim(family);
- if(family.empty()||family.size()>=64||weight<1||weight>1000||bytes.empty())return AddStatus::invalid;
+ if(family.empty()||family.size()>=64||weight<1||weight>1000||bytes.empty()||style<-1||style>2)return AddStatus::invalid;
  if(faces_.size()>=max_faces||bytes.size()>text::max_font_bytes)return AddStatus::limit;
  auto source=std::make_shared<const text::FontSource>(std::move(bytes),std::string(family));
  auto face=tt::ValidatedFace::create(source);
@@ -70,7 +70,10 @@ TextHost::AddStatus TextHost::add_font(std::string_view family,int weight,std::v
   if(entry->tables.has_x_height)entry->x_height_units=double(entry->tables.x_height);
  }
  entry->variations=tt::VariationMap::read(entry->source->byte_view());
+ entry->style=style>=0?style:!entry->has_tables?0:entry->tables.italic()?1:entry->tables.oblique()?2:0;
+ cached_.reserve(faces_.size()+synthetic_.size()+1);
  faces_.push_back(std::move(entry));
+ cached_.push_back(faces_.back().get());
  lines_.clear(); // otra cara puede cambiar la seleccion y el respaldo
  generation_=next_generation();
  return AddStatus::ok;
@@ -85,7 +88,7 @@ bool TextHost::add_alias(std::string_view alias,std::string_view family) {
  generation_=next_generation();
  return true;
 }
-TextHost::Face* TextHost::select(std::string_view list,int weight) noexcept {
+TextHost::Face* TextHost::select(std::string_view list,int weight,int style) noexcept {
  if(faces_.empty())return nullptr;
  try {
   const std::string* family=nullptr;std::string key;
@@ -98,19 +101,57 @@ TextHost::Face* TextHost::select(std::string_view list,int weight) noexcept {
    else if(std::any_of(faces_.begin(),faces_.end(),[&](const auto& f){return f->family==key;}))family=&key;
   }
   const std::string& chosen=family?*family:faces_.front()->family;
-  auto* best=best_face(chosen,weight);
+  auto* best=best_face(chosen,weight,style);
   return best?best:faces_.front().get();
  } catch(...) {return faces_.front().get();}
 }
-TextHost::Face* TextHost::best_face(std::string_view family,int weight) noexcept {
- Face* best=nullptr;int best_distance=0;
- for(const auto& f:faces_) if(f->family==family) {
-  // Distancia de peso con sesgo CSS: >=600 prefiere caras mas pesadas, <600 mas ligeras.
-  int d=std::abs(f->weight-weight)*2;
-  if((weight>=600&&f->weight<weight)||(weight<600&&f->weight>weight))++d;
-  if(!best||d<best_distance){best=f.get();best_distance=d;}
+namespace {
+// Orden de pesos de CSS Fonts 4, 5.2 paso 4: devuelve true si `a` va antes que `b`
+// para el peso pedido `w`.
+bool weight_before(int w,int a,int b) noexcept {
+ if(a==b)return false;
+ if(a==w)return true;
+ if(b==w)return false;
+ // Rango de cada candidato en la secuencia de busqueda; dentro del rango,
+ // el mas cercano a w primero.
+ const auto rank=[w](int x)->int {
+  if(w>=400&&w<=500){if(x>w&&x<=500)return 0;if(x<w)return 1;return 2;}
+  if(w<400)return x<w?0:1;
+  return x>w?0:1;
+ };
+ const int ra=rank(a),rb=rank(b);
+ if(ra!=rb)return ra<rb;
+ return std::abs(a-w)<std::abs(b-w);
+}
+}
+TextHost::Face* TextHost::best_face(std::string_view family,int weight,int style) noexcept {
+ // Paso 4a de CSS Fonts 4: el estilo antes que el peso.
+ static constexpr int order[3][3]={{0,2,1},{1,2,0},{2,1,0}};
+ const int wanted=style==1||style==2?style:0;
+ Face* best=nullptr;
+ for(const int candidate:order[wanted]) {
+  for(const auto& f:faces_) if(f->family==family&&f->style==candidate)
+   if(!best||weight_before(weight,f->weight,best->weight))best=f.get();
+  if(best)break;
  }
+ // font-synthesis-style: auto. Solo se sintetiza a partir de una cara normal.
+ if(best&&wanted!=0&&best->style==0)return synthetic_of(*best);
  return best;
+}
+TextHost::Face* TextHost::synthetic_of(Face& base) noexcept {
+ if(base.synthetic)return base.synthetic;
+ try {
+  auto twin=std::make_unique<Face>();
+  twin->family=base.family;twin->weight=base.weight;twin->style=2;twin->synthetic_oblique=true;
+  twin->source=base.source;twin->face=base.face;twin->map=base.map;twin->vertical=base.vertical;
+  twin->x_height_units=base.x_height_units;twin->tables=base.tables;twin->has_tables=base.has_tables;
+  twin->kerning=base.kerning;twin->kerning_read=base.kerning_read;twin->variations=base.variations;
+  cached_.reserve(cached_.size()+1);
+  synthetic_.push_back(std::move(twin));
+  cached_.push_back(synthetic_.back().get());
+  base.synthetic=synthetic_.back().get();
+  return base.synthetic;
+ } catch(...) {return &base;} // sin memoria: la cara recta, nunca nada
 }
 void TextHost::set_fallback_families(std::vector<std::string> families) {
  std::vector<std::string> clean;
@@ -120,14 +161,14 @@ void TextHost::set_fallback_families(std::vector<std::string> families) {
  lines_.clear();
  generation_=next_generation();
 }
-void TextHost::fallback_order(std::vector<Face*>& out,const Face& primary,std::string_view list) {
+void TextHost::fallback_order(std::vector<Face*>& out,const Face& primary,std::string_view list,int style) {
  out.clear();
  const auto add=[&](Face* f){if(f&&f!=&primary&&std::find(out.begin(),out.end(),f)==out.end())out.push_back(f);};
  const auto family=[&](std::string_view name){
   auto key=lower(trim(name));
   if(key.empty())return;
   if(const auto alias=aliases_.find(key);alias!=aliases_.end())key=alias->second;
-  add(best_face(key,primary.weight));
+  add(best_face(key,primary.weight,style));
  };
  while(!list.empty()) {
   const auto comma=list.find(',');
@@ -135,12 +176,20 @@ void TextHost::fallback_order(std::vector<Face*>& out,const Face& primary,std::s
   list=comma==std::string_view::npos?std::string_view{}:list.substr(comma+1);
  }
  for(const auto& f:fallback_)family(f);
- for(const auto& f:faces_)add(f.get());
+ // Ultimo recurso, en orden de registro; con italic u oblique pedido, la cara
+ // normal entra como su oblicua sintetica, como en la primera eleccion.
+ for(const auto& f:faces_)add(style!=0&&f->style==0?synthetic_of(*f):f.get());
 }
 TextHost::LineMetrics TextHost::line_metrics(const Face& f,double size_px) noexcept {
  const double scale=size_px/double(f.vertical.units_per_em);
  return {round_half_up(f.vertical.ascent*scale),round_half_up(f.vertical.descent*scale),
          std::max(0.0,round_half_up(f.vertical.line_gap*scale))};
+}
+tt::DecorationMetrics TextHost::decoration_metrics(const Face& f,double size_px) noexcept {
+ if(f.has_tables)return tt::decoration_metrics(f.tables,size_px);
+ tt::FontMetrics m{};m.units_per_em=f.vertical.units_per_em;m.vertical=f.vertical;
+ if(f.x_height_units>=0){m.has_x_height=true;m.x_height=std::int32_t(f.x_height_units);}
+ return tt::decoration_metrics(m,size_px);
 }
 double TextHost::baseline_for(const LineMetrics& m,double pitch) noexcept {
  if(pitch<0)pitch=m.natural();
@@ -174,13 +223,13 @@ const tt::Kerning* TextHost::kerning_of(Face& f) noexcept {
  if(!f.kerning_read){f.kerning_read=true;f.kerning=tt::Kerning::read(f.source->byte_view());}
  return f.kerning&&!f.kerning->empty()?f.kerning.get():nullptr;
 }
-TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_px,std::string_view family_list) {
+TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_px,std::string_view family_list,int style) {
  Line line;line.glyphs.reserve(utf8.size());
  std::vector<std::uint32_t> scripts; // escritura de cada glifo, solo con kerning
  if(kerning_)scripts.reserve(utf8.size());
  std::vector<Face*> order;bool order_ready=false; // reserva, calculada solo si hace falta
  const auto fallback=[&]()->const std::vector<Face*>&{
-  if(!order_ready){fallback_order(order,primary,family_list);order_ready=true;}
+  if(!order_ready){fallback_order(order,primary,family_list,style);order_ready=true;}
   return order;
  };
  const auto set_glyph=[&](ShapedGlyph& g,Face* face,std::uint16_t id)->bool{
@@ -273,7 +322,7 @@ std::shared_ptr<const text::FontInstance> TextHost::instance(Face& f,std::int32_
   for(const auto& [k,m]:f.masks)mask_bytes_-=m.bytes;
   f.instances.clear();f.masks.clear();lines_.clear();
  }
- auto font=std::make_shared<const text::FontInstance>(f.source,0u,size_26_6,tt::q1_unhinted);
+ auto font=std::make_shared<const text::FontInstance>(f.source,0u,size_26_6,f.synthetic_oblique?tt::q1_unhinted|tt::q1_synthetic_oblique:tt::q1_unhinted);
  f.instances.emplace(size_26_6,Face::CachedInstance{font,frame_});
  return font;
 }
@@ -293,7 +342,7 @@ std::shared_ptr<const text::GlyphMaskA8> TextHost::mask(Face& f,const std::share
 }
 std::size_t TextHost::cached_instances() const noexcept {
  std::size_t n=0;
- for(const auto& face:faces_)n+=face->instances.size();
+ for(const auto* face:cached_)n+=face->instances.size();
  return n;
 }
 void TextHost::trim_caches() noexcept {
@@ -304,7 +353,7 @@ void TextHost::trim_caches() noexcept {
   try {evict();}
   catch(...) {
    // Sin memoria para ordenar: se vuelve al vaciado total de antes.
-   for(auto& face:faces_){face->masks.clear();face->instances.clear();}
+   for(auto* face:cached_){face->masks.clear();face->instances.clear();}
    mask_bytes_=0;lines_.clear();++evictions_;
   }
  }
@@ -318,8 +367,8 @@ void TextHost::evict() {
  struct Entry { std::uint64_t used; std::size_t face; std::uint64_t key; std::size_t bytes; };
  std::vector<Entry> masks;
  std::vector<Entry> instances; // key = size_26_6, bytes = suma de sus mascaras
- for(std::size_t f=0;f<faces_.size();++f) {
-  auto& face=*faces_[f];
+ for(std::size_t f=0;f<cached_.size();++f) {
+  auto& face=*cached_[f];
   std::unordered_map<std::int32_t,std::pair<std::uint64_t,std::size_t>> per_size;
   for(auto& [key,m]:face.masks) {
    std::uint64_t used=m.used;
@@ -350,7 +399,7 @@ void TextHost::evict() {
  const std::size_t instance_target=instance_limit_/4*3;
  for(const auto& e:instances) {
   if(count<=instance_target)break;
-  auto& face=*faces_[e.face];
+  auto& face=*cached_[e.face];
   const auto size=std::int32_t(std::uint32_t(e.key));
   for(auto it=face.masks.begin();it!=face.masks.end();)
    if(std::int32_t(it->first>>24)==size){auto next=std::next(it);drop_mask(face,it);it=next;}else ++it;
@@ -360,7 +409,7 @@ void TextHost::evict() {
  const std::size_t mask_target=mask_limit_/4*3;
  for(const auto& e:masks) {
   if(mask_bytes_<=mask_target)break;
-  auto& face=*faces_[e.face];
+  auto& face=*cached_[e.face];
   if(const auto it=face.masks.find(e.key);it!=face.masks.end())drop_mask(face,it);
  }
  // Lineas que usan algo desalojado: fuera, para no mezclar el objeto viejo

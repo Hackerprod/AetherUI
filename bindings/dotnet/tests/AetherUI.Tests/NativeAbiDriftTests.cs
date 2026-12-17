@@ -186,9 +186,11 @@ internal static class NativeAbiDriftTests
         var m = Regex.Match(aether, @"#\s*define\s+AETHER_CAPABILITY_TEXT_EDIT\s+\(\s*UINT64_C\(\s*1\s*\)\s*<<\s*(\d+)\s*\)");
         Require(m.Success && int.Parse(m.Groups[1].Value) == 14, "AETHER_CAPABILITY_TEXT_EDIT must be capability bit 14 in aether.h (ABI 0.50).");
         Require(NativeAbiContract.KnownCapabilities == 0x7FFF, "KnownCapabilities must be 0x7FFF for ABI 0.50.");
-        Require(NativeAbiContract.ExpectedMinor == 50 && NativeAbiContract.ExpectedVersionText == "0.50.0", "NativeAbiContract must expect ABI 0.50.0.");
+        // Relaxed from == 50 to >= 50 when ABI 0.51 (text font_style and decoration) moved the minor: the 0.50 bit and calls are unchanged.
+        // TextDecorationMirrorsHeader pins 0.51 exactly.
+        Require(NativeAbiContract.ExpectedMinor >= 50, "NativeAbiContract must expect ABI 0.50 or newer.");
         var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
-        Require(minor.Success && int.Parse(minor.Groups[1].Value) == 50, "aether.h must define AETHER_ABI_VERSION_MINOR 50u.");
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) >= 50, "aether.h must define AETHER_ABI_VERSION_MINOR 50u or newer.");
         Require((NativeMethods.AbiCapabilities() & (1UL << 14)) != 0, "Loaded runtime does not advertise the text-edit capability.");
         Require((NativeAbiContract.RequiredCapabilities & (1UL << 14)) == 0, "RequiredCapabilities must not require the opt-in text-edit bit.");
         var edit = Regex.Replace(File.ReadAllText(Path.Combine(HeaderDirectory(), "aether_text_edit.h")), @"/\*.*?\*/", "", RegexOptions.Singleline);   // the layout checks below are comment free
@@ -199,6 +201,27 @@ internal static class NativeAbiDriftTests
             "aether_text_edit_command_t layout drifted from NativeTextEditCommand.");
         Require(Marshal.SizeOf<NativeTextEditCommand>() == 56 && Marshal.SizeOf<NativeTextEditResult>() == 48 && Marshal.SizeOf<NativeTextEditOptions>() == 24 && Marshal.SizeOf<NativeTextEditView>() == 72,
             "NativeTextEdit* structs must match the C layout (command 56, result 48, options 24, view 72).");
+    }
+
+    /// <summary>Render propio T3.5/T3.6 (ABI 0.51): int32 font_style and the 28-byte aether_text_decoration appended to the three text payloads;
+    /// no capability bit, command size stays 200. The managed pipeline ignores the new fields (the engine leaves them zero).</summary>
+    internal static void TextDecorationMirrorsHeader()
+    {
+        var aether = ReadAetherHeader();
+        var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) == 51, "aether.h must define AETHER_ABI_VERSION_MINOR 51u.");
+        Require(NativeAbiContract.ExpectedMinor == 51 && NativeAbiContract.ExpectedVersionText == "0.51.0", "NativeAbiContract must expect ABI 0.51.0.");
+        Require(NativeAbiContract.KnownCapabilities == 0x7FFF, "ABI 0.51 added no capability bit (mask stays 0x7FFF).");
+        var flat = Regex.Replace(aether, @"/\*.*?\*/", "", RegexOptions.Singleline);
+        Require(Regex.IsMatch(flat, @"uint32_t\s+lines;\s*int32_t\s+style;\s*aether_color_rgba\s+color;\s*float\s+thickness;\s*\}\s*aether_text_decoration"),
+            "aether_text_decoration layout drifted (lines, style, color, thickness = 28 bytes).");
+        foreach (var payload in new[] { "draw_text", "draw_text_gradient", "draw_text_shadow" })
+            Require(Regex.IsMatch(flat, @"float\s+letter_spacing;\s*int32_t\s+font_style;\s*aether_text_decoration\s+decoration;\s*\}\s*" + payload + ";"),
+                payload + " must end with letter_spacing, font_style, decoration.");
+        Require(NativePaintCommandLayout.TextFontStyle == NativePaintCommandLayout.TextLetterSpacing + 4 && NativePaintCommandLayout.TextDecoration == 136, "draw_text font_style 132, decoration 136.");
+        Require(NativePaintCommandLayout.TextGradientFontStyle == NativePaintCommandLayout.TextGradientLetterSpacing + 4 && NativePaintCommandLayout.TextGradientDecoration == 148, "draw_text_gradient font_style 144, decoration 148.");
+        Require(NativePaintCommandLayout.TextShadowFontStyle == NativePaintCommandLayout.TextShadowLetterSpacing + 4 && NativePaintCommandLayout.TextShadowDecoration == 156, "draw_text_shadow font_style 152, decoration 156.");
+        Require(NativePaintCommandLayout.TextShadowDecoration + 28 <= NativePaintCommandLayout.MinimumBufferSize && NativeMethods.PaintCommandSize() == 200, "the paint command size stays 200 bytes.");
     }
 
     internal static void EntryPointsAreExportedAndDeclared()

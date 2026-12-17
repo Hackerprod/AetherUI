@@ -71,7 +71,7 @@ template<class Storage> typename Storage::Result rasterize_impl(Storage storage,
  try {
   run.check();if(!outline||!font||phase_x>63||phase_y>63)throw RasterError::invalid_input;
   if(!storage.identity(*outline,*font))throw RasterError::invalid_input;
-  if(font->face_index!=0||storage.face_index(*outline)!=0||font->raster_flags!=q1_unhinted||font->size_26_6<1||font->size_26_6>8192)throw RasterError::unsupported;
+  if(font->face_index!=0||storage.face_index(*outline)!=0||!admitted_raster_flags(font->raster_flags)||font->size_26_6<1||font->size_26_6>8192)throw RasterError::unsupported;
   const auto units=outline->units_per_em();if(units<16||units>16384)throw RasterError::invalid_input;
   const double scale=double(font->size_26_6)/(64*double(units));
   const double advance=double(outline->metrics.advance)*scale,advance64=std::round(double(outline->metrics.advance)*font->size_26_6/units);
@@ -79,7 +79,8 @@ template<class Storage> typename Storage::Result rasterize_impl(Storage storage,
   if(outline->segments.size()>max_segments)throw RasterError::budget_exceeded;
   run.check();auto edges=storage.template vector<Edge>();edges.reserve(std::min(max_segments,outline->segments.size()*2));
   double minx=std::numeric_limits<double>::infinity(),miny=minx,maxx=-minx,maxy=-minx;
-  auto transform=[&](Point p){return Point{(p.x-outline->metrics.pp1)*scale+double(phase_x)/64,-p.y*scale+double(phase_y)/64};};
+  const double skew=(font->raster_flags&q1_synthetic_oblique)?synthetic_oblique_skew:0.0;
+  auto transform=[&](Point p){const double x=skew!=0?p.x-outline->metrics.pp1+skew*p.y:p.x-outline->metrics.pp1;return Point{x*scale+double(phase_x)/64,-p.y*scale+double(phase_y)/64};};
   auto bound=[&](Point p){if(!finite(p))throw RasterError::numeric_failure;minx=std::min(minx,p.x);maxx=std::max(maxx,p.x);miny=std::min(miny,p.y);maxy=std::max(maxy,p.y);};
   auto piece=[&](SegmentKind kind,Point a,Point b,Point c,int sign){run.tick();
    if(++work.generated_pieces>max_segments)throw RasterError::budget_exceeded;
@@ -225,7 +226,7 @@ template<class Storage> typename Storage::Result rasterize_impl(Storage storage,
   }
   const auto expensive_pairs=active_bound?work.active_pairs:scans*s;
   if(work.edge_checks>scans*s||work.root_steps>expensive_pairs*32||work.sort_comparisons>expensive_pairs*4*(log+1)||work.sort_swaps>expensive_pairs*2*(log+1)||work.sweep_operations>expensive_pairs*16||work.sample_tests!=0||work.units>work.reserved)throw RasterError::numeric_failure;
-  run.check();auto mask=storage.mask(std::move(font),outline->glyph_id,q1_unhinted,phase_x,phase_y,width,height,width,left,top,std::move(bytes));
+  const auto flags=font->raster_flags;run.check();auto mask=storage.mask(std::move(font),outline->glyph_id,flags,phase_x,phase_y,width,height,width,left,top,std::move(bytes));
   run.check();return typename Storage::Output{std::move(mask),advance,std::int32_t(advance64)};
  }catch(RasterError e){return e;}catch(const std::bad_alloc&){return RasterError::out_of_memory;}catch(...){return storage.unexpected();}
 }

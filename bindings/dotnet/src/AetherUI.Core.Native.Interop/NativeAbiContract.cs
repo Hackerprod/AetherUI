@@ -6,9 +6,9 @@ namespace AetherUI.Core.Native;
 /// </summary>
 public static class NativeAbiContract
 {
-    public const uint ExpectedMajor = 0, ExpectedMinor = 50, ExpectedPatch = 0;
+    public const uint ExpectedMajor = 0, ExpectedMinor = 51, ExpectedPatch = 0;
     public const uint ExpectedVersion = (ExpectedMajor << 24) | (ExpectedMinor << 16) | ExpectedPatch;
-    public const string ExpectedVersionText = "0.50.0";
+    public const string ExpectedVersionText = "0.51.0";
     public const ulong RequiredCapabilities =
         (1UL << 0) | (1UL << 1) | (1UL << 2) | (1UL << 3) | (1UL << 4) | (1UL << 5) | (1UL << 6);
 
@@ -69,6 +69,11 @@ public static class NativePaintCommandLayout
         TextWeight = 100, TextAlignment = 104, TextColor = 108, TextWrap = 124, TextLetterSpacing = 128;
     public const int TextGradientData = 112, TextGradientOpacity = 136, TextGradientLetterSpacing = 140;
     public const int TextShadowOffsetX = 108, TextShadowColor = 124, TextShadowInset = 140, TextShadowWrap = 144, TextShadowLetterSpacing = 148;
+    // ABI 0.51 (render propio T3.5/T3.6): int32 font_style + aether_text_decoration (28 bytes) after letter_spacing.
+    // The managed decoder does not read them yet; the drift test pins the offsets.
+    public const int TextFontStyle = 132, TextDecoration = 136;
+    public const int TextGradientFontStyle = 144, TextGradientDecoration = 148;
+    public const int TextShadowFontStyle = 152, TextShadowDecoration = 156;
     public const int ClipRect = 8, ClipRadii = 24;
     public const int BorderOuterRect = 8, BorderOuterRadii = 24, BorderInnerRect = 56,
         BorderInnerRadii = 72, BorderSide = 104, BorderStyle = 108, BorderColor = 112;

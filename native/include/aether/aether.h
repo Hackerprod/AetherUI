@@ -27,7 +27,7 @@ extern "C" {
  * ABI 1.0, a major-version change denotes an incompatible ABI.
  */
 #define AETHER_ABI_VERSION_MAJOR 0u
-#define AETHER_ABI_VERSION_MINOR 50u
+#define AETHER_ABI_VERSION_MINOR 51u
 #define AETHER_ABI_VERSION_PATCH 0u
 
 #define AETHER_ABI_VERSION_MAKE(major, minor, patch) \
@@ -150,6 +150,26 @@ typedef struct {
     aether_color_rgba color;
     aether_bool_t     inset;
 } aether_shadow;
+
+/* ABI 0.51: decoracion de texto de un DRAW_TEXT / DRAW_TEXT_GRADIENT / DRAW_TEXT_SHADOW
+   (CSS text-decoration-line, -style, -color y -thickness). Todo a cero = sin decoracion,
+   que es lo que pintaba cualquier lista anterior a 0.51. Las lineas se pintan con las
+   metricas de la fuente (post y OS/2) en la posicion de la linea base del texto. */
+#define AETHER_TEXT_DECORATION_UNDERLINE    UINT32_C(1)
+#define AETHER_TEXT_DECORATION_OVERLINE     UINT32_C(2)
+#define AETHER_TEXT_DECORATION_LINE_THROUGH UINT32_C(4)
+#define AETHER_TEXT_DECORATION_STYLE_SOLID  0
+#define AETHER_TEXT_DECORATION_STYLE_DOUBLE 1
+#define AETHER_TEXT_DECORATION_STYLE_DOTTED 2
+#define AETHER_TEXT_DECORATION_STYLE_DASHED 3
+#define AETHER_TEXT_DECORATION_STYLE_WAVY   4
+typedef struct {
+    uint32_t          lines;     /* AETHER_TEXT_DECORATION_* combinados; 0 = ninguna */
+    int32_t           style;     /* AETHER_TEXT_DECORATION_STYLE_* */
+    aether_color_rgba color;     /* a == 0: el color del texto (currentcolor). Para una
+                                    decoracion transparente, deja lines a 0. */
+    float             thickness; /* px; 0 o negativo = el grosor que da la fuente (auto/from-font) */
+} aether_text_decoration;
 
 typedef struct {
     aether_shadow* items;
@@ -1001,9 +1021,12 @@ typedef struct {
            They differ for clipped/repeated CSS gradient tiles. */
         struct { aether_rectf rect; aether_corner_radii radii; aether_rectf gradient_rect; aether_linear_gradient gradient; float opacity; } fill_rounded_rect_gradient;
         struct { aether_rectf rect; aether_corner_radii radii; float stroke_width; aether_color_rgba color; } stroke_rounded_rect;
-        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_color_rgba color; aether_bool_t wrap; float letter_spacing; /* ABI 0.46, px, added after every cluster */ } draw_text;
-        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_linear_gradient gradient; float opacity; float letter_spacing; /* ABI 0.46 */ } draw_text_gradient;
-        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_shadow shadow; aether_bool_t wrap; float letter_spacing; /* ABI 0.46 */ } draw_text_shadow;
+        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_color_rgba color; aether_bool_t wrap; float letter_spacing; /* ABI 0.46, px, added after every cluster */
+                 int32_t font_style; /* ABI 0.51, AETHER_FONT_FACE_STYLE_*; 0 = normal */ aether_text_decoration decoration; /* ABI 0.51 */ } draw_text;
+        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_linear_gradient gradient; float opacity; float letter_spacing; /* ABI 0.46 */
+                 int32_t font_style; aether_text_decoration decoration; /* ABI 0.51, como draw_text */ } draw_text_gradient;
+        struct { char* text; aether_rectf rect; char font_family[64]; float font_size; int32_t font_weight; int32_t text_align; aether_shadow shadow; aether_bool_t wrap; float letter_spacing; /* ABI 0.46 */
+                 int32_t font_style; aether_text_decoration decoration; /* ABI 0.51: la sombra se pinta con la misma forma y decoracion que su texto, en el color de la sombra */ } draw_text_shadow;
         struct { aether_rectf rect; aether_corner_radii radii; } push_clip;
         struct { aether_rectf outer_rect; aether_corner_radii outer_radii;
                  aether_rectf inner_rect; aether_corner_radii inner_radii;

@@ -25,9 +25,16 @@ extern "C" {
  *
  * Alcance actual, a proposito pequeno y honesto:
  *   - Fuentes TrueType con contornos glyf (.ttf). Sin CFF/OTF, sin colecciones.
- *   - Texto LTR, un glifo por punto de codigo. Sin kerning, ligaduras ni bidi.
- *   - Fallback por glifo entre las fuentes registradas, en orden de registro.
- *   - Sin cursiva: el display list no transporta font-style.
+ *   - Texto LTR, un glifo por punto de codigo. Sin ligaduras ni bidi. Kerning
+ *     (kern y GPOS pares) opcional, apagado por defecto.
+ *   - Reserva por caracter: resto de la lista CSS, cadena del anfitrion y, al
+ *     final, todas las caras en orden de registro.
+ *   - Cursiva y oblicua (ABI 0.51): el comando trae font_style; la cara se
+ *     elige con el algoritmo de CSS Fonts 4 y, si la familia no tiene ninguna,
+ *     se sintetiza una oblicua de 14 grados. La medida del layout sigue siendo
+ *     la de estilo normal (aether_computed_style_t no trae font-style).
+ *   - Decoraciones (ABI 0.51): subrayado, linea superior y tachado, solidos,
+ *     dobles, punteados o discontinuos. Ondulado se rechaza.
  *   - El motor ya parte las lineas: cada DRAW_TEXT es una sola linea.
  *
  * Hilo: un host pertenece al hilo que lo crea. Medir y pintar mutan caches
@@ -45,6 +52,23 @@ AETHER_API aether_status_t aether_text_host_destroy(aether_text_host_t host);
  * AETHER_ERROR_UNSUPPORTED: la fuente no es TrueType/glyf valida para el decodificador. */
 AETHER_API aether_status_t aether_text_host_add_font(aether_text_host_t host,
     const char* family, int32_t weight, const uint8_t* bytes, size_t size);
+/* ABI 0.51. Como aether_text_host_add_font, con el estilo CSS de la cara:
+ * -1 = el que declara la propia fuente (OS/2 fsSelection y head.macStyle),
+ * o AETHER_FONT_FACE_STYLE_NORMAL / _ITALIC / _OBLIQUE para fijarlo (como el
+ * descriptor font-style de @font-face). Otro valor: AETHER_ERROR_INVALID_ARGUMENT.
+ * aether_text_host_add_font equivale a style = -1. */
+AETHER_API aether_status_t aether_text_host_add_font_ex(aether_text_host_t host,
+    const char* family, int32_t weight, int32_t style, const uint8_t* bytes, size_t size);
+/* ABI 0.51. Activa o apaga el kerning de las tablas kern y GPOS (pares) al
+ * medir y al pintar. Apagado por defecto, para que medir y pintar den lo mismo
+ * que antes de 0.51. Vacia las lineas ya colocadas. */
+AETHER_API aether_status_t aether_text_host_set_kerning(aether_text_host_t host, aether_bool_t enabled);
+/* ABI 0.51. Cadena de reserva del anfitrion: familias (o alias) que se prueban,
+ * en este orden, para un caracter que no tiene ninguna familia de la lista CSS.
+ * Sustituye la cadena anterior; count = 0 la vacia. Las familias que no esten
+ * registradas se ignoran al buscar. */
+AETHER_API aether_status_t aether_text_host_set_fallback_families(aether_text_host_t host,
+    const char* const* families, size_t count);
 /* Hace que `alias` (por ejemplo "sans-serif", "system-ui", "Segoe UI") resuelva
  * a una familia ya registrada. */
 AETHER_API aether_status_t aether_text_host_add_alias(aether_text_host_t host,
@@ -82,6 +106,7 @@ typedef enum aether_surface_render_reason_e {
     AETHER_RENDER_REASON_TEXT_INVALID_UTF8 = 11,
     AETHER_RENDER_REASON_TEXT_GRADIENT = 12,     /* DRAW_TEXT_GRADIENT */
     AETHER_RENDER_REASON_TEXT_SHADOW_BLUR = 13,  /* sombra de texto con desenfoque, extension o inset */
+    AETHER_RENDER_REASON_TEXT_DECORATION = 14,   /* ABI 0.51: decoracion ondulada (diagnostico: recta) */
     AETHER_RENDER_REASON_NONUNIFORM_RADII = 20,  /* radios distintos por esquina o elipticos */
     AETHER_RENDER_REASON_BORDER_ROUNDED = 21,    /* lados de borde con radio que no forman un trazo uniforme */
     AETHER_RENDER_REASON_BORDER_STYLE = 22,      /* estilo distinto de solid y dashed */
@@ -141,7 +166,8 @@ typedef struct aether_surface_render_report_s {
  * uniformes -> radio minimo; borde con radio -> trazo uniforme o lados rectos;
  * sombra de caja con radio -> rectangular; rotaciones, sesgos y escalas distintas
  * por eje -> escala uniforme de igual area, sin girar; recorte redondeado no
- * admitido -> rectangular; texto con gradiente -> color medio. Omisiones: sombra
+ * admitido -> rectangular; texto con gradiente -> color medio; decoracion
+ * ondulada -> recta. Omisiones: sombra
  * de texto con desenfoque, imagenes de fondo, backdrop-filter y barra de scroll. */
 #define AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE UINT32_C(1)
 

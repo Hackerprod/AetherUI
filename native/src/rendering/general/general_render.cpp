@@ -26,6 +26,8 @@ struct Work {
  std::vector<std::int32_t> tag;           // aether_paint_command_tag_t de origen
  std::vector<float> spacing;              // letter-spacing (solo texto)
  Report* report{};
+ // Primer texto cuya decoracion pasaria del limite de rellenos (indice publico y etiqueta).
+ std::optional<std::pair<std::int32_t,std::int32_t>> decoration_limit;
  bool diagnostic{};
  // Reserva las cuatro columnas a la vez: crecer origin/tag/spacing de uno en
  // uno costaba unas 60 reservas por cuadro en `interfaz` (T2.3).
@@ -173,12 +175,30 @@ std::optional<p::Error> capture(aether_display_list_t list,Work& w) {
    std::string text(d.text,length);
    // Diagnostico: bytes sueltos se pintan como U+FFFD en vez de perder la linea.
    if(w.diagnostic&&sanitize_utf8(text))approximated=Reason::text_invalid_utf8;
+   // ABI 0.51: font-style y decoracion, al final de las tres estructuras.
+   const auto [font_style,decoration]=c.tag==AETHER_PAINT_DRAW_TEXT?std::pair{d.font_style,d.decoration}:
+    c.tag==AETHER_PAINT_DRAW_TEXT_SHADOW?std::pair{c.data.draw_text_shadow.font_style,c.data.draw_text_shadow.decoration}:
+    std::pair{c.data.draw_text_gradient.font_style,c.data.draw_text_gradient.decoration};
+   const auto unit=[](float v){return std::isfinite(v)&&v>=0&&v<=1;};
+   const auto& dc=decoration.color;
+   if(font_style<0||font_style>2||(decoration.lines&~UINT32_C(7))||decoration.style<0||decoration.style>4||
+      !unit(dc.r)||!unit(dc.g)||!unit(dc.b)||!unit(dc.a)) {
+    if(!w.diagnostic)return fail(ErrorCode::INVALID_PAYLOAD,i);
+    w.dropped(index,tag,Reason::invalid_payload);continue;
+   }
+   aether_text_decoration deco=decoration;
+   if(!std::isfinite(deco.thickness)||deco.thickness<0)deco.thickness=0;
+   if(deco.lines&&deco.style==AETHER_TEXT_DECORATION_STYLE_WAVY) {
+    // La linea ondulada necesita un trazo curvo que el rasterizador no tiene.
+    if(!w.diagnostic)return fail(ErrorCode::UNSUPPORTED_TAG,i,Reason::text_decoration);
+    deco.style=AETHER_TEXT_DECORATION_STYLE_SOLID;approximated=Reason::text_decoration;
+   }
    if(c.tag==AETHER_PAINT_DRAW_TEXT) {
     spacing=d.letter_spacing;
-    made=p::Text{std::move(text),d.rect,std::move(family),d.font_size,d.font_weight,d.text_align,d.color,d.wrap?AETHER_TRUE:AETHER_FALSE,std::nullopt};
+    made=p::Text{std::move(text),d.rect,std::move(family),d.font_size,d.font_weight,d.text_align,d.color,d.wrap?AETHER_TRUE:AETHER_FALSE,std::nullopt,font_style,deco};
    } else if(c.tag==AETHER_PAINT_DRAW_TEXT_SHADOW) {
     const auto& s=c.data.draw_text_shadow;spacing=s.letter_spacing;
-    made=p::TextShadow{std::move(text),s.rect,std::move(family),s.font_size,s.font_weight,s.text_align,s.shadow,s.wrap?AETHER_TRUE:AETHER_FALSE,std::nullopt};
+    made=p::TextShadow{std::move(text),s.rect,std::move(family),s.font_size,s.font_weight,s.text_align,s.shadow,s.wrap?AETHER_TRUE:AETHER_FALSE,std::nullopt,font_style,deco};
    } else {
     if(!w.diagnostic)return fail(ErrorCode::UNSUPPORTED_TAG,i,Reason::text_gradient);
     // Texto con gradiente -> color medio de las paradas (aproximacion declarada).
@@ -190,7 +210,7 @@ std::optional<p::Error> capture(aether_display_list_t list,Work& w) {
     else {w.dropped(index,tag,Reason::text_gradient);continue;}
     const auto unit=[](float v){return std::isfinite(v)?std::clamp(v,0.f,1.f):0.f;};
     mean={unit(mean.r),unit(mean.g),unit(mean.b),unit(mean.a)};
-    made=p::Text{std::move(text),g.rect,std::move(family),g.font_size,g.font_weight,g.text_align,mean,AETHER_FALSE,std::nullopt};
+    made=p::Text{std::move(text),g.rect,std::move(family),g.font_size,g.font_weight,g.text_align,mean,AETHER_FALSE,std::nullopt,font_style,deco};
     approximated=Reason::text_gradient;
    }
    break;
@@ -382,8 +402,8 @@ void flatten(Work& w,float device_scale) {
   else if(auto* clip=std::get_if<p::PushClip>(&command)){clip->rect=scaled(clip->rect,k);clip->radii=scaled(clip->radii,k);}
   else if(auto* shadow=std::get_if<p::BoxShadow>(&command)){shadow->rect=scaled(shadow->rect,k);shadow->radii=scaled(shadow->radii,k);scale_shadow(shadow->shadow,k);}
   else if(auto* border=std::get_if<p::BorderGroup>(&command)){border->outer=scaled(border->outer,k);border->inner=scaled(border->inner,k);border->outer_radii=scaled(border->outer_radii,k);border->inner_radii=scaled(border->inner_radii,k);}
-  else if(auto* text=std::get_if<p::Text>(&command)){text->rect=scaled(text->rect,k);text->font_size=float(text->font_size*k.s);w.spacing[i]=float(w.spacing[i]*k.s);}
-  else if(auto* text_shadow=std::get_if<p::TextShadow>(&command)){text_shadow->rect=scaled(text_shadow->rect,k);text_shadow->font_size=float(text_shadow->font_size*k.s);scale_shadow(text_shadow->shadow,k);w.spacing[i]=float(w.spacing[i]*k.s);}
+  else if(auto* text=std::get_if<p::Text>(&command)){text->rect=scaled(text->rect,k);text->font_size=float(text->font_size*k.s);text->decoration.thickness=float(text->decoration.thickness*k.s);w.spacing[i]=float(w.spacing[i]*k.s);}
+  else if(auto* text_shadow=std::get_if<p::TextShadow>(&command)){text_shadow->rect=scaled(text_shadow->rect,k);text_shadow->font_size=float(text_shadow->font_size*k.s);text_shadow->decoration.thickness=float(text_shadow->decoration.thickness*k.s);scale_shadow(text_shadow->shadow,k);w.spacing[i]=float(w.spacing[i]*k.s);}
   else if(auto* image=std::get_if<p::Image>(&command)){image->destination=scaled(image->destination,k);}
  }
 }
@@ -473,7 +493,7 @@ struct Displacement {
  double y()const noexcept{return ty+sy;}
 };
 struct Placed { std::shared_ptr<const text::ShapedRun> run; float baseline{}; };
-struct TextInput { const std::string* text; p::Rect rect; const std::string* family; float font_size; std::int32_t weight,align; float spacing; double extra_x,extra_y; };
+struct TextInput { const std::string* text; p::Rect rect; const std::string* family; float font_size; std::int32_t weight,align; float spacing; double extra_x,extra_y; std::int32_t style{}; };
 // Convierte una linea en uno o mas runs (uno por cara) ya colocados en la
 // rejilla de dispositivo: linea base en pixel entero, pluma en cuartos de pixel.
 // Memoria de trabajo de `place` que se conserva entre lineas del mismo cuadro,
@@ -484,15 +504,15 @@ struct PlaceScratch {
  std::vector<std::int64_t> at;
 };
 bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& size_26_6,
-           std::vector<Placed>& out,PointerSet& seen,
+           TextHost::LineGeometry& geometry,std::vector<Placed>& out,PointerSet& seen,
            std::vector<std::shared_ptr<const text::GlyphMaskA8>>& masks,Report& report,PlaceScratch& scratch,
            std::vector<std::shared_ptr<const text::GlyphMaskA8>>* line_masks=nullptr) {
  if(!std::isfinite(in.font_size)||in.font_size<=0||in.font_size>4096)return false;
  size_26_6=std::int32_t(std::clamp<long>(std::lround(double(in.font_size)*64),1,4096L*64));
  const double size=double(size_26_6)/64;
- auto* primary=host.select(*in.family,in.weight);
+ auto* primary=host.select(*in.family,in.weight,in.style);
  if(!primary)return false;
- auto line=host.shape(*in.text,*primary,size,*in.family);
+ auto line=host.shape(*in.text,*primary,size,*in.family,in.style);
  report.missing_glyphs+=line.missing;
  const double spacing=std::isfinite(in.spacing)?double(in.spacing):0;
  const double width=line.width+spacing*double(line.glyphs.size());
@@ -507,6 +527,9 @@ bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& 
  // Destino en 26.6: X en cuartos de pixel, linea base en pixel entero.
  const std::int64_t origin_x=std::llround((start+dx+in.extra_x)*4)*16;
  const std::int64_t baseline_y=std::llround(double(in.rect.y)+dy+in.extra_y+relative)*64;
+ // Geometria para las decoraciones (T3.5), en pixeles de dispositivo.
+ geometry.x=start+dx+in.extra_x;geometry.width=width;geometry.baseline=double(baseline_y/64);
+ geometry.decoration=TextHost::decoration_metrics(*primary,size);
  // Lo que el kernel calculara como origen del run (rejilla 1/64 mas cercana).
  const float run_baseline=float(std::clamp(relative,0.0,65536.0));
  const float absolute=in.rect.y+run_baseline;
@@ -559,7 +582,52 @@ void line_key(std::string& key,const TextInput& in,double dx,double dy) {
  key.append(*in.text);key.push_back('\0');key.append(*in.family);key.push_back('\0');
  const auto raw=[&](const auto& v){key.append(reinterpret_cast<const char*>(&v),sizeof(v));};
  raw(in.rect.x);raw(in.rect.y);raw(in.rect.width);raw(in.rect.height);
- raw(in.font_size);raw(in.weight);raw(in.align);raw(in.spacing);raw(in.extra_x);raw(in.extra_y);raw(dx);raw(dy);
+ raw(in.font_size);raw(in.weight);raw(in.align);raw(in.spacing);raw(in.extra_x);raw(in.extra_y);raw(dx);raw(dy);raw(in.style);
+}
+// Lineas de decoracion de una linea de texto ya colocada (T3.5) como rellenos
+// rectangulares, en el espacio del contenido (el kernel les suma el mismo
+// desplazamiento que al texto). Grosor y posicion se ajustan a pixel entero de
+// dispositivo, como hacen Chrome y DirectWrite para que la linea salga nitida:
+// grosor = max(1, round(grosor)), y el borde superior se redondea; el tachado
+// conserva su centro. `over` = false pinta subrayado y linea superior, true el
+// tachado. Devuelve false si el patron necesitaria demasiados rellenos.
+inline constexpr std::size_t max_decoration_pieces=4096;
+bool decorate(Work& out,const aether_text_decoration& d,p::Color color,const TextHost::LineGeometry& g,
+              double dx,double dy,std::int32_t origin,std::int32_t tag,bool over) {
+ const double x0=std::round(g.x),x1=std::round(g.x+std::max(0.0,g.width));
+ if(!(x1>x0)||!std::isfinite(g.baseline))return true;
+ std::vector<p::Rect> pieces;std::vector<bool> round_dot;
+ const auto line=[&](const text::truetype::DecorationLine& m,int which) {
+  const double font=std::max(m.thickness,0.0);
+  const double t=std::max(1.0,std::round(d.thickness>0?double(d.thickness):font));
+  double top=std::round(g.baseline+m.offset+(which==2?(font-t)/2:0.0));
+  std::vector<double> tops{top};
+  if(d.style==AETHER_TEXT_DECORATION_STYLE_DOUBLE) {
+   // Dos lineas del grosor pedido con un hueco igual: la segunda se aleja del
+   // texto (abajo el subrayado, arriba la linea superior); el tachado se reparte.
+   if(which==0)tops={top,top+2*t}; else if(which==1)tops={top,top-2*t}; else tops={top-t,top+t};
+  }
+  for(const double y:tops) {
+   if(d.style==AETHER_TEXT_DECORATION_STYLE_DOTTED||d.style==AETHER_TEXT_DECORATION_STYLE_DASHED) {
+    // Punteado: puntos de diametro t cada 2t (redondos desde 3 px). Discontinuo:
+    // trazos de 3t con huecos de 3t, el patron de los bordes dashed.
+    const bool dot=d.style==AETHER_TEXT_DECORATION_STYLE_DOTTED;
+    const double on=dot?t:3*t,pitch=dot?2*t:6*t;
+    for(double x=x0;x<x1;x+=pitch) {
+     if(pieces.size()>=max_decoration_pieces)return false;
+     pieces.push_back({float(x-dx),float(y-dy),float(std::min(on,x1-x)),float(t)});round_dot.push_back(dot&&t>=3&&x+on<=x1);
+    }
+   } else {pieces.push_back({float(x0-dx),float(y-dy),float(x1-x0),float(t)});round_dot.push_back(false);}
+  }
+  return true;
+ };
+ if(!over) {
+  if((d.lines&AETHER_TEXT_DECORATION_UNDERLINE)&&!line(g.decoration.underline,0))return false;
+  if((d.lines&AETHER_TEXT_DECORATION_OVERLINE)&&!line(g.decoration.overline,1))return false;
+ } else if((d.lines&AETHER_TEXT_DECORATION_LINE_THROUGH)&&!line(g.decoration.line_through,2))return false;
+ for(std::size_t k=0;k<pieces.size();++k)
+  out.push(p::Fill{pieces[k],all(round_dot[k]?pieces[k].height/2:0.f),color},origin,tag);
+ return true;
 }
 // Sustituye cada Text / TextShadow por sus runs resueltos. Devuelve las mascaras.
 std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextHost* host) {
@@ -579,10 +647,10 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
   const auto* t=std::get_if<p::Text>(&command);
   const auto* sh=std::get_if<p::TextShadow>(&command);
   if(!t&&!sh){next.push(std::move(command),w.origin[i],w.tag[i]);continue;}
-  placed.clear();std::int32_t size_26_6=0;bool ok=false;
+  placed.clear();std::int32_t size_26_6=0;bool ok=false;TextHost::LineGeometry geometry{};
   if(host&&!host->empty()) {
-   const TextInput input=t?TextInput{&t->text,t->rect,&t->font_family,t->font_size,t->font_weight,t->text_align,w.spacing[i],0,0}
-                          :TextInput{&sh->text,sh->rect,&sh->font_family,sh->font_size,sh->font_weight,sh->text_align,w.spacing[i],0,0};
+   const TextInput input=t?TextInput{&t->text,t->rect,&t->font_family,t->font_size,t->font_weight,t->text_align,w.spacing[i],0,0,t->font_style}
+                          :TextInput{&sh->text,sh->rect,&sh->font_family,sh->font_size,sh->font_weight,sh->text_align,w.spacing[i],0,0,sh->font_style};
    // La sombra desplaza el origen dentro del kernel; el destino ya lo incluye.
    TextInput shifted=input;
    if(sh){shifted.extra_x=double(sh->shadow.offset_x);shifted.extra_y=double(sh->shadow.offset_y);}
@@ -592,11 +660,11 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
    if(const auto* kept=host->find_line(key)) {
     for(const auto& r:kept->runs)placed.push_back({r.first,r.second});
     for(const auto& m:kept->masks)if(seen.insert(m.get()))masks.push_back(m);
-    size_26_6=kept->size_26_6;w.report->glyphs+=kept->glyphs;w.report->missing_glyphs+=kept->missing;ok=true;
+    size_26_6=kept->size_26_6;geometry=kept->geometry;w.report->glyphs+=kept->glyphs;w.report->missing_glyphs+=kept->missing;ok=true;
    } else {
     const auto glyphs_before=w.report->glyphs,missing_before=w.report->missing_glyphs;
     line_masks.clear();
-    ok=place(*host,shifted,displacement.x(),displacement.y(),size_26_6,placed,seen,masks,*w.report,scratch,&line_masks);
+    ok=place(*host,shifted,displacement.x(),displacement.y(),size_26_6,geometry,placed,seen,masks,*w.report,scratch,&line_masks);
     if(ok) {
      TextHost::PlacedLine line;
      line.runs.reserve(placed.size());
@@ -604,7 +672,7 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
      std::sort(line_masks.begin(),line_masks.end());
      line_masks.erase(std::unique(line_masks.begin(),line_masks.end()),line_masks.end());
      line.masks=line_masks;
-     line.size_26_6=size_26_6;line.glyphs=w.report->glyphs-glyphs_before;line.missing=w.report->missing_glyphs-missing_before;
+     line.size_26_6=size_26_6;line.geometry=geometry;line.glyphs=w.report->glyphs-glyphs_before;line.missing=w.report->missing_glyphs-missing_before;
      host->keep_line(key,std::move(line));
     }
    }
@@ -616,10 +684,24 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
    continue;
   }
   ++w.report->text_commands;
+  // Subrayado y linea superior debajo del texto; tachado encima (CSS Text
+  // Decoration 3, orden de pintado). La sombra lleva las mismas lineas en su color.
+  const auto& decoration=t?t->decoration:sh->decoration;
+  const p::Color line_color=decoration.color.a>0?decoration.color:t?t->color:sh->shadow.color;
+  bool decoration_failed=false;
+  const auto too_many=[&]{
+   if(decoration_failed)return;
+   decoration_failed=true;
+   // Diagnostico: el texto se pinta y la decoracion que no cabe se omite.
+   if(w.diagnostic){++w.report->degraded;w.note(w.origin[i],w.tag[i],Reason::limit,Action::approximated);}
+   else if(!w.decoration_limit)w.decoration_limit.emplace(w.origin[i],w.tag[i]);
+  };
+  if(decoration.lines&&!decorate(next,decoration,line_color,geometry,displacement.x(),displacement.y(),w.origin[i],w.tag[i],false))too_many();
   for(auto& run:placed) {
    if(t){auto copy=*t;copy.font_size=float(size_26_6)/64.f;copy.wrap=AETHER_FALSE;copy.native=p::NativeText{std::move(run.run),run.baseline};next.push(std::move(copy),w.origin[i],w.tag[i]);}
    else {auto copy=*sh;copy.font_size=float(size_26_6)/64.f;copy.wrap=AETHER_FALSE;copy.native=p::NativeText{std::move(run.run),run.baseline};next.push(std::move(copy),w.origin[i],w.tag[i]);}
   }
+  if(decoration.lines&&!decorate(next,decoration,line_color,geometry,displacement.x(),displacement.y(),w.origin[i],w.tag[i],true))too_many();
  }
  w.commands=std::move(next.commands);w.origin=std::move(next.origin);w.tag=std::move(next.tag);w.spacing=std::move(next.spacing);
  return masks;
@@ -833,6 +915,12 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
   flatten(work,device_scale);
   normalize(work);
   auto masks=resolve_text(work,host);
+  if(work.decoration_limit) {
+   const auto [index,tag]=*work.decoration_limit;
+   work.rejected(index,tag,Reason::limit);
+   if(cache)cache->drop();
+   return {p::Error{ErrorCode::LIMIT_EXCEEDED,std::size_t(index),int(tag)}};
+  }
   // T2.5: el cuadro nuevo lleva identidad desde su primer render, para que el
   // nucleo guarde su plan, y el guardado en la cache sigue vivo durante el
   // render: su plan sirve para comparar y repintar solo lo que cambia.

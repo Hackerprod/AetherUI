@@ -31,6 +31,19 @@ _Static_assert(offsetof(aether_paint_command_t,data.draw_text_shadow.letter_spac
 _Static_assert(_Alignof(aether_computed_style_t)==8,"flat style alignment baseline");
 _Static_assert(sizeof(aether_css_length)==28,"flat length size baseline");
 _Static_assert(_Alignof(aether_css_length)==4,"flat length alignment baseline");
+/* ABI 0.51 (T3.5, T3.6): font_style y aether_text_decoration al final de los tres
+   payloads de texto, despues de letter_spacing. El comando sigue en 200 bytes
+   (lo fija draw_background_image) y ningun campo anterior se mueve. */
+_Static_assert(sizeof(aether_text_decoration)==28,"text decoration size");
+_Static_assert(offsetof(aether_text_decoration,color)==8&&offsetof(aether_text_decoration,thickness)==24,"text decoration layout");
+_Static_assert(offsetof(aether_paint_command_t,data.draw_text.font_style)==132,"text font-style offset");
+_Static_assert(offsetof(aether_paint_command_t,data.draw_text.decoration)==136,"text decoration offset");
+_Static_assert(offsetof(aether_paint_command_t,data.draw_text_gradient.font_style)==144,"text gradient font-style offset");
+_Static_assert(offsetof(aether_paint_command_t,data.draw_text_gradient.decoration)==148,"text gradient decoration offset");
+_Static_assert(offsetof(aether_paint_command_t,data.draw_text_shadow.font_style)==152,"text shadow font-style offset");
+_Static_assert(offsetof(aether_paint_command_t,data.draw_text_shadow.decoration)==156,"text shadow decoration offset");
+_Static_assert(AETHER_TEXT_DECORATION_UNDERLINE==1&&AETHER_TEXT_DECORATION_OVERLINE==2&&AETHER_TEXT_DECORATION_LINE_THROUGH==4,"decoration lines");
+_Static_assert(AETHER_TEXT_DECORATION_STYLE_SOLID==0&&AETHER_TEXT_DECORATION_STYLE_WAVY==4,"decoration styles");
 _Static_assert(sizeof(aether_paint_command_t)==200,"paint size baseline");
 _Static_assert(offsetof(aether_computed_style_t,gap)==64,"gap offset baseline");
 _Static_assert(offsetof(aether_computed_style_t,width)==184,"width offset baseline");

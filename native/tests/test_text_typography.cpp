@@ -304,6 +304,75 @@ int main(int argc,char** argv) {
   }
  }
 
+
+ // T3.6: estilo de la cara, emparejamiento de CSS Fonts 4 y cursiva sintetica.
+ {
+  const auto typo400i=slurp(dir+"/aethertypo-400i.ttf");
+  CHECK(!typo400i.empty());
+  TextHost h;
+  CHECK(h.add_font("AetherTypo",400,typo400)==TextHost::AddStatus::ok);
+  CHECK(h.add_font("AetherTypo",400,typo400i)==TextHost::AddStatus::ok); // estilo leido de OS/2
+  CHECK(h.add_font("AetherTypo",700,typo700)==TextHost::AddStatus::ok);
+  CHECK(h.add_font("AetherTypo",400,typo400,3)==TextHost::AddStatus::invalid);
+  auto* up=h.select("AetherTypo",400,0);auto* it=h.select("AetherTypo",400,1);auto* ob=h.select("AetherTypo",400,2);
+  CHECK(up&&it&&up->style==0&&it->style==1&&!it->synthetic_oblique);
+  CHECK(ob==it); // oblique pide oblique, luego italic, luego normal
+  // Negrita cursiva: la familia no tiene cursiva 700, pero el estilo va antes
+  // que el peso, asi que gana la cursiva 400 y no se sintetiza nada.
+  auto* bi=h.select("AetherTypo",700,1);
+  CHECK(bi==it);
+  // Normal sigue eligiendo la cara recta aunque la cursiva se registrara despues.
+  CHECK(h.select("AetherTypo",700,0)&&h.select("AetherTypo",700,0)->weight==700&&h.select("AetherTypo",700,0)->style==0);
+  // El anfitrion puede fijar el estilo (descriptor font-style de @font-face).
+  TextHost forced;
+  CHECK(forced.add_font("Forced",400,typo400i,0)==TextHost::AddStatus::ok);
+  CHECK(forced.select("Forced",400,0)&&forced.select("Forced",400,0)->style==0);
+  // Sin cursiva en la familia: oblicua sintetica de la cara normal elegida,
+  // siempre el mismo objeto, con las mismas metricas y avances.
+  TextHost syn;
+  CHECK(syn.add_font("AetherTypo",400,typo400)==TextHost::AddStatus::ok);
+  auto* base=syn.select("AetherTypo",400,0);
+  auto* fake=syn.select("AetherTypo",400,1);
+  CHECK(base&&fake&&fake!=base&&fake->synthetic_oblique&&fake->style==2&&fake->weight==400);
+  CHECK(syn.select("AetherTypo",400,2)==fake&&syn.select("AetherTypo",400,1)==fake);
+  if(base&&fake) {
+   const auto a=syn.shape("AVTo",*base,20.0),b=syn.shape("AVTo",*fake,20.0);
+   NEAR(a.width,b.width);
+   const auto ib=syn.instance(*base,20*64),ifk=syn.instance(*fake,20*64);
+   CHECK(ib&&ifk&&ib->raster_flags==tt::q1_unhinted&&ifk->raster_flags==(tt::q1_unhinted|tt::q1_synthetic_oblique));
+   // El glifo 'T' (barra arriba, fuste centrado) se inclina a la derecha: la
+   // tinta de la fila de arriba se desplaza unos h*tan(14) px; la de abajo apenas.
+   const auto mt=syn.mask(*base,ib,4,0),ms=syn.mask(*fake,ifk,4,0);
+   CHECK(mt&&ms&&ms->flags==ifk->raster_flags);
+   if(mt&&ms) {
+    const auto centre=[](const auto& m,std::uint32_t row){double s=0,w=0;for(std::uint32_t x=0;x<m->width;++x){const double v=m->bytes[row*m->stride+x];s+=v*(x+0.5+m->bearing_left);w+=v;}return w>0?s/w:0.0;};
+    CHECK(mt->height==ms->height&&mt->bearing_top==ms->bearing_top);
+    const double top_shift=centre(ms,0)-centre(mt,0),bottom_shift=centre(ms,ms->height-1)-centre(mt,mt->height-1);
+    const double expected=double(ms->height)*tt::synthetic_oblique_skew;
+    CHECK(top_shift>bottom_shift+expected*0.6&&top_shift<bottom_shift+expected*1.4);
+   }
+   // Un texto con cursiva pedida y un caracter que la familia no tiene: la
+   // reserva tambien se sintetiza.
+   CHECK(syn.add_font("AetherFallback",400,fallback)==TextHost::AddStatus::ok);
+   const auto l=syn.shape("A\xCE\x91",*fake,20.0,"AetherTypo, AetherFallback",1);
+   CHECK(l.glyphs.size()==2&&l.missing==0&&l.glyphs[1].face&&l.glyphs[1].face->synthetic_oblique&&l.glyphs[1].face->family=="aetherfallback");
+   // Las caras sinteticas entran en el desalojo de caches como las demas.
+   syn.set_cache_limits(1,1);
+   for(int size=8;size<40;++size){auto i2=syn.instance(*fake,size*64);if(i2)syn.mask(*fake,i2,2,0);syn.trim_caches();}
+   CHECK(syn.cached_instances()<=2&&syn.evictions()>0);
+  }
+  // Pesos de CSS Fonts 4, 5.2: las mismas bytes con cinco pesos declarados.
+  TextHost w;
+  for(int weight:{300,400,600,700,900})CHECK(w.add_font("Pesos",weight,dejavu)==TextHost::AddStatus::ok);
+  const auto pick=[&](int wanted){auto* f=w.select("Pesos",wanted,0);return f?f->weight:-1;};
+  CHECK(pick(400)==400);CHECK(pick(450)==400);CHECK(pick(500)==400);CHECK(pick(550)==600);
+  CHECK(pick(350)==300);CHECK(pick(200)==300);CHECK(pick(800)==900);CHECK(pick(650)==700);CHECK(pick(1000)==900);
+  TextHost w2;
+  for(int weight:{300,500,800})CHECK(w2.add_font("P",weight,dejavu)==TextHost::AddStatus::ok);
+  const auto pick2=[&](int wanted){auto* f=w2.select("P",wanted,0);return f?f->weight:-1;};
+  CHECK(pick2(400)==500);CHECK(pick2(450)==500);CHECK(pick2(600)==800);CHECK(pick2(350)==300);CHECK(pick2(100)==300);
+ }
+
  std::printf("text-typography: %d/%d comprobaciones\n",checks-failures,checks);
  if(failures){std::fprintf(stderr,"text-typography: %d fallos\n",failures);return 1;}
  std::printf("text-typography: OK\n");

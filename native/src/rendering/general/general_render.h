@@ -17,7 +17,7 @@ inline constexpr std::uint32_t reference_flag = 2u;
 // (diagnostico). Los valores son ABI: coinciden con aether_surface_render_reason_t.
 enum class Reason : std::uint32_t {
  none=0, other=1, invalid_payload=2, limit=3, geometry_range=4,
- text_not_resolved=10, text_invalid_utf8=11, text_gradient=12, text_shadow_blur=13,
+ text_not_resolved=10, text_invalid_utf8=11, text_gradient=12, text_shadow_blur=13, text_decoration=14,
  nonuniform_radii=20, border_rounded=21, border_style=22, stroke_degenerate=23, rounded_clip=24,
  box_shadow_inset=30, box_shadow_rounded=31, box_shadow_range=32,
  gradient_stops=40, transform=50,

@@ -30,6 +30,13 @@ public:
  struct Face {
   std::string family; // en minusculas
   int weight{400};
+  // Estilo CSS de la cara (T3.6): 0 normal, 1 italic, 2 oblique
+  // (AETHER_FONT_FACE_STYLE_*). Una cara sintetica es la oblicua que se
+  // fabrica al vuelo cuando la familia no trae cursiva ni oblicua: comparte
+  // fuente, mapas y tablas con su cara base y solo cambia el rasterizado.
+  int style{0};
+  bool synthetic_oblique{};
+  Face* synthetic{}; // su gemela oblicua sintetica, si ya se creo
   std::shared_ptr<const text::FontSource> source;
   std::shared_ptr<const tt::ValidatedFace> face;
   std::shared_ptr<const tt::UnicodeMap> map;
@@ -55,10 +62,19 @@ public:
   std::shared_ptr<const tt::VariationMap> variations;
  };
  struct LineMetrics { double ascent{}, descent{}, gap{}; double natural()const noexcept{return ascent+descent+gap;} };
+ // Donde cae una linea colocada, en pixeles de dispositivo: inicio de la pluma,
+ // ancho pintado (con letter-spacing), linea base entera y las metricas de
+ // decoracion de la cara primaria (T3.5).
+ struct LineGeometry { double x{},width{},baseline{}; tt::DecorationMetrics decoration{}; };
+ // Subrayado, tachado y linea superior de la cara a ese tamano: las tablas de
+ // la fuente o, si no se pudieron leer, la reserva de tt::decoration_metrics.
+ static tt::DecorationMetrics decoration_metrics(const Face&,double size_px) noexcept;
  struct ShapedGlyph { Face* face{}; std::uint16_t glyph{}; std::uint32_t cluster{}; double advance{}; bool drawable{}; };
  struct Line { std::vector<ShapedGlyph> glyphs; double width{}; std::uint32_t missing{}; };
 
- AddStatus add_font(std::string_view family,int weight,std::vector<std::uint8_t> bytes);
+ // `style` -1 = el que declara la propia fuente (OS/2 fsSelection y
+ // head.macStyle); 0, 1 o 2 lo fija el anfitrion (descriptor de @font-face).
+ AddStatus add_font(std::string_view family,int weight,std::vector<std::uint8_t> bytes,int style=-1);
  bool add_alias(std::string_view alias,std::string_view family);
  bool empty()const noexcept{return faces_.empty();}
  // Cambia (con un valor nunca usado por otro TextHost) cada vez que una cara
@@ -66,8 +82,12 @@ public:
  // glifos y lineas no lo cambian: devuelven los mismos bytes.
  std::uint64_t generation()const noexcept{return generation_;}
  // Primera familia registrada de la lista CSS (o alias); si ninguna, la familia
- // por defecto. Dentro de la familia, la cara de peso mas cercano.
- Face* select(std::string_view family_list,int weight) noexcept;
+ // por defecto. Dentro de la familia, el algoritmo de CSS Fonts 4 (5.2): primero
+ // el estilo (italic: italic, oblique, normal; oblique: oblique, italic, normal;
+ // normal: normal, oblique, italic) y despues el peso. Si se pide italic u
+ // oblique y la familia solo tiene caras normales, devuelve la oblicua
+ // sintetica de la cara elegida (font-synthesis-style: auto).
+ Face* select(std::string_view family_list,int weight,int style=0) noexcept;
  static LineMetrics line_metrics(const Face&,double size_px) noexcept;
  // Avances sin redondear, en px. `spacing` (letter-spacing) NO se incluye.
  // Con kerning activo, el ajuste de cada par va sumado al avance del primer
@@ -82,7 +102,8 @@ public:
  // Un selector de variacion no se pinta: elige la forma del caracter anterior
  // (cmap formato 14) en su cara o, si su cara no tiene esa secuencia, en la
  // primera cara de la reserva que la tenga.
- Line shape(std::string_view utf8,Face& primary,double size_px,std::string_view family_list={});
+ // `style` es el estilo pedido: la reserva elige en cada familia con el.
+ Line shape(std::string_view utf8,Face& primary,double size_px,std::string_view family_list={},int style=0);
  // Cadena de reserva configurable por el anfitrion (familias, en orden). Cambiarla
  // cambia la generacion y vacia las lineas colocadas.
  void set_fallback_families(std::vector<std::string> families);
@@ -119,6 +140,7 @@ public:
   std::vector<std::pair<std::shared_ptr<const text::ShapedRun>,float>> runs; // run y linea base
   std::vector<std::shared_ptr<const text::GlyphMaskA8>> masks; // todas las que usa la linea
   std::int32_t size_26_6{};
+  LineGeometry geometry{};
   std::uint32_t glyphs{},missing{};
   std::uint64_t used{};
  };
@@ -136,6 +158,8 @@ private:
  const GlyphInfo& glyph(Face&,std::uint16_t id);
  std::uint32_t lookup(Face&,std::uint32_t cp);
  std::vector<std::unique_ptr<Face>> faces_;
+ std::vector<std::unique_ptr<Face>> synthetic_; // oblicuas sinteticas, fuera del orden de registro
+ std::vector<Face*> cached_; // todas las caras con caches: registradas y sinteticas
  std::unordered_map<std::string,std::string> aliases_;
  std::size_t mask_bytes_{};
  std::size_t mask_limit_{default_mask_byte_limit},instance_limit_{default_instance_limit};
@@ -143,8 +167,9 @@ private:
  std::uint64_t generation_{next_generation()};
  bool kerning_{};
  std::vector<std::string> fallback_; // en minusculas
- Face* best_face(std::string_view family,int weight) noexcept;
- void fallback_order(std::vector<Face*>& out,const Face& primary,std::string_view family_list);
+ Face* best_face(std::string_view family,int weight,int style=0) noexcept;
+ Face* synthetic_of(Face&) noexcept;
+ void fallback_order(std::vector<Face*>& out,const Face& primary,std::string_view family_list,int style);
  const tt::Kerning* kerning_of(Face&) noexcept;
  void apply_kerning(Line&,std::vector<std::uint32_t>& scripts,double size_px);
  static std::uint64_t next_generation() noexcept;

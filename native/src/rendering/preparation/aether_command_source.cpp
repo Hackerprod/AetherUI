@@ -27,6 +27,12 @@ std::optional<std::size_t> bounded_length(const char* text, std::size_t capacity
  return std::nullopt;
 }
 using CopyResult = std::variant<Command, ErrorCode>;
+// ABI 0.51: este traductor (perfiles html_ltr y nativo) no pinta cursiva ni
+// decoraciones. Un comando que las pide se rechaza en vez de pintarse recto y
+// sin lineas; con los campos a cero (lo que manda el motor hoy) no cambia nada.
+bool plain_text_style(std::int32_t font_style,const aether_text_decoration& d) noexcept {
+ return font_style==AETHER_FONT_FACE_STYLE_NORMAL&&d.lines==0;
+}
 CopyResult copy_command(const aether_paint_command_t& source, std::size_t string_bytes,
  std::span<const NativeScrollState> scroll, bool native_scroll, bool trusted_gradient,
  std::span<const NativeImageEntry> images, std::size_t command_index) {
@@ -44,6 +50,7 @@ CopyResult copy_command(const aether_paint_command_t& source, std::size_t string
  case AETHER_PAINT_DRAW_TEXT: {
   const auto& p = source.data.draw_text;
   if (!p.text) return ErrorCode::INVALID_PAYLOAD;
+  if (!plain_text_style(p.font_style, p.decoration)) return ErrorCode::UNSUPPORTED_TAG;
   const auto text_length = bounded_length(p.text, max_text_bytes + 1);
   if (!text_length) return ErrorCode::LIMIT_EXCEEDED;
   const auto family_length = bounded_length(p.font_family, sizeof(p.font_family));
@@ -59,6 +66,7 @@ CopyResult copy_command(const aether_paint_command_t& source, std::size_t string
  case AETHER_PAINT_DRAW_TEXT_SHADOW: {
   const auto& p = source.data.draw_text_shadow;
   if (!p.text) return ErrorCode::INVALID_PAYLOAD;
+  if (!plain_text_style(p.font_style, p.decoration)) return ErrorCode::UNSUPPORTED_TAG;
   const auto text_length = bounded_length(p.text, max_text_bytes + 1);
   if (!text_length) return ErrorCode::LIMIT_EXCEEDED;
   const auto family_length = bounded_length(p.font_family, sizeof(p.font_family));
