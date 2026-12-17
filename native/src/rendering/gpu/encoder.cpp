@@ -191,7 +191,8 @@ class Encoder {
 
   Failure fill(const rs::Operation& o) {
     const auto& v = f_.fills[o.payload];
-    if (v.paint.kind != rs::PaintKind::solid || o.opacity != 1) return refuse(Refusal::command);  // degradados: T6.6
+    if (v.paint.kind == rs::PaintKind::linear_gradient) return gradient_fill(o, v);
+    if (v.paint.kind != rs::PaintKind::solid || o.opacity != 1) return refuse(Refusal::command);
     const bool even = uniform(v.radii);
     const double radius = even ? v.radii.top_left.x : 0;
     const Corners c = corners_of(v.radii);
@@ -214,6 +215,48 @@ class Encoder {
     const Box r = intersect(clip, original);
     if (empty(r)) return {};
     return emit(o, v.paint.color, r, original, rounded ? &c : nullptr, {}, {}, nullptr);
+  }
+
+  // T6.6: relleno con degradado lineal, con las reglas y rechazos de la rama
+  // de degradados de la CPU (render_kernel.h): coordenadas del relleno y de la
+  // caja del degradado, radios como un relleno (con non_uniform_gradients),
+  // la opacidad del comando dentro de cada muestra.
+  Failure gradient_fill(const rs::Operation& o, const rs::Fill& v) {
+    if (v.paint.gradient >= f_.gradients.size()) return refuse(Refusal::command);
+    const auto& g = f_.gradients[v.paint.gradient];
+    double dx, dy;
+    Box clip;
+    bool displaced;
+    if (!place(o, dx, dy, clip, displaced)) return refuse(Refusal::transform);
+    const Box original = translated(v.rect, dx, dy), area = translated(g.box, dx, dy);
+    if (displaced && (!bounded(original) || !bounded(area))) return refuse(Refusal::coordinates);
+    const bool even = uniform(v.radii);
+    const double radius = even ? v.radii.top_left.x : 0;
+    const Corners c = corners_of(v.radii);
+    if (!even) {
+      if (!caps_.non_uniform_gradients || !caps_.rounded_shapes || !radii_fit(c, v.rect.width, v.rect.height)) return refuse(Refusal::radii);
+    } else if (radius > 0 && (!caps_.rounded_shapes || v.rect.width <= 0 || v.rect.height <= 0 ||
+                              2 * radius > std::min(v.rect.width, v.rect.height))) {
+      return refuse(Refusal::radii);
+    }
+    const bool rounded = !even || radius > 0;
+    if (rounded && !bounded(original)) return refuse(Refusal::coordinates);
+    const Box r = intersect(clip, original);
+    if (empty(r)) return {};
+    // Registro de paradas: offsets (rellenos hasta múltiplo de 4) y colores
+    // premultiplicados en double, como gradient_sample.
+    const std::size_t n = g.stop_count, offsets = (n + 3) / 4 * 4;
+    const std::size_t texels = offsets / 4 + n;
+    if (out_.data_texels() + texels > max_data_texels) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    const auto record = std::uint32_t(out_.data.size());
+    for (std::size_t k = 0; k < offsets; ++k) out_.data.push_back(k < n ? f_.stops[g.first_stop + k].offset : 0.0f);
+    for (std::size_t k = 0; k < n; ++k) {
+      const auto& sc = f_.stops[g.first_stop + k].color;
+      const double a = sc.a;
+      out_.data.insert(out_.data.end(), {float(sc.b * a), float(sc.g * a), float(sc.r * a), float(a)});
+    }
+    const Gradient gp{&g, area, record, double(o.opacity)};
+    return emit(o, {}, r, original, rounded ? &c : nullptr, {}, {}, nullptr, &gp);
   }
 
   Failure stroke(const rs::Operation& o) {
@@ -583,8 +626,15 @@ class Encoder {
     else out_.commands.push_back({CommandKind::shapes, index, 1, 255, o.source});
   }
 
+  // T6.6: degradado de un relleno (ShapeKind::gradient, ver draw_list.h).
+  struct Gradient {
+    const rs::LinearGradient* g{};
+    Box area{};
+    std::uint32_t record{};
+    double opacity{1};
+  };
   Failure emit(const rs::Operation& o, const rs::Color& color, Box rect, Box original, const Corners* outer, Box inner,
-               Box inner_original, const Corners* hole) {
+               Box inner_original, const Corners* hole, const Gradient* gradient = nullptr) {
     if (out_.shapes.size() >= max_shapes) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
     ShapeInstance s{};
     // Los mismos píxeles que recorre la CPU: de floor(l) a ceil(r).
@@ -622,6 +672,25 @@ class Encoder {
     s.color[3] = byte(color.a);
     s.flags[0] = outer ? 1u : 0u;
     s.flags[1] = hole && !empty(inner) ? 1u : 0u;
+    if (gradient) {
+      // t de gradient_sample, en coordenadas locales: el origen entero de la
+      // figura se resta en double y el float solo guarda lo pequeño.
+      const auto& g = *gradient->g;
+      const Box a = gradient->area;
+      const double length = (a.r - a.l) * std::abs(g.direction_x) + (a.b - a.t) * std::abs(g.direction_y);
+      const double cx = (a.l + a.r) * .5, cy = (a.t + a.b) * .5;
+      const double numerator = (x0 - cx) * g.direction_x + (y0 - cy) * g.direction_y;
+      const bool valid = length > 0 && std::isfinite(length);
+      s.inner[0] = float(valid ? .5 + numerator / length : numerator);
+      s.inner[1] = float(valid ? g.direction_x / length : g.direction_x);
+      s.inner[2] = float(valid ? g.direction_y / length : g.direction_y);
+      s.inner[3] = float(gradient->opacity);
+      s.color[0] = gradient->record;
+      s.color[1] = g.stop_count;
+      s.color[2] = valid ? 0u : 1u;
+      s.color[3] = 0;
+      s.flags[2] = std::uint32_t(ShapeKind::gradient);
+    }
     if (const Failure f = clip_chain(o, s); f.status != EncodeStatus::ok) return f;
     push(o, s);
     return {};

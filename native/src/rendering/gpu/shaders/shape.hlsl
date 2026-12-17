@@ -176,6 +176,28 @@ float4 ps_main(VsOut s) : SV_Target {
   return color_of(ae_shade(a, x, y));
 }
 
+// T6.6: rellenos con degradado lineal (ShapeKind::gradient, flags.z == 3),
+// gradient_ps y gradient_clip_ps.
+float4 ps_gradient(VsOut s) : SV_Target {
+  int px = int(floor(s.position.x));
+  int py = int(floor(s.position.y));
+  float x = float(px - s.box.x), y = float(py - s.box.y);
+  AeGradient g;
+  g.rect = to_rect(s.rect);
+  g.original = to_rect(s.original);
+  g.corners = to_corners(s.radii_x, s.radii_y);
+  g.rounded = s.flags.x;
+  g.t0 = s.inner.x;
+  g.kx = s.inner.y;
+  g.ky = s.inner.z;
+  g.opacity = s.inner.w;
+  g.stops = s.color.x;
+  g.count = s.color.y;
+  g.degenerate = s.color.z;
+  g.clip = to_clip(s.clip);
+  return color_of(ae_gradient_shade(g, x, y));
+}
+
 // T6.5: glifos A8 (ShapeKind::glyph, flags.z == 2), glyph_ps y glyph_clip_ps.
 float4 ps_glyph(VsOut s) : SV_Target {
   int px = int(floor(s.position.x));

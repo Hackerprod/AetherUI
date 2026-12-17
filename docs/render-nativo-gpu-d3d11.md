@@ -1,8 +1,8 @@
 # Render propio: backend GPU con Direct3D 11 (Fase 6)
 
-Estado: T6.1 a T6.4, T6.5 (texto con atlas de glifos A8) y T6.9 (recortes con
-radio) hechos en Linux y bajo Wine; faltan degradados, sombras e imágenes
-(T6.6 a T6.8). Probado en Linux (pruebas sin GPU) y bajo Wine (Direct3D 11 de
+Estado: T6.1 a T6.4, T6.5 (texto con atlas de glifos A8), T6.6 (degradados
+lineales) y T6.9 (recortes con radio) hechos en Linux y bajo Wine; faltan
+sombras e imágenes (T6.7 y T6.8). Probado en Linux (pruebas sin GPU) y bajo Wine (Direct3D 11 de
 Wine sobre llvmpipe). **Nada de esto está probado todavía en Windows real**; la
 sección "Probar en Windows" dice cómo hacerlo.
 
@@ -19,7 +19,7 @@ native/src/rendering/gpu/
   d3d11/d3d11_device.*     implementación Direct3D 11 (único sitio con tipos de D3D11 y DXGI)
   shaders/coverage.hlsli   matemática de cobertura y mezcla, compartida HLSL y C++
   shaders/hlsl_compat.h    lo mínimo de HLSL en C++ para compilar coverage.hlsli
-  shaders/shape.hlsl       figuras: VS de tira de 4 vértices por instancia, PS de rellenos, bordes y glifos
+  shaders/shape.hlsl       figuras: VS de tira de 4 vértices por instancia, PS de rellenos, bordes, glifos y degradados
   shaders/border_arc.hlsl  PS de bordes con radios y lados discontinuos o punteados (AE_ARC_MODE 1)
   shaders/composite.hlsl   composición de capas con opacidad
   shaders/compiled/*.h     DXBC embebido (generado, va en el repositorio)
@@ -204,6 +204,30 @@ sombra de texto sin desenfoque del propio texto, así que no aplica el límite d
 desplazamiento de sombra de la CPU (`text_shadow_max_offset`, 8192 px); una
 sombra más lejos que eso se pinta en la GPU y se rechaza en la CPU.
 
+**Degradados lineales (T6.6).** Un relleno con degradado es una figura más
+(`ShapeKind::gradient`) con la misma caja, radios y recorte que un relleno
+sólido; el codificador aplica los rechazos de la CPU en su orden (coordenadas
+del relleno y de la caja del degradado si hay desplazamiento, radios con
+`non_uniform_gradients`, caja original si hay radios). Las paradas van en la
+textura de datos como un registro por figura: los offsets (rellenos hasta
+múltiplo de 4) y después un texel por parada con el color premultiplicado.
+La instancia lleva `t` como función lineal del píxel local
+(`t = t0 + x·kx + y·ky`, calculada en double en el codificador con la misma
+longitud `w·|dx| + h·|dy|` que `gradient_sample`) y la opacidad del comando.
+El shader sigue a `gradient_pixel_interior` de la CPU: un píxel entero dentro
+del relleno, central respecto a las esquinas y al recorte con radio, y sin
+ninguna parada estrictamente dentro de su intervalo de `t`, toma una muestra en
+el centro; los demás, las 16×16 muestras dentro de la figura y del recorte,
+escaladas por el área. La búsqueda de parada (el `upper_bound` de la CPU)
+arranca en la de la muestra anterior. Diferencia con la CPU: interpola en
+float y no en double, así que un canal puede caer al otro lado del redondeo
+(1/255).
+
+**Diez pixel shaders.** Desde T6.6 se añaden `gradient_ps` (63 KB) y
+`gradient_clip_ps` (148 KB) a los ocho de abajo. El dispositivo elige entre
+cinco tipos (relleno, borde, borde con arco, glifo, degradado) por dos
+(con o sin recorte con radio).
+
 **Ocho pixel shaders.** Desde T6.5 se añaden `glyph_ps` (4 KB) y
 `glyph_clip_ps` (29 KB) a los seis de abajo.
 
@@ -236,7 +260,9 @@ elípticos; grupos de bordes con esquinas rectas en los ocho estilos de la CPU
 ausentes o de grosor distinto; bordes con radios en liso, discontinuo,
 punteado, doble, groove, ridge, inset y outset; recortes rectangulares y
 con radio (uniforme, por esquina, elíptico y anidados, con rellenos, trazos,
-bordes y capas dentro); texto de color sólido con máscaras A8 de la CPU,
+bordes y capas dentro); rellenos con degradado lineal (cualquier dirección, paradas duras, opacidad,
+con radios uniformes, por esquina y elípticos, en recortes, capas y con scroll);
+texto de color sólido con máscaras A8 de la CPU,
 dentro de recortes rectangulares y con radio, en capas y con scroll; sombras
 de texto sin desenfoque; traslaciones y scroll; capas de opacidad;
 densidades 1, 1,25, 1,5 y 2.
@@ -246,13 +272,22 @@ a estas capacidades: transformaciones que no son traslaciones, radios de
 figuras o recortes que no caben, trazos degenerados, bordes cuyos radios no caben o cuyas esquinas
 punteadas se pisan (`border_radii`), discontinuos y punteados con radios fuera de límites, bordes sin hueco, densidad
 1,75, más de 8 capas anidadas. Lo que la CPU pinta y la GPU todavía no
-(sombras, degradados, imágenes, texto con pintura que no es sólida) sale como rechazo `command` en su
+(sombras, imágenes, texto con pintura que no es sólida) sale como rechazo `command` en su
 índice: quien llama puede caer a la CPU.
 
 ## Medidas
 
 Linux, GCC 13, `-O2 -ffp-contract=off`:
 
+- `aether.gpu-encoder`, T6.6: 27 escenas de degradado más (7 fijas:
+  horizontal, vertical y diagonal con transparencia, paradas duras, paradas
+  iguales y caja propia más grande que el relleno, radios uniformes y
+  elípticos, opacidad del comando y dentro de una capa, recortes con radio,
+  traslación fraccionaria y scroll; 20 aleatorias con rellenos y recortes con
+  radio alrededor). En total 299 escenas, 530 de 5.740.800 píxeles distintos de
+  la CPU, máximo 1/255. Rechazos con el motivo e índice de la CPU: caja del
+  degradado fuera de rango tras una traslación (`coordinates`), radio mayor
+  que media caja y radios que no caben (`radii`).
 - `aether.gpu-encoder`, T6.5: 28 escenas de texto más (8 fijas: rejilla
   entera, fases de cuarto de píxel, desplazamientos por glifo, recorte
   fraccionario, recortes con radio anidados y elípticos, capa con scroll,
@@ -271,11 +306,14 @@ Linux, GCC 13, `-O2 -ffp-contract=off`:
   dentro, con semilla fija). Emulación del shader frente a la CPU: 257 de
   4.684.800 píxeles con alguna diferencia, máximo 1/255. Más los rechazos con el motivo e índice de la CPU
   (punteado con radios demasiado fino, radios que no caben y recortes con radios que no caben incluidos), los comandos que la GPU aún no pinta y el límite de 8 capas.
-- `aether.gpu-shader-sources`: hashes y cabeceras DXBC de los once shaders.
+- `aether.gpu-shader-sources`: hashes y cabeceras DXBC de los trece shaders.
 
 Wine 9.0 con wined3d sobre llvmpipe (Direct3D 11 de nivel 11_1 implementado
 sobre OpenGL en CPU), en una máquina virtual sin GPU:
 
+- `gpu_d3d11_selftest`, T6.6: las 299 escenas pasan; frente a la CPU, 5.937
+  de 5.740.800 píxeles distintos, máximo 1/255; frente a la emulación, 5.407,
+  máximo 1/255. Texto y atlas como en T6.5.
 - `gpu_d3d11_selftest`, T6.5: las 272 escenas pasan, las 28 de texto con un
   atlas que dura toda la pasada (90 máscaras subidas, 1 página). Texto frente a
   la CPU: 46 píxeles distintos, máximo 1/255. La emulación del texto es exacta;
@@ -290,6 +328,11 @@ sobre OpenGL en CPU), en una máquina virtual sin GPU:
   Cadena de intercambio flip-discard, 30 presentaciones con y sin vsync, cambio
   de tamaño. `--warp` y `--debug` no prueban nada bajo Wine (no hay WARP ni
   capa de depuración real).
+- `gpu_d3d11_demo`, T6.6: las cabeceras de las tarjetas son degradados de tres
+  paradas que giran; 145 figuras en 3 llamadas, codificar 0,42 ms de mediana,
+  unos 141 ms por cuadro bajo llvmpipe (104 ms antes). llvmpipe paga en cada
+  píxel del degradado también la rama de 16×16 muestras; una GPU real solo la
+  paga en los bordes y donde cae una parada.
 - `gpu_d3d11_demo`, 960×600, 149 figuras en 3 llamadas (con bordes de un
   lado, un muestrario de siete estilos y otro de siete con radios, punteado y
   discontinuo incluidos; desde T6.9 la rejilla de tarjetas va en un recorte
@@ -322,7 +365,8 @@ hardware; sin ella, WARP.
    "Herramientas de gráficos" de Windows (Configuración, Aplicaciones,
    Características opcionales). Debe terminar en `OK` sin líneas
    "capa de depuracion:".
-5. `gpu_d3d11_demo.exe`: una ventana con tarjetas, un recorte con scroll y un
+5. `gpu_d3d11_demo.exe`: una ventana con tarjetas (desde T6.6 con la
+   cabecera en un degradado que gira), un recorte con scroll y un
    diálogo que cambia de opacidad. Cambia el tamaño de la ventana, minimízala,
    ciérrala; al cerrar imprime los tiempos por cuadro. `--immediate` presenta
    sin vsync para ver el coste real.

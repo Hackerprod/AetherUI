@@ -440,6 +440,93 @@ inline std::vector<Scene> scenes(int random_count = 60) {
           p::PushScroll{3, 0, 12.5}, p::Fill{{50, 50, 100, 60}, {}, {0, .6f, .2f, .7f}}, p::PopScroll{}, p::PopClip{}},
          false);
   }
+  // T6.6: degradados lineales. Ninguna es exacta: la GPU interpola en float
+  // y la CPU en double, así que un byte puede caer al otro lado del redondeo.
+  {
+    const auto grad = [](p::Rect rect, p::Rect area, float dx, float dy, std::vector<p::GradientStop> stops, p::Radii r = {}, float opacity = 1) {
+      p::LinearGradientFill g;
+      g.rect = rect;
+      g.gradient_rect = area;
+      g.radii = r;
+      g.direction_x = dx;
+      g.direction_y = dy;
+      g.opacity = opacity;
+      g.stops = std::move(stops);
+      return g;
+    };
+    const p::Color red{1, 0, 0, 1}, blue{0, 0, 1, 1}, clear{0, 1, 0, 0}, half{1, .8f, 0, .5f};
+    const std::vector<p::GradientStop> two{{0, red}, {1, blue}};
+    same("degradado horizontal", {bg, grad({10, 10, 140, 30}, {10, 10, 140, 30}, 1, 0, two)}, false);
+    same("degradado vertical y diagonal",
+         {bg, grad({10, 10, 60, 100}, {10, 10, 60, 100}, 0, 1, {{0, red}, {.5f, half}, {1, blue}}),
+          grad({80.5f, 10.25f, 70.3f, 90.6f}, {80.5f, 10.25f, 70.3f, 90.6f}, .7071f, -.7071f, {{0, half}, {.3f, blue}, {1, clear}})},
+         false);
+    same("degradado con paradas duras",
+         {bg, grad({10, 10, 140, 40}, {10, 10, 140, 40}, 1, 0, {{0, red}, {.5f, red}, {.5f, blue}, {1, blue}}),
+          grad({10.5f, 60.5f, 140, 40}, {10.5f, 60.5f, 140, 40}, .6f, .8f, {{.25f, half}, {.25f, blue}, {.75f, blue}, {.75f, red}})},
+         false);
+    same("degradado de paradas iguales y caja propia",
+         {bg, grad({10, 10, 60, 40}, {10, 10, 60, 40}, 1, 0, {{.5f, half}, {.5f, half}}),
+          grad({80, 10, 70, 100}, {40, -20, 150, 160}, -.2873f, .9578f, two)},
+         false);
+    same("degradado con radios",
+         {bg, grad({10, 10, 60, 40}, {10, 10, 60, 40}, 1, 0, two, radii(12)),
+          grad({80.5f, 12.25f, 70, 50}, {80.5f, 12.25f, 70, 50}, 0, 1, {{0, half}, {1, blue}}, radii(25)),
+          grad({10.5f, 60.5f, 130, 50}, {10.5f, 60.5f, 130, 50}, .8944f, .4472f, {{0, red}, {.5f, red}, {.5f, blue}, {1, clear}}, {20, 10, 4, 4, 30, 15, 0, 0})},
+         false);
+    same("degradado con opacidad y en una capa",
+         {bg, grad({10, 10, 140, 40}, {10, 10, 140, 40}, 1, 0, two, {}, .5f), p::BeginOpacity{1, 0, .6f},
+          grad({20.5f, 40.5f, 100, 60}, {20.5f, 40.5f, 100, 60}, 0, 1, {{0, half}, {1, blue}}, radii(10), .8f), p::EndOpacity{1}},
+         false);
+    same("degradado recortado y trasladado",
+         {bg, p::PushClip{{15.5f, 12.25f, 120, 80}, {20, 20, 8, 8, 20, 20, 8, 8}}, grad({0, 0, 160, 120}, {0, 0, 160, 120}, .7071f, .7071f, two),
+          p::PushTransform{{1, 0, 0, 1, 7.5f, -3.25f}}, p::PushClip{{30, 30, 60, 60}, radii(0)},
+          grad({20, 20, 100, 100}, {20, 20, 100, 100}, 0, 1, {{0, half}, {.5f, red}, {1, blue}}, radii(10)), p::PopClip{}, p::PopTransform{}, p::PopClip{},
+          p::PushScroll{3, 0, 12.5}, grad({100, 80, 50, 50}, {100, 80, 50, 50}, -1, 0, two, radii(4)), p::PopScroll{}},
+         false);
+  }
+  // Degradados aleatorios con rellenos y recortes alrededor.
+  Random grnd{2718};
+  for (int scene = 0; scene < random_count / 3; ++scene) {
+    std::vector<p::Command> cmds{bg};
+    bool clipped = false;
+    const int count = 2 + int(grnd.next() % 5);
+    for (int i = 0; i < count; ++i) {
+      const float x = grnd.range(-20, 140), y = grnd.range(-20, 100), w = grnd.range(4, 90), h = grnd.range(4, 70);
+      const auto kind = grnd.next() % 6;
+      if (kind == 0) { cmds.push_back(p::Fill{{x, y, w, h}, {}, grnd.color()}); continue; }
+      if (kind == 1 && !clipped) {
+        const float r = grnd.range(0, std::min(w + 40, h + 40) / 2);
+        cmds.push_back(p::PushClip{{x, y, w + 40, h + 40}, radii(r)});
+        clipped = true;
+        continue;
+      }
+      p::LinearGradientFill g;
+      g.rect = {x, y, w, h};
+      const float gx = x + grnd.range(-10, 10), gy = y + grnd.range(-10, 10);
+      g.gradient_rect = {gx, gy, w + grnd.range(-3, 30), h + grnd.range(-3, 30)};
+      const float angle = grnd.range(0, 6.2831853f);
+      g.direction_x = std::cos(angle);
+      g.direction_y = std::sin(angle);
+      g.opacity = grnd.next() % 3 == 0 ? grnd.range(.2f, 1) : 1;
+      const int stops = 2 + int(grnd.next() % 3);
+      float offset = 0;
+      for (int k = 0; k < stops; ++k) {
+        offset = grnd.next() % 4 == 0 ? offset : std::min(1.0f, offset + grnd.range(0, .6f));
+        g.stops.push_back({offset, grnd.color()});
+      }
+      const auto shape = grnd.next() % 3;
+      const float m = std::min(w, h) / 2;
+      if (shape == 1) g.radii = radii(grnd.range(0, m));
+      else if (shape == 2) {
+        const float a = grnd.range(0, m), b = grnd.range(0, m), c = grnd.range(0, m), d = grnd.range(0, m);
+        g.radii = {a, b, c, d, a, d, c, b};
+      }
+      cmds.push_back(std::move(g));
+    }
+    if (clipped) cmds.push_back(p::PopClip{});
+    out.push_back({"degradados aleatorios " + std::to_string(scene), std::move(cmds), false, 1});
+  }
   // Recortes con radio aleatorios: hasta tres anidados, con traslaciones, y
   // dentro rellenos, trazos y bordes.
   Random crnd{5150};

@@ -253,6 +253,137 @@ AE_INLINE AePixel ae_glyph_shade(AeGlyph s, float x, float y) {
 }
 #endif
 
+// ---- Degradados lineales (T6.6) ---------------------------------------------
+//
+// La rama de degradado de la CPU (render_kernel.h): un píxel "interior" (entero
+// dentro del relleno recortado, central o con su caja entera dentro de la
+// figura y del recorte, y sin parada dentro de su rango de t) toma una muestra
+// en su centro; el resto suma las 16x16 muestras que caen dentro de la figura
+// y del recorte y las escala por el área del píxel recortado. Cada muestra es
+// gradient_sample: la última parada con offset <= t y la siguiente,
+// interpoladas en premultiplicado y multiplicadas por la opacidad. Después
+// sa = byte(alfa) y cada canal min(sa, byte(canal)), como la CPU.
+struct AeGradient {
+  AeRect rect; AeRect original; AeCorners corners; uint rounded;
+  float t0; float kx; float ky; float opacity;
+  uint stops; uint count; uint degenerate;
+  AeClip clip;
+};
+
+AE_INLINE float ae_gradient_t(AeGradient g, float x, float y) { return g.t0 + x * g.kx + y * g.ky; }
+AE_INLINE float ae_stop_offset(AeGradient g, uint i) { return ae_data(g.stops + i); }
+
+// upper_bound de la CPU: cuántas paradas tienen offset <= t, buscando desde
+// `from` (las muestras de un píxel caen casi siempre en el mismo tramo).
+AE_INLINE uint ae_stop_index(AeGradient g, float t, uint from) {
+  uint i = from;
+  AE_LOOP while (i > 0u && t < ae_stop_offset(g, i - 1u)) i = i - 1u;
+  AE_LOOP while (i < g.count && !(t < ae_stop_offset(g, i))) i = i + 1u;
+  return i;
+}
+
+struct AeColor { float b; float g; float r; float a; };
+
+AE_INLINE AeColor ae_stop_color(AeGradient g, uint k) {
+  uint i = g.stops + (g.count + 3u) / 4u * 4u + 4u * k;
+  AeColor c;
+  c.b = ae_data(i); c.g = ae_data(i + 1u); c.r = ae_data(i + 2u); c.a = ae_data(i + 3u);
+  return c;
+}
+
+// Tramo de gradient_sample en (x, y): cuántas paradas tienen offset <= t.
+AE_INLINE uint ae_gradient_index(AeGradient g, float t, uint hint) {
+  // Longitud cero: la CPU divide por cero; t = -inf da la primera parada y
+  // +inf o NaN la última.
+  if (g.degenerate != 0u) return t < 0.0f ? 0u : g.count;
+  return ae_stop_index(g, t, hint);
+}
+
+// gradient_sample con su t y su tramo i.
+AE_INLINE AeColor ae_gradient_color(AeGradient g, float t, uint i) {
+  AeColor a = ae_stop_color(g, i == 0u ? 0u : i - 1u);
+  AeColor c = a;
+  if (i > 0u && i < g.count) {
+    AeColor b = ae_stop_color(g, i);
+    float lo = ae_stop_offset(g, i - 1u);
+    float u = (t - lo) / (ae_stop_offset(g, i) - lo);
+    c.b = a.b + (b.b - a.b) * u;
+    c.g = a.g + (b.g - a.g) * u;
+    c.r = a.r + (b.r - a.r) * u;
+    c.a = a.a + (b.a - a.a) * u;
+  }
+  c.b = c.b * g.opacity; c.g = c.g * g.opacity; c.r = c.r * g.opacity; c.a = c.a * g.opacity;
+  return c;
+}
+
+AE_INLINE bool ae_in_gradient_shape(AeGradient g, float x, float y) {
+  return g.rounded == 0u || ae_corner_inside(g.original, g.corners, x, y);
+}
+
+// gradient_pixel_interior de la CPU para el píxel entero (x, y).
+AE_INLINE bool ae_gradient_interior(AeGradient g, float x, float y) {
+  if (x < g.rect.l || x + 1.0f > g.rect.r || y < g.rect.t || y + 1.0f > g.rect.b) return false;
+  AeRect b = ae_rect(x, y, x + 1.0f, y + 1.0f);
+  // Figura: central (fuera de las cajas de esquina) o caja entera dentro.
+  if (g.rounded != 0u && !ae_outside_corners(b, g.original, g.corners) &&
+      !(ae_in_gradient_shape(g, b.l, b.t) && ae_in_gradient_shape(g, b.r, b.t) && ae_in_gradient_shape(g, b.r, b.b) &&
+        ae_in_gradient_shape(g, b.l, b.b)))
+    return false;
+#if AE_CLIP_MODE != 0
+  if (g.clip.count > 0u && !ae_clip_central(g.clip, b) &&
+      !(ae_clip_contains(g.clip, b.l, b.t) && ae_clip_contains(g.clip, b.r, b.t) && ae_clip_contains(g.clip, b.r, b.b) &&
+        ae_clip_contains(g.clip, b.l, b.b)))
+    return false;
+#endif
+  if (g.degenerate != 0u) return false;
+  // Rango de t en el píxel: t es afín, sus extremos están en dos esquinas.
+  float tmin = ae_gradient_t(g, g.kx >= 0.0f ? x : x + 1.0f, g.ky >= 0.0f ? y : y + 1.0f);
+  float tmax = ae_gradient_t(g, g.kx >= 0.0f ? x + 1.0f : x, g.ky >= 0.0f ? y + 1.0f : y);
+  AE_LOOP for (uint k = 0u; k < g.count; ++k) {
+    float o = ae_stop_offset(g, k);
+    if (o > tmin && o < tmax) return false;
+  }
+  return true;
+}
+
+AE_INLINE AePixel ae_gradient_shade(AeGradient g, float x, float y) {
+  AePixel p;
+  p.b = 0u; p.g = 0u; p.r = 0u; p.a = 0u;
+  AeRect b = ae_intersect(g.rect, ae_rect(x, y, x + 1.0f, y + 1.0f));
+  if (ae_empty(b)) return p;
+  AeColor sum;
+  AE_BRANCH if (ae_gradient_interior(g, x, y)) {
+    float t = ae_gradient_t(g, x + 0.5f, y + 0.5f);
+    sum = ae_gradient_color(g, t, ae_gradient_index(g, t, 0u));
+  } else {
+    sum.b = 0.0f; sum.g = 0.0f; sum.r = 0.0f; sum.a = 0.0f;
+    float w = b.r - b.l, h = b.b - b.t;
+    // La primera búsqueda empieza por el tramo de la esquina del píxel.
+    uint hint = ae_gradient_index(g, ae_gradient_t(g, b.l, b.t), 0u);
+    AE_LOOP for (uint sy = 0u; sy < 16u; ++sy) {
+      float py = b.t + (float(sy) + 0.5f) * h / 16.0f;
+      AE_LOOP for (uint sx = 0u; sx < 16u; ++sx) {
+        float px = b.l + (float(sx) + 0.5f) * w / 16.0f;
+        if (!ae_in_gradient_shape(g, px, py)) continue;
+#if AE_CLIP_MODE != 0
+        if (g.clip.count > 0u && !ae_clip_contains(g.clip, px, py)) continue;
+#endif
+        float t = ae_gradient_t(g, px, py);
+        hint = ae_gradient_index(g, t, hint);
+        AeColor c = ae_gradient_color(g, t, hint);
+        sum.b += c.b; sum.g += c.g; sum.r += c.r; sum.a += c.a;
+      }
+    }
+    float scale = w * h / 256.0f;
+    sum.b *= scale; sum.g *= scale; sum.r *= scale; sum.a *= scale;
+  }
+  p.a = ae_unit_byte(sum.a);
+  p.b = min(p.a, ae_unit_byte(sum.b));
+  p.g = min(p.a, ae_unit_byte(sum.g));
+  p.r = min(p.a, ae_unit_byte(sum.r));
+  return p;
+}
+
 // Composición de una capa con opacidad op (byte), canal a canal, como la CPU:
 // lo que la capa suma y el alfa que tapa el destino.
 AE_INLINE AePixel ae_layer(uint b, uint g, uint r, uint a, uint op) {

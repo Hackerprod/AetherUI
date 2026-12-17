@@ -3,7 +3,8 @@
 // Cada cuadro sigue el camino completo del render propio: comandos de pintura
 // -> cuadro preparado -> cuadro resuelto -> lista de dibujo de la GPU ->
 // Direct3D 11 -> presentación DXGI. La escena se mueve (tarjetas redondeadas,
-// trazos, una capa con opacidad y un recorte con scroll) y la ventana se puede
+// trazos, cabeceras con degradado, una capa con opacidad y un recorte con
+// scroll) y la ventana se puede
 // redimensionar. Al cerrar imprime los tiempos de CPU por cuadro (preparar,
 // resolver, codificar, enviar a la GPU y presentar).
 //
@@ -83,7 +84,14 @@ std::vector<p::Command> scene(float t, float w, float h) {
     const float hue = std::fmod(i * 0.13f, 1.f);
     c.push_back(p::Fill{{x, y, 168, 118}, radii(10), {.20f, .22f, .28f, 1}});
     c.push_back(p::PushClip{{x, y, 168, 118}, radii(10)});
-    c.push_back(p::Fill{{x, y, 168, 70}, {}, {.4f + .5f * hue, .5f, 1.f - .6f * hue, 1}});
+    // T6.6: la cabecera de cada tarjeta es un degradado lineal que gira.
+    p::LinearGradientFill header;
+    header.rect = header.gradient_rect = {x, y, 168, 70};
+    const float angle = t * .8f + float(i) * .4f;
+    header.direction_x = std::cos(angle);
+    header.direction_y = std::sin(angle);
+    header.stops = {{0, {.4f + .5f * hue, .5f, 1.f - .6f * hue, 1}}, {.6f, {.25f, .2f + .5f * hue, .6f, 1}}, {1, {.95f, .75f, .3f, 1}}};
+    c.push_back(std::move(header));
     c.push_back(p::PopClip{});
     c.push_back(p::Stroke{{x + .5f, y + .5f, 167, 117}, radii(10), 1, {1, 1, 1, .12f}});
     c.push_back(p::Fill{{x + 12, y + 84, 100 + 40 * hue, 10}, radii(5), {.8f, .8f, .85f, .6f}});

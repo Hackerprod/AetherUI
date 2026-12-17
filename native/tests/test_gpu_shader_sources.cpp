@@ -7,7 +7,8 @@
 // sin ejecutar native/scripts/compile_gpu_shaders.sh, esta prueba falla en
 // Linux antes de que el binario de Windows lleve un shader viejo.
 // Además comprueba que el código es DXBC (cabecera "DXBC") y que están los
-// once shaders que carga el dispositivo (T6.5: los dos de glifos).
+// trece shaders que carga el dispositivo (T6.5: los dos de glifos; T6.6: los
+// dos de degradados).
 #include "../src/rendering/gpu/shaders/compiled/border_arc_clip_ps.h"
 #include "../src/rendering/gpu/shaders/compiled/border_arc_ps.h"
 #include "../src/rendering/gpu/shaders/compiled/border_clip_ps.h"
@@ -16,6 +17,8 @@
 #include "../src/rendering/gpu/shaders/compiled/composite_vs.h"
 #include "../src/rendering/gpu/shaders/compiled/glyph_clip_ps.h"
 #include "../src/rendering/gpu/shaders/compiled/glyph_ps.h"
+#include "../src/rendering/gpu/shaders/compiled/gradient_clip_ps.h"
+#include "../src/rendering/gpu/shaders/compiled/gradient_ps.h"
 #include "../src/rendering/gpu/shaders/compiled/shape_clip_ps.h"
 #include "../src/rendering/gpu/shaders/compiled/shape_ps.h"
 #include "../src/rendering/gpu/shaders/compiled/shape_vs.h"
@@ -101,6 +104,8 @@ int main(int argc, char** argv) {
   check_header(dir, "border_arc_clip_ps.h", "border_arc_clip.hlsl");
   check_header(dir, "glyph_ps.h", "shape.hlsl");
   check_header(dir, "glyph_clip_ps.h", "shape_clip.hlsl");
+  check_header(dir, "gradient_ps.h", "shape.hlsl");
+  check_header(dir, "gradient_clip_ps.h", "shape_clip.hlsl");
   check_header(dir, "composite_vs.h", "composite.hlsl");
   check_header(dir, "composite_ps.h", "composite.hlsl");
   namespace sh = aether::rendering::gpu::shaders;
@@ -113,6 +118,8 @@ int main(int argc, char** argv) {
   check_bytecode("border_arc_clip_ps", sh::border_arc_clip_ps);
   check_bytecode("glyph_ps", sh::glyph_ps);
   check_bytecode("glyph_clip_ps", sh::glyph_clip_ps);
+  check_bytecode("gradient_ps", sh::gradient_ps);
+  check_bytecode("gradient_clip_ps", sh::gradient_clip_ps);
   check_bytecode("composite_vs", sh::composite_vs);
   check_bytecode("composite_ps", sh::composite_ps);
   if (failures) { std::fprintf(stderr, "%d fallos\n", failures); return 1; }

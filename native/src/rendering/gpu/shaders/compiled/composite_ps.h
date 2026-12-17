@@ -1,7 +1,7 @@
 // Generado por gpu/hlslc/hlslc a partir de shaders/composite.hlsl (ps_main, ps_5_0). No editar a mano:
 // native/scripts/compile_gpu_shaders.sh lo regenera.
 // aether-hlsl-source composite.hlsl db1bfbdb095d4941
-// aether-hlsl-source coverage.hlsli 4ac5cb5d3cbd93c9
+// aether-hlsl-source coverage.hlsli a64cebd51d8a7943
 // aether-hlsl-compiler wine-d3dcompiler_47
 #pragma once
 #include <cstddef>

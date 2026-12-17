@@ -64,7 +64,19 @@ inline constexpr std::size_t clip_curve_texels = 4;
 //  entera de la máscara (enteros); inner[0], inner[1]: texel del atlas de su
 //  esquina superior izquierda; flags[0]: página del atlas; color: el del
 //  texto en bytes. El resto como una figura (clip incluido).
-enum class ShapeKind : std::uint32_t { shape = 0, border = 1, glyph = 2 };
+//
+// T6.6: un relleno con degradado lineal (gradient) es una figura sin hueco
+//  (rect, original, radii_x, radii_y, flags[0] y clip como un relleno) con:
+//  inner[0..2]: t en el origen de la figura y su variación por píxel en x e
+//  y (t = inner[0] + x * inner[1] + y * inner[2], coordenadas locales);
+//  inner[3]: opacidad del comando; color[0]: primer float del registro de
+//  paradas en DrawList::data; color[1]: número de paradas; color[2]: 1 si la
+//  longitud del degradado no es positiva y finita (la CPU divide entonces por
+//  cero: inner[0..2] son el numerador y la dirección, y solo cuenta su signo).
+//  Registro: los offsets de las paradas, rellenos hasta múltiplo de 4, y
+//  después el color de cada parada premultiplicado (b*a, g*a, r*a, a) en
+//  float, como lo interpola la CPU.
+enum class ShapeKind : std::uint32_t { shape = 0, border = 1, glyph = 2, gradient = 3 };
 
 static_assert(sizeof(ShapeInstance) == 192, "ShapeInstance debe coincidir con Shape de shape.hlsl");
 

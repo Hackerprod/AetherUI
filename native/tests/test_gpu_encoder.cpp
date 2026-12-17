@@ -206,7 +206,7 @@ int main() {
                 c.dashed_max_segments == s::capabilities().dashed_max_segments && c.rounded_borders && c.rounded_layered_borders && c.rounded_dashed_borders &&
                 c.rounded_dotted_borders && c.rounded_clips && c.non_uniform_clips && c.nested_rounded_clips && c.borders_in_rounded_clip,
             "capacidades admitidas");
-    require(!c.affine_transforms && !c.non_uniform_gradients && !c.inset_shadows && !c.rounded_shadows && c.shadow_max_blur == 0 && !c.blurred_text_shadows,
+    require(!c.affine_transforms && c.non_uniform_gradients && !c.inset_shadows && !c.rounded_shadows && c.shadow_max_blur == 0 && !c.blurred_text_shadows,
             "capacidades que la gpu aun no pinta");
     // Los límites numéricos de lo que la GPU no pinta valen 0; el resto tiene que
     // estar también en la CPU.
@@ -252,8 +252,15 @@ int main() {
     refused("borde sin hueco", {background, gpu_scenes::border({10, 10, 50, 30}, {15, 2, 15, 2}, {4, 4, 4, 4}, {}), p::Fill{{0, 0, 5, 5}, {}, {0, 0, 0, 1}}},
             R::coordinates, 1);
     not_yet("sombra", {background, p::BoxShadow{{40, 40, 60, 50}, {}, {3, 4, 4, 1, {.1f, .2f, .6f, .8f}, 0}}}, 1);
+    // T6.6: los rechazos de los degradados, en el mismo orden que la CPU.
     p::LinearGradientFill gr; gr.rect = gr.gradient_rect = {10, 10, 50, 30}; gr.direction_x = 1; gr.stops = {{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}};
-    not_yet("degradado", {background, p::Fill{{0, 0, 5, 5}, {}, {0, 0, 0, 1}}, gr}, 2);
+    auto far = gr; far.gradient_rect = {65000, 10, 500, 30};
+    refused("degradado con su caja fuera de rango y desplazado",
+            {background, p::PushTransform{{1, 0, 0, 1, 100.5f, 0}}, p::Fill{{0, 0, 5, 5}, {}, {0, 0, 0, 1}}, far, p::PopTransform{}}, R::coordinates, 3);
+    auto round = gr; round.radii = radii(16);
+    refused("degradado con radio mayor que media caja", {background, round}, R::radii, 1);
+    auto uneven = gr; uneven.radii = {30, 2, 30, 2, 0, 0, 0, 0};
+    refused("degradado con radios que no caben", {background, uneven}, R::radii, 1);
   }
   {
     // Más capas anidadas de las que admite el backend (8, como la CPU): la

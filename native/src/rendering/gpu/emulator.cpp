@@ -107,6 +107,25 @@ hlsl_code::AeGlyph load_glyph(const ShapeInstance& s) {
   return g;
 }
 
+// Como ps_gradient de shape.hlsl: la tabla de paradas sale de DrawList::data.
+hlsl_code::AeGradient load_gradient(const ShapeInstance& s) {
+  using namespace hlsl_code;
+  AeGradient g;
+  g.rect = ae_rect(s.rect[0], s.rect[1], s.rect[2], s.rect[3]);
+  g.original = ae_rect(s.original[0], s.original[1], s.original[2], s.original[3]);
+  g.corners = load_corners(s.radii_x, s.radii_y);
+  g.rounded = s.flags[0];
+  g.t0 = s.inner[0];
+  g.kx = s.inner[1];
+  g.ky = s.inner[2];
+  g.opacity = s.inner[3];
+  g.stops = s.color[0];
+  g.count = s.color[1];
+  g.degenerate = s.color[2];
+  g.clip = load_clip(s);
+  return g;
+}
+
 }  // namespace
 
 bool AtlasImage::apply(const DrawList& list) {
@@ -155,7 +174,9 @@ std::vector<std::uint8_t> emulate(const DrawList& list, AtlasImage& atlas) {
       const auto& s = list.shapes[k];
       const bool border = s.flags[2] == std::uint32_t(ShapeKind::border);
       const bool glyph = s.flags[2] == std::uint32_t(ShapeKind::glyph);
-      const AeShape shape = border || glyph ? AeShape{} : load(s);
+      const bool gradient = s.flags[2] == std::uint32_t(ShapeKind::gradient);
+      const AeShape shape = border || glyph || gradient ? AeShape{} : load(s);
+      const AeGradient fill = gradient ? load_gradient(s) : AeGradient{};
       const AeGlyph mask = glyph ? load_glyph(s) : AeGlyph{};
       const AeBorder group = border ? load_border(s, list.data) : AeBorder{};
       // Igual que el rasterizador: solo los píxeles de la caja dentro de la ventana.
@@ -164,7 +185,10 @@ std::vector<std::uint8_t> emulate(const DrawList& list, AtlasImage& atlas) {
       for (int y = y0; y < y1; ++y)
         for (int x = x0; x < x1; ++x) {
           const float lx = float(x - s.box[0]), ly = float(y - s.box[1]);
-          const AePixel p = border ? ae_border_shade(group, lx, ly) : glyph ? ae_glyph_shade(mask, lx, ly) : ae_shade(shape, lx, ly);
+          const AePixel p = border     ? ae_border_shade(group, lx, ly)
+                            : glyph    ? ae_glyph_shade(mask, lx, ly)
+                            : gradient ? ae_gradient_shade(fill, lx, ly)
+                                       : ae_shade(shape, lx, ly);
           auto* d = dst.data() + (std::size_t(y) * w + std::size_t(x)) * 4;
           d[0] = std::uint8_t(ae_over(p.b, d[0], p.a));
           d[1] = std::uint8_t(ae_over(p.g, d[1], p.a));
