@@ -134,24 +134,39 @@ TextHost::Face* TextHost::best_face(std::string_view family,int weight,int style
    if(!best||weight_before(weight,f->weight,best->weight))best=f.get();
   if(best)break;
  }
+ if(!best)return nullptr;
  // font-synthesis-style: auto. Solo se sintetiza a partir de una cara normal.
- if(best&&wanted!=0&&best->style==0)return synthetic_of(*best);
- return best;
+ const bool oblique=wanted!=0&&best->style==0;
+ // font-synthesis-weight: auto, con el umbral de Chrome: se pide 600 o mas y
+ // la cara elegida no llega a 600.
+ const bool bold=weight>=600&&best->weight<600;
+ return oblique||bold?synthetic_of(*best,oblique,bold):best;
 }
-TextHost::Face* TextHost::synthetic_of(Face& base) noexcept {
- if(base.synthetic)return base.synthetic;
+double TextHost::synthetic_bold_radius(double size_px) noexcept {
+ // Igual que la negrita falsa de Skia: un trazo de size*k alrededor del
+ // contorno, con k de 1/24 a 9 px a 1/32 a 36 px (interpolado y fijo fuera).
+ if(!(size_px>0)||!std::isfinite(size_px))return 0;
+ const double t=std::clamp((size_px-9.0)/27.0,0.0,1.0);
+ const double k=1.0/24+t*(1.0/32-1.0/24);
+ return std::min(size_px*k/2,16.0);
+}
+TextHost::Face* TextHost::synthetic_of(Face& base,bool oblique,bool bold) noexcept {
+ if(!oblique&&!bold)return &base;
+ const int slot=oblique&&bold?2:bold?1:0;
+ if(base.twins[slot])return base.twins[slot];
  try {
   auto twin=std::make_unique<Face>();
-  twin->family=base.family;twin->weight=base.weight;twin->style=2;twin->synthetic_oblique=true;
+  twin->family=base.family;twin->weight=base.weight;twin->style=oblique?2:base.style;
+  twin->synthetic_oblique=oblique;twin->synthetic_bold=bold;
   twin->source=base.source;twin->face=base.face;twin->map=base.map;twin->vertical=base.vertical;
   twin->x_height_units=base.x_height_units;twin->tables=base.tables;twin->has_tables=base.has_tables;
   twin->kerning=base.kerning;twin->kerning_read=base.kerning_read;twin->variations=base.variations;
   cached_.reserve(cached_.size()+1);
   synthetic_.push_back(std::move(twin));
   cached_.push_back(synthetic_.back().get());
-  base.synthetic=synthetic_.back().get();
-  return base.synthetic;
- } catch(...) {return &base;} // sin memoria: la cara recta, nunca nada
+  base.twins[slot]=synthetic_.back().get();
+  return base.twins[slot];
+ } catch(...) {return &base;} // sin memoria: la cara registrada, nunca nada
 }
 void TextHost::set_fallback_families(std::vector<std::string> families) {
  std::vector<std::string> clean;
@@ -163,12 +178,15 @@ void TextHost::set_fallback_families(std::vector<std::string> families) {
 }
 void TextHost::fallback_order(std::vector<Face*>& out,const Face& primary,std::string_view list,int style) {
  out.clear();
+ // Peso con el que se busca en las otras familias: el de la cara primaria o,
+ // si es una negrita sintetica, uno de negrita para que la reserva tambien lo sea.
+ const int weight=primary.synthetic_bold?700:primary.weight;
  const auto add=[&](Face* f){if(f&&f!=&primary&&std::find(out.begin(),out.end(),f)==out.end())out.push_back(f);};
  const auto family=[&](std::string_view name){
   auto key=lower(trim(name));
   if(key.empty())return;
   if(const auto alias=aliases_.find(key);alias!=aliases_.end())key=alias->second;
-  add(best_face(key,primary.weight,style));
+  add(best_face(key,weight,style));
  };
  while(!list.empty()) {
   const auto comma=list.find(',');
@@ -177,8 +195,9 @@ void TextHost::fallback_order(std::vector<Face*>& out,const Face& primary,std::s
  }
  for(const auto& f:fallback_)family(f);
  // Ultimo recurso, en orden de registro; con italic u oblique pedido, la cara
- // normal entra como su oblicua sintetica, como en la primera eleccion.
- for(const auto& f:faces_)add(style!=0&&f->style==0?synthetic_of(*f):f.get());
+ // normal entra como su oblicua sintetica, y con negrita pedida, la ligera
+ // como su negrita sintetica, como en la primera eleccion.
+ for(const auto& f:faces_)add(synthetic_of(*f,style!=0&&f->style==0,weight>=600&&f->weight<600));
 }
 TextHost::LineMetrics TextHost::line_metrics(const Face& f,double size_px) noexcept {
  const double scale=size_px/double(f.vertical.units_per_em);
@@ -313,6 +332,55 @@ void TextHost::apply_kerning(Line& line,std::vector<std::uint32_t>& scripts,doub
   begin=end;
  }
 }
+namespace {
+// Negrita sintetica: union de la forma desplazada a las cuatro esquinas de un
+// cuadrado de lado 2r, con el mismo rasterizador y fases de 1/64 de pixel. En
+// un pixel atravesado por un solo borde la cobertura es lineal en el
+// desplazamiento, asi que su maximo en el cuadrado esta en una esquina: el
+// maximo de las cuatro mascaras es la forma engrosada r por cada lado (lo que
+// hace el trazo de la negrita falsa de Skia), salvo en trazos mas finos que un
+// pixel. La mascara crece; el avance no cambia, igual que en Chrome. Si algo
+// falla, la mascara sin engrosar.
+std::shared_ptr<const text::GlyphMaskA8> bold_mask(const std::shared_ptr<const tt::Outline>& outline,
+  const std::shared_ptr<const text::FontInstance>& font,unsigned phase_x,double r) noexcept {
+ const auto plain=[&]()->std::shared_ptr<const text::GlyphMaskA8>{
+  auto raster=tt::rasterize(outline,font,phase_x,0);
+  if(auto* output=std::get_if<tt::RasterOutput>(&raster))return output->mask;
+  return nullptr;
+ };
+ const int step=int(std::lround(r*64));
+ if(step<=0)return plain();
+ try {
+  struct Shifted { std::shared_ptr<const text::GlyphMaskA8> mask; int dx,dy; };
+  Shifted parts[4];int count=0;
+  for(const int sy:{-step,step})for(const int sx:{-step,step}) {
+   const int tx=int(phase_x)+sx,ty=sy; // en 1/64 de pixel; y hacia abajo
+   const int ix=tx>=0?tx/64:-((63-tx)/64),iy=ty>=0?ty/64:-((63-ty)/64);
+   auto raster=tt::rasterize(outline,font,unsigned(tx-ix*64),unsigned(ty-iy*64));
+   auto* output=std::get_if<tt::RasterOutput>(&raster);
+   if(!output)return plain();
+   parts[count++]={output->mask,ix,iy};
+  }
+  // Caja comun en pixeles de dispositivo (x a la derecha, y hacia abajo).
+  long left=0,top=0,right=0,bottom=0;bool any=false;
+  for(int i=0;i<count;++i){const auto& m=*parts[i].mask;if(!m.width)continue;
+   const long l=long(m.bearing_left)+parts[i].dx,t=-long(m.bearing_top)+parts[i].dy;
+   if(!any){left=l;top=t;right=l+long(m.width);bottom=t+long(m.height);any=true;}
+   else{left=std::min(left,l);top=std::min(top,t);right=std::max(right,l+long(m.width));bottom=std::max(bottom,t+long(m.height));}}
+  if(!any)return parts[0].mask;
+  const auto w=std::uint32_t(right-left),h=std::uint32_t(bottom-top);
+  if(w>2048||h>2048)return plain();
+  std::vector<std::uint8_t> bytes(std::size_t(w)*h,0);
+  for(int i=0;i<count;++i){const auto& m=*parts[i].mask;if(!m.width)continue;
+   const long ox=long(m.bearing_left)+parts[i].dx-left,oy=-long(m.bearing_top)+parts[i].dy-top;
+   for(std::uint32_t y=0;y<m.height;++y)for(std::uint32_t x=0;x<m.width;++x){
+    auto& out=bytes[std::size_t(oy+long(y))*w+std::size_t(ox+long(x))];
+    out=std::max(out,m.bytes[std::size_t(y)*m.stride+x]);}}
+  return std::make_shared<const text::GlyphMaskA8>(font,parts[0].mask->glyph_id,font->raster_flags,phase_x,0u,w,h,w,
+   std::int32_t(left),std::int32_t(-top),std::move(bytes));
+ } catch(...) {return plain();}
+}
+}
 std::shared_ptr<const text::FontInstance> TextHost::instance(Face& f,std::int32_t size_26_6) {
  if(const auto it=f.instances.find(size_26_6);it!=f.instances.end()){it->second.used=frame_;return it->second.font;}
  // Salvaguarda dentro de un cuadro con muchisimos tamanos: vacia esta cara.
@@ -322,7 +390,7 @@ std::shared_ptr<const text::FontInstance> TextHost::instance(Face& f,std::int32_
   for(const auto& [k,m]:f.masks)mask_bytes_-=m.bytes;
   f.instances.clear();f.masks.clear();lines_.clear();
  }
- auto font=std::make_shared<const text::FontInstance>(f.source,0u,size_26_6,f.synthetic_oblique?tt::q1_unhinted|tt::q1_synthetic_oblique:tt::q1_unhinted);
+ auto font=std::make_shared<const text::FontInstance>(f.source,0u,size_26_6,tt::q1_unhinted|(f.synthetic_oblique?tt::q1_synthetic_oblique:0u)|(f.synthetic_bold?tt::q1_synthetic_bold:0u));
  f.instances.emplace(size_26_6,Face::CachedInstance{font,frame_});
  return font;
 }
@@ -332,8 +400,11 @@ std::shared_ptr<const text::GlyphMaskA8> TextHost::mask(Face& f,const std::share
  const auto& info=glyph(f,id);
  std::shared_ptr<const text::GlyphMaskA8> result;
  if(info.ok&&info.outline) {
-  auto raster=tt::rasterize(info.outline,font,phase_x&63u,0);
-  if(auto* output=std::get_if<tt::RasterOutput>(&raster))result=output->mask;
+  if(f.synthetic_bold)result=bold_mask(info.outline,font,phase_x&63u,synthetic_bold_radius(double(font->size_26_6)/64));
+  else {
+   auto raster=tt::rasterize(info.outline,font,phase_x&63u,0);
+   if(auto* output=std::get_if<tt::RasterOutput>(&raster))result=output->mask;
+  }
  }
  const std::size_t bytes=(result?result->bytes.size():0)+128;
  mask_bytes_+=bytes;

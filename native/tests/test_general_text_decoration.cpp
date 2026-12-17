@@ -31,6 +31,7 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <utility>
 #include <iostream>
 #include <iterator>
 #include <optional>
@@ -300,6 +301,35 @@ int main(int argc,char** argv) {
   CHECK(top>=0&&bottom>=0&&top-bottom>=2&&top-bottom<=5);
   const Shot oblique=shoot(plain_scene,th,on_text(deco(0,0,NONE),AETHER_FONT_FACE_STYLE_OBLIQUE));
   CHECK(oblique.ok&&oblique.px==s.px);
+ }
+ // Negrita pedida (700) con solo la cara normal registrada: negrita sintetica.
+ // Mismo ancho de linea (los avances no cambian), mas tinta, y la H gana una
+ // columna de trazo. Con la cara negrita real registrada, se usa esa.
+ {
+  aether_text_host_t thin=nullptr;OK(aether_text_host_create(&thin));
+  OK(aether_text_host_add_font(thin,"DejaVu Sans",400,regular.data(),regular.size()));
+  OK(aether_text_host_add_alias(thin,"sans-serif","DejaVu Sans"));
+  Scene thin_scene;CHECK(build(thin_scene,thin,"<body><p>HoxyHoxy</p></body>",css,240,60));
+  const auto weight=[](std::int32_t w){return [w](std::vector<aether_paint_command_t>& cs){for(auto& c:cs)if(c.tag==AETHER_PAINT_DRAW_TEXT)c.data.draw_text.font_weight=w;};};
+  const Shot normal=shoot(thin_scene,&thin->host,weight(400)),fake=shoot(thin_scene,&thin->host,weight(700)),mid=shoot(thin_scene,&thin->host,weight(500));
+  CHECK(normal.ok&&fake.ok&&mid.ok&&mid.px==normal.px&&fake.px!=normal.px);
+  const auto ink=[](const Shot& s){double t=0;for(int y=0;y<s.h;++y)for(int x=0;x<s.w;++x)t+=255-s.at(x,y)[1];return t;};
+  const auto extent=[](const Shot& s){int l=s.w,r2=-1;for(int y=0;y<s.h;++y)for(int x=0;x<s.w;++x)if(s.inked(x,y)){l=std::min(l,x);r2=std::max(r2,x);}return std::pair<int,int>{l,r2};};
+  const double gain=ink(fake)/ink(normal);
+  std::cerr<<"negrita sintetica: tinta x"<<gain<<"\n";
+  CHECK(gain>1.15&&gain<1.6);
+  const auto en=extent(normal),ef=extent(fake);
+  CHECK(ef.first>=en.first-1&&ef.second<=en.second+1);
+  // Ancho del trazo izquierdo de la H por encima del travesano, en pixeles de
+  // tinta: crece unos 2r (r = 0.37 px por lado a 20 px).
+  double stem_n=0,stem_f=0;const int stem_row=h_top+(h_bottom-h_top)/4;
+  for(int x=en.first-2;x<en.first+5;++x){stem_n+=(255-normal.at(x,stem_row)[1])/255.0;stem_f+=(255-fake.at(x,stem_row)[1])/255.0;}
+  std::cerr<<"trazo de la H: "<<stem_n<<" -> "<<stem_f<<"\n";
+  CHECK(stem_f-stem_n>0.5&&stem_f-stem_n<1.1);
+  release(thin_scene);
+  OK(aether_text_host_destroy(thin));
+  const Shot real=shoot(plain_scene,th,[](std::vector<aether_paint_command_t>& cs){for(auto& c:cs)if(c.tag==AETHER_PAINT_DRAW_TEXT)c.data.draw_text.font_weight=700;});
+  CHECK(real.ok&&real.px!=plain.px&&ink(real)>ink(plain));
  }
  // Sombra de texto: las mismas lineas en el color de la sombra, desplazadas.
  {

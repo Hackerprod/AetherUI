@@ -36,7 +36,12 @@ public:
   // fuente, mapas y tablas con su cara base y solo cambia el rasterizado.
   int style{0};
   bool synthetic_oblique{};
-  Face* synthetic{}; // su gemela oblicua sintetica, si ya se creo
+  // Negrita sintetica (font-synthesis-weight: auto): la cara elegida pesa
+  // menos de 600 y se pidio 600 o mas. Mismos avances; la mascara se engrosa.
+  bool synthetic_bold{};
+  // Gemelas sinteticas ya creadas de esta cara registrada: [0] oblicua,
+  // [1] negrita, [2] negrita oblicua.
+  Face* twins[3]{};
   std::shared_ptr<const text::FontSource> source;
   std::shared_ptr<const tt::ValidatedFace> face;
   std::shared_ptr<const tt::UnicodeMap> map;
@@ -69,6 +74,8 @@ public:
  // Subrayado, tachado y linea superior de la cara a ese tamano: las tablas de
  // la fuente o, si no se pudieron leer, la reserva de tt::decoration_metrics.
  static tt::DecorationMetrics decoration_metrics(const Face&,double size_px) noexcept;
+ // Radio de engrosado de la negrita sintetica, en pixeles, por lado.
+ static double synthetic_bold_radius(double size_px) noexcept;
  struct ShapedGlyph { Face* face{}; std::uint16_t glyph{}; std::uint32_t cluster{}; double advance{}; bool drawable{}; };
  struct Line { std::vector<ShapedGlyph> glyphs; double width{}; std::uint32_t missing{}; };
 
@@ -158,7 +165,7 @@ private:
  const GlyphInfo& glyph(Face&,std::uint16_t id);
  std::uint32_t lookup(Face&,std::uint32_t cp);
  std::vector<std::unique_ptr<Face>> faces_;
- std::vector<std::unique_ptr<Face>> synthetic_; // oblicuas sinteticas, fuera del orden de registro
+ std::vector<std::unique_ptr<Face>> synthetic_; // caras sinteticas, fuera del orden de registro
  std::vector<Face*> cached_; // todas las caras con caches: registradas y sinteticas
  std::unordered_map<std::string,std::string> aliases_;
  std::size_t mask_bytes_{};
@@ -168,7 +175,7 @@ private:
  bool kerning_{};
  std::vector<std::string> fallback_; // en minusculas
  Face* best_face(std::string_view family,int weight,int style=0) noexcept;
- Face* synthetic_of(Face&) noexcept;
+ Face* synthetic_of(Face&,bool oblique,bool bold) noexcept;
  void fallback_order(std::vector<Face*>& out,const Face& primary,std::string_view family_list,int style);
  const tt::Kerning* kerning_of(Face&) noexcept;
  void apply_kerning(Line&,std::vector<std::uint32_t>& scripts,double size_px);

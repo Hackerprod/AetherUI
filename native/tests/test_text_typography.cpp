@@ -318,9 +318,11 @@ int main(int argc,char** argv) {
   CHECK(up&&it&&up->style==0&&it->style==1&&!it->synthetic_oblique);
   CHECK(ob==it); // oblique pide oblique, luego italic, luego normal
   // Negrita cursiva: la familia no tiene cursiva 700, pero el estilo va antes
-  // que el peso, asi que gana la cursiva 400 y no se sintetiza nada.
+  // que el peso, asi que gana la cursiva 400 y se engrosa (negrita sintetica
+  // de la cursiva real, sin inclinar nada).
   auto* bi=h.select("AetherTypo",700,1);
-  CHECK(bi==it);
+  CHECK(bi&&bi!=it&&bi->synthetic_bold&&!bi->synthetic_oblique&&bi->style==1&&bi->weight==400);
+  CHECK(h.select("AetherTypo",700,1)==bi&&h.select("AetherTypo",500,1)==it);
   // Normal sigue eligiendo la cara recta aunque la cursiva se registrara despues.
   CHECK(h.select("AetherTypo",700,0)&&h.select("AetherTypo",700,0)->weight==700&&h.select("AetherTypo",700,0)->style==0);
   // El anfitrion puede fijar el estilo (descriptor font-style de @font-face).
@@ -360,6 +362,55 @@ int main(int argc,char** argv) {
    syn.set_cache_limits(1,1);
    for(int size=8;size<40;++size){auto i2=syn.instance(*fake,size*64);if(i2)syn.mask(*fake,i2,2,0);syn.trim_caches();}
    CHECK(syn.cached_instances()<=2&&syn.evictions()>0);
+  }
+  // Negrita sintetica: solo hay cara 400. Con 600 o mas se engrosa; con 500 no.
+  {
+   TextHost nb;
+   CHECK(nb.add_font("AetherTypo",400,typo400)==TextHost::AddStatus::ok);
+   auto* plain=nb.select("AetherTypo",400,0);auto* fat=nb.select("AetherTypo",700,0);
+   CHECK(plain&&fat&&fat!=plain&&fat->synthetic_bold&&!fat->synthetic_oblique&&fat->style==0&&fat->weight==400);
+   CHECK(nb.select("AetherTypo",500,0)==plain&&nb.select("AetherTypo",600,0)==fat&&nb.select("AetherTypo",900,0)==fat);
+   auto* both=nb.select("AetherTypo",700,1);
+   CHECK(both&&both!=fat&&both->synthetic_bold&&both->synthetic_oblique&&both->style==2&&nb.select("AetherTypo",800,2)==both);
+   NEAR(TextHost::synthetic_bold_radius(9.0),9.0/48);NEAR(TextHost::synthetic_bold_radius(36.0),36.0/64);
+   NEAR(TextHost::synthetic_bold_radius(4.0),4.0/48);NEAR(TextHost::synthetic_bold_radius(72.0),72.0/64);
+   if(plain&&fat&&both) {
+    // Mismos avances: el motor mide igual con y sin negrita sintetica.
+    NEAR(nb.shape("AVTo",*plain,20.0).width,nb.shape("AVTo",*fat,20.0).width);
+    const auto ip=nb.instance(*plain,40*64),ifat=nb.instance(*fat,40*64),iboth=nb.instance(*both,40*64);
+    CHECK(ip&&ifat&&iboth&&ifat->raster_flags==(tt::q1_unhinted|tt::q1_synthetic_bold)&&
+          iboth->raster_flags==(tt::q1_unhinted|tt::q1_synthetic_oblique|tt::q1_synthetic_bold));
+    // 'T' a 40 px: radio 40/64 px por lado. La mascara engrosada contiene a
+    // la normal, ningun pixel baja y la tinta sube como un trazo de 2r.
+    const auto mp=nb.mask(*plain,ip,4,0),mf=nb.mask(*fat,ifat,4,0),mb=nb.mask(*both,iboth,4,0);
+    CHECK(mp&&mf&&mb&&mf->flags==ifat->raster_flags&&mb->flags==iboth->raster_flags&&mf->phase_x==0);
+    if(mp&&mf) {
+     const double r=TextHost::synthetic_bold_radius(40.0);
+     NEAR(r,0.625);
+     const int ox=mp->bearing_left-mf->bearing_left,oy=mf->bearing_top-mp->bearing_top;
+     CHECK(ox>=0&&oy>=0&&ox<=1&&oy<=1&&mf->width>=mp->width+std::uint32_t(ox)&&mf->height>=mp->height+std::uint32_t(oy));
+     CHECK(mf->width<=mp->width+2&&mf->height<=mp->height+2);
+     double ink_p=0,ink_f=0;bool never_less=true;
+     for(std::uint32_t y=0;y<mp->height;++y)for(std::uint32_t x=0;x<mp->width;++x){
+      const auto a=mp->bytes[y*mp->stride+x],b=mf->bytes[(y+oy)*mf->stride+x+ox];ink_p+=a;if(b<a)never_less=false;}
+     for(const auto v:mf->bytes)ink_f+=v;
+     CHECK(never_less);
+     // Contorno de la T en pixeles: tinta/255 de ancho por alto de los trazos.
+     // Engrosar r por lado suma unos 2r por cada pixel de contorno.
+     double edge=0;
+     const auto px=[&](int x,int y)->int{return x<0||y<0||x>=int(mp->width)||y>=int(mp->height)?0:mp->bytes[std::size_t(y)*mp->stride+std::size_t(x)];};
+     for(int y=-1;y<int(mp->height);++y)for(int x=-1;x<int(mp->width);++x)
+      edge+=std::abs(px(x,y)-px(x+1,y))/255.0+std::abs(px(x,y)-px(x,y+1))/255.0;
+     const double gained=(ink_f-ink_p)/255.0;
+     CHECK(gained>edge*r*0.8&&gained<edge*r*1.25);
+     // La mascara se guarda: pedirla otra vez da el mismo objeto.
+     CHECK(nb.mask(*fat,ifat,4,0)==mf);
+    }
+    // Reserva con negrita pedida: la cara de reserva tambien se engrosa.
+    CHECK(nb.add_font("AetherFallback",400,fallback)==TextHost::AddStatus::ok);
+    const auto l=nb.shape("A\xCE\x91",*fat,20.0,"AetherTypo, AetherFallback",0);
+    CHECK(l.glyphs.size()==2&&l.missing==0&&l.glyphs[1].face&&l.glyphs[1].face->synthetic_bold&&l.glyphs[1].face->family=="aetherfallback");
+   }
   }
   // Pesos de CSS Fonts 4, 5.2: las mismas bytes con cinco pesos declarados.
   TextHost w;
