@@ -209,6 +209,25 @@ inline bool clip_contains(const CurvedClip& c,double x,double y) noexcept {
  }
  return true;
 }
+// Pruebas: desactiva el atajo de caja entera (para comparar con la via larga).
+inline bool gradient_no_whole=false;
+// T4.2, duodecimo paso: caja b entera dentro de la figura. Cada nivel es
+// convexo cuando sus radios caben (un rectangulo redondeado, o el corte de
+// cada esquina eliptica), y la interseccion de convexos tambien lo es: si los
+// cuatro vertices de b estan dentro, toda b lo esta. Las muestras de la
+// rejilla 16x16 quedan al menos a 1/32 del lado de b dentro de ella, asi que
+// cada una pasaria clip_contains muy lejos del error de redondeo. Con lados
+// menores de 1/64 o radios que no caben, no se afirma nada.
+AETHER_KERNEL_NOINLINE inline bool box_within(const CurvedClip& c,Rect b) noexcept {
+ if(!(b.r-b.l>=1.0/64 && b.b-b.t>=1.0/64)) return false;
+ for(const CurvedClip* k=&c;k;k=k->outer) {
+  const double w=k->original.r-k->original.l,h=k->original.b-k->original.t;
+  if(!(w>0 && h>0)) return false;
+  if(!k->elliptic){if(!(k->radius>=0 && 2*k->radius<=std::min(w,h)))return false;}
+  else if(!radii_fit(k->corners,w,h)) return false;
+ }
+ return clip_contains(c,b.l,b.t)&&clip_contains(c,b.r,b.t)&&clip_contains(c,b.r,b.b)&&clip_contains(c,b.l,b.b);
+}
 // Figura de un trazo como CurvedClip: radio uniforme o radios por esquina.
 template<class Draw> CurvedClip draw_shape(const Draw& d) noexcept {
  CurvedClip c{d.original,d.radius};
@@ -217,7 +236,14 @@ template<class Draw> CurvedClip draw_shape(const Draw& d) noexcept {
 }
 // Evaluate the immutable ramp in its own coordinate system, not the clipped
 // coverage rectangle. upper_bound picks the LAST coincident stop at a hard edge.
+#ifdef AETHER_GRADIENT_COUNT
+// Pruebas: muestras de degradado evaluadas (T4.2, duodecimo paso).
+inline unsigned long long gradient_samples=0;
+#endif
 template<class Gradient> void gradient_sample(const Gradient& g,Rect r,double x,double y,double* out) noexcept {
+#ifdef AETHER_GRADIENT_COUNT
+ ++gradient_samples;
+#endif
  const double length=(r.r-r.l)*std::abs(g.direction_x)+(r.b-r.t)*std::abs(g.direction_y);
  const double t=.5+((x-(r.l+r.r)*.5)*g.direction_x+(y-(r.t+r.b)*.5)*g.direction_y)/length;
  const auto upper=std::upper_bound(g.stops.begin(),g.stops.end(),t,[](double t,const auto& stop){return t<stop.offset;});
@@ -275,8 +301,8 @@ template<class Gradient> struct GradientAxis {
 // gradiente. Un SOLO predicado, usado por el pre-paso de cargo y por el
 // bucle raster: si ambos divergieran, el presupuesto mentiría.
 // Interior cuando (1) el píxel está totalmente dentro del rect recortado
-// r, (2) radio 0 o banda central del rect original, y clip 0 o banda
-// central del clip, y (3) ninguna parada cae estrictamente dentro del
+// r, (2) radio 0, banda central del rect original o pixel entero dentro de
+// su curva, y lo mismo para el clip, y (3) ninguna parada cae estrictamente dentro del
 // rango-t del píxel. El color es afín sobre el píxel en ese caso, así que
 // una muestra en el centro iguala la media de 256 (salvo ~1e-14).
 template<class Gradient> bool gradient_pixel_interior(
@@ -285,12 +311,50 @@ template<class Gradient> bool gradient_pixel_interior(
  // (1) Píxel totalmente dentro de r.
  if(double(x)<r.l || double(x)+1>r.r || double(y)<r.t || double(y)+1>r.b) return false;
  // (2) Radio 0 o banda central de o; clip 0 o banda central del clip.
+ // T4.2, duodecimo paso: o, en una caja de esquina, el pixel entero dentro
+ // de la curva (box_within): ninguna de sus 256 muestras se cae.
  const Rect b{double(x),double(y),double(x)+1,double(y)+1};
- if(rounded(shape) && !central(b,shape)) return false;
- if(rounded(clip) && !central(b,clip)) return false;
+ if(rounded(shape) && !central(b,shape) && (gradient_no_whole || !box_within(shape,b))) return false;
+ if(rounded(clip) && !central(b,clip) && (gradient_no_whole || !box_within(clip,b))) return false;
  // (3) Ninguna parada estrictamente dentro del rango-t del píxel.
  // t es afín: el rango sobre el píxel está en dos esquinas opuestas.
  return GradientAxis<Gradient>(g,gradient_rect).stop_free(x,y);
+}
+// T4.2, duodecimo paso: sumas de un pixel de borde de un degradado en los
+// tramos (fuera de linea: crecer el cuerpo del pintado costaba instrucciones
+// a bordes y rellenos que no pintan degradados). El oraculo no cambia y la
+// prueba compara los dos byte a byte.
+//  - Pixel de caja de esquina entero dentro de la curva y sin parada dentro:
+//    el mismo camino del oraculo, una muestra en el centro (es interior).
+//  - Si no, las mismas 256 muestras en el mismo orden; si la caja entera esta
+//    dentro de la figura y del recorte, sin probar cada una (no se salta
+//    ninguna). Con el eje vertical la muestra solo depende de la subfila
+//    (row_sample y row_known la guardan para toda la fila de pixeles) y con
+//    el horizontal solo de la subcolumna; oblicuo, se calcula cada una.
+template<class Draw> AETHER_KERNEL_NOINLINE void gradient_edge_sums(const Draw& draw,const CurvedClip& shape,Rect b,int ex,int y,
+    bool vertical,bool horizontal,double (*row_sample)[4],unsigned& row_known,double* sums) noexcept {
+ if(!gradient_no_whole && gradient_pixel_interior(draw.rect,shape,draw.clip,*draw.gradient,draw.gradient_rect,ex,y)) {
+  double sample[4];gradient_sample(*draw.gradient,draw.gradient_rect,ex+.5,y+.5,sample);
+  for(int c=0;c<4;++c)sums[c]=sample[c]*256;
+  return;
+ }
+ double column_sample[16][4];unsigned column_known_bits=0;
+ const bool whole=!gradient_no_whole && box_within(shape,b) && (!rounded(draw.clip)||box_within(draw.clip,b));
+ for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx) {
+  const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
+  if(!whole && (!clip_contains(shape,px,py) ||
+     (rounded(draw.clip)&&!clip_contains(draw.clip,px,py))))continue;
+  double own[4];
+  const double* sample=own;
+  if(vertical) {
+   if(!(row_known>>sy&1u)){gradient_sample(*draw.gradient,draw.gradient_rect,px,py,row_sample[sy]);row_known|=1u<<sy;}
+   sample=row_sample[sy];
+  } else if(horizontal) {
+   if(!(column_known_bits>>sx&1u)){gradient_sample(*draw.gradient,draw.gradient_rect,px,py,column_sample[sx]);column_known_bits|=1u<<sx;}
+   sample=column_sample[sx];
+  } else gradient_sample(*draw.gradient,draw.gradient_rect,px,py,own);
+  for(int c=0;c<4;++c)sums[c]+=sample[c];
+ }
 }
 // Inputs already clipped to the viewport, so integer products are <=8192^2.
 inline std::uint64_t pixel_count(Rect r) noexcept {
@@ -1259,6 +1323,13 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
         Span blocked[16];const int n=gradient_blocked(axis,y,s,blocked,16);
         if(n<0){for(int x=s.a;x<s.b;++x)if(axis.stop_free(x,y))++row;}
         else {row=std::uint64_t(s.b-s.a);for(int i=0;i<n;++i)row-=std::uint64_t(blocked[i].b-blocked[i].a);}
+       }
+       // T4.2, duodecimo paso: fuera del tramo central, los pixeles de las cajas
+       // de esquina enteros dentro de la curva tambien son interiores.
+       if(!gradient_no_whole && (rounded(shape)||rounded(curve))) {
+        const int a=some(s)?s.a:x1,b=some(s)?s.b:x1;
+        for(int x=x0;x<a;++x)if(gradient_pixel_interior(r,shape,curve,*fill,gradient_rect,x,y))++row;
+        for(int x=b;x<x1;++x)if(gradient_pixel_interior(r,shape,curve,*fill,gradient_rect,x,y))++row;
        }
        interior+=row;border+=columns-row;
       }
@@ -2703,37 +2774,22 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        const GradientAxis<Gradient> axis(*draw.gradient,draw.gradient_rect);
        Span blocked[17];const int n=some(s)?gradient_blocked(axis,y,s,blocked,16):0;
        // Pixel de borde (esquina, canto fraccionario o parada dentro del pixel):
-       // las mismas 256 muestras en el mismo orden. Con el eje del gradiente
-       // vertical la muestra solo depende de la subfila, y con el eje horizontal
-       // solo de la subcolumna, asi que se calculan 16 en vez de 256.
+       // gradient_edge_sums, que da lo mismo que el oraculo.
        const bool vertical=draw.gradient->direction_x==0,horizontal=draw.gradient->direction_y==0;
        double row_sample[16][4];unsigned row_known=0;
        const auto edge=[&](int ex) {
         const auto b=intersect(r,{double(ex),double(y),double(ex)+1,double(y)+1});
         double sums[4]{};
-        double column_sample[16][4];unsigned column_known_bits=0;
-        for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx) {
-         const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
-         if(!clip_contains(shape,px,py) ||
-            (rounded(draw.clip)&&!clip_contains(draw.clip,px,py)))continue;
-         const double* sample;
-         if(vertical) {
-          if(!(row_known>>sy&1u)){gradient_sample(*draw.gradient,draw.gradient_rect,px,py,row_sample[sy]);row_known|=1u<<sy;}
-          sample=row_sample[sy];
-         } else {
-          if(!(column_known_bits>>sx&1u)){gradient_sample(*draw.gradient,draw.gradient_rect,px,py,column_sample[sx]);column_known_bits|=1u<<sx;}
-          sample=column_sample[sx];
-         }
-         for(int c=0;c<4;++c)sums[c]+=sample[c];
-        }
+        gradient_edge_sums(draw,shape,b,ex,y,vertical,horizontal,row_sample,row_known,sums);
         const double scale=(b.r-b.l)*(b.b-b.t)/256;
         const unsigned sa=byte(std::clamp(sums[3]*scale,0.0,1.0)),inv=255-sa;
         auto* p=row+std::size_t(ex)*4;
         for(int c=0;c<3;++c)p[c]=std::uint8_t(std::min(sa,byte(std::clamp(sums[c]*scale,0.0,1.0)))+mul(p[c],inv));
         p[3]=std::uint8_t(sa+mul(p[3],inv));
        };
-       // Pixeles de borde [x,end): por la via corta si el eje esta alineado.
-       const auto edges=[&](int end){if(!(vertical||horizontal)||n<0)return until(end);for(;x<end;++x)edge(x);return true;};
+       // Pixeles de borde [x,end): por gradient_edge_sums (T4.2, duodecimo paso:
+       // tambien con el eje oblicuo).
+       const auto edges=[&](int end){if(n<0)return until(end);for(;x<end;++x)edge(x);return true;};
        if(some(s)) {
         if(n>=0) {
          blocked[n]={s.b,s.b};

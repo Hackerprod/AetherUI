@@ -738,6 +738,21 @@ if(AETHERUI_BUILD_TESTS)
     set_target_properties(aether_shadow_repeated_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.shadow-repeated COMMAND aether_shadow_repeated_test)
 
+    # T4.2, duodecimo paso: pixeles de degradado enteros dentro de una esquina curva.
+    add_executable(aether_gradient_whole_corners_test tests/test_gradient_whole_corners.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_gradient_whole_corners_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_gradient_whole_corners_test PRIVATE cxx_std_20)
+    target_compile_definitions(aether_gradient_whole_corners_test PRIVATE AETHER_GRADIENT_COUNT)
+    set_target_properties(aether_gradient_whole_corners_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.gradient-whole-corners COMMAND aether_gradient_whole_corners_test)
+
     # T2.3: la tabla plana de mascaras del cuadro devuelve los mismos estados
     # que el arbol al que sustituye (repetidas, limites, cancelacion).
     add_executable(aether_mask_lookup_test tests/test_mask_lookup.cpp
