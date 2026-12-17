@@ -106,16 +106,19 @@ AeBorder to_border(VsOut s) {
   g.oc = to_corners(s.radii_x, s.radii_y);
   g.ic = to_corners(s.inner_radii_x, s.inner_radii_y);
   g.curved = s.flags.x;
-  // flags.y: el registro lleva tras los colores la geometría de rounded_dash.
-  g.dash = s.flags.y != 0u ? (s.color.x + 4u) * 4u : AE_NO_DASH;
+  // flags.y: bit 0, el registro lleva tras los colores la geometría de
+  // rounded_dash; bit 1, tras ella (o tras los colores) los discos de
+  // rounded_dot.
+  g.dash = (s.flags.y & 1u) != 0u ? (s.color.x + 4u) * 4u : AE_NO_DASH;
+  g.dot = (s.flags.y & 2u) != 0u ? (s.color.x + 4u + ((s.flags.y & 1u) != 0u ? AE_DASH_TEXELS : 0u)) * 4u : AE_NO_DASH;
   return g;
 }
 
 // Tres pixel shaders sobre el mismo vertex shader: ps_main para rellenos y
 // trazos, ps_border para grupos de bordes (ShapeKind::border, flags.z == 1)
 // y el mismo ps_border compilado desde border_arc.hlsl (AE_ARC_MODE 1) para
-// los grupos con radios y lados discontinuos, que miden en longitud de arco
-// (flags.y == 1). Con uno solo, el código más pesado le cuesta registros y
+// los grupos con radios y lados discontinuos (longitud de arco) o punteados
+// (discos de rounded_dot), flags.y != 0. Con uno solo, el código más pesado le cuesta registros y
 // ocupación a cada píxel de lo más común, y una GPU que ejecuta las dos ramas
 // (llvmpipe bajo Wine) lo paga entero; el dispositivo parte cada tramo de
 // figuras en tramos de un solo tipo (d3d11_device.cpp).

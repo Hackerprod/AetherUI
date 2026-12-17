@@ -9,6 +9,7 @@
 #include "encoder.h"
 
 #include "../software/rounded_dash.h"
+#include "../software/rounded_dot.h"
 
 #include <algorithm>
 #include <cmath>
@@ -308,11 +309,27 @@ class Encoder {
     const double hx0 = std::max(X0, std::ceil(hole.l)), hy0 = std::max(Y0, std::ceil(hole.t));
     const double hx1 = std::min(X1, std::floor(hole.r)), hy1 = std::min(Y1, std::floor(hole.b));
     // Registro del grupo en DrawList::data: el color de cada lado y, con radios
-    // y algún lado discontinuo, la geometría de rounded_dash (cuarto paso).
-    bool dashed = false;
-    for (const auto& side : v.sides) dashed = dashed || side.style == rs::BorderStyle::dashed;
-    const bool arc = curved && dashed;
-    const std::size_t texels = 4 + (arc ? dash_record_texels : 0);
+    // y algún lado discontinuo, la geometría de rounded_dash (cuarto paso);
+    // con radios y algún lado punteado, los discos de rounded_dot (quinto
+    // paso), con los mismos rechazos que la CPU.
+    bool dashed = false, dotted = false;
+    for (const auto& side : v.sides) {
+      dashed = dashed || side.style == rs::BorderStyle::dashed;
+      dotted = dotted || side.style == rs::BorderStyle::dotted;
+    }
+    const bool arc = curved && dashed, round_dots = curved && dotted;
+    namespace rdot = aether::rendering::software::rounded_dot;
+    rdot::Dots dots;
+    if (round_dots) {
+      switch (rdot::make(group_of(v), caps_.dashed_max_segments, dots)) {
+        case rdot::Build::radii: return refuse(Refusal::border_radii);
+        case rdot::Build::too_many: return refuse(Refusal::dashed_border);
+        case rdot::Build::ok: break;
+      }
+      for (const auto& sd : dots.sides)
+        if (sd.rounded && 2 * sd.radius < caps_.dashed_min_thickness) return refuse(Refusal::dashed_border);
+    }
+    const std::size_t texels = 4 + (arc ? dash_record_texels : 0) + (round_dots ? dot_record_texels(dots.centers.size()) : 0);
     if (out_.data_texels() + texels > max_data_texels) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
     const auto record = std::uint32_t(out_.data_texels());
     for (int k = 0; k < 4; ++k) {
@@ -320,6 +337,7 @@ class Encoder {
       out_.data.insert(out_.data.end(), {float(c.b), float(c.g), float(c.r), float(c.a)});
     }
     if (arc) push_dash(v);
+    if (round_dots) push_dots(v, dots);
     std::uint32_t styles = 0;
     for (int side = 0; side < 4; ++side) styles |= std::uint32_t(v.sides[std::size_t(side)].style) << (8 * side);
     const auto strip = [&](double x0, double y0, double x1, double y1) -> Failure {
@@ -348,7 +366,7 @@ class Encoder {
       }
       s.color[0] = record;
       s.flags[0] = curved ? 1u : 0u;
-      s.flags[1] = arc ? 1u : 0u;
+      s.flags[1] = (arc ? 1u : 0u) | (round_dots ? 2u : 0u);
       s.flags[2] = std::uint32_t(ShapeKind::border);
       s.flags[3] = styles;
       push(o, s);
@@ -362,13 +380,9 @@ class Encoder {
     return f;
   }
 
-  // Geometría de rounded_dash del grupo, la misma que calcula la CPU (en
-  // coordenadas del grupo, en double), con las posiciones pasadas a relativas
-  // a la esquina superior izquierda de la caja exterior y luego a float. El
-  // shader mide las muestras igual (coverage.hlsli, ae_dash_position).
-  void push_dash(const rs::Borders& v) {
+  // El grupo como lo ve la CPU (prep::BorderGroup, en float).
+  static aether::rendering::preparation::BorderGroup group_of(const rs::Borders& v) {
     namespace prep = aether::rendering::preparation;
-    namespace rd = aether::rendering::software::rounded_dash;
     const auto rect = [](const rs::Rect& r) { return prep::Rect{float(r.x), float(r.y), float(r.width), float(r.height)}; };
     const auto radii = [](const rs::Radii& r) {
       prep::Radii o{};
@@ -387,6 +401,16 @@ class Encoder {
       g.sides[std::size_t(k)].present = v.sides[std::size_t(k)].style != rs::BorderStyle::none;
       g.sides[std::size_t(k)].style = int(v.sides[std::size_t(k)].style);
     }
+    return g;
+  }
+
+  // Geometría de rounded_dash del grupo, la misma que calcula la CPU (en
+  // coordenadas del grupo, en double), con las posiciones pasadas a relativas
+  // a la esquina superior izquierda de la caja exterior y luego a float. El
+  // shader mide las muestras igual (coverage.hlsli, ae_dash_position).
+  void push_dash(const rs::Borders& v) {
+    namespace rd = aether::rendering::software::rounded_dash;
+    const auto g = group_of(v);
     const rd::Geometry geo = rd::make(g);
     const double ox = g.outer.x, oy = g.outer.y;
     const std::size_t first = out_.data.size();
@@ -403,6 +427,24 @@ class Encoder {
                                          float(d.straight_end - o), float(d.end_part)});
     }
     out_.data.resize(first + dash_record_texels * 4, 0.0f);
+  }
+
+  // Discos de rounded_dot (coverage.hlsli, ae_rounded_dot): 16 floats por lado
+  // y luego los centros de las esquinas, todo relativo a la esquina superior
+  // izquierda de la caja exterior.
+  void push_dots(const rs::Borders& v, const aether::rendering::software::rounded_dot::Dots& dots) {
+    const double ox = float(v.outer.x), oy = float(v.outer.y);
+    const std::size_t first = out_.data.size();
+    for (int k = 0; k < 4; ++k) {
+      const auto& d = dots.sides[std::size_t(k)];
+      const bool h = k % 2 == 0;
+      const double along = h ? ox : oy, across = h ? oy : ox;
+      out_.data.insert(out_.data.end(), {d.rounded ? 1.0f : 0.0f, float(d.radius), float(d.r2), float(d.n), float(d.step), float(d.start_arc),
+                                         float(d.straight), d.start_round ? 1.0f : 0.0f, d.end_round ? 1.0f : 0.0f, float(d.origin - along),
+                                         float(d.line - across), float(d.first), float(d.count), 0.0f, 0.0f, 0.0f});
+    }
+    for (const auto& c : dots.centers) out_.data.insert(out_.data.end(), {float(c.x - ox), float(c.y - oy)});
+    out_.data.resize(first + dot_record_texels(dots.centers.size()) * 4, 0.0f);
   }
 
   void push(const rs::Operation& o, const ShapeInstance& s) {

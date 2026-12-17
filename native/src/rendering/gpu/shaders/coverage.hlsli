@@ -167,8 +167,12 @@ struct AeBorder {
   // T6.4, cuarto paso: primer float de la geometría de rounded_dash en
   // DrawList::data (ae_data), o AE_NO_DASH si el grupo no la lleva.
   uint dash;
+  // T6.4, quinto paso: primer float de los discos de rounded_dot, o AE_NO_DASH.
+  uint dot;
 };
 #define AE_NO_DASH 4294967295u
+// Texels del registro de rounded_dash (encoder.h, dash_record_texels).
+#define AE_DASH_TEXELS 82u
 #ifndef AE_ARC_MODE
 #define AE_ARC_MODE 0
 #endif
@@ -324,6 +328,68 @@ AE_INLINE float ae_dash_position(uint d, int s, float x, float y) {
 AE_INLINE bool ae_rounded_dash(AeBorder g, int s, float x, float y) {
   float phase = ae_dash_position(g.dash, s, x - g.outer.l, y - g.outer.t) / ae_data(g.dash + AE_DASH_SIDES + 6u * uint(s) + 1u);
   return abs(phase - floor(phase + 0.5f)) < 0.25f;
+}
+
+// T6.4, quinto paso: punteado con radios, los discos de rounded_dot::make.
+// La CPU calcula los centros una vez por grupo (en double); el codificador los
+// escribe en DrawList::data relativos a la esquina superior izquierda de la
+// caja exterior y el shader solo prueba los candidatos de la muestra, como
+// rounded_dot::paints.
+//
+// Registro (en floats, desde g.dot): lado s en 16s: con radios (0 o 1),
+// radius, r2, n, step, start_arc, straight, start_round, end_round, origin,
+// line, first, count; centros fuera del tramo recto desde 64 + 2 * first, x e
+// y, ordenados a lo largo del lado. Un lado sin radios (0) usa ae_dot.
+#define AE_DOT_SIDES 64u
+#define AE_DOT_MARGIN (1.0f / 1024.0f)
+
+AE_INLINE bool ae_dot_straight(float c, float start_arc, float straight, bool start_round, bool end_round) {
+  return !(start_round && c < start_arc) && !(end_round && c > start_arc + straight);
+}
+
+AE_INLINE float ae_dot_center_along(uint d, uint i, bool horizontal) {
+  return ae_data(d + AE_DOT_SIDES + 2u * i + (horizontal ? 0u : 1u));
+}
+
+AE_INLINE bool ae_rounded_dot(AeBorder g, int s, float x, float y) {
+  uint d = g.dot, h = d + 16u * uint(s);
+  if (ae_data(h) == 0.0f) return ae_dot(g, s, x, y);
+  bool horizontal = s % 2 == 0;
+  float lx = x - g.outer.l, ly = y - g.outer.t;
+  float radius = ae_data(h + 1u), r2 = ae_data(h + 2u), count_n = ae_data(h + 3u), pitch = ae_data(h + 4u);
+  float start_arc = ae_data(h + 5u), straight = ae_data(h + 6u);
+  bool start_round = ae_data(h + 7u) != 0.0f, end_round = ae_data(h + 8u) != 0.0f;
+  float origin = ae_data(h + 9u), line_at = ae_data(h + 10u);
+  uint first = uint(ae_data(h + 11u)), count = uint(ae_data(h + 12u));
+  float at = horizontal ? lx : ly, across = horizontal ? ly : lx;
+  float reach = radius + AE_DOT_MARGIN;
+  // Tramo recto: centros k * pitch. El paso es de al menos 1,5 grosores salvo
+  // con n == 1, así que a menos de un radio quedan como mucho dos o tres.
+  if (count_n > 0.0f) {
+    float u = start_arc + (at - origin);
+    float klo = max(0.0f, ceil((u - reach) / pitch)), khi = min(count_n, floor((u + reach) / pitch));
+    AE_LOOP for (uint i = 0u; i < 4u; ++i) {
+      float k = klo + float(i);
+      if (k > khi) break;
+      float c = pitch * k;
+      if (!ae_dot_straight(c, start_arc, straight, start_round, end_round)) continue;
+      float e = at - (origin + (c - start_arc)), v = across - line_at;
+      if (e * e + v * v <= r2) return true;
+    }
+  }
+  // Centros en las esquinas: el primero con coordenada a lo largo >= at -
+  // reach (búsqueda binaria; count < 2^15) y los siguientes hasta at + reach.
+  uint lo = 0u;
+  AE_LOOP for (uint b = 16384u; b > 0u; b = b / 2u) {
+    if (lo + b <= count && ae_dot_center_along(d, first + lo + b - 1u, horizontal) < at - reach) lo = lo + b;
+  }
+  AE_LOOP for (uint j = lo; j < count; ++j) {
+    float cx = ae_data(d + AE_DOT_SIDES + 2u * (first + j)), cy = ae_data(d + AE_DOT_SIDES + 2u * (first + j) + 1u);
+    if ((horizontal ? cx : cy) > at + reach) break;
+    float ex = lx - cx, ey = ly - cy;
+    if (ex * ex + ey * ey <= r2) return true;
+  }
+  return false;
 }
 
 // border_math::shade: 0 si la muestra no pinta; si pinta, el factor de r, g y b.
@@ -485,6 +551,17 @@ AE_INLINE AePixel ae_border_shade(AeBorder g, float x, float y) {
         }
         uint style = ae_border_style(g, side);
         if (style == 0u) continue;
+        bool round_dot = false;
+#if AE_ARC_MODE == 1
+        round_dot = style == AE_DOTTED;
+#elif AE_ARC_MODE == 2
+        round_dot = style == AE_DOTTED && g.dot != AE_NO_DASH;
+#endif
+        if (round_dot) {
+          // Con radios, el punteado son los discos de rounded_dot, también en
+          // el interior de banda (rounded_dot::block da lo mismo).
+          if (!ae_rounded_dot(g, side, px, py)) continue;
+        }
         if (style == AE_DASHED) {
           // AE_ARC_MODE: 0 (border_ps) solo lados rectos; 1 (border_arc_ps)
           // solo longitud de arco; 2 (emulador) según el grupo. El
@@ -502,7 +579,7 @@ AE_INLINE AePixel ae_border_shade(AeBorder g, float x, float y) {
         float cb = ae_pick(g.b0, g.b1, g.b2, g.b3, side);
         float cg = ae_pick(g.g0, g.g1, g.g2, g.g3, side);
         float cr = ae_pick(g.r0, g.r1, g.r2, g.r3, side);
-        if (style != AE_SOLID && style != AE_DASHED) {
+        if (style != AE_SOLID && style != AE_DASHED && !round_dot) {
           // En el interior de banda la CPU usa el tono de los lados rectos
           // (es el mismo que el redondeado ahí).
           float f = curved && band < 0 ? ae_shade_rounded(g, side, style, px, py) : ae_shade_side(g, side, style, px, py);

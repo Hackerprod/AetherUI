@@ -44,6 +44,9 @@ inline constexpr std::size_t max_shapes = 1u << 20;
 // Texeles de la geometría de rounded_dash de un grupo (coverage.hlsli):
 // 4 esquinas de 76 floats y 4 lados de 6, 328 floats.
 inline constexpr std::size_t dash_record_texels = 82;
+// T6.4, quinto paso: registro de rounded_dot, 16 texels de lados y los centros
+// de las esquinas, dos por texel.
+inline constexpr std::size_t dot_record_texels(std::size_t centers) { return 16 + (centers + 1) / 2; }
 inline constexpr std::size_t max_data_texels = std::size_t(16384) * 1024;
 
 // `list` se vacía y se rellena; en caso de error queda vacía.

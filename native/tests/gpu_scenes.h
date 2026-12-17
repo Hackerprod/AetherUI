@@ -199,6 +199,22 @@ inline std::vector<Scene> scenes(int random_count = 60) {
                      {25, 15, 10, 30, 40, 20, 5, 5}),
           p::EndOpacity{1}, p::PushTransform{{1, 0, 0, 1, 7.25f, 3.5f}},
           with_radii(border({90, 50, 50, 40}, 6, AETHER_BORDER_STYLE_GROOVE, black), radii(20)), p::PopTransform{}, p::PopClip{}}, false);
+    // T6.4, quinto paso: punteado con radios (discos de rounded_dot), solo,
+    // junto a discontinuo y en una capa recortada y trasladada.
+    {
+      const int P = AETHER_BORDER_STYLE_DOTTED, D = AETHER_BORDER_STYLE_DASHED, S = AETHER_BORDER_STYLE_SOLID;
+      same("bordes punteados con radios",
+           {bg, with_radii(border({6, 6, 70, 50}, 3, P, black), radii(14)),
+            with_radii(border({84.5f, 6.25f, 70, 52}, {2, 5, 3.5f, 1.25f}, {P, P, P, P}, {red, blue, green, black}), {24, 10, 6, 18, 30, 20, 0, 0}),
+            with_radii(border({8, 62, 60, 52}, {12, 3, 12, 3}, {P, S, D, P}, {blue, red, green, tan}), {6, 6, 20, 30, 10, 4, 24, 24}),
+            with_radii(border({80.3f, 64.7f, 72.4f, 50.1f}, {1.5f, 0, 2.75f, 6}, {P, D, P, P}, {tan, red, blue, green}), {30, 3, 2, 22, 12, 12, 5, 28})},
+           false);
+      same("bordes punteados con radios en una capa",
+           {bg, p::PushClip{{4, 4, 120, 100}, radii(0)}, p::BeginOpacity{1, 0, .6f}, p::PushTransform{{1, 0, 0, 1, 3.25f, -1.5f}},
+            with_radii(border({10.25f, 8.75f, 100, 80}, {4, 7, 2, 9}, {P, P, S, D}, {red, blue, green, black}), {40, 25, 10, 40, 35, 30, 18, 9}),
+            p::PopTransform{}, p::EndOpacity{1}, p::PopClip{}},
+           false);
+    }
     out.push_back({"bordes densidad 1.25", {bg, border({10.5f, 10.5f, 60, 40}, 3, AETHER_BORDER_STYLE_DOTTED, black)}, false, 1.25f});
   }
 
@@ -331,6 +347,60 @@ inline std::vector<Scene> scenes(int random_count = 60) {
       cmds.push_back(with_radii(border({x, y, w, h}, t, st, col), {r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]}));
     }
     out.push_back({"bordes discontinuos con radios aleatorios " + std::to_string(scene), std::move(cmds), false, 1});
+  }
+  // Punteado con radios (T6.4, quinto paso): otra semilla, con lados
+  // punteados en la mitad de los casos y alguno discontinuo.
+  Random prnd{7070};
+  for (int scene = 0; scene < random_count / 2; ++scene) {
+    std::vector<p::Command> cmds{bg};
+    const int count = 3 + int(prnd.next() % 5);
+    for (int i = 0; i < count; ++i) {
+      const auto grid = [](float v) { return std::round(v * 64) / 64; };
+      const float x = grid(prnd.range(-20, float(width))), y = grid(prnd.range(-20, float(height))), w = grid(prnd.range(6, 110)),
+                  h = grid(prnd.range(6, 90));
+      std::array<float, 4> t{};
+      std::array<int, 4> st{};
+      std::array<p::Color, 4> col{};
+      static constexpr int styles[]{AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_DOTTED,
+                                    0, AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_DASHED, AETHER_BORDER_STYLE_GROOVE};
+      for (int s = 0; s < 4; ++s) {
+        t[std::size_t(s)] = prnd.next() % 7 == 0 ? 0.0f : grid(prnd.range(.25f, 12));
+        st[std::size_t(s)] = styles[prnd.next() % 8];
+        col[std::size_t(s)] = prnd.color();
+      }
+      if (st[0] == 0 && st[1] == 0 && st[2] == 0 && st[3] == 0) st[0] = AETHER_BORDER_STYLE_DOTTED;  // un grupo sin lados no es válido
+      if (t[1] + t[3] >= w) t[1] = t[3] = grid(w * .3f);
+      if (t[0] + t[2] >= h) t[0] = t[2] = grid(h * .3f);
+      float r[8];
+      for (float& v : r) v = prnd.next() % 6 == 0 ? 0.0f : grid(prnd.range(0, 40));
+      if (prnd.next() % 2) { r[1] = r[0]; r[3] = r[2]; r[5] = r[4]; r[7] = r[6]; }
+      const auto fit = [&](int a, int b, float side) {
+        if (r[a] + r[b] > side) { const float k = side / (r[a] + r[b]); r[a] = grid(r[a] * k * .99f); r[b] = grid(r[b] * k * .99f); }
+      };
+      fit(0, 2, w); fit(6, 4, w); fit(1, 7, h); fit(3, 5, h);
+      // Como rounded_dot::make: el tramo recto de un lado punteado va de un
+      // ancla de esquina a la otra; si se cruzan, la CPU rechaza el grupo
+      // (border_radii) y la escena no sirve para comparar píxeles.
+      bool crossed = false;
+      for (int s = 0; s < 4; ++s) {
+        if (st[std::size_t(s)] != AETHER_BORDER_STYLE_DOTTED || !(t[std::size_t(s)] > 0)) continue;
+        static constexpr int start[]{0, 1, 3, 0}, end[]{1, 2, 2, 3};
+        const bool horizontal = s % 2 == 0;
+        const auto anchor = [&](int k, bool first) {
+          const double rx = r[2 * k], ry = r[2 * k + 1];
+          const bool left = k == 0 || k == 3, top = k < 2;
+          const double wv = t[left ? 3 : 1], wh = t[top ? 0 : 2], length = horizontal ? w : h;
+          const double radius = horizontal ? rx : ry, half = horizontal ? wv / 2 : wh / 2;
+          double from_edge = t[std::size_t(s)] / 2;
+          if (rx > 0 && ry > 0) from_edge = rx - wv / 2 > 0 && ry - wh / 2 > 0 ? radius : half;
+          return first ? from_edge : length - from_edge;
+        };
+        if (anchor(start[s], true) > anchor(end[s], false)) crossed = true;
+      }
+      if (crossed) continue;
+      cmds.push_back(with_radii(border({x, y, w, h}, t, st, col), {r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]}));
+    }
+    out.push_back({"bordes punteados con radios aleatorios " + std::to_string(scene), std::move(cmds), false, 1});
   }
   return out;
 }

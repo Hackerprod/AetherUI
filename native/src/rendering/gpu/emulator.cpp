@@ -66,7 +66,8 @@ hlsl_code::AeBorder load_border(const ShapeInstance& s, const std::vector<float>
   g.oc = load_corners(s.radii_x, s.radii_y);
   g.ic = load_corners(s.inner_radii_x, s.inner_radii_y);
   g.curved = s.flags[0];
-  g.dash = s.flags[1] != 0u ? (s.color[0] + 4u) * 4u : AE_NO_DASH;
+  g.dash = (s.flags[1] & 1u) != 0u ? (s.color[0] + 4u) * 4u : AE_NO_DASH;
+  g.dot = (s.flags[1] & 2u) != 0u ? (s.color[0] + 4u + ((s.flags[1] & 1u) != 0u ? AE_DASH_TEXELS : 0u)) * 4u : AE_NO_DASH;
   return g;
 }
 

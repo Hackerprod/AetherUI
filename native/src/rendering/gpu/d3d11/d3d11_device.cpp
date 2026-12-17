@@ -279,7 +279,8 @@ class D3D11Device final : public Device {
           bound_ps = shape_ps_.get();
         }
         // Tramos de un solo tipo de figura: rellenos y trazos con shape_ps,
-        // grupos de bordes con border_ps y, si miden en arco, border_arc_ps.
+        // grupos de bordes con border_ps y, con registro de discontinuo o punteado
+        // con radios, border_arc_ps.
         const auto variant = [&](std::uint32_t i) {
           const auto& f = list.shapes[i].flags;
           return f[2] != std::uint32_t(ShapeKind::border) ? 0 : f[1] != 0u ? 2 : 1;
