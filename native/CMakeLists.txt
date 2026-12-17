@@ -840,6 +840,41 @@ if(AETHERUI_BUILD_TESTS)
     add_test(NAME aether.text-typography COMMAND aether_text_typography_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts")
 
+    # T3.9: fuzzing del lector de fuentes (native/fuzz). Sin AETHER_LIBFUZZER
+    # cada objetivo es un ejecutable normal que repite las fuentes de prueba y
+    # sus mutaciones deterministas: la ejecucion corta de la bateria. Con clang y
+    # -DAETHER_LIBFUZZER=ON son objetivos libFuzzer para las ejecuciones largas
+    # (ver native/fuzz/README.md).
+    option(AETHER_LIBFUZZER "Compila native/fuzz como objetivos libFuzzer (clang)" OFF)
+    set(AETHER_FUZZ_MUTATIONS 150 CACHE STRING "Mutaciones por semilla en la ejecucion corta de native/fuzz")
+    foreach(fuzz_target font_load glyph_outline glyph_raster text_host)
+        set(fuzz_sources fuzz/fuzz_${fuzz_target}.cpp
+            src/rendering/text/truetype_outline.cpp
+            src/rendering/text/truetype_cmap.cpp
+            src/rendering/text/truetype_raster.cpp
+            src/rendering/text/real_font_metrics.cpp)
+        if(fuzz_target STREQUAL "text_host")
+            list(APPEND fuzz_sources src/rendering/general/text_host.cpp)
+        endif()
+        add_executable(aether_fuzz_${fuzz_target} ${fuzz_sources})
+        target_include_directories(aether_fuzz_${fuzz_target} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/include")
+        target_compile_features(aether_fuzz_${fuzz_target} PRIVATE cxx_std_20)
+        set_target_properties(aether_fuzz_${fuzz_target} PROPERTIES CXX_EXTENSIONS OFF)
+        if(NOT MSVC)
+            target_compile_options(aether_fuzz_${fuzz_target} PRIVATE -Wall -Wextra -pedantic)
+        endif()
+        if(AETHER_LIBFUZZER)
+            target_compile_definitions(aether_fuzz_${fuzz_target} PRIVATE AETHER_LIBFUZZER)
+            target_compile_options(aether_fuzz_${fuzz_target} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
+            target_link_options(aether_fuzz_${fuzz_target} PRIVATE -fsanitize=fuzzer,address,undefined)
+        else()
+            add_test(NAME aether.fuzz-${fuzz_target} COMMAND aether_fuzz_${fuzz_target}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts" "--mutaciones=${AETHER_FUZZ_MUTATIONS}")
+        endif()
+    endforeach()
+
     # Rasterizado de glifos con aristas activas: mismas mascaras que el nucleo anterior.
     add_executable(aether_glyph_raster_exact_test tests/test_glyph_raster_exact.cpp
         src/rendering/text/truetype_outline.cpp
