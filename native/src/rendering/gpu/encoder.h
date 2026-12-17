@@ -41,6 +41,9 @@ inline constexpr std::uint32_t max_layer_depth = 8;
 inline constexpr std::size_t max_shapes = 1u << 20;
 // Texels de DrawList::data: 16384 filas de data_width, el alto máximo de una
 // textura de Direct3D 11.
+// Texeles de la geometría de rounded_dash de un grupo (coverage.hlsli):
+// 4 esquinas de 76 floats y 4 lados de 6, 328 floats.
+inline constexpr std::size_t dash_record_texels = 82;
 inline constexpr std::size_t max_data_texels = std::size_t(16384) * 1024;
 
 // `list` se vacía y se rellena; en caso de error queda vacía.

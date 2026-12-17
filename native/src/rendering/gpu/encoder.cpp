@@ -8,6 +8,8 @@
 // cada figura.
 #include "encoder.h"
 
+#include "../software/rounded_dash.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -305,13 +307,19 @@ class Encoder {
     const double X0 = std::floor(r.l), Y0 = std::floor(r.t), X1 = std::ceil(r.r), Y1 = std::ceil(r.b);
     const double hx0 = std::max(X0, std::ceil(hole.l)), hy0 = std::max(Y0, std::ceil(hole.t));
     const double hx1 = std::min(X1, std::floor(hole.r)), hy1 = std::min(Y1, std::floor(hole.b));
-    // Registro del grupo en DrawList::data: el color de cada lado.
-    if (out_.data_texels() + 4 > max_data_texels) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    // Registro del grupo en DrawList::data: el color de cada lado y, con radios
+    // y algún lado discontinuo, la geometría de rounded_dash (cuarto paso).
+    bool dashed = false;
+    for (const auto& side : v.sides) dashed = dashed || side.style == rs::BorderStyle::dashed;
+    const bool arc = curved && dashed;
+    const std::size_t texels = 4 + (arc ? dash_record_texels : 0);
+    if (out_.data_texels() + texels > max_data_texels) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
     const auto record = std::uint32_t(out_.data_texels());
     for (int k = 0; k < 4; ++k) {
       const auto& c = v.sides[std::size_t(k)].color;
       out_.data.insert(out_.data.end(), {float(c.b), float(c.g), float(c.r), float(c.a)});
     }
+    if (arc) push_dash(v);
     std::uint32_t styles = 0;
     for (int side = 0; side < 4; ++side) styles |= std::uint32_t(v.sides[std::size_t(side)].style) << (8 * side);
     const auto strip = [&](double x0, double y0, double x1, double y1) -> Failure {
@@ -340,6 +348,7 @@ class Encoder {
       }
       s.color[0] = record;
       s.flags[0] = curved ? 1u : 0u;
+      s.flags[1] = arc ? 1u : 0u;
       s.flags[2] = std::uint32_t(ShapeKind::border);
       s.flags[3] = styles;
       push(o, s);
@@ -351,6 +360,49 @@ class Encoder {
     if (f.status == EncodeStatus::ok) f = strip(X0, hy0, hx0, hy1);
     if (f.status == EncodeStatus::ok) f = strip(hx1, hy0, X1, hy1);
     return f;
+  }
+
+  // Geometría de rounded_dash del grupo, la misma que calcula la CPU (en
+  // coordenadas del grupo, en double), con las posiciones pasadas a relativas
+  // a la esquina superior izquierda de la caja exterior y luego a float. El
+  // shader mide las muestras igual (coverage.hlsli, ae_dash_position).
+  void push_dash(const rs::Borders& v) {
+    namespace prep = aether::rendering::preparation;
+    namespace rd = aether::rendering::software::rounded_dash;
+    const auto rect = [](const rs::Rect& r) { return prep::Rect{float(r.x), float(r.y), float(r.width), float(r.height)}; };
+    const auto radii = [](const rs::Radii& r) {
+      prep::Radii o{};
+      o.top_left_x = float(r.top_left.x); o.top_left_y = float(r.top_left.y);
+      o.top_right_x = float(r.top_right.x); o.top_right_y = float(r.top_right.y);
+      o.bottom_right_x = float(r.bottom_right.x); o.bottom_right_y = float(r.bottom_right.y);
+      o.bottom_left_x = float(r.bottom_left.x); o.bottom_left_y = float(r.bottom_left.y);
+      return o;
+    };
+    prep::BorderGroup g{};
+    g.outer = rect(v.outer);
+    g.inner = rect(v.inner);
+    g.outer_radii = radii(v.outer_radii);
+    g.inner_radii = radii(v.inner_radii);
+    for (int k = 0; k < 4; ++k) {
+      g.sides[std::size_t(k)].present = v.sides[std::size_t(k)].style != rs::BorderStyle::none;
+      g.sides[std::size_t(k)].style = int(v.sides[std::size_t(k)].style);
+    }
+    const rd::Geometry geo = rd::make(g);
+    const double ox = g.outer.x, oy = g.outer.y;
+    const std::size_t first = out_.data.size();
+    for (const auto& c : geo.corners) {
+      out_.data.insert(out_.data.end(), {c.round ? 1.0f : 0.0f, float(c.rx), float(c.ry), float(c.cx - ox), float(c.cy - oy), float(c.sx),
+                                         float(c.sy), float(c.split), float(c.at_split), float(c.quarter)});
+      for (double t : c.theta) out_.data.push_back(float(t));
+      for (double l : c.length) out_.data.push_back(float(l));
+    }
+    for (int k = 0; k < 4; ++k) {
+      const auto& d = geo.sides[std::size_t(k)];
+      const double o = k % 2 == 0 ? ox : oy;
+      out_.data.insert(out_.data.end(), {float(d.length), float(d.period), float(d.start_part), float(d.straight_start - o),
+                                         float(d.straight_end - o), float(d.end_part)});
+    }
+    out_.data.resize(first + dash_record_texels * 4, 0.0f);
   }
 
   void push(const rs::Operation& o, const ShapeInstance& s) {

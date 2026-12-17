@@ -164,7 +164,14 @@ struct AeBorder {
   // T6.4, tercer paso: radios exteriores e interiores. curved: el grupo tiene
   // radios y la CPU lo pinta como figura con esquinas (d.elliptic).
   AeCorners oc; AeCorners ic; uint curved;
+  // T6.4, cuarto paso: primer float de la geometría de rounded_dash en
+  // DrawList::data (ae_data), o AE_NO_DASH si el grupo no la lleva.
+  uint dash;
 };
+#define AE_NO_DASH 4294967295u
+#ifndef AE_ARC_MODE
+#define AE_ARC_MODE 0
+#endif
 
 AE_INLINE float ae_pick(float v0, float v1, float v2, float v3, int s) {
   if (s == 0) return v0;
@@ -230,6 +237,92 @@ AE_INLINE bool ae_dash(AeBorder g, int s, float x, float y) {
   float n = max(1.0f, floor(length / (6.0f * t) + 0.5f));
   float period = length / n;
   float phase = ae_along(g, s, x, y) / period;
+  return abs(phase - floor(phase + 0.5f)) < 0.25f;
+}
+
+// ---- Discontinuo con radios (T6.4, cuarto paso) -----------------------------
+//
+// software/rounded_dash.h: la posición a lo largo del lado se mide en
+// longitud de arco sobre el contorno exterior redondeado. La geometría
+// (Geometry: cuatro esquinas con sus tablas de 33 nodos y cuatro lados) la
+// calcula el codificador con rounded_dash::make, en double, y la deja en
+// DrawList::data con las posiciones relativas a la esquina superior izquierda
+// de la caja exterior. Aquí solo se evalúa: arc (búsqueda en la tabla más
+// Gauss-Legendre de 4 puntos), angle y position, en float.
+//
+// Registro (en floats, desde g.dash): esquina k en 76k: redonda, rx, ry, cx,
+// cy, sx, sy, split, at_split, quarter, theta[33], length[33]; lado s en
+// 304 + 6s: length, period, start_part, straight_start, straight_end,
+// end_part. El includer define ae_data(i): el float i de DrawList::data.
+#define AE_DASH_CORNER 76u
+#define AE_DASH_SIDES 304u
+#define AE_DASH_NODES 32u
+
+// atan2(y, x) con x, y >= 0 (primer cuadrante), que es lo único que usa
+// rounded_dash. vkd3d no tiene atan2 ni atan: una aproximación de orden bajo
+// y dos pasos de Newton con sin y cos, que dejan el error en el del float.
+AE_INLINE float ae_atan2_q1(float y, float x) {
+  if (!(x > 0.0f) && !(y > 0.0f)) return 0.0f;
+  float z = min(x, y) / max(x, y);
+  float a = z * (0.78539816f + 0.273f * (1.0f - z));
+  if (y > x) a = 1.57079633f - a;
+  AE_LOOP for (int i = 0; i < 2; ++i) {
+    float c = cos(a), s = sin(a);
+    a = a + (y * c - x * s) / (x * c + y * s);
+  }
+  return clamp(a, 0.0f, 1.57079633f);
+}
+
+AE_INLINE float ae_dash_speed(uint k, float u) {
+  float a = ae_data(k + 1u) * sin(u), b = ae_data(k + 2u) * cos(u);
+  return sqrt(a * a + b * b);
+}
+
+AE_INLINE float ae_dash_gauss4(uint k, float lo, float hi) {
+  float m = (lo + hi) / 2.0f, h = (hi - lo) / 2.0f;
+  float s = 0.3478548451374538f * ae_dash_speed(k, m - h * 0.8611363115940526f);
+  s = s + 0.6521451548625461f * ae_dash_speed(k, m - h * 0.3399810435848563f);
+  s = s + 0.6521451548625461f * ae_dash_speed(k, m + h * 0.3399810435848563f);
+  s = s + 0.3478548451374538f * ae_dash_speed(k, m + h * 0.8611363115940526f);
+  return s * h;
+}
+
+// rounded_dash::arc: longitud de arco del ángulo 0 a t (k: primer float de la esquina).
+AE_INLINE float ae_dash_arc(uint k, float t) {
+  uint i = 0u;
+  AE_LOOP for (uint step = 16u; step > 0u; step = step / 2u) {
+    if (i + step < AE_DASH_NODES && ae_data(k + 10u + i + step) <= t) i = i + step;
+  }
+  return ae_data(k + 43u + i) + ae_dash_gauss4(k, ae_data(k + 10u + i), t);
+}
+
+AE_INLINE float ae_dash_angle(uint k, float x, float y) {
+  float qx = ae_data(k + 5u) * (x - ae_data(k + 3u)) / ae_data(k + 1u);
+  float qy = ae_data(k + 6u) * (y - ae_data(k + 4u)) / ae_data(k + 2u);
+  return ae_atan2_q1(max(qy, 0.0f), max(qx, 0.0f));
+}
+
+// rounded_dash::position, con (x, y) relativos a la esquina de la caja exterior.
+AE_INLINE float ae_dash_position(uint d, int s, float x, float y) {
+  uint side = d + AE_DASH_SIDES + 6u * uint(s);
+  bool horizontal = s % 2 == 0;
+  float coord = horizontal ? x : y;
+  uint a = d + AE_DASH_CORNER * (s == 2 ? 3u : uint(s == 1 ? 1 : 0));
+  uint z = d + AE_DASH_CORNER * (s == 3 ? 3u : uint(s == 0 ? 1 : 2));
+  float start_part = ae_data(side + 2u), straight_start = ae_data(side + 3u), straight_end = ae_data(side + 4u);
+  if (ae_data(a) > 0.0f && coord < straight_start) {
+    float l = ae_dash_arc(a, ae_dash_angle(a, x, y)), at = ae_data(a + 8u);
+    return horizontal ? l - at : at - l;
+  }
+  if (ae_data(z) > 0.0f && coord > straight_end) {
+    float l = ae_dash_arc(z, ae_dash_angle(z, x, y)), at = ae_data(z + 8u);
+    return start_part + (straight_end - straight_start) + (ae_data(side + 5u) - (horizontal ? l - at : at - l));
+  }
+  return start_part + (coord - straight_start);
+}
+
+AE_INLINE bool ae_rounded_dash(AeBorder g, int s, float x, float y) {
+  float phase = ae_dash_position(g.dash, s, x - g.outer.l, y - g.outer.t) / ae_data(g.dash + AE_DASH_SIDES + 6u * uint(s) + 1u);
   return abs(phase - floor(phase + 0.5f)) < 0.25f;
 }
 
@@ -392,7 +485,19 @@ AE_INLINE AePixel ae_border_shade(AeBorder g, float x, float y) {
         }
         uint style = ae_border_style(g, side);
         if (style == 0u) continue;
-        if (style == AE_DASHED && !ae_dash(g, side, px, py)) continue;
+        if (style == AE_DASHED) {
+          // AE_ARC_MODE: 0 (border_ps) solo lados rectos; 1 (border_arc_ps)
+          // solo longitud de arco; 2 (emulador) según el grupo. El
+          // preprocesador quita el código que cada pixel shader no usa.
+#if AE_ARC_MODE == 1
+          bool on = ae_rounded_dash(g, side, px, py);
+#elif AE_ARC_MODE == 2
+          bool on = g.dash != AE_NO_DASH ? ae_rounded_dash(g, side, px, py) : ae_dash(g, side, px, py);
+#else
+          bool on = ae_dash(g, side, px, py);
+#endif
+          if (!on) continue;
+        }
         float a = ae_pick(g.a0, g.a1, g.a2, g.a3, side);
         float cb = ae_pick(g.b0, g.b1, g.b2, g.b3, side);
         float cg = ae_pick(g.g0, g.g1, g.g2, g.g3, side);

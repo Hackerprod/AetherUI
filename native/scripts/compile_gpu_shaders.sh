@@ -22,6 +22,8 @@ run() { # fuente entrada perfil nombre salida
 }
 run shape.hlsl vs_main vs_5_0 shape_vs shape_vs.h
 run shape.hlsl ps_main ps_5_0 shape_ps shape_ps.h
+run shape.hlsl ps_border ps_5_0 border_ps border_ps.h
+run border_arc.hlsl ps_border ps_5_0 border_arc_ps border_arc_ps.h
 run composite.hlsl vs_main vs_5_0 composite_vs composite_vs.h
 run composite.hlsl ps_main ps_5_0 composite_ps composite_ps.h
 echo "shaders regenerados en $out"

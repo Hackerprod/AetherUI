@@ -17,7 +17,8 @@ native/src/rendering/gpu/
   d3d11/d3d11_device.*     implementación Direct3D 11 (único sitio con tipos de D3D11 y DXGI)
   shaders/coverage.hlsli   matemática de cobertura y mezcla, compartida HLSL y C++
   shaders/hlsl_compat.h    lo mínimo de HLSL en C++ para compilar coverage.hlsli
-  shaders/shape.hlsl       figuras: VS de tira de 4 vértices por instancia, PS de cobertura
+  shaders/shape.hlsl       figuras: VS de tira de 4 vértices por instancia, PS de rellenos y de bordes
+  shaders/border_arc.hlsl  PS de bordes con radios y lados discontinuos (AE_ARC_MODE 1)
   shaders/composite.hlsl   composición de capas con opacidad
   shaders/compiled/*.h     DXBC embebido (generado, va en el repositorio)
   hlslc/hlslc.cpp          compilador de shaders sobre d3dcompiler_47
@@ -120,8 +121,31 @@ los radios exteriores e interiores), así que van en una textura de datos
 y la instancia guarda el índice de su registro. Se eligió textura porque el
 compilador del proyecto (vkd3d bajo Wine) no acepta `Buffer<>` ni
 `StructuredBuffer`; tampoco tiene `atan2` ni `atan`, que harán falta escritas
-a mano para el discontinuo con radios. Discontinuo y punteado con radios se
-siguen rechazando (`border_radii`), igual que radios que no caben.
+a mano para el discontinuo con radios. Radios que no caben se rechazan
+(`border_radii`), como en la CPU.
+
+**Discontinuo con radios (T6.4, cuarto paso).** La CPU mide la posición a lo
+largo del lado en longitud de arco sobre el contorno exterior redondeado
+(`software/rounded_dash.h`). El codificador llama a ese mismo
+`rounded_dash::make` (en double, sin copiar su lógica) y deja la geometría en
+la textura de datos, detrás de los colores del grupo: cuatro esquinas con sus
+tablas de 33 nodos (ángulo y longitud acumulada) y cuatro lados, 82 texeles,
+con las posiciones relativas a la esquina de la caja exterior. El shader solo
+evalúa: búsqueda en la tabla, Gauss-Legendre de 4 puntos y el ángulo de la
+muestra. vkd3d no tiene `atan2`, así que el ángulo (siempre en el primer
+cuadrante) sale de una aproximación de orden bajo y dos pasos de Newton con
+`sin` y `cos`, que dejan el error en el del float. El punteado con radios se
+sigue rechazando (`border_radii`).
+
+**Tres pixel shaders.** Con un solo pixel shader, el código del arco iba en
+el mismo programa que los rellenos; bajo llvmpipe, que ejecuta las dos ramas
+de cada `if`, la demo pasó de 53 a 127 ms por cuadro, y en una GPU real ese
+código le quita registros y ocupación a todo. Ahora hay `shape_ps` (rellenos
+y trazos, 21 KB), `border_ps` (bordes, 78 KB) y `border_arc_ps` (bordes con
+radios y lados discontinuos, 111 KB), los dos últimos de la misma fuente con
+`AE_ARC_MODE` (el emulador usa el modo que decide por grupo). El dispositivo
+parte cada tramo de figuras en tramos de un solo tipo y cambia de shader solo
+cuando cambia el tipo.
 
 **Dispositivo (T6.1).** Nivel 11_1 o 11_0, hardware con reserva WARP (o
 `--warp` / `--hardware` forzados), capa de depuración opcional con cola de
@@ -133,14 +157,14 @@ fuera de `gpu/d3d11/`.
 Pinta: rellenos y trazos de color sólido, con radio uniforme, por esquina y
 elípticos; grupos de bordes con esquinas rectas en los ocho estilos de la CPU
 (liso, discontinuo, punteado, doble, groove, ridge, inset, outset), con lados
-ausentes o de grosor distinto; bordes con radios en liso, doble, groove,
-ridge, inset y outset; recortes rectangulares; traslaciones y scroll; capas de opacidad;
+ausentes o de grosor distinto; bordes con radios en liso, discontinuo,
+doble, groove, ridge, inset y outset; recortes rectangulares; traslaciones y scroll; capas de opacidad;
 densidades 1, 1,25, 1,5 y 2.
 
 Rechaza con el mismo motivo y el mismo índice de comando que la CPU estrechada
 a estas capacidades: transformaciones que no son traslaciones, recortes
-redondeados, radios que no caben, trazos degenerados, bordes discontinuos o
-punteados con radios y bordes cuyos radios no caben (`border_radii`), discontinuos fuera de límites, bordes sin hueco, densidad
+redondeados, radios que no caben, trazos degenerados, bordes punteados con
+radios y bordes cuyos radios no caben (`border_radii`), discontinuos fuera de límites, bordes sin hueco, densidad
 1,75, más de 8 capas anidadas. Lo que la CPU pinta y la GPU todavía no
 (sombras, degradados, texto, imágenes) sale como rechazo `command` en su
 índice: quien llama puede caer a la CPU.
@@ -149,28 +173,28 @@ punteados con radios y bordes cuyos radios no caben (`border_radii`), discontinu
 
 Linux, GCC 13, `-O2 -ffp-contract=off`:
 
-- `aether.gpu-encoder`: 145 escenas de 160×120 (25 fijas, 11 de ellas de
-  bordes, 4 con radios; 60 aleatorias de figuras, 30 de bordes rectos y 30 de
-  bordes con radios, con semilla fija). Emulación del shader frente a la CPU:
-  221 de 2.784.000 píxeles con alguna diferencia, máximo 1/255. Más los
-  rechazos con el motivo e índice de la CPU (discontinuo y punteado con
-  radios, radios que no caben incluidos), los comandos que la GPU aún no pinta
-  y el límite de 8 capas.
-- `aether.gpu-shader-sources`: hashes y cabeceras DXBC de los cuatro shaders.
+- `aether.gpu-encoder`: 177 escenas de 160×120 (27 fijas, 13 de ellas de
+  bordes, 6 con radios y 2 de ellas discontinuas; 60 aleatorias de figuras,
+  30 de bordes rectos, 30 de bordes con radios y 30 de bordes discontinuos
+  con radios, con semilla fija). Emulación del shader frente a la CPU: 245 de
+  3.398.400 píxeles con alguna diferencia, máximo 1/255. Más los rechazos
+  con el motivo e índice de la CPU (punteado con radios y radios que no caben
+  incluidos), los comandos que la GPU aún no pinta y el límite de 8 capas.
+- `aether.gpu-shader-sources`: hashes y cabeceras DXBC de los seis shaders.
 
 Wine 9.0 con wined3d sobre llvmpipe (Direct3D 11 de nivel 11_1 implementado
 sobre OpenGL en CPU), en una máquina virtual sin GPU:
 
-- `gpu_d3d11_selftest`: las 145 escenas pasan; frente a la CPU, 4.834 de
-  2.784.000 píxeles distintos, máximo 1/255; frente a la emulación, 4.613,
+- `gpu_d3d11_selftest`: las 177 escenas pasan; frente a la CPU, 4.897 de
+  3.398.400 píxeles distintos, máximo 1/255; frente a la emulación, 4.652,
   máximo 1/255. 20.000 figuras en 1024×768 iguales a la emulación salvo 1/255.
   Cadena de intercambio flip-discard, 30 presentaciones con y sin vsync, cambio
   de tamaño. `--warp` y `--debug` no prueban nada bajo Wine (no hay WARP ni
   capa de depuración real).
-- `gpu_d3d11_demo`, 960×600, 141 figuras en 3 llamadas (con bordes de un
-  lado, un muestrario de siete estilos y otro de seis con radios): preparar y
-  resolver 0,10 ms de
-  mediana, codificar 0,024 ms. Los tiempos de GPU bajo llvmpipe no
+- `gpu_d3d11_demo`, 960×600, 149 figuras en 3 llamadas (con bordes de un
+  lado, un muestrario de siete estilos y otro de siete con radios, discontinuo
+  incluido): preparar y resolver 0,20 ms de mediana, codificar 0,11 ms (la
+  geometría del arco se calcula en cada cuadro, como en la CPU). Los tiempos de GPU bajo llvmpipe no
   dicen nada del rendimiento en una GPU real.
 
 ## Probar en Windows

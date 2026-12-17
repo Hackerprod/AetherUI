@@ -23,6 +23,8 @@ inline float clamp(float v, float lo, float hi) noexcept { return min(max(v, lo)
 inline float abs(float v) noexcept { return std::fabs(v); }
 inline float sqrt(float v) noexcept { return std::sqrt(v); }
 inline float exp(float v) noexcept { return std::exp(v); }
+inline float sin(float v) noexcept { return std::sin(v); }
+inline float cos(float v) noexcept { return std::cos(v); }
 inline float saturate(float v) noexcept { return clamp(v, 0.0f, 1.0f); }
 } // namespace aether::rendering::gpu::hlsl
 #define AE_LOOP

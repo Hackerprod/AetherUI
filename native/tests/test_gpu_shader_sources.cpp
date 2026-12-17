@@ -7,7 +7,9 @@
 // sin ejecutar native/scripts/compile_gpu_shaders.sh, esta prueba falla en
 // Linux antes de que el binario de Windows lleve un shader viejo.
 // Además comprueba que el código es DXBC (cabecera "DXBC") y que están los
-// cuatro shaders que carga el dispositivo.
+// seis shaders que carga el dispositivo.
+#include "../src/rendering/gpu/shaders/compiled/border_arc_ps.h"
+#include "../src/rendering/gpu/shaders/compiled/border_ps.h"
 #include "../src/rendering/gpu/shaders/compiled/composite_ps.h"
 #include "../src/rendering/gpu/shaders/compiled/composite_vs.h"
 #include "../src/rendering/gpu/shaders/compiled/shape_ps.h"
@@ -87,11 +89,15 @@ int main(int argc, char** argv) {
   const std::string dir = argv[1];
   check_header(dir, "shape_vs.h", "shape.hlsl");
   check_header(dir, "shape_ps.h", "shape.hlsl");
+  check_header(dir, "border_ps.h", "shape.hlsl");
+  check_header(dir, "border_arc_ps.h", "border_arc.hlsl");
   check_header(dir, "composite_vs.h", "composite.hlsl");
   check_header(dir, "composite_ps.h", "composite.hlsl");
   namespace sh = aether::rendering::gpu::shaders;
   check_bytecode("shape_vs", sh::shape_vs);
   check_bytecode("shape_ps", sh::shape_ps);
+  check_bytecode("border_ps", sh::border_ps);
+  check_bytecode("border_arc_ps", sh::border_arc_ps);
   check_bytecode("composite_vs", sh::composite_vs);
   check_bytecode("composite_ps", sh::composite_ps);
   if (failures) { std::fprintf(stderr, "%d fallos\n", failures); return 1; }

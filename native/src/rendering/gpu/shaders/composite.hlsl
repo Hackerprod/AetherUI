@@ -2,6 +2,9 @@
 // textura, se suma al destino con su opacidad en byte, canal a canal como la
 // CPU: mul(src, op) + mul(dst, 255 - mul(src_a, op)). El primer término sale
 // de aquí; el segundo es la mezcla ONE / INV_SRC_ALPHA.
+// coverage.hlsli pide ae_data (discontinuo con radios); la composición no pinta bordes.
+float ae_data(uint i) { return 0.0f; }
+
 #include "coverage.hlsli"
 
 Texture2D<float4> layer : register(t0);

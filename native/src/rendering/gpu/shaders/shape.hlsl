@@ -11,13 +11,21 @@
 //
 // Los atributos siguen el layout de gpu::ShapeInstance (draw_list.h), en el
 // mismo orden; el input layout de d3d11/d3d11_device.cpp los nombra.
-#include "coverage.hlsli"
-
 // Datos por grupo que no caben en la instancia (gpu::DrawList::data): una
 // fila de 1024 texels de 4 float tras otra (gpu::data_width).
 Texture2D<float4> data : register(t1);
 
 float4 fetch(uint i) { return data.Load(int3(int(i & 1023u), int(i >> 10), 0)); }
+
+// El float i de DrawList::data (coverage.hlsli, discontinuo con radios).
+float ae_data(uint i) {
+  float4 v = fetch(i >> 2);
+  uint c = i & 3u;
+  return c == 0u ? v.x : c == 1u ? v.y : c == 2u ? v.z : v.w;
+}
+
+#include "coverage.hlsli"
+
 
 cbuffer Frame : register(b0) {
   float2 target_size;  // píxeles del destino
@@ -98,32 +106,47 @@ AeBorder to_border(VsOut s) {
   g.oc = to_corners(s.radii_x, s.radii_y);
   g.ic = to_corners(s.inner_radii_x, s.inner_radii_y);
   g.curved = s.flags.x;
+  // flags.y: el registro lleva tras los colores la geometría de rounded_dash.
+  g.dash = s.flags.y != 0u ? (s.color.x + 4u) * 4u : AE_NO_DASH;
   return g;
+}
+
+// Tres pixel shaders sobre el mismo vertex shader: ps_main para rellenos y
+// trazos, ps_border para grupos de bordes (ShapeKind::border, flags.z == 1)
+// y el mismo ps_border compilado desde border_arc.hlsl (AE_ARC_MODE 1) para
+// los grupos con radios y lados discontinuos, que miden en longitud de arco
+// (flags.y == 1). Con uno solo, el código más pesado le cuesta registros y
+// ocupación a cada píxel de lo más común, y una GPU que ejecuta las dos ramas
+// (llvmpipe bajo Wine) lo paga entero; el dispositivo parte cada tramo de
+// figuras en tramos de un solo tipo (d3d11_device.cpp).
+float4 color_of(AePixel p) {
+  if (p.a == 0u) discard;
+  return float4(float(p.r), float(p.g), float(p.b), float(p.a)) / 255.0f;
+}
+
+float4 ps_border(VsOut s) : SV_Target {
+  int px = int(floor(s.position.x));
+  int py = int(floor(s.position.y));
+  float x = float(px - s.box.x), y = float(py - s.box.y);
+  return color_of(ae_border_shade(to_border(s), x, y));
 }
 
 float4 ps_main(VsOut s) : SV_Target {
   int px = int(floor(s.position.x));
   int py = int(floor(s.position.y));
   float x = float(px - s.box.x), y = float(py - s.box.y);
-  AePixel p;
-  [branch] if (s.flags.z == 1u) {
-    p = ae_border_shade(to_border(s), x, y);
-  } else {
-    AeShape a;
-    a.rect = to_rect(s.rect);
-    a.original = to_rect(s.original);
-    a.outer = to_corners(s.radii_x, s.radii_y);
-    a.outer_rounded = s.flags.x;
-    a.inner = to_rect(s.inner);
-    a.inner_original = to_rect(s.inner_original);
-    a.hole = to_corners(s.inner_radii_x, s.inner_radii_y);
-    a.inner_rounded = s.flags.y;
-    a.b = s.color.x;
-    a.g = s.color.y;
-    a.r = s.color.z;
-    a.a = s.color.w;
-    p = ae_shade(a, x, y);
-  }
-  if (p.a == 0u) discard;
-  return float4(float(p.r), float(p.g), float(p.b), float(p.a)) / 255.0f;
+  AeShape a;
+  a.rect = to_rect(s.rect);
+  a.original = to_rect(s.original);
+  a.outer = to_corners(s.radii_x, s.radii_y);
+  a.outer_rounded = s.flags.x;
+  a.inner = to_rect(s.inner);
+  a.inner_original = to_rect(s.inner_original);
+  a.hole = to_corners(s.inner_radii_x, s.inner_radii_y);
+  a.inner_rounded = s.flags.y;
+  a.b = s.color.x;
+  a.g = s.color.y;
+  a.r = s.color.z;
+  a.a = s.color.w;
+  return color_of(ae_shade(a, x, y));
 }

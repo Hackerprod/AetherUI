@@ -21,6 +21,8 @@
 #include "../shaders/compiled/composite_ps.h"
 #include "../shaders/compiled/composite_vs.h"
 #include "../shaders/compiled/shape_ps.h"
+#include "../shaders/compiled/border_ps.h"
+#include "../shaders/compiled/border_arc_ps.h"
 #include "../shaders/compiled/shape_vs.h"
 
 #include <d3d11.h>
@@ -268,13 +270,34 @@ class D3D11Device final : public Device {
 
     std::vector<ID3D11RenderTargetView*> stack{rtv};
     bool shapes_bound = false;
+    ID3D11PixelShader* bound_ps = nullptr;
     for (const auto& c : list.commands) {
       if (c.kind == CommandKind::shapes) {
         if (!shapes_bound) {
           bind_shapes();
           shapes_bound = true;
+          bound_ps = shape_ps_.get();
         }
-        ctx->DrawInstanced(4, c.count, 0, c.first);
+        // Tramos de un solo tipo de figura: rellenos y trazos con shape_ps,
+        // grupos de bordes con border_ps y, si miden en arco, border_arc_ps.
+        const auto variant = [&](std::uint32_t i) {
+          const auto& f = list.shapes[i].flags;
+          return f[2] != std::uint32_t(ShapeKind::border) ? 0 : f[1] != 0u ? 2 : 1;
+        };
+        std::uint32_t k = c.first;
+        const std::uint32_t end = c.first + c.count;
+        while (k < end) {
+          const int v = variant(k);
+          std::uint32_t j = k + 1;
+          while (j < end && variant(j) == v) ++j;
+          ID3D11PixelShader* ps = v == 0 ? shape_ps_.get() : v == 1 ? border_ps_.get() : border_arc_ps_.get();
+          if (ps != bound_ps) {
+            ctx->PSSetShader(ps, nullptr, 0);
+            bound_ps = ps;
+          }
+          ctx->DrawInstanced(4, j - k, 0, k);
+          k = j;
+        }
       } else if (c.kind == CommandKind::begin_layer) {
         ID3D11RenderTargetView* layer = layers_[stack.size() - 1].rtv.get();
         ctx->ClearRenderTargetView(layer, clear);
@@ -335,6 +358,8 @@ class D3D11Device final : public Device {
   DeviceStatus create_pipeline() {
     if (auto s = check(device_->CreateVertexShader(shaders::shape_vs, sizeof shaders::shape_vs, nullptr, shape_vs_.put())); s != DeviceStatus::ok) return s;
     if (auto s = check(device_->CreatePixelShader(shaders::shape_ps, sizeof shaders::shape_ps, nullptr, shape_ps_.put())); s != DeviceStatus::ok) return s;
+    if (auto s = check(device_->CreatePixelShader(shaders::border_ps, sizeof shaders::border_ps, nullptr, border_ps_.put())); s != DeviceStatus::ok) return s;
+    if (auto s = check(device_->CreatePixelShader(shaders::border_arc_ps, sizeof shaders::border_arc_ps, nullptr, border_arc_ps_.put())); s != DeviceStatus::ok) return s;
     if (auto s = check(device_->CreateVertexShader(shaders::composite_vs, sizeof shaders::composite_vs, nullptr, composite_vs_.put())); s != DeviceStatus::ok)
       return s;
     if (auto s = check(device_->CreatePixelShader(shaders::composite_ps, sizeof shaders::composite_ps, nullptr, composite_ps_.put())); s != DeviceStatus::ok)
@@ -490,7 +515,7 @@ class D3D11Device final : public Device {
   Com<IDXGIFactory> factory_;
   Com<ID3D11InfoQueue> info_queue_;
   Com<ID3D11VertexShader> shape_vs_, composite_vs_;
-  Com<ID3D11PixelShader> shape_ps_, composite_ps_;
+  Com<ID3D11PixelShader> shape_ps_, border_ps_, border_arc_ps_, composite_ps_;
   Com<ID3D11InputLayout> input_layout_;
   Com<ID3D11Buffer> constants_, instances_;
   Com<ID3D11Texture2D> data_;

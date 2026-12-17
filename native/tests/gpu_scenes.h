@@ -177,6 +177,21 @@ inline std::vector<Scene> scenes(int random_count = 60) {
       }
       same("bordes con radios de cada estilo", std::move(rounded_styles), false);
     }
+    // T6.4, cuarto paso: discontinuo con radios (longitud de arco de rounded_dash).
+    {
+      const int D = AETHER_BORDER_STYLE_DASHED, S = AETHER_BORDER_STYLE_SOLID;
+      same("bordes discontinuos con radios",
+           {bg, with_radii(border({6, 6, 70, 50}, 3, D, black), radii(14)),
+            with_radii(border({84.5f, 6.25f, 70, 52}, {2, 5, 3.5f, 1.25f}, {D, D, D, D}, {red, blue, green, black}), {24, 10, 6, 18, 30, 20, 0, 0}),
+            with_radii(border({8, 62, 60, 52}, {12, 3, 12, 3}, {D, S, D, D}, {blue, red, green, tan}), {6, 6, 20, 30, 10, 4, 24, 24}),
+            with_radii(border({80.3f, 64.7f, 72.4f, 50.1f}, {1.5f, 0, 2.75f, 6}, {D, D, D, D}, {tan, red, blue, green}), {30, 3, 2, 22, 12, 12, 5, 28})},
+           false);
+      same("bordes discontinuos con radios en una capa",
+           {bg, p::PushClip{{4, 4, 120, 100}, radii(0)}, p::BeginOpacity{1, 0, .6f},
+            with_radii(border({10.25f, 8.75f, 100, 80}, {4, 7, 2, 9}, {D, D, S, D}, {red, blue, green, black}), {40, 25, 10, 40, 35, 30, 18, 9}),
+            p::EndOpacity{1}, p::PopClip{}},
+           false);
+    }
     same("bordes con radios recortados en una capa",
          {bg, p::PushClip{{15.5f, 12, 120, 70}, radii(0)}, p::BeginOpacity{1, 0, .7f},
           with_radii(border({5, 5, 90, 60}, {10, 4, 6, 12}, {AETHER_BORDER_STYLE_RIDGE, AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_OUTSET, AETHER_BORDER_STYLE_DOUBLE},
@@ -282,6 +297,40 @@ inline std::vector<Scene> scenes(int random_count = 60) {
       cmds.push_back(with_radii(border({x, y, w, h}, t, st, col), {r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]}));
     }
     out.push_back({"bordes con radios aleatorios " + std::to_string(scene), std::move(cmds), false, 1});
+  }
+  // Discontinuo con radios (T6.4, cuarto paso): otra semilla, con lados
+  // discontinuos en la mitad de los casos.
+  Random drnd{9090};
+  for (int scene = 0; scene < random_count / 2; ++scene) {
+    std::vector<p::Command> cmds{bg};
+    const int count = 3 + int(drnd.next() % 5);
+    for (int i = 0; i < count; ++i) {
+      const auto grid = [](float v) { return std::round(v * 64) / 64; };
+      const float x = grid(drnd.range(-20, float(width))), y = grid(drnd.range(-20, float(height))), w = grid(drnd.range(6, 110)),
+                  h = grid(drnd.range(6, 90));
+      std::array<float, 4> t{};
+      std::array<int, 4> st{};
+      std::array<p::Color, 4> col{};
+      static constexpr int styles[]{AETHER_BORDER_STYLE_DASHED, AETHER_BORDER_STYLE_DASHED, AETHER_BORDER_STYLE_DASHED, AETHER_BORDER_STYLE_DASHED,
+                                    0, AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_DOUBLE, AETHER_BORDER_STYLE_RIDGE};
+      for (int s = 0; s < 4; ++s) {
+        t[std::size_t(s)] = drnd.next() % 7 == 0 ? 0.0f : grid(drnd.range(.25f, 12));
+        st[std::size_t(s)] = styles[drnd.next() % 8];
+        col[std::size_t(s)] = drnd.color();
+      }
+      if (st[0] == 0 && st[1] == 0 && st[2] == 0 && st[3] == 0) st[0] = AETHER_BORDER_STYLE_DASHED;  // un grupo sin lados no es válido
+      if (t[1] + t[3] >= w) t[1] = t[3] = grid(w * .3f);
+      if (t[0] + t[2] >= h) t[0] = t[2] = grid(h * .3f);
+      float r[8];
+      for (float& v : r) v = drnd.next() % 6 == 0 ? 0.0f : grid(drnd.range(0, 40));
+      if (drnd.next() % 2) { r[1] = r[0]; r[3] = r[2]; r[5] = r[4]; r[7] = r[6]; }
+      const auto fit = [&](int a, int b, float side) {
+        if (r[a] + r[b] > side) { const float k = side / (r[a] + r[b]); r[a] = grid(r[a] * k * .99f); r[b] = grid(r[b] * k * .99f); }
+      };
+      fit(0, 2, w); fit(6, 4, w); fit(1, 7, h); fit(3, 5, h);
+      cmds.push_back(with_radii(border({x, y, w, h}, t, st, col), {r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]}));
+    }
+    out.push_back({"bordes discontinuos con radios aleatorios " + std::to_string(scene), std::move(cmds), false, 1});
   }
   return out;
 }

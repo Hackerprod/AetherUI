@@ -6,6 +6,11 @@
 namespace aether::rendering::gpu {
 namespace hlsl_code {
 using namespace aether::rendering::gpu::hlsl;
+// Como ae_data de shape.hlsl: el float i de DrawList::data de la lista que se emula.
+inline thread_local const float* data_floats = nullptr;
+inline float ae_data(uint i) { return data_floats[i]; }
+// Discontinuo con radios según el grupo (en la GPU, un pixel shader para cada caso).
+#define AE_ARC_MODE 2
 #include "shaders/coverage.hlsli"
 }  // namespace hlsl_code
 
@@ -61,6 +66,7 @@ hlsl_code::AeBorder load_border(const ShapeInstance& s, const std::vector<float>
   g.oc = load_corners(s.radii_x, s.radii_y);
   g.ic = load_corners(s.inner_radii_x, s.inner_radii_y);
   g.curved = s.flags[0];
+  g.dash = s.flags[1] != 0u ? (s.color[0] + 4u) * 4u : AE_NO_DASH;
   return g;
 }
 
@@ -68,6 +74,7 @@ hlsl_code::AeBorder load_border(const ShapeInstance& s, const std::vector<float>
 
 std::vector<std::uint8_t> emulate(const DrawList& list) {
   using namespace hlsl_code;
+  data_floats = list.data.data();
   const std::size_t w = list.width, h = list.height, size = w * h * 4;
   std::vector<std::vector<std::uint8_t>> stack;
   stack.emplace_back(size, std::uint8_t(0));
