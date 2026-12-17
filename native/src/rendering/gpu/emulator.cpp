@@ -11,10 +11,20 @@ inline thread_local const float* data_floats = nullptr;
 inline float ae_data(uint i) { return data_floats[i]; }
 // Discontinuo con radios según el grupo (en la GPU, un pixel shader para cada caso).
 #define AE_ARC_MODE 2
+#define AE_CLIP_MODE 1
 #include "shaders/coverage.hlsli"
 }  // namespace hlsl_code
 
 namespace {
+
+hlsl_code::AeClip load_clip(const ShapeInstance& s) {
+  hlsl_code::AeClip c;
+  c.record = s.clip[0];
+  c.count = s.clip[0] == no_clip ? 0u : s.clip[1];
+  c.ox = float(std::int32_t(s.clip[2]));
+  c.oy = float(std::int32_t(s.clip[3]));
+  return c;
+}
 
 hlsl_code::AeShape load(const ShapeInstance& s) {
   using namespace hlsl_code;
@@ -38,6 +48,7 @@ hlsl_code::AeShape load(const ShapeInstance& s) {
   o.g = s.color[1];
   o.r = s.color[2];
   o.a = s.color[3];
+  o.clip = load_clip(s);
   return o;
 }
 
@@ -67,6 +78,7 @@ hlsl_code::AeBorder load_border(const ShapeInstance& s, const std::vector<float>
   g.ic = load_corners(s.inner_radii_x, s.inner_radii_y);
   g.curved = s.flags[0];
   g.dash = (s.flags[1] & 1u) != 0u ? (s.color[0] + 4u) * 4u : AE_NO_DASH;
+  g.clip = load_clip(s);
   g.dot = (s.flags[1] & 2u) != 0u ? (s.color[0] + 4u + ((s.flags[1] & 1u) != 0u ? AE_DASH_TEXELS : 0u)) * 4u : AE_NO_DASH;
   return g;
 }

@@ -402,6 +402,87 @@ inline std::vector<Scene> scenes(int random_count = 60) {
     }
     out.push_back({"bordes punteados con radios aleatorios " + std::to_string(scene), std::move(cmds), false, 1});
   }
+  // Recortes con radio (T6.9): uniformes, por esquina o elípticos, anidados,
+  // con bordes y capas dentro, como la CPU de T4.7.
+  {
+    const p::Color black{0, 0, 0, 1}, red{.8f, .1f, .1f, 1}, blue{.1f, .2f, .9f, .6f};
+    same("recorte redondeado",
+         {bg, p::PushClip{{20.5f, 15.25f, 100, 70}, radii(14)}, p::Fill{{0, 0, 160, 120}, {}, {.3f, .3f, .9f, 1}},
+          p::Fill{{60, 40, 80, 60}, radii(9), {1, .5f, 0, .8f}}, p::Stroke{{10.5f, 10.5f, 70, 50}, {}, 4, black}, p::PopClip{},
+          p::PushClip{{130, 20, 26, 26}, radii(13)}, p::Fill{{120, 10, 40, 40}, {}, red}, p::PopClip{}},
+         false);
+    same("recorte eliptico", {bg, p::PushClip{{10, 10, 120, 90}, {30, 10, 5, 5, 20, 20, 0, 0}}, p::Fill{{0, 0, 160, 120}, {}, blue},
+                              p::Stroke{{14.5f, 14.5f, 112, 82}, radii(6), 3, black}, p::PopClip{}},
+         false);
+    same("recortes redondeados anidados",
+         {bg, p::PushClip{{10, 10, 130, 95}, radii(24)}, p::Fill{{0, 0, 160, 120}, {}, {.9f, .85f, .7f, 1}},
+          p::PushTransform{{1, 0, 0, 1, 7.5f, -3.25f}}, p::PushClip{{40, 30, 100, 80}, {18, 8, 4, 4, 30, 12, 0, 0}},
+          p::Fill{{0, 0, 160, 120}, {}, red}, p::PushClip{{60, 50, 60, 40}, radii(0)}, p::Fill{{0, 0, 160, 120}, {}, blue}, p::PopClip{},
+          p::PopClip{}, p::PopTransform{}, p::PopClip{}},
+         false);
+    same("bordes dentro de un recorte redondeado",
+         {bg, p::PushClip{{15, 12, 125, 92}, radii(20)},
+          border({5, 5, 80, 60}, 6, AETHER_BORDER_STYLE_SOLID, red),
+          with_radii(border({60, 40, 95, 75}, {4, 6, 3, 8}, {AETHER_BORDER_STYLE_DASHED, AETHER_BORDER_STYLE_DOTTED, AETHER_BORDER_STYLE_DOUBLE,
+                                                             AETHER_BORDER_STYLE_GROOVE}, {black, red, blue, black}), radii(14)),
+          with_radii(border({20, 70, 40, 40}, 5, AETHER_BORDER_STYLE_DOTTED, blue), radii(12)), p::PopClip{}},
+         false);
+    same("capa dentro de un recorte redondeado",
+         {bg, p::PushClip{{10.5f, 10.5f, 120, 90}, {25, 25, 10, 10, 25, 25, 10, 10}}, p::BeginOpacity{1, 0, .5f},
+          p::Fill{{0, 0, 160, 120}, {}, red}, p::Fill{{30, 30, 60, 40}, radii(8), blue}, p::EndOpacity{1},
+          p::PushScroll{3, 0, 12.5}, p::Fill{{50, 50, 100, 60}, {}, {0, .6f, .2f, .7f}}, p::PopScroll{}, p::PopClip{}},
+         false);
+  }
+  // Recortes con radio aleatorios: hasta tres anidados, con traslaciones, y
+  // dentro rellenos, trazos y bordes.
+  Random crnd{5150};
+  for (int scene = 0; scene < random_count / 2; ++scene) {
+    std::vector<p::Command> cmds{bg};
+    const auto grid = [](float v) { return std::round(v * 64) / 64; };
+    const int depth = 1 + int(crnd.next() % 3);
+    std::vector<p::Command> closing;
+    for (int d = 0; d < depth; ++d) {
+      if (crnd.next() % 3 == 0) {
+        const float tx = grid(crnd.range(-12, 12)), ty = grid(crnd.range(-12, 12));
+        cmds.push_back(p::PushTransform{{1, 0, 0, 1, tx, ty}});
+        closing.push_back(p::PopTransform{});
+      }
+      const float x = grid(crnd.range(-10, 90)), y = grid(crnd.range(-10, 70)), w = grid(crnd.range(20, 140)), h = grid(crnd.range(20, 100));
+      float r[8];
+      const int kind = int(crnd.next() % 4);
+      if (kind == 0) { for (float& v : r) v = 0; }
+      else if (kind == 1) { const float u = grid(crnd.range(1, std::min(w, h) / 2)); for (float& v : r) v = u; }
+      else {
+        for (float& v : r) v = crnd.next() % 5 == 0 ? 0.0f : grid(crnd.range(0, 40));
+        const auto fit = [&](int a, int b, float side) {
+          if (r[a] + r[b] > side) { const float k = side / (r[a] + r[b]); r[a] = grid(r[a] * k * .99f); r[b] = grid(r[b] * k * .99f); }
+        };
+        fit(0, 2, w); fit(6, 4, w); fit(1, 7, h); fit(3, 5, h);
+      }
+      cmds.push_back(p::PushClip{{x, y, w, h}, {r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]}});
+      closing.push_back(p::PopClip{});
+    }
+    const int count = 2 + int(crnd.next() % 4);
+    for (int i = 0; i < count; ++i) {
+      const float x = grid(crnd.range(-20, float(width))), y = grid(crnd.range(-20, float(height))), w = grid(crnd.range(6, 120)),
+                  h = grid(crnd.range(6, 90));
+      const float rad = crnd.next() % 2 ? 0.0f : grid(crnd.range(0, std::min(w, h) / 2));
+      const auto col = crnd.color();
+      switch (crnd.next() % 4) {
+        case 0: cmds.push_back(p::Fill{{x, y, w, h}, radii(rad), col}); break;
+        case 1: cmds.push_back(p::Stroke{{x, y, w, h}, radii(rad), grid(crnd.range(.5f, 6)), col}); break;
+        case 2: {
+          const float t = grid(crnd.range(.5f, std::min(w, h) / 4));
+          static constexpr int styles[]{AETHER_BORDER_STYLE_SOLID, AETHER_BORDER_STYLE_DOUBLE, AETHER_BORDER_STYLE_DASHED, AETHER_BORDER_STYLE_RIDGE};
+          cmds.push_back(with_radii(border({x, y, w, h}, t, styles[crnd.next() % 4], col), radii(rad)));
+          break;
+        }
+        default: cmds.push_back(p::Fill{{x, y, w, h}, {}, col}); break;
+      }
+    }
+    for (auto it = closing.rbegin(); it != closing.rend(); ++it) cmds.push_back(*it);
+    out.push_back({"recortes con radio aleatorios " + std::to_string(scene), std::move(cmds), false, 1});
+  }
   return out;
 }
 

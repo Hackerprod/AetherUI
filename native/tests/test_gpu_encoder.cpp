@@ -142,10 +142,9 @@ int main() {
     require(c.dpi_mask == 15 && c.rounded_shapes && c.non_uniform_fills && c.non_uniform_strokes && c.border_styles == s::capabilities().border_styles &&
                 c.dashed_min_thickness == s::capabilities().dashed_min_thickness && c.dashed_max_thickness == s::capabilities().dashed_max_thickness &&
                 c.dashed_max_segments == s::capabilities().dashed_max_segments && c.rounded_borders && c.rounded_layered_borders && c.rounded_dashed_borders &&
-                c.rounded_dotted_borders,
+                c.rounded_dotted_borders && c.rounded_clips && c.non_uniform_clips && c.nested_rounded_clips && c.borders_in_rounded_clip,
             "capacidades admitidas");
-    require(!c.affine_transforms && !c.rounded_clips && !c.non_uniform_clips && !c.non_uniform_gradients &&
-                !c.borders_in_rounded_clip && !c.inset_shadows && !c.rounded_shadows && c.shadow_max_blur == 0 && !c.blurred_text_shadows,
+    require(!c.affine_transforms && !c.non_uniform_gradients && !c.inset_shadows && !c.rounded_shadows && c.shadow_max_blur == 0 && !c.blurred_text_shadows,
             "capacidades que la gpu aun no pinta");
     // Los límites numéricos de lo que la GPU no pinta valen 0; el resto tiene que
     // estar también en la CPU.
@@ -159,7 +158,10 @@ int main() {
   for (auto& scene : gpu_scenes::scenes()) same(scene);
 
   // 4. Rechazos con el mismo motivo e índice que la CPU con las capacidades de la GPU.
-  refused("recorte redondeado", {background, p::PushClip{{10, 10, 50, 50}, radii(5)}, p::Fill{{0, 0, 20, 20}, {}, {1, 0, 0, 1}}, p::PopClip{}}, R::radii, 1);
+  refused("recorte con radio mayor que media caja", {background, p::PushClip{{10, 10, 50, 20}, radii(12)}, p::Fill{{0, 0, 20, 20}, {}, {1, 0, 0, 1}}, p::PopClip{}},
+          R::radii, 1);
+  refused("recorte con radios que no caben", {background, p::PushClip{{10, 10, 50, 20}, {40, 2, 40, 2, 0, 0, 0, 0}}, p::Fill{{0, 0, 20, 20}, {}, {1, 0, 0, 1}}, p::PopClip{}},
+          R::radii, 1);
   refused("transformacion que no es traslacion", {background, p::PushTransform{{2, 0, 0, 1, 0, 0}}, p::Fill{{0, 0, 20, 20}, {}, {1, 0, 0, 1}}, p::PopTransform{}},
           R::transform, 1);
   refused("radio mayor que media caja", {background, p::Fill{{0, 0, 20, 10}, radii(6), {1, 0, 0, 1}}}, R::radii, 1);

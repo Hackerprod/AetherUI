@@ -85,14 +85,103 @@ AE_INLINE uint ae_mul(uint a, uint b) { return (a * b + 127u) / 255u; }
 // rectángulo recortado, su caja original y sus esquinas. Las coordenadas son
 // locales al origen entero de la figura (ShapeInstance::origin), así el float
 // guarda las fracciones con toda su precisión aunque la figura esté lejos.
+// T6.9: recortes redondeados activos de una figura, como la cadena de
+// CurvedClip de la CPU (render_kernel.h): count curvas desde el float record
+// de DrawList::data (4 texels cada una: l, t, r, b relativos al origen entero
+// del registro, radio uniforme, 1 si va por esquinas, 2 sin uso, radios x,
+// radios y, 2 sin uso). ox, oy: ese origen menos el de la figura, enteros.
+// AE_CLIP_MODE 0 quita el código (pixel shaders sin recorte redondeado).
+#ifndef AE_CLIP_MODE
+#define AE_CLIP_MODE 0
+#endif
+struct AeClip { uint record; uint count; float ox; float oy; };
+
 struct AeShape {
   AeRect rect; AeRect original; AeCorners outer; uint outer_rounded;
   AeRect inner; AeRect inner_original; AeCorners hole; uint inner_rounded;
   uint b; uint g; uint r; uint a;
+  AeClip clip;
 };
+
+#if AE_CLIP_MODE != 0
+// contains de la CPU: dentro de la caja (bordes incluidos) y, con radio r,
+// a menos de r del rectángulo encogido r.
+AE_INLINE bool ae_contains(AeRect o, float r, float x, float y) {
+  if (ae_empty(o) || x < o.l || x > o.r || y < o.t || y > o.b) return false;
+  if (r == 0.0f) return true;
+  float dx = x - clamp(x, o.l + r, o.r - r), dy = y - clamp(y, o.t + r, o.b - r);
+  return dx * dx + dy * dy <= r * r;
+}
+
+AE_INLINE AeRect ae_clip_box(AeClip c, uint i) {
+  return ae_rect(ae_data(i) + c.ox, ae_data(i + 1u) + c.oy, ae_data(i + 2u) + c.ox, ae_data(i + 3u) + c.oy);
+}
+
+AE_INLINE AeCorners ae_clip_corners(uint i) {
+  AeCorners k;
+  k.x0 = ae_data(i + 8u); k.x1 = ae_data(i + 9u); k.x2 = ae_data(i + 10u); k.x3 = ae_data(i + 11u);
+  k.y0 = ae_data(i + 12u); k.y1 = ae_data(i + 13u); k.y2 = ae_data(i + 14u); k.y3 = ae_data(i + 15u);
+  return k;
+}
+
+// clip_contains: la muestra está dentro de todas las curvas.
+AE_INLINE bool ae_clip_contains(AeClip c, float x, float y) {
+  AE_LOOP for (uint k = 0u; k < c.count; ++k) {
+    uint i = c.record + 16u * k;
+    AeRect o = ae_clip_box(c, i);
+    if (ae_data(i + 5u) == 0.0f) {
+      if (!ae_contains(o, ae_data(i + 4u), x, y)) return false;
+    } else if (!(ae_contains(o, 0.0f, x, y) && ae_corner_inside(o, ae_clip_corners(i), x, y))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// central: el píxel recortado b queda entero fuera de las esquinas de todas
+// las curvas (todas sus muestras están dentro del recorte).
+AE_INLINE bool ae_clip_central(AeClip c, AeRect b) {
+  AE_LOOP for (uint k = 0u; k < c.count; ++k) {
+    uint i = c.record + 16u * k;
+    AeRect o = ae_clip_box(c, i);
+    if (ae_data(i + 5u) != 0.0f) {
+      if (!ae_outside_corners(b, o, ae_clip_corners(i))) return false;
+    } else {
+      float r = ae_data(i + 4u);
+      if (!((b.l >= o.l + r && b.r <= o.r - r) || (b.t >= o.t + r && b.b <= o.b - r))) return false;
+    }
+  }
+  return true;
+}
+
+// joint_area de la CPU: 16×16 muestras dentro de la figura, fuera del hueco
+// y dentro del recorte.
+AE_INLINE float ae_joint_area(AeShape s, AeRect b) {
+  uint inside = 0u;
+  float w = b.r - b.l, h = b.b - b.t;
+  AE_LOOP for (uint sy = 0u; sy < 16u; ++sy) {
+    float py = b.t + (float(sy) + 0.5f) * h / 16.0f;
+    AE_LOOP for (uint sx = 0u; sx < 16u; ++sx) {
+      float px = b.l + (float(sx) + 0.5f) * w / 16.0f;
+      bool shape = ae_contains(s.original, 0.0f, px, py) && (s.outer_rounded == 0u || ae_corner_inside(s.original, s.outer, px, py));
+      bool hole = ae_contains(s.inner_original, 0.0f, px, py) && (s.inner_rounded == 0u || ae_corner_inside(s.inner_original, s.hole, px, py));
+      if (shape && !hole && ae_clip_contains(s.clip, px, py)) inside = inside + 1u;
+    }
+  }
+  return w * h * float(inside) / 256.0f;
+}
+#endif
 
 // Cobertura sin cuantizar: exterior menos hueco, como el anillo de la CPU.
 AE_INLINE float ae_shape_coverage(AeShape s, float x, float y) {
+#if AE_CLIP_MODE != 0
+  // Con recorte redondeado, un píxel que no le es central se muestrea entero.
+  AE_BRANCH if (s.clip.count > 0u) {
+    AeRect b = ae_intersect(s.rect, ae_rect(x, y, x + 1.0f, y + 1.0f));
+    if (ae_empty(b)) return 0.0f;
+    if (!ae_clip_central(s.clip, b)) return ae_joint_area(s, b);
+  }
+#endif
   float outer = ae_shape_area(s.rect, s.original, s.outer, s.outer_rounded != 0u, x, y);
   float hole = ae_shape_area(s.inner, s.inner_original, s.hole, s.inner_rounded != 0u, x, y);
   return outer - hole;
@@ -169,6 +258,8 @@ struct AeBorder {
   uint dash;
   // T6.4, quinto paso: primer float de los discos de rounded_dot, o AE_NO_DASH.
   uint dot;
+  // T6.9: recortes redondeados activos.
+  AeClip clip;
 };
 #define AE_NO_DASH 4294967295u
 // Texels del registro de rounded_dash (encoder.h, dash_record_texels).
@@ -516,10 +607,16 @@ AE_INLINE AePixel ae_border_shade(AeBorder g, float x, float y) {
     return p;
   float sb = 0.0f, sg = 0.0f, sr = 0.0f, sa = 0.0f;
   float w = b.r - b.l, h = b.b - b.t;
+  // T6.9: un píxel que no es central al recorte redondeado se muestrea entero
+  // y cada muestra prueba el recorte.
+  bool clipped = false;
+#if AE_CLIP_MODE != 0
+  clipped = g.clip.count > 0u && !ae_clip_central(g.clip, b);
+#endif
   // Interior de banda: píxel entero entre las prolongaciones de la caja
   // interior y, con radios, fuera de las cajas de esquina exteriores. Ahí las
   // 256 muestras están en el anillo y son del lado de la banda.
-  int band = b.l == x && b.r == x + 1.0f && b.t == y && b.b == y + 1.0f && (!curved || ae_outside_corners(b, g.outer, g.oc))
+  int band = !clipped && b.l == x && b.r == x + 1.0f && b.t == y && b.b == y + 1.0f && (!curved || ae_outside_corners(b, g.outer, g.oc))
                  ? ae_band_side(g.outer, g.inner, x, y)
                  : -1;
   uint band_style = band >= 0 ? ae_border_style(g, band) : 0u;
@@ -536,6 +633,9 @@ AE_INLINE AePixel ae_border_shade(AeBorder g, float x, float y) {
       float py = b.t + (float(iy) + 0.5f) * h / 16.0f;
       AE_LOOP for (uint ix = 0u; ix < 16u; ++ix) {
         float px = b.l + (float(ix) + 0.5f) * w / 16.0f;
+#if AE_CLIP_MODE != 0
+        if (clipped && !ae_clip_contains(g.clip, px, py)) continue;
+#endif
         // En el interior de banda todas las muestras son del lado `band`.
         int side = band;
         if (side < 0) {

@@ -152,6 +152,27 @@ esquinas son rectas sigue con `ae_dot`. `flags.y` lleva un bit por registro
 (1 discontinuo, 2 punteado); cualquiera de los dos manda el grupo a
 `border_arc_ps`.
 
+**Recortes con radio (T6.9).** Igual que la CPU de T4.7, cada figura dentro
+de recortes con radio lleva la cadena entera de curvas activas (todos los
+antepasados con radios, el más interior primero), no solo la última. El
+codificador escribe cada cadena una vez en la textura de datos, 4 téxeles por
+curva: caja relativa a un origen entero, radio uniforme o marca de elíptica, y
+los ocho radios. La figura lleva en `ShapeInstance::clip` el primer float del
+registro, el número de curvas y el origen del registro respecto a su caja (en
+enteros, para que la resta sea exacta en float). El shader repite la prueba de
+la CPU: un píxel central en todas las curvas (dentro de la banda de radio, o
+fuera de las esquinas en las elípticas) no paga nada; el resto de los
+rellenos se calcula con la misma área conjunta de 16×16 muestras (figura, sin
+hueco y dentro de todas las curvas) y los bordes recortados pierden el atajo
+de banda y prueban cada muestra contra la cadena. Las capas no se recortan,
+como en la CPU.
+
+**Seis pixel shaders.** Las figuras dentro de un recorte con radio usan una
+variante `_clip` de cada shader (`AE_CLIP_MODE`), para que las que no tienen
+recorte no paguen ese código: `shape_clip_ps` (62 KB), `border_clip_ps`
+(104 KB) y `border_arc_clip_ps` (152 KB). El dispositivo elige la variante
+por figura (tipo × recortada) y solo cambia de shader cuando cambia.
+
 **Tres pixel shaders.** Con un solo pixel shader, el código del arco iba en
 el mismo programa que los rellenos; bajo llvmpipe, que ejecuta las dos ramas
 de cada `if`, la demo pasó de 53 a 127 ms por cuadro, y en una GPU real ese
@@ -173,12 +194,14 @@ Pinta: rellenos y trazos de color sólido, con radio uniforme, por esquina y
 elípticos; grupos de bordes con esquinas rectas en los ocho estilos de la CPU
 (liso, discontinuo, punteado, doble, groove, ridge, inset, outset), con lados
 ausentes o de grosor distinto; bordes con radios en liso, discontinuo,
-punteado, doble, groove, ridge, inset y outset; recortes rectangulares; traslaciones y scroll; capas de opacidad;
+punteado, doble, groove, ridge, inset y outset; recortes rectangulares y
+con radio (uniforme, por esquina, elíptico y anidados, con rellenos, trazos,
+bordes y capas dentro); traslaciones y scroll; capas de opacidad;
 densidades 1, 1,25, 1,5 y 2.
 
 Rechaza con el mismo motivo y el mismo índice de comando que la CPU estrechada
-a estas capacidades: transformaciones que no son traslaciones, recortes
-redondeados, radios que no caben, trazos degenerados, bordes cuyos radios no caben o cuyas esquinas
+a estas capacidades: transformaciones que no son traslaciones, radios de
+figuras o recortes que no caben, trazos degenerados, bordes cuyos radios no caben o cuyas esquinas
 punteadas se pisan (`border_radii`), discontinuos y punteados con radios fuera de límites, bordes sin hueco, densidad
 1,75, más de 8 capas anidadas. Lo que la CPU pinta y la GPU todavía no
 (sombras, degradados, texto, imágenes) sale como rechazo `command` en su
@@ -188,30 +211,35 @@ punteadas se pisan (`border_radii`), discontinuos y punteados con radios fuera d
 
 Linux, GCC 13, `-O2 -ffp-contract=off`:
 
-- `aether.gpu-encoder`: 209 escenas de 160×120 (29 fijas, 15 de ellas de
-  bordes, 8 con radios, 2 discontinuas y 2 punteadas; 60 aleatorias de
-  figuras, 30 de bordes rectos, 30 de bordes con radios, 30 de bordes
-  discontinuos con radios y 30 de punteados con radios, con semilla fija).
-  Emulación del shader frente a la CPU: 256 de 4.012.800 píxeles con alguna
-  diferencia, máximo 1/255. Más los rechazos con el motivo e índice de la CPU
-  (punteado con radios demasiado fino y radios que no caben incluidos), los comandos que la GPU aún no pinta y el límite de 8 capas.
-- `aether.gpu-shader-sources`: hashes y cabeceras DXBC de los seis shaders.
+- `aether.gpu-encoder`: 244 escenas de 160×120 (34 fijas, 15 de ellas de
+  bordes, 8 con radios, 2 discontinuas y 2 punteadas, y 5 de recortes con
+  radio; 60 aleatorias de figuras, 30 de bordes rectos, 30 de bordes con
+  radios, 30 de bordes discontinuos con radios, 30 de punteados con radios y
+  30 de hasta tres recortes con radio anidados con rellenos, trazos y bordes
+  dentro, con semilla fija). Emulación del shader frente a la CPU: 257 de
+  4.684.800 píxeles con alguna diferencia, máximo 1/255. Más los rechazos con el motivo e índice de la CPU
+  (punteado con radios demasiado fino, radios que no caben y recortes con radios que no caben incluidos), los comandos que la GPU aún no pinta y el límite de 8 capas.
+- `aether.gpu-shader-sources`: hashes y cabeceras DXBC de los nueve shaders.
 
 Wine 9.0 con wined3d sobre llvmpipe (Direct3D 11 de nivel 11_1 implementado
 sobre OpenGL en CPU), en una máquina virtual sin GPU:
 
-- `gpu_d3d11_selftest`: las 209 escenas pasan; frente a la CPU, 5.217 de
-  4.012.800 píxeles distintos, máximo 1/255; frente a la emulación, 4.961,
+- `gpu_d3d11_selftest`: las 244 escenas pasan; frente a la CPU, 5.225 de
+  4.684.800 píxeles distintos, máximo 1/255; frente a la emulación, 4.968,
   máximo 1/255. 20.000 figuras en 1024×768 iguales a la emulación salvo 1/255.
   Cadena de intercambio flip-discard, 30 presentaciones con y sin vsync, cambio
   de tamaño. `--warp` y `--debug` no prueban nada bajo Wine (no hay WARP ni
   capa de depuración real).
 - `gpu_d3d11_demo`, 960×600, 149 figuras en 3 llamadas (con bordes de un
   lado, un muestrario de siete estilos y otro de siete con radios, punteado y
-  discontinuo incluidos): preparar y resolver 0,16 ms de mediana, codificar
-  0,26 ms (la geometría del arco y los discos se calculan en cada cuadro, como
-  en la CPU), unos 56 ms por cuadro bajo llvmpipe. Los tiempos de GPU bajo llvmpipe no
-  dicen nada del rendimiento en una GPU real.
+  discontinuo incluidos; desde T6.9 la rejilla de tarjetas va en un recorte
+  con radio y la franja de color de cada tarjeta en otro, anidado): preparar y
+  resolver 0,22 ms de mediana, codificar 0,28 ms, unos 104 ms por cuadro bajo
+  llvmpipe (56 ms antes de los recortes con radio). llvmpipe ejecuta las dos
+  ramas de cada `if`, así que cada píxel recortado paga el área conjunta de
+  16×16 muestras aunque sea central; una GPU real solo la paga en los bordes
+  de las curvas. Los tiempos de GPU bajo llvmpipe no dicen nada del
+  rendimiento en una GPU real.
 
 ## Probar en Windows
 

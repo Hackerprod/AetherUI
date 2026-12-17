@@ -34,7 +34,17 @@ struct ShapeInstance {
   std::uint32_t color[4];   // b, g, r, a en bytes sin premultiplicar, como channels/alpha de la CPU
   std::uint32_t flags[4];   // [0] esquinas exteriores, [1] esquinas del hueco, [2] tipo (ShapeKind), [3] estilos de un borde
   std::int32_t box[4];      // píxeles que se recorren: x0, y0, x1, y1 en la ventana; origin = (x0, y0)
+  // T6.9: recortes redondeados activos. [0] primer float de su registro en
+  // DrawList::data (no_clip si no hay), [1] número de curvas, [2] y [3]
+  // origen entero del registro menos origin (int32 guardado en uint32).
+  std::uint32_t clip[4];
 };
+inline constexpr std::uint32_t no_clip = 0xFFFFFFFFu;
+// Registro de recortes redondeados: 4 texels por curva, de la más interior a
+// la más exterior: l, t, r, b relativos al origen entero del registro, radio
+// uniforme, 1 si tiene radios por esquina (entonces el radio es 0), 2 sin uso,
+// radios x de las esquinas 0..3, radios y, 2 sin uso.
+inline constexpr std::size_t clip_curve_texels = 4;
 // Tipo de figura (flags[2]). Un grupo de bordes (border) reutiliza los campos:
 //  rect: caja exterior recortada; original: caja exterior; inner_original:
 //  caja interior; inner: grosor de los lados arriba, derecha, abajo e
@@ -48,7 +58,7 @@ struct ShapeInstance {
 //  [0, 1] de cada lado, sin cuantizar, como lo suma la CPU.
 enum class ShapeKind : std::uint32_t { shape = 0, border = 1 };
 
-static_assert(sizeof(ShapeInstance) == 176, "ShapeInstance debe coincidir con Shape de shape.hlsl");
+static_assert(sizeof(ShapeInstance) == 192, "ShapeInstance debe coincidir con Shape de shape.hlsl");
 
 enum class CommandKind : std::uint8_t {
   shapes,      // dibuja las figuras [first, first + count)

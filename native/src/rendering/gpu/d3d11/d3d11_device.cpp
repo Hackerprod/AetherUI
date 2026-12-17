@@ -22,7 +22,10 @@
 #include "../shaders/compiled/composite_vs.h"
 #include "../shaders/compiled/shape_ps.h"
 #include "../shaders/compiled/border_ps.h"
+#include "../shaders/compiled/border_arc_clip_ps.h"
 #include "../shaders/compiled/border_arc_ps.h"
+#include "../shaders/compiled/border_clip_ps.h"
+#include "../shaders/compiled/shape_clip_ps.h"
 #include "../shaders/compiled/shape_vs.h"
 
 #include <d3d11.h>
@@ -280,18 +283,23 @@ class D3D11Device final : public Device {
         }
         // Tramos de un solo tipo de figura: rellenos y trazos con shape_ps,
         // grupos de bordes con border_ps y, con registro de discontinuo o punteado
-        // con radios, border_arc_ps.
+        // con radios, border_arc_ps. Las figuras dentro de un recorte con radios
+        // (T6.9) usan la variante _clip de cada uno; las demás no pagan el recorte.
         const auto variant = [&](std::uint32_t i) {
-          const auto& f = list.shapes[i].flags;
-          return f[2] != std::uint32_t(ShapeKind::border) ? 0 : f[1] != 0u ? 2 : 1;
+          const auto& sh = list.shapes[i];
+          const auto& f = sh.flags;
+          const int kind = f[2] != std::uint32_t(ShapeKind::border) ? 0 : f[1] != 0u ? 2 : 1;
+          return kind + (sh.clip[0] != no_clip ? 3 : 0);
         };
+        ID3D11PixelShader* const pixel[6] = {shape_ps_.get(), border_ps_.get(), border_arc_ps_.get(),
+                                             shape_clip_ps_.get(), border_clip_ps_.get(), border_arc_clip_ps_.get()};
         std::uint32_t k = c.first;
         const std::uint32_t end = c.first + c.count;
         while (k < end) {
           const int v = variant(k);
           std::uint32_t j = k + 1;
           while (j < end && variant(j) == v) ++j;
-          ID3D11PixelShader* ps = v == 0 ? shape_ps_.get() : v == 1 ? border_ps_.get() : border_arc_ps_.get();
+          ID3D11PixelShader* ps = pixel[v];
           if (ps != bound_ps) {
             ctx->PSSetShader(ps, nullptr, 0);
             bound_ps = ps;
@@ -361,6 +369,11 @@ class D3D11Device final : public Device {
     if (auto s = check(device_->CreatePixelShader(shaders::shape_ps, sizeof shaders::shape_ps, nullptr, shape_ps_.put())); s != DeviceStatus::ok) return s;
     if (auto s = check(device_->CreatePixelShader(shaders::border_ps, sizeof shaders::border_ps, nullptr, border_ps_.put())); s != DeviceStatus::ok) return s;
     if (auto s = check(device_->CreatePixelShader(shaders::border_arc_ps, sizeof shaders::border_arc_ps, nullptr, border_arc_ps_.put())); s != DeviceStatus::ok) return s;
+    if (auto s = check(device_->CreatePixelShader(shaders::shape_clip_ps, sizeof shaders::shape_clip_ps, nullptr, shape_clip_ps_.put())); s != DeviceStatus::ok) return s;
+    if (auto s = check(device_->CreatePixelShader(shaders::border_clip_ps, sizeof shaders::border_clip_ps, nullptr, border_clip_ps_.put())); s != DeviceStatus::ok) return s;
+    if (auto s = check(device_->CreatePixelShader(shaders::border_arc_clip_ps, sizeof shaders::border_arc_clip_ps, nullptr, border_arc_clip_ps_.put()));
+        s != DeviceStatus::ok)
+      return s;
     if (auto s = check(device_->CreateVertexShader(shaders::composite_vs, sizeof shaders::composite_vs, nullptr, composite_vs_.put())); s != DeviceStatus::ok)
       return s;
     if (auto s = check(device_->CreatePixelShader(shaders::composite_ps, sizeof shaders::composite_ps, nullptr, composite_ps_.put())); s != DeviceStatus::ok)
@@ -379,6 +392,7 @@ class D3D11Device final : public Device {
         {"COLOR", 0, DXGI_FORMAT_R32G32B32A32_UINT, 0, UINT(offsetof(ShapeInstance, color)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
         {"FLAGS", 0, DXGI_FORMAT_R32G32B32A32_UINT, 0, UINT(offsetof(ShapeInstance, flags)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
         {"BOX", 0, DXGI_FORMAT_R32G32B32A32_SINT, 0, UINT(offsetof(ShapeInstance, box)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"CLIP", 0, DXGI_FORMAT_R32G32B32A32_UINT, 0, UINT(offsetof(ShapeInstance, clip)), D3D11_INPUT_PER_INSTANCE_DATA, 1},
     };
     if (auto s = check(device_->CreateInputLayout(layout, UINT(std::size(layout)), shaders::shape_vs, sizeof shaders::shape_vs, input_layout_.put()));
         s != DeviceStatus::ok)
@@ -517,6 +531,7 @@ class D3D11Device final : public Device {
   Com<ID3D11InfoQueue> info_queue_;
   Com<ID3D11VertexShader> shape_vs_, composite_vs_;
   Com<ID3D11PixelShader> shape_ps_, border_ps_, border_arc_ps_, composite_ps_;
+  Com<ID3D11PixelShader> shape_clip_ps_, border_clip_ps_, border_arc_clip_ps_;
   Com<ID3D11InputLayout> input_layout_;
   Com<ID3D11Buffer> constants_, instances_;
   Com<ID3D11Texture2D> data_;

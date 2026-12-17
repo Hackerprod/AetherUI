@@ -83,6 +83,7 @@ class Encoder {
         note(early, Refusal::coordinates, t.source);
     }
     clip_boxes_.resize(f_.clips.size());
+    clip_records_.assign(f_.clips.size(), ClipRecord{});
     for (std::size_t i = 0; i < f_.clips.size(); ++i) {
       const auto& c = f_.clips[i];
       const auto& m = f_.transforms[c.transform].device;
@@ -92,13 +93,17 @@ class Encoder {
       if (!translation(m)) continue;  // ya apuntado en su transformación
       if ((c.transform != 0 || m.dx != 0 || m.dy != 0) && !bounded(own)) { note(early, Refusal::coordinates, c.source); continue; }
       if (!zero(c.radii)) {
+        bool curved_parent = false;
+        for (auto a = c.parent; a != rs::none; a = f_.clips[a].parent) curved_parent = curved_parent || !zero(f_.clips[a].radii);
+        if (curved_parent && !caps_.nested_rounded_clips) { note(early, Refusal::nested_rounded_clip, c.source); continue; }
         const bool even = uniform(c.radii);
         const double radius = even ? c.radii.top_left.x : 0;
         bool ok = caps_.rounded_clips;
         if (!even) ok = ok && caps_.non_uniform_clips && radii_fit(corners_of(c.radii), c.rect.width, c.rect.height);
         else ok = ok && c.rect.width > 0 && c.rect.height > 0 && 2 * radius <= std::min(c.rect.width, c.rect.height);
-        // Admitidos o no, los recortes redondeados todavía no se pintan en la GPU.
-        note(early, ok ? Refusal::command : Refusal::radii, c.source);
+        // T6.9: los admitidos se pintan (cada figura prueba la cadena de
+        // curvas, ver clip_chain).
+        if (!ok) note(early, Refusal::radii, c.source);
       }
     }
 
@@ -369,6 +374,7 @@ class Encoder {
       s.flags[1] = (arc ? 1u : 0u) | (round_dots ? 2u : 0u);
       s.flags[2] = std::uint32_t(ShapeKind::border);
       s.flags[3] = styles;
+      if (const Failure f = clip_chain(o, s); f.status != EncodeStatus::ok) return f;
       push(o, s);
       return {};
     };
@@ -493,7 +499,58 @@ class Encoder {
     s.color[3] = byte(color.a);
     s.flags[0] = outer ? 1u : 0u;
     s.flags[1] = hole && !empty(inner) ? 1u : 0u;
+    if (const Failure f = clip_chain(o, s); f.status != EncodeStatus::ok) return f;
     push(o, s);
+    return {};
+  }
+
+  // T6.9: curvas de los recortes redondeados activos (la cadena outer de la
+  // CPU: todos los antepasados con radios, el más interior primero), una vez
+  // por recorte, en DrawList::data.
+  struct ClipRecord {
+    bool built{};
+    std::uint32_t first{no_clip}, count{};
+    double ox{}, oy{};
+  };
+  Failure clip_chain(const rs::Operation& o, ShapeInstance& s) {
+    s.clip[0] = no_clip;
+    if (o.clip == rs::none) return {};
+    ClipRecord& rec = clip_records_[o.clip];
+    if (!rec.built) {
+      std::vector<std::uint32_t> chain;
+      for (auto i = o.clip; i != rs::none; i = f_.clips[i].parent)
+        if (!zero(f_.clips[i].radii)) chain.push_back(i);
+      if (!chain.empty()) {
+        if (out_.data_texels() + chain.size() * clip_curve_texels > max_data_texels)
+          return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+        const auto box_of = [&](std::uint32_t i) {
+          const auto& m = f_.transforms[f_.clips[i].transform].device;
+          return translated(f_.clips[i].rect, m.dx, m.dy);
+        };
+        const Box first = box_of(chain.front());
+        rec.ox = std::floor(first.l);
+        rec.oy = std::floor(first.t);
+        rec.first = std::uint32_t(out_.data.size());
+        rec.count = std::uint32_t(chain.size());
+        for (const auto i : chain) {
+          const auto& c = f_.clips[i];
+          const Box b = box_of(i);
+          const bool even = uniform(c.radii);
+          const Corners k = corners_of(c.radii);
+          out_.data.insert(out_.data.end(), {float(b.l - rec.ox), float(b.t - rec.oy), float(b.r - rec.ox), float(b.b - rec.oy),
+                                             float(even ? c.radii.top_left.x : 0), even ? 0.0f : 1.0f, 0.0f, 0.0f});
+          for (int j = 0; j < 4; ++j) out_.data.push_back(even ? 0.0f : float(k.x[j]));
+          for (int j = 0; j < 4; ++j) out_.data.push_back(even ? 0.0f : float(k.y[j]));
+        }
+      }
+      rec.built = true;
+    }
+    if (rec.first == no_clip) return {};
+    if (s.flags[2] == std::uint32_t(ShapeKind::border) && !caps_.borders_in_rounded_clip) return refuse(Refusal::nested_rounded_clip);
+    s.clip[0] = rec.first;
+    s.clip[1] = rec.count;
+    s.clip[2] = std::uint32_t(std::int32_t(rec.ox - s.box[0]));
+    s.clip[3] = std::uint32_t(std::int32_t(rec.oy - s.box[1]));
     return {};
   }
 
@@ -502,6 +559,7 @@ class Encoder {
   rs::BackendCapabilities caps_;
   Box viewport_{};
   std::vector<Box> clip_boxes_;
+  std::vector<ClipRecord> clip_records_;
   std::uint32_t current_{}, source_{};
 };
 

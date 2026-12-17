@@ -45,6 +45,7 @@ struct Shape {
   uint4 color : COLOR;  // b, g, r, a
   uint4 flags : FLAGS;  // x: esquinas exteriores, y: esquinas del hueco, z: tipo, w: estilos
   int4 box : BOX;       // x0, y0, x1, y1
+  uint4 clip : CLIP;    // recortes redondeados: registro, curvas, origen (int)
 };
 
 struct VsOut {
@@ -60,6 +61,7 @@ struct VsOut {
   nointerpolation uint4 color : COLOR;
   nointerpolation uint4 flags : FLAGS;
   nointerpolation int4 box : BOX;
+  nointerpolation uint4 clip : CLIP;
 };
 
 VsOut vs_main(Shape s, uint vertex : SV_VertexID) {
@@ -79,10 +81,21 @@ VsOut vs_main(Shape s, uint vertex : SV_VertexID) {
   o.color = s.color;
   o.flags = s.flags;
   o.box = s.box;
+  o.clip = s.clip;
   return o;
 }
 
 AeRect to_rect(float4 v) { return ae_rect(v.x, v.y, v.z, v.w); }
+
+// gpu::ShapeInstance::clip (no_clip: sin recorte redondeado).
+AeClip to_clip(uint4 c) {
+  AeClip k;
+  k.record = c.x;
+  k.count = c.x == 4294967295u ? 0u : c.y;
+  k.ox = float(int(c.z));
+  k.oy = float(int(c.w));
+  return k;
+}
 
 AeCorners to_corners(float4 x, float4 y) {
   AeCorners c;
@@ -110,11 +123,14 @@ AeBorder to_border(VsOut s) {
   // rounded_dash; bit 1, tras ella (o tras los colores) los discos de
   // rounded_dot.
   g.dash = (s.flags.y & 1u) != 0u ? (s.color.x + 4u) * 4u : AE_NO_DASH;
+  g.clip = to_clip(s.clip);
   g.dot = (s.flags.y & 2u) != 0u ? (s.color.x + 4u + ((s.flags.y & 1u) != 0u ? AE_DASH_TEXELS : 0u)) * 4u : AE_NO_DASH;
   return g;
 }
 
-// Tres pixel shaders sobre el mismo vertex shader: ps_main para rellenos y
+// Seis pixel shaders sobre el mismo vertex shader (T6.9: cada uno de los tres
+// también con AE_CLIP_MODE 1, desde shape_clip.hlsl y border_arc_clip.hlsl,
+// para las figuras bajo recorte redondeado): ps_main para rellenos y
 // trazos, ps_border para grupos de bordes (ShapeKind::border, flags.z == 1)
 // y el mismo ps_border compilado desde border_arc.hlsl (AE_ARC_MODE 1) para
 // los grupos con radios y lados discontinuos (longitud de arco) o punteados
@@ -151,5 +167,6 @@ float4 ps_main(VsOut s) : SV_Target {
   a.g = s.color.y;
   a.r = s.color.z;
   a.a = s.color.w;
+  a.clip = to_clip(s.clip);
   return color_of(ae_shade(a, x, y));
 }

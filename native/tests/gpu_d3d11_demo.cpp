@@ -73,15 +73,18 @@ std::vector<p::Command> scene(float t, float w, float h) {
     const bool selected = i == int(t * 0.8f) % 8;
     c.push_back(p::Fill{{12, 64 + i * 40.f, 176, 32}, radii(8), selected ? p::Color{.30f, .45f, .85f, 1} : p::Color{.19f, .21f, .26f, 1}});
   }
-  // Rejilla de tarjetas dentro de un recorte con scroll.
-  c.push_back(p::PushClip{{216, 64, w - 232, h - 80}, radii(0)});
+  // Rejilla de tarjetas dentro de un recorte con radio y scroll (T6.9); la
+  // franja de color de cada tarjeta va en otro recorte con radio, anidado.
+  c.push_back(p::PushClip{{216, 64, w - 232, h - 80}, radii(16)});
   c.push_back(p::PushScroll{1, 0, double(std::fmod(t * 40.f, 200.f))});
   const int columns = std::max(1, int((w - 232) / 180));
   for (int i = 0; i < 60; ++i) {
     const float x = 224 + float(i % columns) * 180, y = 72 + float(i / columns) * 130;
     const float hue = std::fmod(i * 0.13f, 1.f);
     c.push_back(p::Fill{{x, y, 168, 118}, radii(10), {.20f, .22f, .28f, 1}});
-    c.push_back(p::Fill{{x + 12.5f, y + 12.5f, 144, 60}, {8, 8, 8, 8, 0, 0, 0, 0}, {.4f + .5f * hue, .5f, 1.f - .6f * hue, 1}});
+    c.push_back(p::PushClip{{x, y, 168, 118}, radii(10)});
+    c.push_back(p::Fill{{x, y, 168, 70}, {}, {.4f + .5f * hue, .5f, 1.f - .6f * hue, 1}});
+    c.push_back(p::PopClip{});
     c.push_back(p::Stroke{{x + .5f, y + .5f, 167, 117}, radii(10), 1, {1, 1, 1, .12f}});
     c.push_back(p::Fill{{x + 12, y + 84, 100 + 40 * hue, 10}, radii(5), {.8f, .8f, .85f, .6f}});
   }

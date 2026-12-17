@@ -36,8 +36,14 @@ inline constexpr resolved::BackendCapabilities gpu_capabilities = [] {
   c.rounded_layered_borders = true;
   c.rounded_dashed_borders = true;
   c.rounded_dotted_borders = true;
-  // Pendiente: recortes redondeados, sombras, degradados, imágenes y
-  // texto (T6.4 a T6.9). Hasta entonces esos cuadros se rechazan.
+  // T6.9: recortes con radio, uniformes, por esquina o elípticos, anidados
+  // (cadena de curvas por figura) y con bordes dentro, como la CPU de T4.7.
+  c.rounded_clips = true;
+  c.non_uniform_clips = true;
+  c.nested_rounded_clips = true;
+  c.borders_in_rounded_clip = true;
+  // Pendiente: sombras, degradados, imágenes y texto (T6.5 a T6.8).
+  // Hasta entonces esos cuadros se rechazan.
   return c;
 }();
 
