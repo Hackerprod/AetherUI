@@ -713,6 +713,23 @@ if(AETHERUI_BUILD_TESTS)
     set_target_properties(aether_rounded_dash_cuts_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.rounded-dash-cuts COMMAND aether_rounded_dash_cuts_test)
 
+    # T4.2, decimoquinto paso: bordes rectos con estilos fuera del interior de
+    # banda (straight_styled_sums): mismos bytes con el atajo y sin el, por
+    # tramos y por el oraculo; dot() = dot_terms.
+    add_executable(aether_straight_border_styles_test tests/test_straight_border_styles.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_straight_border_styles_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_definitions(aether_straight_border_styles_test PRIVATE AETHER_STRAIGHT_STYLE_COUNT)
+    target_compile_features(aether_straight_border_styles_test PRIVATE cxx_std_20)
+    set_target_properties(aether_straight_border_styles_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.straight-border-styles COMMAND aether_straight_border_styles_test)
+
     # T4.7, segundo paso: sombras rectangulares bajo recortes redondeados
     # (uniformes, por esquina, elipticos y anidados): cobertura igual a la
     # definicion por celdas escrita aparte, igual al recorte rectangular fuera

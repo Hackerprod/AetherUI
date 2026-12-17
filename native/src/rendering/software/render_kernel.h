@@ -85,7 +85,7 @@ struct Corners { double x[4]{},y[4]{}; };
 // que no mueve sus elementos mientras viva el plan.
 struct CurvedClip { Rect original{}; double radius{}; bool elliptic{}; Corners corners{}; const CurvedClip* outer{}; };
 struct ClipState { Rect bounds; CurvedClip curve; };
-template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; prep::Radii inner_corners{}; bool inner_elliptic{}; bool round_shadow{}; rounded_shadow::Radii shadow_radii{}; rounded_shadow::Radii hole_radii{}; const rounded_dash::Geometry* dash{}; const rounded_dot::Dots* dot_geo{}; bool dotted{}; int shadow_ox{},shadow_oy{},shadow_slot{-1}; bool shadow_local{},shadow_last{}; };
+template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; prep::Radii inner_corners{}; bool inner_elliptic{}; bool round_shadow{}; rounded_shadow::Radii shadow_radii{}; rounded_shadow::Radii hole_radii{}; const rounded_dash::Geometry* dash{}; const rounded_dot::Dots* dot_geo{}; bool dotted{}; int plain_box{}; int shadow_ox{},shadow_oy{},shadow_slot{-1}; bool shadow_local{},shadow_last{}; };
 inline Rect intersect(Rect a, Rect b) noexcept {
  return {std::max(a.l,b.l),std::max(a.t,b.t),std::min(a.r,b.r),std::min(a.b,b.b)};
 }
@@ -211,6 +211,13 @@ inline bool clip_contains(const CurvedClip& c,double x,double y) noexcept {
 }
 // Pruebas: desactiva el atajo de caja entera (para comparar con la via larga).
 inline bool gradient_no_whole=false;
+// Pruebas: desactiva straight_styled_sums (T4.2, decimoquinto paso) para
+// comparar con el bucle de muestras de render_frame.
+inline bool straight_styled_off=false;
+#ifdef AETHER_STRAIGHT_STYLE_COUNT
+// Pruebas: pixeles por straight_styled_sums y muestras punteadas que resuelve.
+inline unsigned long long straight_styled_pixels=0,straight_dotted_samples=0;
+#endif
 // T4.2, duodecimo paso: caja b entera dentro de la figura. Cada nivel es
 // convexo cuando sus radios caben (un rectangulo redondeado, o el corte de
 // cada esquina eliptica), y la interseccion de convexos tambien lo es: si los
@@ -320,6 +327,28 @@ template<class Gradient> bool gradient_pixel_interior(
  // t es afín: el rango sobre el píxel está en dos esquinas opuestas.
  return GradientAxis<Gradient>(g,gradient_rect).stop_free(x,y);
 }
+// T4.2, decimoquinto paso: sumas de un pixel de degradado entero dentro de la
+// figura y del recorte con eje vertical (la muestra solo depende de la
+// subfila) u horizontal (de la subcolumna). Mismos terminos y mismo orden que
+// el bucle de gradient_edge_sums.
+template<class Draw> AETHER_KERNEL_NOINLINE void gradient_axis_sums(const Draw& draw,Rect b,bool vertical,double (*row_sample)[4],unsigned& row_known,double* sums) noexcept {
+ double line[16][4];
+ for(int i=0;i<16;++i) {
+  const double px=b.l+(i+.5)*(b.r-b.l)/16,py=b.t+(i+.5)*(b.b-b.t)/16;
+  if(vertical) {
+   if(!(row_known>>i&1u)){gradient_sample(*draw.gradient,draw.gradient_rect,b.l+(0+.5)*(b.r-b.l)/16,py,row_sample[i]);row_known|=1u<<i;}
+   for(int c=0;c<4;++c)line[i][c]=row_sample[i][c];
+  } else gradient_sample(*draw.gradient,draw.gradient_rect,px,b.t+(0+.5)*(b.b-b.t)/16,line[i]);
+ }
+ double s0=sums[0],s1=sums[1],s2=sums[2],s3=sums[3];
+ if(vertical) {
+  for(int sy=0;sy<16;++sy){const double a=line[sy][0],g=line[sy][1],r=line[sy][2],o=line[sy][3];
+   for(int sx=0;sx<16;++sx){s0+=a;s1+=g;s2+=r;s3+=o;}}
+ } else {
+  for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){s0+=line[sx][0];s1+=line[sx][1];s2+=line[sx][2];s3+=line[sx][3];}
+ }
+ sums[0]=s0;sums[1]=s1;sums[2]=s2;sums[3]=s3;
+}
 // T4.2, duodecimo paso: sumas de un pixel de borde de un degradado en los
 // tramos (fuera de linea: crecer el cuerpo del pintado costaba instrucciones
 // a bordes y rellenos que no pintan degradados). El oraculo no cambia y la
@@ -340,6 +369,13 @@ template<class Draw> AETHER_KERNEL_NOINLINE void gradient_edge_sums(const Draw& 
  }
  double column_sample[16][4];unsigned column_known_bits=0;
  const bool whole=!gradient_no_whole && box_within(shape,b) && (!rounded(draw.clip)||box_within(draw.clip,b));
+ // T4.2, decimoquinto paso: caja entera con eje vertical u horizontal. Las
+ // mismas 256 sumas en el mismo orden (fila a fila, columna a columna), sin
+ // las pruebas por muestra: las 16 muestras distintas se calculan antes.
+ if(whole && (vertical || horizontal)) {
+  gradient_axis_sums(draw,b,vertical,row_sample,row_known,sums);
+  return;
+ }
  for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx) {
   const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
   if(!whole && (!clip_contains(shape,px,py) ||
@@ -974,6 +1010,8 @@ inline constexpr double box_shade[5]{0,0.0,.65,1.0,1.35};
 // Decimo paso: valor de los bits de tono que marca un lado comun punteado (sus
 // discos los decide corner_dot_sums).
 inline constexpr int box_dotted=5;
+// T4.2, decimoquinto paso: borde recto con estilos (straight_styled_sums).
+inline constexpr int box_straight=6;
 // T4.2, decimocuarto paso: tono de un lado comun discontinuo con radios cuyos
 // cortes dan el mismo estado a las 256 muestras (rounded_dash::box_state).
 // Apagado (-1), ninguna muestra pinta; encendido, cada una suma el color del
@@ -1070,6 +1108,89 @@ AETHER_KERNEL_NOINLINE inline void corner_dot_sums(Rect b,Rect original,const Co
  }
 }
 
+// T4.2, decimoquinto paso: bucle de muestras de un borde recto (sin radios)
+// con algun lado punteado, doble, groove, ridge, inset u outset. Es el mismo
+// bucle que el de render_frame, con las mismas pruebas por muestra y la misma
+// suma en el mismo orden; solo cambia de donde sale el tono de esos estilos.
+// En un lado recto, la profundidad de los lados 0 y 2 solo depende de y y la
+// de 1 y 3 solo de x (border_math::depth); la posicion a lo largo, de la otra.
+//  - Doble, groove, ridge, inset, outset: el tono depende del lado y de la
+//    profundidad. Uno por lado y fila (o columna) de muestras.
+//  - Punteado: dot() es e2 + v2 <= t*t/4, con e2 a lo largo y v2 en
+//    profundidad (border_math::dot_terms). Cada termino una vez por lado y
+//    columna o fila, y la misma suma y comparacion en cada muestra.
+// Cada valor se calcula la primera vez que una muestra lo pide, con la misma
+// llamada que haria el bucle.
+template<class Draw> AETHER_KERNEL_NOINLINE void straight_styled_sums(const Draw& draw,Rect b,double* sums) noexcept {
+ // Las mismas expresiones que render_frame para un borde recto: b.l == x solo
+ // si b.l es entero, y entonces x es su suelo.
+ const bool clipped=rounded(draw.clip) && !central(b,draw.clip);
+ const double fx=std::floor(b.l),fy=std::floor(b.t);
+ const int band=!clipped && b.l==fx && b.r==fx+1 && b.t==fy && b.b==fy+1?band_side(draw.original,draw.inner_original,int(fx),int(fy)):-1;
+ const auto* const sides=draw.border->sides.data();
+ double term[4][16][3];bool paints[4][16];unsigned known[4]{};
+#ifdef AETHER_STRAIGHT_STYLE_COUNT
+ ++straight_styled_pixels;
+#endif
+ double e2[4][16],v2[4][16];unsigned e_known[4]{},v_known[4]{};
+ // Por lado punteado: el umbral de dot() y los terminos con tono 1.
+ double limit[4]{},dot_term[4][3]{};
+ if(!draw.dot_geo)for(int k=0;k<4;++k)if(sides[k].present && sides[k].style==AETHER_BORDER_STYLE_DOTTED) {
+  const double t=border_math::thickness(*draw.border,k),a=sides[k].color.a,f=1.0;limit[k]=t*t/4;
+  dot_term[k][0]=std::clamp(double(sides[k].color.b)*f,0.0,1.0)*a;dot_term[k][1]=std::clamp(double(sides[k].color.g)*f,0.0,1.0)*a;
+  dot_term[k][2]=std::clamp(double(sides[k].color.r)*f,0.0,1.0)*a;
+ }
+ for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
+  const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
+  if(clipped && !clip_contains(draw.clip,px,py))continue;
+  int side=band;
+  if(side<0) {
+   if(contains(draw.inner_original,0,px,py))continue;
+   side=border_math::owner(*draw.border,px-draw.displacement_x,py-draw.displacement_y);
+  }
+  if(side<0 || !sides[side].present)continue;
+  const auto& s=sides[side];
+  if(s.style==AETHER_BORDER_STYLE_DASHED && !(draw.dash?rounded_dash::dash(*draw.dash,side,px-draw.displacement_x,py-draw.displacement_y):
+     border_math::dash(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y)))continue;
+  const double a=s.color.a;
+  if(border_math::layered(s.style)) {
+   const int i=side%2==0?sy:sx;
+   if(!(known[side]>>i&1u)) {
+    const double f=border_math::shade(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y);
+    paints[side][i]=f>0;
+    term[side][i][0]=std::clamp(double(s.color.b)*f,0.0,1.0)*a;term[side][i][1]=std::clamp(double(s.color.g)*f,0.0,1.0)*a;
+    term[side][i][2]=std::clamp(double(s.color.r)*f,0.0,1.0)*a;
+    known[side]|=1u<<i;
+   }
+   if(!paints[side][i])continue;
+   sums[0]+=term[side][i][0];sums[1]+=term[side][i][1];sums[2]+=term[side][i][2];sums[3]+=a;continue;
+  }
+  if(s.style==AETHER_BORDER_STYLE_DOTTED && !draw.dot_geo) {
+   const int along=side%2==0?sx:sy,across=side%2==0?sy:sx;
+   const bool need_e=!(e_known[side]>>along&1u),need_v=!(v_known[side]>>across&1u);
+   if(need_e || need_v) {
+    double e,v;border_math::dot_terms(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y,e,v);
+    if(need_e){e2[side][along]=e;e_known[side]|=1u<<along;}
+    if(need_v){v2[side][across]=v;v_known[side]|=1u<<across;}
+   }
+#ifdef AETHER_STRAIGHT_STYLE_COUNT
+   ++straight_dotted_samples;
+#endif
+   if(!(e2[side][along]+v2[side][across]<=limit[side]))continue;
+   sums[0]+=dot_term[side][0];sums[1]+=dot_term[side][1];sums[2]+=dot_term[side][2];sums[3]+=a;continue;
+  }
+  if(s.style!=AETHER_BORDER_STYLE_SOLID && s.style!=AETHER_BORDER_STYLE_DASHED) {
+   const double f=s.style==AETHER_BORDER_STYLE_DOTTED && draw.dot_geo?
+                    (rounded_dot::paints(*draw.dot_geo,*draw.border,side,px-draw.displacement_x,py-draw.displacement_y)?1.0:0.0):
+                    border_math::shade(*draw.border,side,px-draw.displacement_x,py-draw.displacement_y);
+   if(!(f>0))continue;
+   sums[0]+=std::clamp(double(s.color.b)*f,0.0,1.0)*a;sums[1]+=std::clamp(double(s.color.g)*f,0.0,1.0)*a;
+   sums[2]+=std::clamp(double(s.color.r)*f,0.0,1.0)*a;sums[3]+=a;continue;
+  }
+  sums[0]+=s.color.b*a;sums[1]+=s.color.g*a;sums[2]+=s.color.r*a;sums[3]+=a;
+ }
+}
+
 // Reparto de los pixeles con bits de tono de corner_box: tono comun
 // (corner_uniform_sums) o lado comun punteado con discos de rounded_dot
 // (corner_dot_sums). Un punteado sin discos de rounded_dot hace lo que haria
@@ -1077,7 +1198,9 @@ AETHER_KERNEL_NOINLINE inline void corner_dot_sums(Rect b,Rect original,const Co
 // Fuera de render_frame y con el dibujo entero como argumento, para no cargar
 // el bucle de los bordes rectos.
 template<class Draw> AETHER_KERNEL_NOINLINE void corner_sums(const Draw& draw,Rect b,const Corners& outer,const Corners& inner,int box,double* sums) noexcept {
- const int t=box>>box_shade_shift,side=(box&7)-2;
+ const int t=box>>box_shade_shift;
+ if(t==box_straight){straight_styled_sums(draw,b,sums);return;}
+ const int side=(box&7)-2;
  const auto& s=draw.border->sides[std::size_t(side)];
  if(t!=box_dotted) {corner_uniform_sums(b,draw.original,outer,draw.inner_original,inner,box,s,box_shade[t],sums);return;}
  if(draw.dot_geo) {
@@ -1587,6 +1710,13 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
        plan.dots.push_back(std::move(dot_geo));d.dot_geo=&plan.dots.back();
       }
      }
+     // T4.2, decimoquinto paso: un borde recto con algun lado punteado o por
+     // capas lleva a corner_sums (y de ahi a straight_styled_sums) los pixeles
+     // del bucle de muestras, con box_straight como tono de su caja. Decidido
+     // aqui y por la llamada que ya existia, para no cambiar como se compila
+     // render_frame.
+     if(!d.elliptic && !straight_styled_off)
+      for(const auto& side:group->sides)if(side.present && (side.style==AETHER_BORDER_STYLE_DOTTED || border_math::layered(side.style)))d.plain_box=box_straight<<box_shade_shift;
      draws.push_back(d);
     }
    } else if(const auto* shadow=std::get_if<prep::BoxShadow>(&command)) {
@@ -2557,7 +2687,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        // rounded_uniform_owner): ninguna muestra cortada por las esquinas
        // exteriores (outer_whole), ninguna dentro de la figura interior
        // (inner_none) y un mismo lado para todas (uniform, -2 si no).
-       int box=box_plain;
+       int box=draw.plain_box;
        if(curved && band<0 && !clipped) {
         box=corner_box(*draw.border,draw.original,draw.inner_original,outer_corners,inner_corners,b.l+(0+.5)*(b.r-b.l)/16,b.l+(15+.5)*(b.r-b.l)/16,
                     b.t+(0+.5)*(b.b-b.t)/16,b.t+(15+.5)*(b.b-b.t)/16,draw.displacement_x,draw.displacement_y,draw.dash);

@@ -53,6 +53,23 @@ inline double depth(const p::BorderGroup& g,int side,double x,double y) noexcept
 // media del lado. El primero y el ultimo tienen el centro a medio grosor de los
 // extremos (en la esquina se juntan con el del lado vecino) y los demas se
 // reparten igual entre ellos, a unos dos grosores de distancia.
+// T4.4 (decimoquinto paso de T4.2): los dos terminos de la prueba de dot(),
+// e*e a lo largo del lado y v*v en profundidad. e solo depende de la
+// coordenada a lo largo (x en los lados 0 y 2, y en 1 y 3) y v solo de la
+// profundidad (la otra); dot() es e2 + v2 <= t*t/4 con estos mismos valores
+// (las mismas operaciones; dot() las repite en linea para no cambiar como se
+// compila shade(), y aether.straight-border-styles compara las dos).
+inline void dot_terms(const p::BorderGroup& g,int side,double x,double y,double& e2,double& v2) noexcept {
+ const double t=thickness(g,side),length=side%2==0?g.outer.width:g.outer.height;
+ const double u=side%2==0?x-g.outer.x:y-g.outer.y,v=depth(g,side,x,y)-t/2;
+ double c=length/2;
+ if(length>t) {
+  const double n=std::max(1.0,std::floor((length-t)/(2*t)+.5)),q=(length-t)/n;
+  c=t/2+q*std::clamp(std::floor((u-t/2)/q+.5),0.0,n);
+ }
+ const double e=u-c;
+ e2=e*e;v2=v*v;
+}
 inline bool dot(const p::BorderGroup& g,int side,double x,double y) noexcept {
  const double t=thickness(g,side),length=side%2==0?g.outer.width:g.outer.height;
  const double u=side%2==0?x-g.outer.x:y-g.outer.y,v=depth(g,side,x,y)-t/2;
