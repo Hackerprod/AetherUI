@@ -9,10 +9,14 @@
 //  2. que box_decided solo afirma cajas de pixel cuyas 256 muestras resuelven
 //     los cortes en el mismo intervalo, igual que la regla exacta; asi, toda
 //     muestra que va a la regla exacta cae en un pixel que ArcCharge::exact
-//     cobra como evaluacion de arco;
+//     cobra como evaluacion de arco; y (decimocuarto paso) que box_state,
+//     con las muestras extremas de la caja, solo afirma encendido o apagado
+//     cuando la regla exacta da ese estado a las 256 muestras, tambien en
+//     cajas a caballo del final del tramo recto;
 //  3. que pintar con y sin cortes (no_cuts), por tramos y por el oraculo, da
 //     los mismos bytes, que dash_cut_pixels es la suma de ArcCharge y que
-//     dash_arc_pixels con cortes no pasa de la de sin cortes;
+//     dash_arc_pixels con cortes no pasa de la de sin cortes; tambien con el
+//     grupo trasladado una fraccion de pixel (desplazamiento del pintado);
 //  4. que la mayor parte de las muestras de esquina se resuelve con los cortes
 //     (si no, el atajo no serviria) y que hay esquinas con y sin cortes.
 #include "../src/rendering/software/software_renderer.h"
@@ -79,11 +83,13 @@ Spec random_spec(std::mt19937& rng) {
 }
 
 struct Out { std::vector<std::uint8_t> pixels; std::uint64_t arc{}, cut{}, evaluations{}; s::Status status{}; };
-Out paint(const p::BorderGroup& g, bool reference, bool cuts) {
+Out paint(const p::BorderGroup& g, bool reference, bool cuts, float dx = 0, float dy = 0) {
   d::no_cuts = !cuts;
   FrameStore store;
   if (store.resize({W, H, 1}) != FrameStatus::ok) { std::fprintf(stderr, "FAIL resize\n"); std::exit(1); }
-  auto prepared = p::prepare(p::Snapshot{std::vector<p::Command>{g}});
+  std::vector<p::Command> commands{g};
+  if (dx != 0 || dy != 0) commands = {p::PushTransform{{1, 0, 0, 1, dx, dy}}, g, p::PopTransform{}};
+  auto prepared = p::prepare(p::Snapshot{commands});
   if (!std::holds_alternative<p::PreparedFrame>(prepared)) { std::fprintf(stderr, "FAIL prepare\n"); std::exit(1); }
   const auto r = s::render_general(store, std::get<p::PreparedFrame>(prepared), {}, nullptr, reference);
   d::no_cuts = false;
@@ -112,6 +118,7 @@ int main() {
   std::uint64_t samples = 0, corner_samples = 0, decided = 0, near = 0, near_decided = 0;
   std::uint64_t boxes = 0, boxes_decided = 0, roles_with = 0, roles_without = 0;
   std::uint64_t checked_pixels = 0, needed_pixels = 0;
+  std::uint64_t state_boxes = 0, state_on = 0, state_off = 0, translated = 0;
   std::uint64_t painted = 0, refused = 0, only_with = 0, total_evaluations = 0, arc_with = 0, arc_without = 0, compared = 0;
   const double offsets[] = {0, .5, .75, .99, 1.01, 2, 10, 1000};
   const double radii[] = {.05, .3, .7, .98, 1, 1.02, 1.3};
@@ -171,6 +178,15 @@ int main() {
           const double x = corner.cx + corner.sx * corner.rx * rho * std::cos(a), y = corner.cy + corner.sy * corner.ry * rho * std::sin(a);
           for (double fx : {-.9, -.5, -.02}) origins.push_back({x + fx, y - .5});
         }
+        // Cajas a caballo del final del tramo recto (box_state debe negarse).
+        {
+          const auto& sd = geo.sides[std::size_t(s)];
+          const double edge = which == 1 ? sd.straight_start : sd.straight_end;
+          for (int k = 0; k < 40; ++k) {
+            const double along = edge - .5 + (k % 8) / 8.0 - .4375, across = (s % 2 == 0 ? y0 + (y1 - y0) * U(rng) : x0 + (x1 - x0) * U(rng)) - .5;
+            origins.push_back(s % 2 == 0 ? std::pair<double, double>{along, across} : std::pair<double, double>{across, along});
+          }
+        }
         for (auto [bx, by] : origins) {
           ++boxes;
           const bool ok = d::box_decided(cuts, corner, bx, by, bx + 1, by + 1);
@@ -186,6 +202,17 @@ int main() {
             ++boxes_decided;
             require(all && same, "box_decided solo afirma cajas resueltas por los cortes en un intervalo", t);
           }
+          // box_state (decimocuarto paso): con las muestras extremas de la caja, el
+          // estado que afirma es el de la regla exacta en las 256 muestras.
+          ++state_boxes;
+          const int st = d::box_state(geo, s, bx + .5 / 16, by + .5 / 16, bx + 15.5 / 16, by + 15.5 / 16);
+          if (st >= 0) {
+            (st ? state_on : state_off) += 1;
+            bool agree = true;
+            for (int sy = 0; sy < 16; ++sy) for (int sx = 0; sx < 16; ++sx)
+              if (int(d::dash_exact(geo, s, bx + (sx + .5) / 16, by + (sy + .5) / 16)) != st) agree = false;
+            require(agree, "box_state solo afirma un estado comun a las 256 muestras (regla exacta)", t);
+          }
         }
       }
     }
@@ -200,6 +227,17 @@ int main() {
     ++painted;
     require(a.pixels == b.pixels && a.pixels == e.pixels && a.pixels == f.pixels, "mismos bytes con y sin cortes, tramos y oraculo", t);
     compared += a.pixels.size() * 3;
+    // Desplazado (traslacion fraccionaria): las cajas de esquina se deciden en
+    // coordenadas del grupo, restando el desplazamiento.
+    if (t % 6 == 0) {
+      const float dx = t % 12 == 0 ? 3.37f : -1.61f, dy = t % 12 == 0 ? -2.29f : 4.73f;
+      const auto ta = paint(g, false, true, dx, dy), te = paint(g, false, false, dx, dy), tf = paint(g, true, false, dx, dy);
+      if (ta.status == s::Status::ok && te.status == s::Status::ok && tf.status == s::Status::ok) {
+        ++translated;
+        require(ta.pixels == te.pixels && ta.pixels == tf.pixels, "mismos bytes con y sin cortes con el grupo desplazado", t);
+        compared += ta.pixels.size() * 2;
+      }
+    }
     std::uint64_t charge = 0, exact = 0;
     {
       const auto ac = d::arc_charge(g, {c.l, c.t, c.l + c.w, c.t + c.h},
@@ -262,6 +300,11 @@ int main() {
   require(painted >= 80 && arc_with * 3 < arc_without, "los cortes quitan la mayor parte del cobro de arco");
   std::printf("cobro suficiente: %llu pixeles de esquina revisados, %llu con alguna muestra sin resolver\n", (unsigned long long)checked_pixels, (unsigned long long)needed_pixels);
   require(needed_pixels > 1000 && needed_pixels < checked_pixels, "el cobro suficiente revisa pixeles resueltos y sin resolver");
+  std::printf("estado por caja: %llu cajas, %llu encendidas y %llu apagadas por los cortes\n", (unsigned long long)state_boxes,
+              (unsigned long long)state_on, (unsigned long long)state_off);
+  require(state_on > 1000 && state_off > 1000 && state_on + state_off < state_boxes, "box_state decide cajas encendidas, apagadas y deja otras");
+  std::printf("grupos pintados desplazados: %llu\n", (unsigned long long)translated);
+  require(translated > 10, "se pintan grupos desplazados");
   require(total_evaluations > 0, "se cobran evaluaciones de cortes");
   if (failures) { std::fprintf(stderr, "%d fallos\n", failures); return 1; }
   std::printf("ok\n");

@@ -974,8 +974,22 @@ inline constexpr double box_shade[5]{0,0.0,.65,1.0,1.35};
 // Decimo paso: valor de los bits de tono que marca un lado comun punteado (sus
 // discos los decide corner_dot_sums).
 inline constexpr int box_dotted=5;
+// T4.2, decimocuarto paso: tono de un lado comun discontinuo con radios cuyos
+// cortes dan el mismo estado a las 256 muestras (rounded_dash::box_state).
+// Apagado (-1), ninguna muestra pinta; encendido, cada una suma el color del
+// lado como un solido, que es el tono 1.0 de corner_uniform_sums (mismos
+// terminos y orden que el bucle); 0 si los cortes no lo deciden. Fuera de
+// corner_box para no alterar el codigo de render_frame.
+AETHER_KERNEL_NOINLINE inline int dash_box_shade(const prep::BorderGroup& g,const rounded_dash::Geometry& dash,int side,double l,double t,double r,double b) noexcept {
+ const int state=rounded_dash::box_state(dash,side,l,t,r,b);
+ if(state==0)return -1;
+ // El tono 1.0 recorta el color a [0, 1] y el bucle no: solo con color en rango.
+ const auto& c=g.sides[std::size_t(side)].color;
+ return state==1 && c.b>=0 && c.b<=1 && c.g>=0 && c.g<=1 && c.r>=0 && c.r<=1?3:0;
+}
 AETHER_KERNEL_NOINLINE inline int corner_box(const prep::BorderGroup& g,const Rect& original,const Rect& inner_original,const Corners& outer,const Corners& inner,
-                                             double x0,double x1,double y0,double y1,double dx,double dy) noexcept {
+                                             double x0,double x1,double y0,double y1,double dx,double dy,
+                                             const rounded_dash::Geometry* dash=nullptr) noexcept {
  const double near_x[4]{x0,x1,x1,x0},near_y[4]{y0,y0,y1,y1},far_x[4]{x1,x0,x0,x1},far_y[4]{y1,y1,y0,y0};
  const int uniform=rounded_uniform_owner(g,inner,x0-dx,x1-dx,y0-dy,y1-dy);
  if(uniform==-1)return box_no_side;
@@ -988,6 +1002,11 @@ AETHER_KERNEL_NOINLINE inline int corner_box(const prep::BorderGroup& g,const Re
   const double f=border_math::shade_rounded_block(g,uniform,x0-dx,x1-dx,y0-dy,y1-dy);
   shade=f==0.0?1:f==.65?2:f==1.0?3:f==1.35?4:0;
  } else if(uniform>=0 && g.sides[uniform].present && g.sides[uniform].style==AETHER_BORDER_STYLE_DOTTED)shade=box_dotted;
+ // T4.2, decimocuarto paso: lado comun discontinuo con radios (dash_box_shade).
+ else if(uniform>=0 && dash && g.sides[uniform].present && g.sides[uniform].style==AETHER_BORDER_STYLE_DASHED) {
+  shade=dash_box_shade(g,*dash,uniform,x0-dx,y0-dy,x1-dx,y1-dy);
+  if(shade<0)return box_no_side;
+ }
  return (uniform+2)|(outer_whole?box_outer_whole:0)|(inner_none?box_inner_none:0)|(shade<<box_shade_shift);
 }
 
@@ -2541,7 +2560,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        int box=box_plain;
        if(curved && band<0 && !clipped) {
         box=corner_box(*draw.border,draw.original,draw.inner_original,outer_corners,inner_corners,b.l+(0+.5)*(b.r-b.l)/16,b.l+(15+.5)*(b.r-b.l)/16,
-                    b.t+(0+.5)*(b.b-b.t)/16,b.t+(15+.5)*(b.b-b.t)/16,draw.displacement_x,draw.displacement_y);
+                    b.t+(0+.5)*(b.b-b.t)/16,b.t+(15+.5)*(b.b-b.t)/16,draw.displacement_x,draw.displacement_y,draw.dash);
         // Sin lado en ninguna muestra: el pixel queda igual (mul(p,255) == p).
         if(box==box_no_side)return Status::ok;
        }

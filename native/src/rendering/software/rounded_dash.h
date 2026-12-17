@@ -316,6 +316,27 @@ inline bool dash(const Geometry& geo,int s,double x,double y) noexcept {
  const double phase=(side.start_part+(coord-side.straight_start))/side.period;
  return std::abs(phase-std::floor(phase+.5))<.25;
 }
+// T4.2, decimocuarto paso: estado comun de las muestras de la caja
+// [l, r] x [t, b] (coordenadas del grupo) del lado s, o -1 si no se puede
+// afirmar. Todas las muestras han de ir a la misma esquina en dash() (la caja
+// entera antes del tramo recto, o entera despues) y box_decided ha de dejar
+// las cuatro esquinas de la caja en un mismo intervalo de sus cortes; entonces
+// dash() da ese estado en cada muestra de dentro. Sin cortes (no_cuts), -1.
+inline int box_state(const Geometry& geo,int s,double l,double t,double r,double b) noexcept {
+ static constexpr int first[]{0,1,3,0},last[]{1,2,2,3};
+ if(no_cuts)return -1;
+ const auto& side=geo.sides[std::size_t(s)];
+ const bool horizontal=s%2==0;
+ const double lo=horizontal?l:t,hi=horizontal?r:b;
+ bool start;
+ if(geo.corners[std::size_t(first[s])].round && hi<side.straight_start)start=true;
+ else if(geo.corners[std::size_t(last[s])].round && lo>side.straight_end)start=false;
+ else return -1;
+ const Cuts& k=start?side.start_cuts:side.end_cuts;
+ const Corner& c=geo.corners[std::size_t(start?first[s]:last[s])];
+ if(!box_decided(k,c,l,t,r,b))return -1;
+ return k.state[std::size_t(cut_index(k,c,l,t))];
+}
 // Cobro de la evaluacion del arco. Una muestra evalua el arco de la esquina k
 // solo si cae en el anillo y su lado (el horizontal o el vertical de k) es
 // discontinuo y queda fuera de su tramo recto. Esas muestras estan dentro de
