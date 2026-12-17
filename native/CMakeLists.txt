@@ -730,6 +730,23 @@ if(AETHERUI_BUILD_TESTS)
     set_target_properties(aether_straight_border_styles_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.straight-border-styles COMMAND aether_straight_border_styles_test)
 
+    # T4.2, decimosexto paso: bordes con radios con lados doble, groove o ridge
+    # con los contornos intermedios calculados una vez por pixel; mismos bytes
+    # con el atajo y sin el, y contornos iguales a inside_inset.
+    add_executable(aether_rounded_border_styles_test tests/test_rounded_border_styles.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_rounded_border_styles_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_definitions(aether_rounded_border_styles_test PRIVATE AETHER_ROUNDED_STYLE_COUNT)
+    target_compile_features(aether_rounded_border_styles_test PRIVATE cxx_std_20)
+    set_target_properties(aether_rounded_border_styles_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.rounded-border-styles COMMAND aether_rounded_border_styles_test)
+
     # T4.7, segundo paso: sombras rectangulares bajo recortes redondeados
     # (uniformes, por esquina, elipticos y anidados): cobertura igual a la
     # definicion por celdas escrita aparte, igual al recorte rectangular fuera

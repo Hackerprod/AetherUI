@@ -265,6 +265,63 @@ inline double shade_rounded_block(const p::BorderGroup& g,int side,double x0,dou
  default: return -1;
  }
 }
+// T4.2, decimosexto paso: el contorno intermedio de inside_inset calculado
+// una vez (Inset) y la misma prueba con esos numeros (inside). Mismas
+// expresiones en el mismo orden: inside(g,make_inset(g,amount),x,y) da lo
+// mismo que inside_inset(g,amount,x,y) (con -ffp-contract=off los productos
+// guardados son los mismos numeros). aether.rounded-border-styles las compara.
+struct Inset { double w[4]; double cx[4],cy[4],rx2[4],ry2[4],prod[4]; };
+template<class Amount>
+inline Inset make_inset(const p::BorderGroup& g,Amount amount) noexcept {
+ Inset s{};
+ const double wt=amount(0),wr=amount(1),wb=amount(2),wl=amount(3);
+ s.w[0]=wt;s.w[1]=wr;s.w[2]=wb;s.w[3]=wl;
+ const auto& R=g.outer_radii;
+ const double l=double(g.outer.x)+wl,t=double(g.outer.y)+wt,r=double(g.outer.x)+g.outer.width-wr,b=double(g.outer.y)+g.outer.height-wb;
+ const double rx[4]{std::max(0.0,double(R.top_left_x)-wl),std::max(0.0,double(R.top_right_x)-wr),
+                    std::max(0.0,double(R.bottom_right_x)-wr),std::max(0.0,double(R.bottom_left_x)-wl)};
+ const double ry[4]{std::max(0.0,double(R.top_left_y)-wt),std::max(0.0,double(R.top_right_y)-wt),
+                    std::max(0.0,double(R.bottom_right_y)-wb),std::max(0.0,double(R.bottom_left_y)-wb)};
+ const double cx[4]{l+rx[0],r-rx[1],r-rx[2],l+rx[3]},cy[4]{t+ry[0],t+ry[1],b-ry[2],b-ry[3]};
+ for(int k=0;k<4;++k){s.cx[k]=cx[k];s.cy[k]=cy[k];s.rx2[k]=rx[k]*rx[k];s.ry2[k]=ry[k]*ry[k];s.prod[k]=(rx[k]*rx[k])*(ry[k]*ry[k]);}
+ return s;
+}
+inline bool inside(const p::BorderGroup& g,const Inset& s,double x,double y) noexcept {
+ if(!(depth(g,0,x,y)>=s.w[0] && depth(g,1,x,y)>=s.w[1] && depth(g,2,x,y)>=s.w[2] && depth(g,3,x,y)>=s.w[3]))return false;
+ const bool box[4]{x<s.cx[0]&&y<s.cy[0],x>s.cx[1]&&y<s.cy[1],x>s.cx[2]&&y>s.cy[2],x<s.cx[3]&&y>s.cy[3]};
+ for(int k=0;k<4;++k)if(box[k]) {
+  const double dx=x-s.cx[k],dy=y-s.cy[k];
+  if(dx*dx*s.ry2[k]+dy*dy*s.rx2[k]>s.prod[k])return false;
+ }
+ return true;
+}
+// Los tres contornos que usa shade_rounded: a un tercio y a dos tercios del
+// grosor (doble) y a la mitad (groove y ridge), con las mismas lambdas.
+struct RoundedInsets { Inset outer,inner,half; };
+inline RoundedInsets rounded_insets(const p::BorderGroup& g) noexcept {
+ RoundedInsets r;
+ r.outer=make_inset(g,[&](int s){return thickness(g,s)/3;});
+ r.inner=make_inset(g,[&](int s){const double w=thickness(g,s);return w-w/3;});
+ r.half=make_inset(g,[&](int s){return thickness(g,s)/2;});
+ return r;
+}
+// shade_rounded con los contornos ya calculados: el mismo tono, bit a bit.
+inline double shade_rounded_with(const p::BorderGroup& g,const RoundedInsets& c,int side,double x,double y) noexcept {
+ const int style=g.sides[side].style;
+ const double t=thickness(g,side);
+ const bool top_left=side==0||side==3;
+ switch(style) {
+ case AETHER_BORDER_STYLE_DOUBLE:
+  if(!(t>=3))return 1;
+  return !inside(g,c.outer,x,y)||inside(g,c.inner,x,y)?1.0:0.0;
+ case AETHER_BORDER_STYLE_GROOVE: case AETHER_BORDER_STYLE_RIDGE: {
+  if(!(t>=2))return 1;
+  const bool dark=style==AETHER_BORDER_STYLE_GROOVE?top_left:!top_left;
+  return (!inside(g,c.half,x,y))==dark?.65:1.35;
+ }
+ default: return shade(g,side,x,y);
+ }
+}
 inline bool dash(const p::BorderGroup& g,int side,double x,double y) noexcept {
  const double t=thickness(g,side),length=(side%2==0?g.outer.width:g.outer.height);
  const double n=std::max(1.0,std::floor(length/(6*t)+.5));

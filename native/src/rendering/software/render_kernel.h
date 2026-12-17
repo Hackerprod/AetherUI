@@ -214,6 +214,12 @@ inline bool gradient_no_whole=false;
 // Pruebas: desactiva straight_styled_sums (T4.2, decimoquinto paso) para
 // comparar con el bucle de muestras de render_frame.
 inline bool straight_styled_off=false;
+// Pruebas: desactiva rounded_styled_sums (T4.2, decimosexto paso).
+inline bool rounded_styled_off=false;
+#ifdef AETHER_ROUNDED_STYLE_COUNT
+// Pruebas: pixeles por rounded_styled_sums y muestras con contorno intermedio.
+inline unsigned long long rounded_styled_pixels=0,rounded_styled_samples=0;
+#endif
 #ifdef AETHER_STRAIGHT_STYLE_COUNT
 // Pruebas: pixeles por straight_styled_sums y muestras punteadas que resuelve.
 inline unsigned long long straight_styled_pixels=0,straight_dotted_samples=0;
@@ -1012,6 +1018,9 @@ inline constexpr double box_shade[5]{0,0.0,.65,1.0,1.35};
 inline constexpr int box_dotted=5;
 // T4.2, decimoquinto paso: borde recto con estilos (straight_styled_sums).
 inline constexpr int box_straight=6;
+// T4.2, decimosexto paso: borde con radios con algun lado doble, groove o
+// ridge cuyo tono no es comun a las 256 muestras (rounded_styled_sums).
+inline constexpr int box_rounded_styled=7;
 // T4.2, decimocuarto paso: tono de un lado comun discontinuo con radios cuyos
 // cortes dan el mismo estado a las 256 muestras (rounded_dash::box_state).
 // Apagado (-1), ninguna muestra pinta; encendido, cada una suma el color del
@@ -1044,6 +1053,14 @@ AETHER_KERNEL_NOINLINE inline int corner_box(const prep::BorderGroup& g,const Re
  else if(uniform>=0 && dash && g.sides[uniform].present && g.sides[uniform].style==AETHER_BORDER_STYLE_DASHED) {
   shade=dash_box_shade(g,*dash,uniform,x0-dx,y0-dy,x1-dx,y1-dy);
   if(shade<0)return box_no_side;
+ }
+ // T4.2, decimosexto paso: si el tono no se decide por pixel y alguna muestra
+ // puede ser de un lado doble, groove o ridge, el bucle va a
+ // rounded_styled_sums, que calcula sus contornos intermedios una vez.
+ if(shade==0 && !rounded_styled_off) {
+  bool layered=false;
+  for(int k=0;k<4;++k)if((uniform<0 || k==uniform) && g.sides[k].present && border_math::layered_rounded(g.sides[k].style))layered=true;
+  if(layered)shade=box_rounded_styled;
  }
  return (uniform+2)|(outer_whole?box_outer_whole:0)|(inner_none?box_inner_none:0)|(shade<<box_shade_shift);
 }
@@ -1197,9 +1214,47 @@ template<class Draw> AETHER_KERNEL_NOINLINE void straight_styled_sums(const Draw
 // el bucle de muestras con su lado: cobertura y shade_rounded en cada una.
 // Fuera de render_frame y con el dibujo entero como argumento, para no cargar
 // el bucle de los bordes rectos.
+// T4.2, decimosexto paso: el bucle de muestras de render_frame para un pixel
+// de un borde con radios (corner_box, sin recorte redondeado que lo corte y
+// fuera del interior de banda) con algun lado doble, groove o ridge. Mismas
+// pruebas de cobertura, mismo lado, mismos terminos y mismo orden de suma; la
+// unica diferencia es que los contornos intermedios de shade_rounded se
+// calculan una vez por pixel (border_math::shade_rounded_with).
+template<class Draw> AETHER_KERNEL_NOINLINE void rounded_styled_sums(const Draw& draw,Rect b,const Corners& outer_corners,const Corners& inner_corners,int box,double* sums) noexcept {
+ const auto& g=*draw.border;
+ const auto* const sides=g.sides.data();
+ const border_math::RoundedInsets insets=border_math::rounded_insets(g);
+#ifdef AETHER_ROUNDED_STYLE_COUNT
+ ++rounded_styled_pixels;
+#endif
+ for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
+  const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
+  if(!(box&box_outer_whole) && !corner_inside(draw.original,outer_corners,px,py))continue;
+  if(!(box&box_inner_none) && contains(draw.inner_original,0,px,py) && corner_inside(draw.inner_original,inner_corners,px,py))continue;
+  const int side=(box&7)>=2?(box&7)-2:rounded_border_owner(g,inner_corners,px-draw.displacement_x,py-draw.displacement_y);
+  if(side<0 || !sides[side].present)continue;
+  const auto& s=sides[side];
+  if(s.style==AETHER_BORDER_STYLE_DASHED && !(draw.dash?rounded_dash::dash(*draw.dash,side,px-draw.displacement_x,py-draw.displacement_y):
+     border_math::dash(g,side,px-draw.displacement_x,py-draw.displacement_y)))continue;
+  const double a=s.color.a;
+  if(s.style!=AETHER_BORDER_STYLE_SOLID && s.style!=AETHER_BORDER_STYLE_DASHED) {
+#ifdef AETHER_ROUNDED_STYLE_COUNT
+   if(border_math::layered_rounded(s.style))++rounded_styled_samples;
+#endif
+   const double f=s.style==AETHER_BORDER_STYLE_DOTTED && draw.dot_geo?
+                    (rounded_dot::paints(*draw.dot_geo,g,side,px-draw.displacement_x,py-draw.displacement_y)?1.0:0.0):
+                  border_math::shade_rounded_with(g,insets,side,px-draw.displacement_x,py-draw.displacement_y);
+   if(!(f>0))continue;
+   sums[0]+=std::clamp(double(s.color.b)*f,0.0,1.0)*a;sums[1]+=std::clamp(double(s.color.g)*f,0.0,1.0)*a;
+   sums[2]+=std::clamp(double(s.color.r)*f,0.0,1.0)*a;sums[3]+=a;continue;
+  }
+  sums[0]+=s.color.b*a;sums[1]+=s.color.g*a;sums[2]+=s.color.r*a;sums[3]+=a;
+ }
+}
 template<class Draw> AETHER_KERNEL_NOINLINE void corner_sums(const Draw& draw,Rect b,const Corners& outer,const Corners& inner,int box,double* sums) noexcept {
  const int t=box>>box_shade_shift;
  if(t==box_straight){straight_styled_sums(draw,b,sums);return;}
+ if(t==box_rounded_styled){rounded_styled_sums(draw,b,outer,inner,box,sums);return;}
  const int side=(box&7)-2;
  const auto& s=draw.border->sides[std::size_t(side)];
  if(t!=box_dotted) {corner_uniform_sums(b,draw.original,outer,draw.inner_original,inner,box,s,box_shade[t],sums);return;}
