@@ -25,13 +25,14 @@ FrameStatus FrameStore::resize(Viewport v) noexcept {
     if (thread_status() != FrameStatus::ok) return FrameStatus::wrong_thread;
     if (!valid(v)) return FrameStatus::invalid_viewport;
     viewport_ = v;
-    if (spare_.size() != std::size_t(v.width) * std::size_t(v.height) * 4) spare_ = {};
+    if (spare_.size() != std::size_t(v.width) * std::size_t(v.height) * 4) { spare_ = {}; spare_sequence_ = 0; }
     candidate_.reset(); active_ = 0;
     return FrameStatus::ok;
 }
 FrameStatus FrameStore::prepare(Token& out) noexcept { return prepare_frame(out, true); }
 FrameStatus FrameStore::prepare_for_overwrite(Token& out) noexcept { return prepare_frame(out, false); }
-FrameStatus FrameStore::prepare_frame(Token& out, bool clear) noexcept {
+FrameStatus FrameStore::prepare_for_overwrite(Token& out, std::uint64_t& holds) noexcept { holds = 0; return prepare_frame(out, false, &holds); }
+FrameStatus FrameStore::prepare_frame(Token& out, bool clear, std::uint64_t* holds) noexcept {
     if (thread_status() != FrameStatus::ok) return FrameStatus::wrong_thread;
     if (!viewport_.width || !viewport_.height) return FrameStatus::suspended;
     if (issued_ == std::numeric_limits<std::uint64_t>::max()) return FrameStatus::exhausted;
@@ -44,8 +45,11 @@ FrameStatus FrameStore::prepare_frame(Token& out, bool clear) noexcept {
             next.pixels = std::move(spare_);
             spare_ = {};
             if (clear) std::fill(next.pixels.begin(), next.pixels.end(), std::uint8_t(0));
+            else if (holds) *holds = spare_sequence_;
+            spare_sequence_ = 0;
         } else {
             spare_ = {};
+            spare_sequence_ = 0;
             if (before_allocation_) before_allocation_();
             next.pixels.resize(bytes);
         }
@@ -65,7 +69,8 @@ FrameStatus FrameStore::commit(Token token) noexcept {
     if (!active_ || (token.owner_ != this || token.serial_ != active_) || !candidate_) return FrameStatus::stale_token;
     if (sequence_ == std::numeric_limits<std::uint64_t>::max()) return FrameStatus::exhausted;
     candidate_->sequence = ++sequence_;
-    if (confirmed_) spare_ = std::move(confirmed_->pixels);
+    if (confirmed_) { spare_ = std::move(confirmed_->pixels); spare_sequence_ = confirmed_->sequence; }
+    else spare_sequence_ = 0;
     confirmed_ = std::move(candidate_);
     candidate_.reset(); active_ = 0;
     return FrameStatus::ok;
@@ -73,7 +78,7 @@ FrameStatus FrameStore::commit(Token token) noexcept {
 FrameStatus FrameStore::discard(Token token) noexcept {
     if (thread_status() != FrameStatus::ok) return FrameStatus::wrong_thread;
     if (!active_ || (token.owner_ != this || token.serial_ != active_) || !candidate_) return FrameStatus::stale_token;
-    spare_ = std::move(candidate_->pixels);
+    spare_ = std::move(candidate_->pixels); spare_sequence_ = 0;
     candidate_.reset(); active_ = 0; return FrameStatus::ok;
 }
 FrameStatus FrameStore::confirmed_view(std::span<const std::uint8_t>& pixels, Viewport& viewport, std::uint64_t& sequence) const noexcept {
