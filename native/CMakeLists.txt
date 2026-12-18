@@ -947,6 +947,20 @@ if(AETHERUI_BUILD_TESTS)
     add_test(NAME aether.text-bidi COMMAND aether_text_bidi_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/bidi")
 
+    # T7.1: modelado OpenType propio (GSUB, GPOS, kern, normalizacion, marcas sin GPOS), igual glifo a
+    # glifo al corpus de referencia de tests/fixtures/shaping (AETHER_SHAPING_CORPUS para uno mayor).
+    add_executable(aether_text_shaping_test tests/test_text_shaping.cpp)
+    target_compile_features(aether_text_shaping_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_text_shaping_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    else()
+        target_compile_options(aether_text_shaping_test PRIVATE /UNDEBUG)
+    endif()
+    set_target_properties(aether_text_shaping_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.text-shaping COMMAND aether_text_shaping_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/shaping"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts")
+
     # T3.9: fuzzing del lector de fuentes (native/fuzz). Sin AETHER_LIBFUZZER
     # cada objetivo es un ejecutable normal que repite las fuentes de prueba y
     # sus mutaciones deterministas: la ejecucion corta de la bateria. Con clang y
@@ -954,7 +968,7 @@ if(AETHERUI_BUILD_TESTS)
     # (ver native/fuzz/README.md).
     option(AETHER_LIBFUZZER "Compila native/fuzz como objetivos libFuzzer (clang)" OFF)
     set(AETHER_FUZZ_MUTATIONS 150 CACHE STRING "Mutaciones por semilla en la ejecucion corta de native/fuzz")
-    foreach(fuzz_target font_load glyph_outline glyph_raster text_host)
+    foreach(fuzz_target font_load glyph_outline glyph_raster text_host text_shaping)
         set(fuzz_sources fuzz/fuzz_${fuzz_target}.cpp
             src/rendering/text/truetype_outline.cpp
             src/rendering/text/truetype_cmap.cpp
