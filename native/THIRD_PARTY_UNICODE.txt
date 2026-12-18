@@ -4,7 +4,10 @@ The generated tables native/src/css/unicode_case_tables.inc (case mapping, Cased
 native/scripts/gen_unicode_case_tables.py from CPython's unicodedata/str case methods) and native/src/layout/grapheme_tables.inc
 (Unicode 15.1 GraphemeBreakProperty.txt and emoji-data.txt) and native/src/editing/text_edit_tables.inc (Unicode 15.1 GraphemeBreakProperty.txt,
 emoji-data.txt, PropList.txt Variation_Selector, plus the general category Lo and canonical combining class of CPython's unicodedata 15.1.0; TEXT-EDIT P1)
-are derived from Unicode Character Database data files.
+and native/src/rendering/text/bidi/bidi_tables.inc (Unicode 15.1 extracted/DerivedBidiClass.txt checked against UnicodeData.txt,
+BidiBrackets.txt, BidiMirroring.txt and the singleton canonical decompositions of UnicodeData.txt, produced by native/scripts/gen_bidi_tables.py; T7.2)
+are derived from Unicode Character Database data files. The test fixtures native/tests/fixtures/bidi/BidiTest-subset.txt and
+BidiCharacterTest-subset.txt are deterministic subsets (every Nth case) of the Unicode 15.1 BidiTest.txt and BidiCharacterTest.txt.
 
 UNICODE LICENSE V3
 

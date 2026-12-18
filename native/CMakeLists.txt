@@ -921,6 +921,19 @@ if(AETHERUI_BUILD_TESTS)
     add_test(NAME aether.text-typography COMMAND aether_text_typography_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts")
 
+    # T7.2: algoritmo bidireccional de Unicode (UAX #9), conformidad con el subconjunto versionado de
+    # BidiTest.txt y BidiCharacterTest.txt (los ficheros completos con AETHER_UCD_DIR o un segundo argumento).
+    add_executable(aether_text_bidi_test tests/test_text_bidi.cpp)
+    target_compile_features(aether_text_bidi_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_text_bidi_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    else()
+        target_compile_options(aether_text_bidi_test PRIVATE /UNDEBUG)
+    endif()
+    set_target_properties(aether_text_bidi_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.text-bidi COMMAND aether_text_bidi_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/bidi")
+
     # T3.9: fuzzing del lector de fuentes (native/fuzz). Sin AETHER_LIBFUZZER
     # cada objetivo es un ejecutable normal que repite las fuentes de prueba y
     # sus mutaciones deterministas: la ejecucion corta de la bateria. Con clang y
