@@ -142,6 +142,7 @@ class Encoder {
         case rs::OperationKind::stroke: failed = stroke(o); break;
         case rs::OperationKind::borders: failed = borders(o); break;
         case rs::OperationKind::glyphs: failed = glyphs(o); break;
+        case rs::OperationKind::box_shadow: failed = box_shadow(o); break;
         default: failed = refuse(Refusal::command); break;
       }
       if (failed.status != EncodeStatus::ok) {
@@ -257,6 +258,75 @@ class Encoder {
     }
     const Gradient gp{&g, area, record, double(o.opacity)};
     return emit(o, {}, r, original, rounded ? &c : nullptr, {}, {}, nullptr, &gp);
+  }
+
+  // T6.7: sombra exterior rectangular, con los rechazos de la CPU en su orden
+  // (render_kernel.h, rama BoxShadow): forma, recorte con radio, extensión,
+  // coordenadas de la caja, desenfoque y coordenadas de la figura y su soporte
+  // de 4 sigma. Las sombras con radios esperan a rounded_shadows.
+  Failure box_shadow(const rs::Operation& o) {
+    const auto& v = f_.shadows[o.payload];
+    double dx, dy;
+    Box clip;
+    bool displaced;
+    if (!place(o, dx, dy, clip, displaced)) return refuse(Refusal::transform);
+    (void)displaced;
+    const Box box = translated(v.rect, dx, dy);
+    const Corners corners = corners_of(v.radii);
+    bool round_box = false;
+    for (int k = 0; k < 4; ++k)
+      if (corners.x[k] != 0 || corners.y[k] != 0) round_box = true;
+    if (v.inset || (round_box && !caps_.rounded_shadows)) return refuse(Refusal::shadow_shape);
+    if (round_box && !radii_fit(corners, v.rect.width, v.rect.height)) return refuse(Refusal::shadow_shape);
+    if (curved_clip(o) && !caps_.shadows_in_rounded_clip) return refuse(Refusal::nested_rounded_clip);
+    const double extent = caps_.shadow_max_extent;
+    if (v.rect.width > extent || v.rect.height > extent || std::abs(v.offset_x) > extent || std::abs(v.offset_y) > extent ||
+        std::abs(v.spread) > extent)
+      return refuse(Refusal::shadow_extent);
+    if (!bounded(box)) return refuse(Refusal::coordinates);
+    if (v.blur_radius > caps_.shadow_max_blur || (v.blur_radius > 0 && v.blur_radius < caps_.shadow_min_blur)) return refuse(Refusal::shadow_blur);
+    const double spread = v.spread, sigma = v.blur_radius / 2;
+    const Box source{box.l - spread + v.offset_x, box.t - spread + v.offset_y, box.r + spread + v.offset_x, box.b + spread + v.offset_y};
+    const Box support{source.l - 4 * sigma, source.t - 4 * sigma, source.r + 4 * sigma, source.b + 4 * sigma};
+    if (!bounded(source) || !bounded(support)) return refuse(Refusal::coordinates);
+    if (empty(source)) return {};
+    const Box r = intersect(clip, support);
+    if (empty(r)) return {};
+    return emit_shadow(o, v.color, r, source, box, sigma);
+  }
+
+  bool curved_clip(const rs::Operation& o) const {
+    for (auto i = o.clip; i != rs::none; i = f_.clips[i].parent)
+      if (!zero(f_.clips[i].radii)) return true;
+    return false;
+  }
+
+  Failure emit_shadow(const rs::Operation& o, const rs::Color& color, Box rect, Box source, Box excluded, double sigma) {
+    if (out_.shapes.size() >= max_shapes) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    ShapeInstance s{};
+    const double x0 = std::floor(rect.l), y0 = std::floor(rect.t), x1 = std::ceil(rect.r), y1 = std::ceil(rect.b);
+    s.box[0] = std::int32_t(x0);
+    s.box[1] = std::int32_t(y0);
+    s.box[2] = std::int32_t(x1);
+    s.box[3] = std::int32_t(y1);
+    const auto local = [&](Box b, float* to) {
+      to[0] = float(b.l - x0);
+      to[1] = float(b.t - y0);
+      to[2] = float(b.r - x0);
+      to[3] = float(b.b - y0);
+    };
+    local(rect, s.rect);
+    local(source, s.original);
+    local(excluded, s.inner_original);
+    s.inner[0] = float(sigma);
+    s.color[0] = byte(color.b);
+    s.color[1] = byte(color.g);
+    s.color[2] = byte(color.r);
+    s.color[3] = byte(color.a);
+    s.flags[2] = std::uint32_t(ShapeKind::shadow);
+    if (const Failure f = clip_chain(o, s); f.status != EncodeStatus::ok) return f;
+    push(o, s);
+    return {};
   }
 
   Failure stroke(const rs::Operation& o) {

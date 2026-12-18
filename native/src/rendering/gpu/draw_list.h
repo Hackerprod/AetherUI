@@ -76,7 +76,7 @@ inline constexpr std::size_t clip_curve_texels = 4;
 //  Registro: los offsets de las paradas, rellenos hasta múltiplo de 4, y
 //  después el color de cada parada premultiplicado (b*a, g*a, r*a, a) en
 //  float, como lo interpola la CPU.
-enum class ShapeKind : std::uint32_t { shape = 0, border = 1, glyph = 2, gradient = 3 };
+enum class ShapeKind : std::uint32_t { shape = 0, border = 1, glyph = 2, gradient = 3, shadow = 4 };
 
 static_assert(sizeof(ShapeInstance) == 192, "ShapeInstance debe coincidir con Shape de shape.hlsl");
 

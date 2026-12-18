@@ -126,6 +126,22 @@ hlsl_code::AeGradient load_gradient(const ShapeInstance& s) {
   return g;
 }
 
+// Como ps_shadow de shape.hlsl.
+hlsl_code::AeShadow load_shadow(const ShapeInstance& s) {
+  using namespace hlsl_code;
+  AeShadow h;
+  h.rect = ae_rect(s.rect[0], s.rect[1], s.rect[2], s.rect[3]);
+  h.source = ae_rect(s.original[0], s.original[1], s.original[2], s.original[3]);
+  h.excluded = ae_rect(s.inner_original[0], s.inner_original[1], s.inner_original[2], s.inner_original[3]);
+  h.sigma = s.inner[0];
+  h.b = s.color[0];
+  h.g = s.color[1];
+  h.r = s.color[2];
+  h.a = s.color[3];
+  h.clip = load_clip(s);
+  return h;
+}
+
 }  // namespace
 
 bool AtlasImage::apply(const DrawList& list) {
@@ -175,7 +191,9 @@ std::vector<std::uint8_t> emulate(const DrawList& list, AtlasImage& atlas) {
       const bool border = s.flags[2] == std::uint32_t(ShapeKind::border);
       const bool glyph = s.flags[2] == std::uint32_t(ShapeKind::glyph);
       const bool gradient = s.flags[2] == std::uint32_t(ShapeKind::gradient);
-      const AeShape shape = border || glyph || gradient ? AeShape{} : load(s);
+      const bool shadow = s.flags[2] == std::uint32_t(ShapeKind::shadow);
+      const AeShape shape = border || glyph || gradient || shadow ? AeShape{} : load(s);
+      const AeShadow blur = shadow ? load_shadow(s) : AeShadow{};
       const AeGradient fill = gradient ? load_gradient(s) : AeGradient{};
       const AeGlyph mask = glyph ? load_glyph(s) : AeGlyph{};
       const AeBorder group = border ? load_border(s, list.data) : AeBorder{};
@@ -188,6 +206,7 @@ std::vector<std::uint8_t> emulate(const DrawList& list, AtlasImage& atlas) {
           const AePixel p = border     ? ae_border_shade(group, lx, ly)
                             : glyph    ? ae_glyph_shade(mask, lx, ly)
                             : gradient ? ae_gradient_shade(fill, lx, ly)
+                            : shadow   ? ae_shadow_shade(blur, lx, ly)
                                        : ae_shade(shape, lx, ly);
           auto* d = dst.data() + (std::size_t(y) * w + std::size_t(x)) * 4;
           d[0] = std::uint8_t(ae_over(p.b, d[0], p.a));

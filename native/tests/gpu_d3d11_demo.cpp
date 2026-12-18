@@ -98,6 +98,9 @@ std::vector<p::Command> scene(float t, float w, float h) {
   }
   c.push_back(p::PopScroll{});
   c.push_back(p::PopClip{});
+  // T6.7: la barra superior proyecta una sombra desenfocada que respira; la
+  // sombra no pinta bajo su propia caja, así que va al final.
+  c.push_back(p::BoxShadow{{0, 0, w, 48}, {}, {0, 3, 10 + 6 * std::sin(t * 1.5f), 0, {0, 0, 0, .7f}, 0}});
   // Diálogo flotante con opacidad animada.
   const float opacity = .55f + .45f * std::sin(t * 1.7f);
   const float dx = std::sin(t * .9f) * 80;

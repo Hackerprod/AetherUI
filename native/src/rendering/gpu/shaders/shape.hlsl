@@ -216,3 +216,20 @@ float4 ps_glyph(VsOut s) : SV_Target {
   g.clip = to_clip(s.clip);
   return color_of(ae_glyph_shade(g, x, y));
 }
+
+float4 ps_shadow(VsOut s) : SV_Target {
+  int px = int(floor(s.position.x));
+  int py = int(floor(s.position.y));
+  float x = float(px - s.box.x), y = float(py - s.box.y);
+  AeShadow h;
+  h.rect = to_rect(s.rect);
+  h.source = to_rect(s.original);
+  h.excluded = to_rect(s.inner_original);
+  h.sigma = s.inner.x;
+  h.b = s.color.x;
+  h.g = s.color.y;
+  h.r = s.color.z;
+  h.a = s.color.w;
+  h.clip = to_clip(s.clip);
+  return color_of(ae_shadow_shade(h, x, y));
+}

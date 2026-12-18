@@ -1,8 +1,9 @@
 # Render propio: backend GPU con Direct3D 11 (Fase 6)
 
 Estado: T6.1 a T6.4, T6.5 (texto con atlas de glifos A8), T6.6 (degradados
-lineales) y T6.9 (recortes con radio) hechos en Linux y bajo Wine; faltan
-sombras e imágenes (T6.7 y T6.8). Probado en Linux (pruebas sin GPU) y bajo Wine (Direct3D 11 de
+lineales), T6.9 (recortes con radio) y la primera parte de T6.7 (sombras
+exteriores rectangulares) hechos en Linux y bajo Wine; faltan las sombras con
+radios, las interiores y las imágenes (resto de T6.7 y T6.8). Probado en Linux (pruebas sin GPU) y bajo Wine (Direct3D 11 de
 Wine sobre llvmpipe). **Nada de esto está probado todavía en Windows real**; la
 sección "Probar en Windows" dice cómo hacerlo.
 
@@ -223,6 +224,32 @@ arranca en la de la muestra anterior. Diferencia con la CPU: interpola en
 float y no en double, así que un canal puede caer al otro lado del redondeo
 (1/255).
 
+**Sombras exteriores rectangulares (T6.7).** Una sombra es una figura más
+(`ShapeKind::shadow`): `rect` es la intersección del recorte con el soporte de
+la sombra (la caja fuente más 4 sigma), `original` la caja fuente (la del
+elemento con su expansión y desplazamiento), `inner_original` la caja del
+elemento, que la sombra no pinta, e `inner[0]` sigma (la mitad del radio de
+desenfoque). El codificador aplica los rechazos de la CPU en su orden: forma
+(interior o con radios, `shadow_shape`), recorte con radio sin
+`shadows_in_rounded_clip`, extensión (`shadow_extent`, más de 8192), caja fuera
+de rango, desenfoque (`shadow_blur`, más de 64 o entre 0 y 1) y coordenadas de
+la caja fuente y de su soporte. La cobertura es la de la CPU, separable: en
+cada eje la integral de la gaussiana en el píxel, y total menos la parte bajo
+la caja del elemento. La CPU integra con Gauss-Legendre de 16 nodos en double;
+el shader usa la primitiva exacta de Phi (`u·Phi(u) + phi(u)`) con erfc de
+Abramowitz-Stegun 7.1.26 en float, restando de la longitud la cola por encima
+del borde para no perder bits lejos de él. Bajo un recorte con radio, un píxel
+que no es central al recorte suma 16 subfilas: en cada una, el tramo del
+recorte da el intervalo de celdas de 1/16 cuyo centro cae dentro y la sombra
+separable en esa banda, como `clipped_shadow` de la CPU. Las sombras con
+radios (`rounded_shadows`) y las interiores siguen rechazadas con el motivo y
+el índice de la CPU.
+
+**Doce pixel shaders.** Desde T6.7 se añaden `shadow_ps` (53 KB) y
+`shadow_clip_ps` (128 KB) a los diez de abajo. El dispositivo elige entre seis
+tipos (relleno, borde, borde con arco, glifo, degradado, sombra) por dos (con o
+sin recorte con radio).
+
 **Diez pixel shaders.** Desde T6.6 se añaden `gradient_ps` (63 KB) y
 `gradient_clip_ps` (148 KB) a los ocho de abajo. El dispositivo elige entre
 cinco tipos (relleno, borde, borde con arco, glifo, degradado) por dos
@@ -262,6 +289,8 @@ punteado, doble, groove, ridge, inset y outset; recortes rectangulares y
 con radio (uniforme, por esquina, elíptico y anidados, con rellenos, trazos,
 bordes y capas dentro); rellenos con degradado lineal (cualquier dirección, paradas duras, opacidad,
 con radios uniformes, por esquina y elípticos, en recortes, capas y con scroll);
+sombras exteriores rectangulares con desenfoque, expansión y desplazamiento,
+también bajo recortes con radio, en capas y con scroll;
 texto de color sólido con máscaras A8 de la CPU,
 dentro de recortes rectangulares y con radio, en capas y con scroll; sombras
 de texto sin desenfoque; traslaciones y scroll; capas de opacidad;
@@ -271,14 +300,29 @@ Rechaza con el mismo motivo y el mismo índice de comando que la CPU estrechada
 a estas capacidades: transformaciones que no son traslaciones, radios de
 figuras o recortes que no caben, trazos degenerados, bordes cuyos radios no caben o cuyas esquinas
 punteadas se pisan (`border_radii`), discontinuos y punteados con radios fuera de límites, bordes sin hueco, densidad
-1,75, más de 8 capas anidadas. Lo que la CPU pinta y la GPU todavía no
-(sombras, imágenes, texto con pintura que no es sólida) sale como rechazo `command` en su
-índice: quien llama puede caer a la CPU.
+1,75, más de 8 capas anidadas, sombras con radios o interiores
+(`shadow_shape`), demasiado extensas (`shadow_extent`) o desenfocadas fuera de
+límites (`shadow_blur`). Lo que la CPU pinta y la GPU todavía no (imágenes,
+texto con pintura que no es sólida) sale como rechazo `command` en su índice;
+las sombras con radios salen como `shadow_shape` porque la GPU no declara
+`rounded_shadows`. En ambos casos quien llama puede caer a la CPU.
 
 ## Medidas
 
 Linux, GCC 13, `-O2 -ffp-contract=off`:
 
+- `aether.gpu-encoder`, T6.7: 25 escenas de sombra más (5 fijas: sin
+  desenfoque con expansión positiva y negativa, desenfoques de 1 a 30 con
+  coordenadas fraccionarias, desenfoque 64 que cubre el elemento y sombra con
+  la caja vacía, bajo recortes con radio uniforme y elíptico anidados, en una
+  capa con traslación y con scroll; 20 aleatorias con rellenos y, a veces, un
+  recorte con radio). En total 324 escenas, 541 de 6.220.800 píxeles distintos
+  de la CPU, máximo 1/255. Rechazos con el motivo e índice de la CPU: sombra
+  con radios e interior (`shadow_shape`), caja y desplazamiento de más de 8192
+  (`shadow_extent`), desenfoque de 70 y de 0,5 (`shadow_blur`), caja y soporte
+  fuera de rango (`coordinates`). Tres mutaciones del shader (sin la rama del
+  recorte, cola mal escalada, sin restar la caja del elemento) hacen fallar
+  5, 18 y 22 comprobaciones.
 - `aether.gpu-encoder`, T6.6: 27 escenas de degradado más (7 fijas:
   horizontal, vertical y diagonal con transparencia, paradas duras, paradas
   iguales y caja propia más grande que el relleno, radios uniformes y
@@ -306,11 +350,14 @@ Linux, GCC 13, `-O2 -ffp-contract=off`:
   dentro, con semilla fija). Emulación del shader frente a la CPU: 257 de
   4.684.800 píxeles con alguna diferencia, máximo 1/255. Más los rechazos con el motivo e índice de la CPU
   (punteado con radios demasiado fino, radios que no caben y recortes con radios que no caben incluidos), los comandos que la GPU aún no pinta y el límite de 8 capas.
-- `aether.gpu-shader-sources`: hashes y cabeceras DXBC de los trece shaders.
+- `aether.gpu-shader-sources`: hashes y cabeceras DXBC de los quince shaders.
 
 Wine 9.0 con wined3d sobre llvmpipe (Direct3D 11 de nivel 11_1 implementado
 sobre OpenGL en CPU), en una máquina virtual sin GPU:
 
+- `gpu_d3d11_selftest`, T6.7: las 324 escenas pasan; frente a la CPU, 6.459
+  de 6.220.800 píxeles distintos, máximo 1/255; frente a la emulación, 5.924,
+  máximo 1/255. Texto y atlas como en T6.5.
 - `gpu_d3d11_selftest`, T6.6: las 299 escenas pasan; frente a la CPU, 5.937
   de 5.740.800 píxeles distintos, máximo 1/255; frente a la emulación, 5.407,
   máximo 1/255. Texto y atlas como en T6.5.
@@ -328,6 +375,9 @@ sobre OpenGL en CPU), en una máquina virtual sin GPU:
   Cadena de intercambio flip-discard, 30 presentaciones con y sin vsync, cambio
   de tamaño. `--warp` y `--debug` no prueban nada bajo Wine (no hay WARP ni
   capa de depuración real).
+- `gpu_d3d11_demo`, T6.7: la barra superior proyecta una sombra desenfocada
+  (radio de 4 a 16) sobre el contenido; 150 figuras en 3 llamadas, codificar
+  0,42 ms de mediana, unos 138 ms por cuadro bajo llvmpipe.
 - `gpu_d3d11_demo`, T6.6: las cabeceras de las tarjetas son degradados de tres
   paradas que giran; 145 figuras en 3 llamadas, codificar 0,42 ms de mediana,
   unos 141 ms por cuadro bajo llvmpipe (104 ms antes). llvmpipe paga en cada
@@ -366,7 +416,8 @@ hardware; sin ella, WARP.
    Características opcionales). Debe terminar en `OK` sin líneas
    "capa de depuracion:".
 5. `gpu_d3d11_demo.exe`: una ventana con tarjetas (desde T6.6 con la
-   cabecera en un degradado que gira), un recorte con scroll y un
+   cabecera en un degradado que gira; desde T6.7 la barra superior proyecta
+   una sombra que respira), un recorte con scroll y un
    diálogo que cambia de opacidad. Cambia el tamaño de la ventana, minimízala,
    ciérrala; al cerrar imprime los tiempos por cuadro. `--immediate` presenta
    sin vsync para ver el coste real.

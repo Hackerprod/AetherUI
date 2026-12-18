@@ -384,6 +384,136 @@ AE_INLINE AePixel ae_gradient_shade(AeGradient g, float x, float y) {
   return p;
 }
 
+// ---- Sombras exteriores rectangulares (T6.7) ----------------------------------
+//
+// La rama de sombra de la CPU (render_kernel.h, draw.shadow): la figura es la
+// caja source con desenfoque gaussiano sigma, separable; en un eje la integral
+// en [lo, hi] de Phi((t-a)/sigma) - Phi((t-b)/sigma), y la cobertura del
+// píxel es total menos la parte bajo la caja excluida (la del propio
+// elemento): col*fila - col_exc*fila_exc. La CPU integra con Gauss-Legendre de
+// 16 nodos; aquí se usa la primitiva exacta, sigma*(G(u_hi) - G(u_lo)) con
+// G(u) = u*Phi(u) + phi(u), y erfc de Abramowitz-Stegun 7.1.26 (error
+// absoluto 1.5e-7, muy por debajo de medio byte).
+struct AeShadow {
+  AeRect rect; AeRect source; AeRect excluded; float sigma;
+  uint b; uint g; uint r; uint a;
+  AeClip clip;
+};
+
+// Phi(-u) para u >= 0, la cola de la normal.
+AE_INLINE float ae_phi_tail(float u) {
+  float x = u * 0.70710678f;
+  float t = 1.0f / (1.0f + 0.3275911f * x);
+  float p = t * (0.254829592f + t * (-0.284496736f + t * (1.421413741f + t * (-1.453152027f + t * 1.061405429f))));
+  return 0.5f * p * exp(-x * x);
+}
+
+// G(-u) = phi(u) - u*Phi(-u) para u >= 0: la integral de Phi desde -inf hasta -u.
+AE_INLINE float ae_tail_integral(float u) { return 0.39894228f * exp(-0.5f * u * u) - u * ae_phi_tail(u); }
+
+// La integral de Phi((t-c)/sigma) en [lo, hi], con sigma > 0. Por encima de c
+// se resta de la longitud la cola (G(u) = u + G(-u)) para no perder bits.
+AE_INLINE float ae_edge_integral(float lo, float hi, float c, float sigma) {
+  float ul = (lo - c) / sigma, uh = (hi - c) / sigma;
+  if (ul >= 8.0f) return hi - lo;
+  if (uh <= -8.0f) return 0.0f;
+  if (ul >= 0.0f) return (hi - lo) + sigma * (ae_tail_integral(uh) - ae_tail_integral(ul));
+  if (uh <= 0.0f) return sigma * (ae_tail_integral(-uh) - ae_tail_integral(-ul));
+  return (hi - c) + sigma * (ae_tail_integral(uh) - ae_tail_integral(-ul));
+}
+
+// integral() de shadow_math: la sombra de la caja [a, b] en [lo, hi].
+AE_INLINE float ae_shadow_integral(float lo, float hi, float a, float b, float sigma) {
+  if (hi <= lo || b <= a) return 0.0f;
+  if (sigma == 0.0f) return max(0.0f, min(hi, b) - max(lo, a));
+  return ae_edge_integral(lo, hi, a, sigma) - ae_edge_integral(lo, hi, b, sigma);
+}
+
+// Un eje: total en [lo, hi] y parte bajo [el, eh], acotados como la CPU.
+struct AeAxis { float all; float part; };
+AE_INLINE AeAxis ae_shadow_axis(float lo, float hi, float a, float b, float el, float eh, float sigma) {
+  AeAxis o;
+  o.all = 0.0f; o.part = 0.0f;
+  if (lo < hi) {
+    o.all = clamp(ae_shadow_integral(lo, hi, a, b, sigma), 0.0f, hi - lo);
+    o.part = clamp(ae_shadow_integral(max(lo, el), min(hi, eh), a, b, sigma), 0.0f, o.all);
+  }
+  return o;
+}
+
+#if AE_CLIP_MODE != 0
+// clip_row_span de la CPU: el tramo [l, r] de la recta de altura y dentro de
+// toda la cadena de recortes; vacío (l > r) fuera de alguna caja.
+AE_INLINE float ae_arc(float d, float rx, float ry) { float t = d / ry; return rx * sqrt(max(0.0f, 1.0f - t * t)); }
+AE_INLINE AeRect ae_clip_row_span(AeClip c, float y) {
+  AeRect s = ae_rect(-3.0e38f, 0.0f, 3.0e38f, 0.0f);
+  AE_LOOP for (uint k = 0u; k < c.count; ++k) {
+    uint i = c.record + 16u * k;
+    AeRect o = ae_clip_box(c, i);
+    if (ae_empty(o) || y < o.t || y > o.b) return ae_rect(1.0f, 0.0f, 0.0f, 0.0f);
+    float l = o.l, r = o.r;
+    if (ae_data(i + 5u) == 0.0f) {
+      float R = ae_data(i + 4u);
+      if (R > 0.0f) {
+        float d = y < o.t + R ? o.t + R - y : (y > o.b - R ? y - (o.b - R) : 0.0f);
+        if (d > 0.0f) { float h = ae_arc(d, R, R); l = o.l + R - h; r = o.r - R + h; }
+      }
+    } else {
+      AeCorners q = ae_clip_corners(i);
+      if (q.x0 > 0.0f && q.y0 > 0.0f && y < o.t + q.y0) l = max(l, o.l + q.x0 - ae_arc(o.t + q.y0 - y, q.x0, q.y0));
+      if (q.x3 > 0.0f && q.y3 > 0.0f && y > o.b - q.y3) l = max(l, o.l + q.x3 - ae_arc(y - (o.b - q.y3), q.x3, q.y3));
+      if (q.x1 > 0.0f && q.y1 > 0.0f && y < o.t + q.y1) r = min(r, o.r - q.x1 + ae_arc(o.t + q.y1 - y, q.x1, q.y1));
+      if (q.x2 > 0.0f && q.y2 > 0.0f && y > o.b - q.y2) r = min(r, o.r - q.x2 + ae_arc(y - (o.b - q.y2), q.x2, q.y2));
+    }
+    s.l = max(s.l, l);
+    s.r = min(s.r, r);
+  }
+  return s;
+}
+
+// Píxel no central bajo recorte redondeado (clipped_shadow de la CPU): 16
+// subfilas; en cada una, las celdas de 1/16 cuyo centro cae en el tramo del
+// recorte, que forman un intervalo [a, b) de columnas, y la sombra separable
+// en esa banda.
+AE_INLINE float ae_clipped_shadow(AeShadow s, float x, float y) {
+  float total = 0.0f;
+  AE_LOOP for (uint j = 0u; j < 16u; ++j) {
+    AeRect span = ae_clip_row_span(s.clip, y + (float(j) + 0.5f) / 16.0f);
+    float a = clamp(ceil((span.l - x) * 16.0f - 0.5f), 0.0f, 16.0f);
+    float b = clamp(floor((span.r - x) * 16.0f - 0.5f) + 1.0f, 0.0f, 16.0f);
+    if (a >= b) continue;
+    AeAxis row = ae_shadow_axis(max(y + float(j) / 16.0f, s.rect.t), min(y + float(j + 1u) / 16.0f, s.rect.b),
+                                s.source.t, s.source.b, s.excluded.t, s.excluded.b, s.sigma);
+    if (row.all == 0.0f) continue;
+    AeAxis col = ae_shadow_axis(max(x + a / 16.0f, s.rect.l), min(x + b / 16.0f, s.rect.r),
+                                s.source.l, s.source.r, s.excluded.l, s.excluded.r, s.sigma);
+    total += row.all * col.all - row.part * col.part;
+  }
+  return total;
+}
+#endif
+
+AE_INLINE AePixel ae_shadow_shade(AeShadow s, float x, float y) {
+  float covered;
+#if AE_CLIP_MODE != 0
+  AE_BRANCH if (s.clip.count > 0u && !ae_clip_central(s.clip, ae_rect(x, y, x + 1.0f, y + 1.0f))) {
+    covered = ae_clipped_shadow(s, x, y);
+  } else
+#endif
+  {
+    AeAxis col = ae_shadow_axis(max(x, s.rect.l), min(x + 1.0f, s.rect.r), s.source.l, s.source.r, s.excluded.l, s.excluded.r, s.sigma);
+    AeAxis row = ae_shadow_axis(max(y, s.rect.t), min(y + 1.0f, s.rect.b), s.source.t, s.source.b, s.excluded.t, s.excluded.b, s.sigma);
+    covered = col.all * row.all - col.part * row.part;
+  }
+  uint sa = ae_mul(s.a, ae_unit_byte(covered));
+  AePixel p;
+  p.b = ae_mul(s.b, sa);
+  p.g = ae_mul(s.g, sa);
+  p.r = ae_mul(s.r, sa);
+  p.a = sa;
+  return p;
+}
+
 // Composición de una capa con opacidad op (byte), canal a canal, como la CPU:
 // lo que la capa suma y el alfa que tapa el destino.
 AE_INLINE AePixel ae_layer(uint b, uint g, uint r, uint a, uint op) {

@@ -31,6 +31,8 @@ run shape.hlsl ps_glyph ps_5_0 glyph_ps glyph_ps.h
 run shape_clip.hlsl ps_glyph ps_5_0 glyph_clip_ps glyph_clip_ps.h
 run shape.hlsl ps_gradient ps_5_0 gradient_ps gradient_ps.h
 run shape_clip.hlsl ps_gradient ps_5_0 gradient_clip_ps gradient_clip_ps.h
+run shape.hlsl ps_shadow ps_5_0 shadow_ps shadow_ps.h
+run shape_clip.hlsl ps_shadow ps_5_0 shadow_clip_ps shadow_clip_ps.h
 run composite.hlsl vs_main vs_5_0 composite_vs composite_vs.h
 run composite.hlsl ps_main ps_5_0 composite_ps composite_ps.h
 echo "shaders regenerados en $out"
