@@ -92,9 +92,10 @@ inline std::uint8_t script_direction_of(std::uint32_t tag) noexcept {
 } // namespace plan_detail
 
 // Plan para una escritura (`script_tags` en orden de preferencia, p. ej. {'latn'}) e idioma
-// (vacio = por defecto) en direccion horizontal.
+// (vacio = por defecto) en direccion horizontal. Con `kerning` falso el rasgo kern no entra
+// (como pedir kern=0): ni GPOS kern ni la tabla kern.
 inline ShapePlan make_plan(const LayoutTables& tables, std::span<const std::uint32_t> script_tags,
-                           std::span<const std::uint32_t> language_tags, bool rtl) {
+                           std::span<const std::uint32_t> language_tags, bool rtl, bool kerning = true) {
  using namespace plan_detail;
  ShapePlan plan;
  plan.rtl = rtl;
@@ -135,7 +136,7 @@ inline ShapePlan make_plan(const LayoutTables& tables, std::span<const std::uint
  add(make_tag('c', 'l', 'i', 'g'), f_global, 1);
  add(make_tag('c', 'u', 'r', 's'), f_global, 1);
  add(make_tag('d', 'i', 's', 't'), f_global, 1);
- add(make_tag('k', 'e', 'r', 'n'), f_global | f_has_fallback, 1);
+ if (kerning) add(make_tag('k', 'e', 'r', 'n'), f_global | f_has_fallback, 1);
  add(make_tag('l', 'i', 'g', 'a'), f_global, 1);
  add(make_tag('r', 'c', 'l', 't'), f_global, 1);
 

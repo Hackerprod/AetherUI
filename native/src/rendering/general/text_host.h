@@ -20,6 +20,8 @@
 #include <unordered_map>
 #include <vector>
 
+namespace aether::rendering::text::shaping { class LayoutTables; struct ShapePlan; }
+
 namespace aether::rendering::general {
 namespace tt = aether::rendering::text::truetype;
 
@@ -65,6 +67,10 @@ public:
   bool kerning_read{};
   // Secuencias de variacion (cmap formato 14, T3.7); nullptr si no trae.
   std::shared_ptr<const tt::VariationMap> variations;
+  // Modelado OpenType (T7.1): tablas de disposicion de la cara, leidas la
+  // primera vez que hacen falta, y planes por escritura, sentido y kerning.
+  std::shared_ptr<const text::shaping::LayoutTables> layout;
+  std::unordered_map<std::uint64_t,std::shared_ptr<const text::shaping::ShapePlan>> plans;
  };
  struct LineMetrics { double ascent{}, descent{}, gap{}; double natural()const noexcept{return ascent+descent+gap;} };
  // Donde cae una linea colocada, en pixeles de dispositivo: inicio de la pluma,
@@ -76,7 +82,9 @@ public:
  static tt::DecorationMetrics decoration_metrics(const Face&,double size_px) noexcept;
  // Radio de engrosado de la negrita sintetica, en pixeles, por lado.
  static double synthetic_bold_radius(double size_px) noexcept;
- struct ShapedGlyph { Face* face{}; std::uint16_t glyph{}; std::uint32_t cluster{}; double advance{}; bool drawable{}; };
+ // offset_x/offset_y: desplazamiento del glifo desde su pluma, en px (y hacia
+ // arriba); solo los da el modelado OpenType (marcas colocadas por GPOS).
+ struct ShapedGlyph { Face* face{}; std::uint16_t glyph{}; std::uint32_t cluster{}; double advance{}; bool drawable{}; double offset_x{},offset_y{}; };
  struct Line { std::vector<ShapedGlyph> glyphs; double width{}; std::uint32_t missing{}; };
 
  // `style` -1 = el que declara la propia fuente (OS/2 fsSelection y
@@ -120,6 +128,14 @@ public:
  // regla de la fase 3). Cambiarlo cambia la generacion y vacia las lineas.
  void set_kerning(bool on) noexcept;
  bool kerning()const noexcept{return kerning_;}
+ // Modelado OpenType propio (T7.1): GSUB (ligaduras, formas contextuales,
+ // composicion de marcas), GPOS (kerning por pares y por clases, marcas) o la
+ // tabla kern, por tramos de una misma cara y escritura cortados en los
+ // espacios, igual que el kerning de T3.4. El kerning sigue a set_kerning.
+ // Desactivado por defecto por la misma regla de la fase 3. Cambiarlo cambia la
+ // generacion y vacia las lineas.
+ void set_shaping(bool on) noexcept;
+ bool shaping()const noexcept{return shaping_;}
  std::shared_ptr<const text::FontInstance> instance(Face&,std::int32_t size_26_6);
  // Mascara A8 del glifo en la fase horizontal dada (0..63); nullptr si el
  // rasterizador la rechaza. phase_y es siempre 0 (linea base en pixel entero).
@@ -173,12 +189,15 @@ private:
  std::uint64_t evictions_{};
  std::uint64_t generation_{next_generation()};
  bool kerning_{};
+ bool shaping_{};
  std::vector<std::string> fallback_; // en minusculas
  Face* best_face(std::string_view family,int weight,int style=0) noexcept;
  Face* synthetic_of(Face&,bool oblique,bool bold) noexcept;
  void fallback_order(std::vector<Face*>& out,const Face& primary,std::string_view family_list,int style);
  const tt::Kerning* kerning_of(Face&) noexcept;
  void apply_kerning(Line&,std::vector<std::uint32_t>& scripts,double size_px);
+ Line shape_opentype(std::string_view utf8,Face& primary,double size_px,std::string_view family_list,int style);
+ const text::shaping::ShapePlan& plan_of(Face&,std::uint32_t script);
  static std::uint64_t next_generation() noexcept;
  void evict() ;
  struct LineHash { using is_transparent=void; std::size_t operator()(std::string_view k)const noexcept{return std::hash<std::string_view>{}(k);} };
