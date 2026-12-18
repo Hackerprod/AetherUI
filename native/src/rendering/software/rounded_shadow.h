@@ -92,8 +92,18 @@ inline bool rs_no_reuse=false;
 inline unsigned long long rs_terms=0,rs_terms_unused=0;
 // Busquedas resueltas en la memoria de arco de unas tablas compartidas.
 inline unsigned long long rs_memo_hits=0;
+// Pixeles de muesca cuya parte en B es 0 exacto sin calcularla (notch), y
+// interruptor de prueba que la calcula siempre (todo lo demas igual).
+inline unsigned long long rs_ex_skipped=0;
+inline bool notch_ex_off=false;
+// Pixeles de fila especial que cover resuelve con el tramo llano (plain_span), y
+// interruptor de prueba que lo apaga.
+inline unsigned long long rs_plain=0;
+inline bool cover_plain_off=false;
 #define RS_TICK ++rs_calls;
 #else
+inline constexpr bool notch_ex_off=false;
+inline constexpr bool cover_plain_off=false;
 #define RS_TICK
 #endif
 inline double tail(double t) noexcept {RS_TICK const double a=std::fabs(t);return a>far?0:psi(-a);}
@@ -362,7 +372,7 @@ public:
  // necesita el plan para contar.
  template<class Clip=NoClip>
  void shape(Box s_,const Radii& sr_,Box b_,const Radii& br_,double sigma_,Box r_,int x0_,int x1_,int y0_,int y1_,const Clip& clip=Clip{}) {
-  s=s_;sr=sr_;b=b_;br=br_;sigma=sigma_;r=r_;x0=x0_;x1=x1_;y0=y0_;y1=y1_;row_ready=false;
+  s=s_;sr=sr_;b=b_;br=br_;sigma=sigma_;r=r_;x0=x0_;x1=x1_;y0=y0_;y1=y1_;row_ready=false;plain_ready=false;
   b_round=any_radius(br);s_round=any_radius(sr);
   nodes=0;
   for(int k=0;k<4;++k){
@@ -541,7 +551,7 @@ public:
   cells.resize(cell_count);
   sub.resize(sub_need());
   std::fill_n(wins.data()+win_count+row_slots+std::size_t(x1-x0),cache_cols*col_slots,0);
-  row_ready=false;
+  row_ready=false;plain_ready=false;
   for(int k=0;k<4;++k){
    const Zone& q=z[k];if(!q.some())continue;
    const Corner& e=c[k];
@@ -571,6 +581,15 @@ public:
  // rectangular (shadow_math::cover); all_x y all_y son las columnas y filas sin
  // hueco. La misma funcion para el oraculo y para los tramos.
  double cover(int x,int y,double rect,double all_x,double all_y) noexcept {
+  if(sigma>0&&!cover_plain_off){
+   if(!plain_ready||plain_y!=y){plain=plain_span(y);plain_y=y;plain_ready=true;}
+   if(x>=plain.first&&x<plain.second){
+#ifdef RS_COUNT
+    ++rs_plain;
+#endif
+    return rect;
+   }
+  }
   const Box p{col_lo(x),row_lo(y),col_hi(x),row_hi(y)};
   if(sigma==0){
    if(!((s_round&&touches_corner(p,s,sr))||(b_round&&touches_corner(p,b,br))))return rect;
@@ -689,6 +708,7 @@ private:
  std::size_t row_slots{},col_slots{},row_at[4]{},col_at[4]{},cache_cols{};
  int xg[4]{},yg[4]{};
  int row_y{};bool row_ready{};
+ int plain_y{};bool plain_ready{};std::pair<int,int> plain{};
  bool same_x(int j,int k) const noexcept {
   const Corner& a=c[j];const Corner& e=c[k];
   if(!(a.fx==e.fx&&a.vx==e.vx&&a.us==e.us&&a.nv==e.nv&&a.nh==e.nh))return false;
@@ -800,25 +820,74 @@ private:
   }
   if(b_round)each(b,br,[&](int x,int y,Box p){f(x,y,hole_of(p,b,br));});
  }
+ // Pixel cuya columna o fila no toca el rectangulo de B (sus dos bordes caen del
+ // mismo lado de B en sentido estricto): en axis los dos bordes recortados son
+ // el mismo borde de B, asi que cada factor de la parte en B de ese eje es la
+ // resta de un numero consigo mismo, 0 exacto, y cada termino de ex es +-0 por
+ // un factor finito. Sumar +-0 a ex (que empieza en +0) no cambia ningun bit,
+ // asi que esos terminos no se calculan. all se suma en el mismo orden.
+public:
+ // Columnas [a,b) de la fila y (con desenfoque) donde cover devuelve rect sin
+ // calcular nada: el mayor hueco de [x0,x1) entre las columnas de las zonas
+ // activas en la fila y las que pueden tocar una caja de esquina de B que toque
+ // la fila (con un pixel de margen a cada lado). Ahi hole_of da Hole::rect
+ // (touches_corner es falso), notch no suma nada (all = ex = 0) y cover
+ // devuelve rect: el mismo numero, sin evaluar nada.
+#if defined(__GNUC__)
+ [[gnu::noinline]]
+#endif
+ std::pair<int,int> plain_span(int y) const noexcept {
+  std::array<std::pair<int,int>,8> used{};int n=0;
+  for(int k=0;k<4;++k)if(z[k].some()&&y>=z[k].ya&&y<z[k].yb)used[std::size_t(n++)]={z[k].xa,z[k].xb};
+  if(b_round){
+   for(int k=0;k<4;++k){
+    if(!(br.x[k]>0&&br.y[k]>0))continue;
+    const Box cb=corner_box(b,br,k);
+    if(!(double(y)+1>cb.t&&double(y)<cb.b))continue;
+    const double lo=std::floor(cb.l)-1,hi=std::ceil(cb.r)+1;
+    used[std::size_t(n++)]={int(std::clamp(lo,double(x0),double(x1))),int(std::clamp(hi,double(x0),double(x1)))};
+   }
+  }
+  for(int i=1;i<n;++i)for(int j=i;j>0&&used[std::size_t(j)]<used[std::size_t(j-1)];--j)std::swap(used[std::size_t(j)],used[std::size_t(j-1)]);
+  std::pair<int,int> best{x1,x1};int at=x0;
+  const auto gap=[&](int a,int e){if(e-a>best.second-best.first)best={a,e};};
+  for(int i=0;i<n;++i){gap(at,std::min(used[std::size_t(i)].first,x1));at=std::max(at,used[std::size_t(i)].second);}
+  gap(at,x1);
+  return best;
+ }
+ bool ex_zero(int x,int y) const noexcept {
+  return col_hi(x)<b.l||col_lo(x)>b.r||row_hi(y)<b.t||row_lo(y)>b.b;
+ }
+private:
  void notch(int x,int y,double& all,double& ex) const noexcept {
+  const bool with_ex=notch_ex_off||!ex_zero(x,y);
+#ifdef RS_COUNT
+  if(!with_ex)++rs_ex_skipped;
+#endif
   for(int k=0;k<4;++k){
    if(!in_zone(k,x,y))continue;
    const Zone& q=z[k];const Corner& e=c[k];
    const std::size_t nx=std::size_t(q.xb-q.xa),ny=std::size_t(q.yb-q.ya),nv=std::size_t(e.nv),nh=std::size_t(e.nh);
    const std::size_t i=std::size_t(x-q.xa),j=std::size_t(y-q.ya);
    const double* rc=cells.data()+q.r0c;const double* rr=cells.data()+q.r0r;
-   all+=rc[i]*rr[j];ex+=rc[nx+i]*rr[ny+j];
    const int* v=win_v(k,y);
    const double* rva=cells.data()+q.v_row+j*nv;const double* rve=rva+ny*nv;
    const double* cva=cells.data()+q.v_col+i*nv;const double* cve=cva+nx*nv;
-   for(int w=v[0];w<v[1];++w){all+=rva[w]*cva[w];ex+=rve[w]*cve[w];}
 #ifdef RS_COUNT
    {const int* g=win_h(k,x);rs_terms+=1+unsigned(v[1]-v[0])+unsigned(g[1]-g[0]);}
 #endif
    const int* h=win_h(k,x);
    const double* cha=cells.data()+q.h_col+i*nh;const double* che=cha+nx*nh;
    const double* rha=cells.data()+q.h_row+j*nh;const double* rhe=rha+ny*nh;
-   for(int w=h[0];w<h[1];++w){all+=cha[w]*rha[w];ex+=che[w]*rhe[w];}
+   if(with_ex){
+    all+=rc[i]*rr[j];ex+=rc[nx+i]*rr[ny+j];
+    for(int w=v[0];w<v[1];++w){all+=rva[w]*cva[w];ex+=rve[w]*cve[w];}
+    for(int w=h[0];w<h[1];++w){all+=cha[w]*rha[w];ex+=che[w]*rhe[w];}
+   } else {
+    all+=rc[i]*rr[j];
+    for(int w=v[0];w<v[1];++w)all+=rva[w]*cva[w];
+    for(int w=h[0];w<h[1];++w)all+=cha[w]*rha[w];
+   }
   }
  }
  // Pixel que cruza el arco de B: 16x16 subceldas, cada una integrada en forma

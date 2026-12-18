@@ -784,6 +784,24 @@ if(AETHERUI_BUILD_TESTS)
     set_target_properties(aether_shadow_repeated_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.shadow-repeated COMMAND aether_shadow_repeated_test)
 
+    # T4.2, decimoseptimo paso: sombras con radio sin calcular lo que da cero
+    # (tramo llano de las filas especiales y muescas sin parte en B). Mismas
+    # coberturas bit a bit con los atajos y sin ellos, y mismos bytes y trabajo
+    # al pintar por tramos y por el oraculo.
+    add_executable(aether_shadow_plain_rows_test tests/test_shadow_plain_rows.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_shadow_plain_rows_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_shadow_plain_rows_test PRIVATE cxx_std_20)
+    target_compile_definitions(aether_shadow_plain_rows_test PRIVATE RS_COUNT)
+    set_target_properties(aether_shadow_plain_rows_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.shadow-plain-rows COMMAND aether_shadow_plain_rows_test)
+
     # T4.2, duodecimo paso: pixeles de degradado enteros dentro de una esquina curva.
     add_executable(aether_gradient_whole_corners_test tests/test_gradient_whole_corners.cpp
         src/rendering/software/software_renderer.cpp
