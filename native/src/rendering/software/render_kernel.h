@@ -219,6 +219,14 @@ inline bool straight_styled_off=false;
 inline bool rounded_styled_off=false;
 // Pruebas: desactiva el recuerdo de layered_band_sums (T4.2, decimoctavo paso).
 inline bool layered_band_memo_off=false;
+// Pruebas: desactiva los bloques de 4x4 muestras de rounded_styled_sums (T4.2,
+// decimonoveno paso).
+inline bool rounded_styled_blocks_off=false;
+#ifdef AETHER_ROUNDED_BLOCK_COUNT
+// Pruebas: muestras de rounded_styled_sums cuyo lado o cuyo tono decide su
+// bloque, y las que lo buscan una a una.
+inline unsigned long long rounded_block_owner_samples=0,rounded_block_owner_misses=0,rounded_block_tone_samples=0,rounded_block_tone_misses=0;
+#endif
 #ifdef AETHER_LAYERED_BAND_COUNT
 // Pruebas: pixeles de interior de banda doble, groove, ridge, inset u outset y
 // cuantos toman la suma recordada.
@@ -1235,11 +1243,34 @@ template<class Draw> AETHER_KERNEL_NOINLINE void rounded_styled_sums(const Draw&
 #ifdef AETHER_ROUNDED_STYLE_COUNT
  ++rounded_styled_pixels;
 #endif
+ // T4.2, decimonoveno paso: el lado y el tono decididos por bloques de 4x4
+ // muestras con las mismas pruebas que corner_box hace con el pixel entero
+ // (rounded_uniform_owner y shade_rounded_block en las muestras extremas del
+ // bloque, calculadas con la misma expresion que el bucle). Son exactas en
+ // cualquier rejilla de muestras: cada condicion es monotona en x y en y. Un
+ // bloque que no se decide (-2 de lado, -1 de tono) vuelve a la prueba de cada
+ // muestra. Las sumas siguen en el mismo orden con los mismos terminos.
+ int block_side[16];double block_tone[16];
+ for(int q=0;q<16;++q){block_side[q]=-2;block_tone[q]=-1;}
+ if(!rounded_styled_blocks_off) for(int by=0;by<4;++by)for(int bx=0;bx<4;++bx){
+  const int sx0=4*bx,sx1=4*bx+3,sy0=4*by,sy1=4*by+3;
+  const double x0=b.l+(sx0+.5)*(b.r-b.l)/16-draw.displacement_x,x1=b.l+(sx1+.5)*(b.r-b.l)/16-draw.displacement_x;
+  const double y0=b.t+(sy0+.5)*(b.b-b.t)/16-draw.displacement_y,y1=b.t+(sy1+.5)*(b.b-b.t)/16-draw.displacement_y;
+  const int side=(box&7)>=2?(box&7)-2:rounded_uniform_owner(g,inner_corners,x0,x1,y0,y1);
+  block_side[by*4+bx]=side;
+  if(side>=0 && sides[side].present && border_math::layered_rounded(sides[side].style))
+   block_tone[by*4+bx]=border_math::shade_rounded_block(g,side,x0,x1,y0,y1);
+ }
  for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
   const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
   if(!(box&box_outer_whole) && !corner_inside(draw.original,outer_corners,px,py))continue;
   if(!(box&box_inner_none) && contains(draw.inner_original,0,px,py) && corner_inside(draw.inner_original,inner_corners,px,py))continue;
-  const int side=(box&7)>=2?(box&7)-2:rounded_border_owner(g,inner_corners,px-draw.displacement_x,py-draw.displacement_y);
+  const int q=(sy>>2)*4+(sx>>2);
+  int side=(box&7)>=2?(box&7)-2:block_side[q];
+#ifdef AETHER_ROUNDED_BLOCK_COUNT
+  if((box&7)<2)++(side==-2?rounded_block_owner_misses:rounded_block_owner_samples);
+#endif
+  if(side==-2)side=rounded_border_owner(g,inner_corners,px-draw.displacement_x,py-draw.displacement_y);
   if(side<0 || !sides[side].present)continue;
   const auto& s=sides[side];
   if(s.style==AETHER_BORDER_STYLE_DASHED && !(draw.dash?rounded_dash::dash(*draw.dash,side,px-draw.displacement_x,py-draw.displacement_y):
@@ -1249,7 +1280,13 @@ template<class Draw> AETHER_KERNEL_NOINLINE void rounded_styled_sums(const Draw&
 #ifdef AETHER_ROUNDED_STYLE_COUNT
    if(border_math::layered_rounded(s.style))++rounded_styled_samples;
 #endif
-   const double f=s.style==AETHER_BORDER_STYLE_DOTTED && draw.dot_geo?
+   // El tono del bloque es el de su lado comun; una muestra de otro lado no
+   // puede estar en un bloque con lado comun.
+#ifdef AETHER_ROUNDED_BLOCK_COUNT
+   if(border_math::layered_rounded(s.style))++(block_tone[q]>=0?rounded_block_tone_samples:rounded_block_tone_misses);
+#endif
+   const double f=block_tone[q]>=0?block_tone[q]:
+                  s.style==AETHER_BORDER_STYLE_DOTTED && draw.dot_geo?
                     (rounded_dot::paints(*draw.dot_geo,g,side,px-draw.displacement_x,py-draw.displacement_y)?1.0:0.0):
                   border_math::shade_rounded_with(g,insets,side,px-draw.displacement_x,py-draw.displacement_y);
    if(!(f>0))continue;
