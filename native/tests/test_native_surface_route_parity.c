@@ -78,7 +78,8 @@ static const Case CASES[]={
     {"recorte_esquina_ancho",BOX ".b{overflow:hidden;border-radius:20px 4px 12px 0/10px 16px 12px 0}.c{background:#f80;margin:0;width:200px}",U,0},
     {"traslacion",BOX ".a{background:#c03;transform:translate(10px,5px)}",0,0},
     {"escala",BOX ".a{background:#c03;transform:scale(1.5)}",U,0},
-    {"giro",BOX ".a{background:#c03;transform:rotate(10deg)}",U,U},
+    /* Giro (T4.1): la ruta general lo pinta con una capa remuestreada; la del kernel sigue sin saber. */
+    {"giro",BOX ".a{background:#c03;transform:rotate(10deg)}",U,0},
 };
 int main(int argc,char** argv) {
     CHECK(argc>=3);

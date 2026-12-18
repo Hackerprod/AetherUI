@@ -1265,6 +1265,26 @@ if(AETHERUI_BUILD_TESTS)
     add_test(NAME aether.b2-prepared-cache COMMAND aether_general_prepared_cache_test
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf)
+    # Render propio, T4.1: transformaciones afines completas en la ruta general
+    # (giros exactos byte a byte, giros y sesgos contra la cobertura exacta).
+    add_executable(aether_general_affine_test tests/test_general_affine.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_general_affine_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_general_affine_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_general_affine_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_general_affine_test PRIVATE Threads::Threads)
+    add_test(NAME aether.native-surface-affine COMMAND aether_general_affine_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf)
+    # Render propio, T4.6: imagenes de fondo e <img> en la ruta general con un
+    # registro de imagenes (todas las combinaciones de size, position y repeat).
+    add_executable(aether_general_background_image_test tests/test_general_background_image.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_general_background_image_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_general_background_image_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_general_background_image_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_general_background_image_test PRIVATE Threads::Threads)
+    add_test(NAME aether.native-surface-background-general COMMAND aether_general_background_image_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf)
     # Render propio, T3.5 y T3.6 (ABI 0.51): decoraciones de texto y font-style
     # en la ruta general, contra el texto sin decorar y el oraculo.
     add_executable(aether_general_text_decoration_test tests/test_general_text_decoration.cpp
