@@ -1,6 +1,7 @@
 #include <atomic>
 #include "text_host.h"
 #include "../text/shaping/ot_shaper.h"
+#include "../text/bidi/unicode_bidi.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -249,14 +250,14 @@ void TextHost::set_shaping(bool on) noexcept {
  lines_.clear(); // las lineas colocadas dependen de los glifos y avances
  generation_=next_generation();
 }
-const text::shaping::ShapePlan& TextHost::plan_of(Face& f,std::uint32_t script) {
- namespace sh=text::shaping;
+const text::shaping::ShapePlan& TextHost::plan_of(Face& f,std::uint32_t script,bool rtl) {
+ namespace sh=text::shaping;namespace bidi=text::bidi;
  if(!f.layout)f.layout=std::make_shared<const sh::LayoutTables>(f.source->byte_view());
- const std::uint64_t key=std::uint64_t(script)|(kerning_?(std::uint64_t(1)<<32):0);
+ const std::uint64_t key=std::uint64_t(script)|(kerning_?(std::uint64_t(1)<<32):0)|(rtl?(std::uint64_t(1)<<33):0);
  if(const auto it=f.plans.find(key);it!=f.plans.end())return *it->second;
  const std::uint32_t tags[1]={script};
  auto plan=std::make_shared<const sh::ShapePlan>(sh::make_plan(*f.layout,
-  std::span<const std::uint32_t>(tags,script>sh::script_inherited?1u:0u),{},false,kerning_));
+  std::span<const std::uint32_t>(tags,script>sh::script_inherited?1u:0u),{},rtl,kerning_));
  return *f.plans.emplace(key,std::move(plan)).first->second;
 }
 // Modelado OpenType (T7.1). La cara de cada caracter se elige como en la ruta
@@ -266,7 +267,7 @@ const text::shaping::ShapePlan& TextHost::plan_of(Face& f,std::uint32_t script) 
 // modelado los vea junto a su base. Cada tramo de una misma cara y escritura,
 // cortado en los espacios, se modela entero.
 TextHost::Line TextHost::shape_opentype(std::string_view utf8,Face& primary,double size_px,std::string_view family_list,int style) {
- namespace sh=text::shaping;
+ namespace sh=text::shaping;namespace bidi=text::bidi;
  Line line;line.glyphs.reserve(utf8.size());
  std::vector<Face*> order;bool order_ready=false;
  const auto fallback=[&]()->const std::vector<Face*>&{
@@ -344,29 +345,69 @@ TextHost::Line TextHost::shape_opentype(std::string_view utf8,Face& primary,doub
    return false;
   }
  };
+ // Bidireccionalidad (UAX #9, T7.2): la linea es un parrafo de direccion base
+ // izquierda a derecha (la de CSS y DirectWrite por defecto). Solo hace falta
+ // si hay algun caracter desde el hebreo en adelante: por debajo de U+0590
+ // ninguno es R, AL, AN ni un control de direccion.
+ std::vector<std::uint8_t> levels;
+ bool mixed=false;
+ for(const auto& it:items)if(it.cp>=0x0590){mixed=true;break;}
+ if(mixed) {
+  std::vector<char32_t> cps;cps.reserve(items.size());
+  for(const auto& it:items)cps.push_back(it.cp);
+  bidi::bidi_result resolved;
+  if(bidi::resolve(cps,bidi::direction::ltr,resolved)!=bidi::status::ok||
+     bidi::line_levels(resolved,0,cps.size(),levels,bidi::removed_policy::keep)!=bidi::status::ok)levels.clear();
+  mixed=false;
+  for(const auto level:levels)if(level!=0){mixed=true;break;}
+  if(!mixed)levels.clear();
+ }
+ const auto level_at=[&](std::size_t k)->std::uint8_t{return levels.empty()?0:levels[k];};
+
+ // Tramos de una misma cara, escritura y nivel; los espacios van solos. Cada
+ // tramo se modela en su direccion y sale ya en orden visual dentro de el.
+ struct Run { std::size_t first, count; std::uint8_t level; };
+ std::vector<Run> runs;std::vector<ShapedGlyph> glyphs;glyphs.reserve(items.size());
  std::vector<char32_t> text;std::vector<std::uint32_t> clusters;std::vector<sh::ShapedGlyph> shaped;
  for(std::size_t begin=0;begin<items.size();) {
   const auto is_space=[&](std::size_t k){return items[k].cp==U' '||items[k].cp==0x00A0;};
   std::size_t end=begin+1;
   if(!is_space(begin))
-   while(end<items.size()&&!is_space(end)&&items[end].face==items[begin].face&&items[end].script==items[begin].script)++end;
+   while(end<items.size()&&!is_space(end)&&items[end].face==items[begin].face&&items[end].script==items[begin].script&&
+         level_at(end)==level_at(begin))++end;
   Face& face=*items[begin].face;
+  const auto level=level_at(begin);
   text.clear();clusters.clear();
   for(std::size_t k=begin;k<end;++k){text.push_back(items[k].cp);clusters.push_back(items[k].cluster);}
-  const auto& plan=plan_of(face,items[begin].script);
+  const auto& plan=plan_of(face,items[begin].script,(level&1)!=0);
   const Source source(*this,face);
+  const auto first=glyphs.size();
   if(sh::shape(*face.layout,source,plan,text,clusters,shaped)) {
    const double scale=size_px/double(face.vertical.units_per_em);
    for(const auto& g:shaped) {
     const auto id=std::uint16_t(g.glyph);
     const auto& info=glyph(face,id);
     const double advance=double(g.x_advance)*scale;
-    line.glyphs.push_back({&face,id,g.cluster,advance,info.ok&&info.drawable,double(g.x_offset)*scale,double(g.y_offset)*scale});
+    glyphs.push_back({&face,id,g.cluster,advance,info.ok&&info.drawable,double(g.x_offset)*scale,double(g.y_offset)*scale});
     line.width+=advance;
    }
   }
+  if(glyphs.size()>first)runs.push_back({first,glyphs.size()-first,level});
   begin=end;
  }
+ if(levels.empty()){line.glyphs=std::move(glyphs);return line;}
+ // Orden visual de los tramos (L2): se invierte cada secuencia de nivel k o mas,
+ // de k = el mayor nivel hasta el menor impar.
+ std::vector<std::uint8_t> run_levels;run_levels.reserve(runs.size());
+ for(const auto& r:runs)run_levels.push_back(r.level);
+ std::vector<std::uint32_t> visual;
+ if(bidi::reorder_levels(run_levels,visual)!=bidi::status::ok||visual.size()!=runs.size()) {
+  visual.resize(runs.size());
+  for(std::size_t r=0;r<runs.size();++r)visual[r]=std::uint32_t(r);
+ }
+ line.glyphs.reserve(glyphs.size());
+ for(const auto r:visual)
+  line.glyphs.insert(line.glyphs.end(),glyphs.begin()+std::ptrdiff_t(runs[r].first),glyphs.begin()+std::ptrdiff_t(runs[r].first+runs[r].count));
  return line;
 }
 TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_px,std::string_view family_list,int style) {

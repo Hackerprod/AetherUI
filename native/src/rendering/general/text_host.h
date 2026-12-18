@@ -197,7 +197,7 @@ private:
  const tt::Kerning* kerning_of(Face&) noexcept;
  void apply_kerning(Line&,std::vector<std::uint32_t>& scripts,double size_px);
  Line shape_opentype(std::string_view utf8,Face& primary,double size_px,std::string_view family_list,int style);
- const text::shaping::ShapePlan& plan_of(Face&,std::uint32_t script);
+ const text::shaping::ShapePlan& plan_of(Face&,std::uint32_t script,bool rtl);
  static std::uint64_t next_generation() noexcept;
  void evict() ;
  struct LineHash { using is_transparent=void; std::size_t operator()(std::string_view k)const noexcept{return std::hash<std::string_view>{}(k);} };
