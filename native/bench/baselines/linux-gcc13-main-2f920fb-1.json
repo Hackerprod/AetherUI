@@ -1,0 +1,29 @@
+{
+ "herramienta": "aether_native_surface_render_benchmark",
+ "commit": "2f920fb",
+ "abi": "0.50",
+ "ruta": "aether_surface_render",
+ "rasterizado": "por defecto",
+ "compilador": "gcc 13.3",
+ "aserciones": false,
+ "maquina": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+ "cuadros": 200,
+ "calentamiento": 10,
+ "resultados": [
+  {"escena": "planos", "descripcion": "cajas de color sin texto", "tamano": "720p", "ancho": 1280, "alto": 720, "comandos": 71, "estilo_ms": 3.066, "layout_ms": 1.432, "lista_ms": 0.301, "estado": "ok", "primer_cuadro_ms": 30.658, "p50_ms": 29.549, "p95_ms": 33.798, "p99_ms": 40.560, "min_ms": 28.675, "max_ms": 48.117, "media_ms": 30.252, "copia_p50_ms": 0.752, "trabajo": 0, "glifos": 0, "suma_control": 85400, "llena_el_cuadro": true, "residente_mib": 10.5, "pico_proceso_mib": 17.3},
+  {"escena": "planos", "descripcion": "cajas de color sin texto", "tamano": "1080p", "ancho": 1920, "alto": 1080, "comandos": 71, "estilo_ms": 1.046, "layout_ms": 0.229, "lista_ms": 0.030, "estado": "ok", "primer_cuadro_ms": 71.565, "p50_ms": 68.521, "p95_ms": 72.581, "p99_ms": 74.812, "min_ms": 67.182, "max_ms": 78.591, "media_ms": 69.172, "copia_p50_ms": 1.179, "trabajo": 0, "glifos": 0, "suma_control": 191862, "llena_el_cuadro": true, "residente_mib": 14.9, "pico_proceso_mib": 30.4},
+  {"escena": "planos", "descripcion": "cajas de color sin texto", "tamano": "4k", "ancho": 3840, "alto": 2160, "comandos": 71, "estilo_ms": 1.034, "layout_ms": 0.250, "lista_ms": 0.026, "estado": "ok", "primer_cuadro_ms": 80.276, "p50_ms": 75.405, "p95_ms": 81.479, "p99_ms": 88.748, "min_ms": 72.668, "max_ms": 110.017, "media_ms": 76.342, "copia_p50_ms": 4.861, "trabajo": 0, "glifos": 0, "suma_control": 191389, "llena_el_cuadro": false, "residente_mib": 38.6, "pico_proceso_mib": 101.7},
+  {"escena": "sombras", "descripcion": "cajas con sombra desenfocada, sin texto", "tamano": "720p", "ancho": 1280, "alto": 720, "comandos": 79, "estilo_ms": 1.113, "layout_ms": 0.212, "lista_ms": 0.022, "estado": "ok", "primer_cuadro_ms": 48.502, "p50_ms": 48.964, "p95_ms": 51.702, "p99_ms": 54.048, "min_ms": 48.096, "max_ms": 61.017, "media_ms": 49.408, "copia_p50_ms": 0.736, "trabajo": 0, "glifos": 0, "suma_control": 85194, "llena_el_cuadro": true, "residente_mib": 38.8, "pico_proceso_mib": 101.7},
+  {"escena": "sombras", "descripcion": "cajas con sombra desenfocada, sin texto", "tamano": "1080p", "ancho": 1920, "alto": 1080, "comandos": 79, "estilo_ms": 1.131, "layout_ms": 0.256, "lista_ms": 0.025, "estado": "ok", "primer_cuadro_ms": 106.514, "p50_ms": 107.637, "p95_ms": 125.838, "p99_ms": 148.979, "min_ms": 105.607, "max_ms": 158.993, "media_ms": 109.774, "copia_p50_ms": 1.209, "trabajo": 0, "glifos": 0, "suma_control": 191503, "llena_el_cuadro": true, "residente_mib": 38.8, "pico_proceso_mib": 101.7},
+  {"escena": "sombras", "descripcion": "cajas con sombra desenfocada, sin texto", "tamano": "4k", "ancho": 3840, "alto": 2160, "comandos": 79, "estilo_ms": 1.168, "layout_ms": 0.285, "lista_ms": 0.029, "estado": "ok", "primer_cuadro_ms": 110.129, "p50_ms": 112.389, "p95_ms": 119.897, "p99_ms": 128.030, "min_ms": 110.901, "max_ms": 140.831, "media_ms": 113.684, "copia_p50_ms": 7.853, "trabajo": 0, "glifos": 0, "suma_control": 191092, "llena_el_cuadro": false, "residente_mib": 38.8, "pico_proceso_mib": 101.9},
+  {"escena": "interfaz", "descripcion": "interfaz simple con texto", "tamano": "720p", "ancho": 1280, "alto": 720, "estado": "omitida: esta biblioteca no pinta texto en la ruta general"},
+  {"escena": "interfaz", "descripcion": "interfaz simple con texto", "tamano": "1080p", "ancho": 1920, "alto": 1080, "estado": "omitida: esta biblioteca no pinta texto en la ruta general"},
+  {"escena": "interfaz", "descripcion": "interfaz simple con texto", "tamano": "4k", "ancho": 3840, "alto": 2160, "estado": "omitida: esta biblioteca no pinta texto en la ruta general"},
+  {"escena": "panel", "descripcion": "panel complejo: radios, trazos, bordes por lado, degradados y texto", "tamano": "720p", "ancho": 1280, "alto": 720, "estado": "omitida: esta biblioteca no pinta texto en la ruta general"},
+  {"escena": "panel", "descripcion": "panel complejo: radios, trazos, bordes por lado, degradados y texto", "tamano": "1080p", "ancho": 1920, "alto": 1080, "estado": "omitida: esta biblioteca no pinta texto en la ruta general"},
+  {"escena": "panel", "descripcion": "panel complejo: radios, trazos, bordes por lado, degradados y texto", "tamano": "4k", "ancho": 3840, "alto": 2160, "estado": "omitida: esta biblioteca no pinta texto en la ruta general"},
+  {"escena": "texto", "descripcion": "texto abundante", "tamano": "720p", "ancho": 1280, "alto": 720, "estado": "omitida: esta biblioteca no pinta texto en la ruta general"},
+  {"escena": "texto", "descripcion": "texto abundante", "tamano": "1080p", "ancho": 1920, "alto": 1080, "estado": "omitida: esta biblioteca no pinta texto en la ruta general"},
+  {"escena": "texto", "descripcion": "texto abundante", "tamano": "4k", "ancho": 3840, "alto": 2160, "estado": "omitida: esta biblioteca no pinta texto en la ruta general"}
+ ]
+}

@@ -90,4 +90,41 @@ int main() {
     });
     wrong.join();
     assert(s.discard(t)==S::ok);
+
+    // T2.1: the pixels of a replaced or discarded frame are reused while the
+    // viewport size does not change; prepare still hands out zeroed pixels.
+    {
+        int allocations = 0;
+        bool deny = false;
+        FrameStore r([&] { ++allocations; if(deny) throw std::bad_alloc(); });
+        FrameStore::Token a, b;
+        std::span<std::uint8_t> p;
+        assert(r.resize({3,2,1})==S::ok);
+        assert(r.prepare(a)==S::ok && r.candidate(a,p)==S::ok && p.size()==24);
+        const auto* first = p.data();
+        p[5] = 9;
+        assert(r.commit(a)==S::ok && allocations==1);
+        assert(r.prepare(b)==S::ok && r.candidate(b,p)==S::ok && allocations==2); // no spare yet
+        p[7] = 4;
+        assert(r.commit(b)==S::ok);                     // the first frame becomes the spare
+        deny = true;                                    // reuse must not allocate
+        assert(r.prepare_for_overwrite(a)==S::ok && r.candidate(a,p)==S::ok);
+        assert(p.data()==first && p.size()==24 && allocations==2);
+        p[0] = 1;
+        assert(r.discard(a)==S::ok);                    // discarded pixels become the spare
+        assert(r.prepare(a)==S::ok && r.candidate(a,p)==S::ok && p.data()==first);
+        for(auto v : p) assert(v==0);                   // prepare clears reused pixels
+        assert(allocations==2);
+        deny = false;                                   // copy_confirmed allocates too
+        assert(r.copy_confirmed(copy)==S::ok && copy->pixels[7]==4 && copy->pixels[5]==0 && allocations==3);
+        assert(r.commit(a)==S::ok);
+        assert(r.resize({2,2,1})==S::ok);               // another size drops the spare
+        deny = true;
+        assert(r.prepare_for_overwrite(b)==S::allocation_failed && allocations==4);
+        deny = false;
+        assert(r.prepare_for_overwrite(b)==S::ok && r.candidate(b,p)==S::ok && p.size()==16);
+        for(auto v : p) assert(v==0);                   // a new allocation is zeroed
+        assert(r.commit(b)==S::ok && allocations==5);
+        assert(r.resize({0,2,1})==S::ok && r.prepare(b)==S::suspended);
+    }
 }

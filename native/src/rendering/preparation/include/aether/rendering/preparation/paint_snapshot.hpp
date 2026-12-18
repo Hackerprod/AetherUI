@@ -40,15 +40,18 @@ struct NativeText {
  std::shared_ptr<const aether::rendering::text::ShapedRun> run;
  float baseline{}; // absolute content-space Y, before transforms and scroll
 };
+// font_style y decoration (ABI 0.51) van al final para que las inicializaciones
+// por agregado anteriores sigan valiendo: cero es lo que se pintaba antes.
 struct Text { std::string text; Rect rect{}; std::string font_family; float font_size{};
- std::int32_t font_weight{}; std::int32_t text_align{}; Color color{}; aether_bool_t wrap{}; std::optional<NativeText> native; };
+ std::int32_t font_weight{}; std::int32_t text_align{}; Color color{}; aether_bool_t wrap{}; std::optional<NativeText> native;
+ std::int32_t font_style{}; aether_text_decoration decoration{}; };
 // Ciclo 13 (Cambio 8): sombra de texto blur 0. Mismos campos de texto que
 // Text (el color vive en shadow.color); la nativa se adjunta por peek en el
 // snapshot (D9/Cambio 9): la sombra comparte el ShapedRun del texto que la
 // sigue. El ABI draw_text_shadow no tiene campo native (aether.h:902).
 struct TextShadow { std::string text; Rect rect{}; std::string font_family; float font_size{};
  std::int32_t font_weight{}; std::int32_t text_align{}; aether_shadow shadow{}; aether_bool_t wrap{};
- std::optional<NativeText> native; };
+ std::optional<NativeText> native; std::int32_t font_style{}; aether_text_decoration decoration{}; };
 struct BorderSide { bool present{}; int style{}; Color color{}; };
 struct BorderGroup { Rect outer{}, inner{}; Radii outer_radii{}, inner_radii{}; std::array<BorderSide,4> sides{}; };
 struct BoxShadow { Rect rect{}; Radii radii{}; aether_shadow shadow{}; };

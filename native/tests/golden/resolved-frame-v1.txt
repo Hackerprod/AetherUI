@@ -1,0 +1,49 @@
+aether-resolved 1
+frame 256 160 2
+scroll 7 0 12
+transform - - 2 0 0 2 0 0 2 0 0 2 0 0 0
+transform 0 - 0 1 -1 0 104 -24 0 2 -2 0 208 -48 0
+transform 0 0 1 0 0 1 -0 -12 2 0 0 2 0 -24 0
+clip - 0 8 8 112 64 6 6 6 6 6 6 6 6 16 16 240 144 0
+clip 0 0 16 16 48 24 0 0 0 0 0 0 0 0 32 32 128 80 0
+stop 0 1 0 0 1
+stop 0.5 0 1 0 1
+stop 1 0 0 1 0.5
+gradient 8 8 112 64 1 0 0 3
+image-resource 0123456789abcdeffedcba9876543210 32 16
+font-resource 11112222333344445555666677778888 0
+glyph 43 0 0
+glyph 72 9.5 0
+glyph 79 17.25 0
+glyph 68 21.0625 -0.5
+filter-step 0 4
+filter-step 3 1.25
+chunk 100 1 11
+chunk 101 7 5
+fill 0 0 128 80 0 0 0 0 0 0 0 0 solid 0.1 0.2 0.3 1
+fill 8 8 112 64 6 6 6 3 0 0 2 4 gradient 0
+fill 116 8 4 64 0 0 0 0 0 0 0 0 solid 0 0 0 0.25
+fill 116 20 4 20 2 2 2 2 2 2 2 2 solid 0 0 0 0.5
+stroke 16 16 48 24 4 4 4 4 4 4 4 4 1.5 solid 1 1 1 1
+borders 70 16 40 24 72 17 35 19 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4 1 0 0 1 3 0 1 0 1 5 0 0 1 1 0 0 0 0 0
+box-shadow 16 16 48 24 4 4 4 4 4 4 4 4 0 2 6 1 0 0 0 0.5 0
+image 70 44 32 16 0 0 32 16 0
+glyph-run 0 14 0 21 33 0 4 solid 0 0 0 0.5 2
+glyph-run 0 14 0 20 32 0 4 solid 1 1 1 1 0
+glyph-run 0 14 0 20 56 0 4 gradient 0 0
+backdrop 8 60 52 12 3 3 3 3 3 3 3 3 0 2
+layer 1 32 32 128 80
+op fill 0 0 - 0 1 0
+op fill 0 0 0 1 1 1
+op box_shadow 0 0 0 0 1 2
+op stroke 0 0 0 0 1 3
+op borders 0 0 0 0 1 4
+op image 0 2 0 0 0.75 5
+op backdrop_filter 0 0 0 0 1 6
+op begin_layer 0 0 1 0 0.5 7
+op glyphs 0 0 1 0 1 8
+op glyphs 0 0 1 1 1 9
+op glyphs 0 1 1 2 1 10
+op end_layer 0 0 1 - 1 11
+op fill 1 0 0 2 1 12
+op fill 2 0 0 3 1 13

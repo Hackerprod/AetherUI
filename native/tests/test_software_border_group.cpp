@@ -36,12 +36,14 @@ int main(){FrameStore store;assert(store.resize({14,14,1})==FrameStatus::ok);dou
  }
  assert(error<=16./255);assert(convergence<2./255);
  auto g=group();auto f=prep({g});assert(s::render(store,f).status==s::Status::ok);auto saved=get(store);
- for(int z=0;z<7;++z){auto bad=g;if(z==0)bad.inner.width=0;if(z==1)bad.outer_radii={1,1,1,1,1,1,1,1};if(z==2)bad.sides[0].style=AETHER_BORDER_STYLE_DOTTED;if(z==3)bad.inner.x=0;if(z==4)bad.outer.x=70000;if(z==5){bad.inner.y=bad.outer.y+.001f;bad.sides[0].style=AETHER_BORDER_STYLE_DASHED;}if(z==6){bad.outer.width=8192;bad.inner.width=8188;bad.inner.y=bad.outer.y+1.f/64;bad.sides[0].style=AETHER_BORDER_STYLE_DASHED;}
+ for(int z=0;z<7;++z){auto bad=g;if(z==0)bad.inner.width=0;if(z==1)bad.outer_radii={1000,1000,1000,1000,1000,1000,1000,1000};if(z==2)bad.sides[0].style=AETHER_BORDER_STYLE_DOTTED;if(z==3)bad.inner.x=0;if(z==4)bad.outer.x=70000;if(z==5){bad.inner.y=bad.outer.y+.001f;bad.sides[0].style=AETHER_BORDER_STYLE_DASHED;}if(z==6){bad.outer.width=8192;bad.inner.width=8188;bad.inner.y=bad.outer.y+1.f/64;bad.sides[0].style=AETHER_BORDER_STYLE_DASHED;}
  assert(s::render(store,prep({g,bad})).status==s::Status::unsupported);assert(get(store).pixels==saved.pixels);}
  auto tiny=g;tiny.inner.y=tiny.outer.y;assert(s::render(store,prep({tiny})).status==s::Status::ok);
  Cancel total(99999);assert(s::render(store,f,&total).status==s::Status::ok);saved=get(store);for(int j=1;j<=total.count;++j){Cancel c(j);assert(s::render(store,f,&c).status==s::Status::cancelled);assert(get(store).pixels==saved.pixels);}
  bool fail=false;FrameStore oom([&]{if(fail)throw std::bad_alloc{};});assert(oom.resize({14,14,1})==FrameStatus::ok);assert(s::render(oom,f).status==s::Status::ok);saved=get(oom);fail=true;assert(s::render(oom,f).status==s::Status::allocation_failed);fail=false;assert(get(oom).pixels==saved.pixels);
- assert(s::render(store,prep(std::vector<p::Command>(2000,g))).status==s::Status::limit_exceeded);
+ // Desde que solo se cobran como muestreados los pixeles que lo son, cada copia
+ // cuesta unas 20.600 unidades: 4000 copias pasan de los 50 millones.
+ assert(s::render(store,prep(std::vector<p::Command>(4000,g))).status==s::Status::limit_exceeded);
  auto sub=g;sub.inner.y=std::nextafter(sub.outer.y,2.f);sub.sides[0].style=AETHER_BORDER_STYLE_DASHED;assert(s::render(store,prep({sub})).status==s::Status::unsupported);
  auto limit=g;limit.outer={0,0,100,9000};limit.inner={2,8192,96,800};limit.sides[0].style=AETHER_BORDER_STYLE_DASHED;
  assert(s::render(store,prep({limit})).status==s::Status::ok);limit.inner.y=8193;assert(s::render(store,prep({limit})).status==s::Status::unsupported);

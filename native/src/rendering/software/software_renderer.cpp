@@ -17,6 +17,10 @@ struct LegacyRenderStorage {
 Result render(FrameStore& store,const prep::PreparedFrame& frame,prep::Cancellation* cancel) noexcept {
  return render_kernel::render_impl(LegacyRenderStorage{},store,frame,nullptr,cancel);
 }
+resolved::BackendCapabilities capabilities() noexcept {return render_kernel::cpu_capabilities;}
+Result render(FrameStore& store,const prep::PreparedFrame& frame,const resolved::BackendCapabilities& caps,prep::Cancellation* cancel) noexcept {
+ return render_kernel::render_impl(LegacyRenderStorage{},store,frame,nullptr,cancel,&caps);
+}
 Result render_a8(FrameStore& store,const prep::PreparedFrame& frame,
  std::span<const std::shared_ptr<const text::GlyphMaskA8>> masks,prep::Cancellation* cancel) noexcept {
  // Ciclo 17 (K2, §1.3): la ruta de produccion usa FractionalRectA8Clip.
@@ -24,5 +28,22 @@ Result render_a8(FrameStore& store,const prep::PreparedFrame& frame,
  // :85-86) y exacta a geometria fraccionaria (:32, :87-93). render() (ruta
  // display-list, dpi 1) queda en IntegerA8Clip.
  return render_kernel::render_impl<render_kernel::FractionalRectA8Clip>(LegacyRenderStorage{},store,frame,&masks,cancel);
+}
+namespace {
+struct GeneralRenderStorage : LegacyRenderStorage {
+ using general_text=void;
+ bool reference{};
+ std::uint64_t identity{};
+ bool reference_raster()const noexcept{return reference;}
+ std::uint64_t frame_identity()const noexcept{return identity;}
+ std::uint64_t previous{};
+ std::uint64_t previous_identity()const noexcept{return previous;}
+};
+}
+Result render_general(FrameStore& store,const prep::PreparedFrame& frame,
+ std::span<const std::shared_ptr<const text::GlyphMaskA8>> masks,prep::Cancellation* cancel,bool reference,std::uint64_t frame_identity,
+ std::uint64_t previous_identity) noexcept {
+ GeneralRenderStorage storage;storage.reference=reference;storage.identity=reference?0:frame_identity;storage.previous=reference?0:previous_identity;
+ return render_kernel::render_impl<render_kernel::FractionalRectA8Clip>(storage,store,frame,&masks,cancel);
 }
 }

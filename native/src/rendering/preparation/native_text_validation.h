@@ -46,14 +46,15 @@ inline std::optional<ErrorCode> validate_native_text(const TextShadow& t) noexce
 }
 struct NativeTextBudget {
  std::size_t glyphs{},font_bytes{};
- std::unordered_set<const text::FontInstance*> fonts;
+ // Por archivo de fuente: los tamanos de una misma fuente comparten bytes (T1.6).
+ std::unordered_set<const void*> fonts;
  std::optional<ErrorCode> add(const Text& t) {
   if(auto e=validate_native_text(t))return e;
   if(!t.native)return {};
   const auto& run=*t.native->run;
   if(run.glyphs.size()>text::max_frame_glyphs-glyphs)return ErrorCode::LIMIT_EXCEEDED;
   glyphs+=run.glyphs.size();
-  if(fonts.insert(run.font.get()).second){
+  if(fonts.insert(run.font->source.get()).second){
    if(run.font->byte_view().size()>max_frame_font_bytes-font_bytes)return ErrorCode::LIMIT_EXCEEDED;
    font_bytes+=run.font->byte_view().size();
   }
@@ -69,7 +70,7 @@ struct NativeTextBudget {
   const auto& run=*t.native->run;
   if(run.glyphs.size()>text::max_frame_glyphs-glyphs)return ErrorCode::LIMIT_EXCEEDED;
   glyphs+=run.glyphs.size();
-  if(fonts.insert(run.font.get()).second){
+  if(fonts.insert(run.font->source.get()).second){
    if(run.font->byte_view().size()>max_frame_font_bytes-font_bytes)return ErrorCode::LIMIT_EXCEEDED;
    font_bytes+=run.font->byte_view().size();
   }

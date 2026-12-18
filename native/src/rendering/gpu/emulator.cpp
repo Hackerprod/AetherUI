@@ -1,0 +1,222 @@
+// Emulador del backend GPU (T6.1). Ver emulator.h.
+#include "emulator.h"
+
+#include "shaders/hlsl_compat.h"
+
+#include <algorithm>
+
+namespace aether::rendering::gpu {
+namespace hlsl_code {
+using namespace aether::rendering::gpu::hlsl;
+// Como ae_data de shape.hlsl: el float i de DrawList::data de la lista que se emula.
+inline thread_local const float* data_floats = nullptr;
+inline float ae_data(uint i) { return data_floats[i]; }
+// Como ae_atlas de shape.hlsl, sobre AtlasImage.
+inline thread_local const std::uint8_t* atlas_texels = nullptr;
+inline uint ae_atlas(uint page, uint x, uint y) {
+  return atlas_texels[(std::size_t(page) * atlas_page_size + y) * atlas_page_size + x];
+}
+#define AE_ATLAS 1
+// Discontinuo con radios según el grupo (en la GPU, un pixel shader para cada caso).
+#define AE_ARC_MODE 2
+#define AE_CLIP_MODE 1
+#include "shaders/coverage.hlsli"
+}  // namespace hlsl_code
+
+namespace {
+
+hlsl_code::AeClip load_clip(const ShapeInstance& s) {
+  hlsl_code::AeClip c;
+  c.record = s.clip[0];
+  c.count = s.clip[0] == no_clip ? 0u : s.clip[1];
+  c.ox = float(std::int32_t(s.clip[2]));
+  c.oy = float(std::int32_t(s.clip[3]));
+  return c;
+}
+
+hlsl_code::AeShape load(const ShapeInstance& s) {
+  using namespace hlsl_code;
+  const auto rect = [](const float* v) { return ae_rect(v[0], v[1], v[2], v[3]); };
+  const auto corners = [](const float* x, const float* y) {
+    AeCorners c;
+    c.x0 = x[0]; c.x1 = x[1]; c.x2 = x[2]; c.x3 = x[3];
+    c.y0 = y[0]; c.y1 = y[1]; c.y2 = y[2]; c.y3 = y[3];
+    return c;
+  };
+  AeShape o;
+  o.rect = rect(s.rect);
+  o.original = rect(s.original);
+  o.outer = corners(s.radii_x, s.radii_y);
+  o.outer_rounded = s.flags[0];
+  o.inner = rect(s.inner);
+  o.inner_original = rect(s.inner_original);
+  o.hole = corners(s.inner_radii_x, s.inner_radii_y);
+  o.inner_rounded = s.flags[1];
+  o.b = s.color[0];
+  o.g = s.color[1];
+  o.r = s.color[2];
+  o.a = s.color[3];
+  o.clip = load_clip(s);
+  return o;
+}
+
+hlsl_code::AeCorners load_corners(const float* x, const float* y) {
+  hlsl_code::AeCorners c;
+  c.x0 = x[0]; c.x1 = x[1]; c.x2 = x[2]; c.x3 = x[3];
+  c.y0 = y[0]; c.y1 = y[1]; c.y2 = y[2]; c.y3 = y[3];
+  return c;
+}
+
+// Como to_border de shape.hlsl: los colores salen de DrawList::data.
+hlsl_code::AeBorder load_border(const ShapeInstance& s, const std::vector<float>& data) {
+  using namespace hlsl_code;
+  const auto rect = [](const float* v) { return ae_rect(v[0], v[1], v[2], v[3]); };
+  AeBorder g;
+  g.rect = rect(s.rect);
+  g.outer = rect(s.original);
+  g.inner = rect(s.inner_original);
+  g.t0 = s.inner[0]; g.t1 = s.inner[1]; g.t2 = s.inner[2]; g.t3 = s.inner[3];
+  const float* c = data.data() + std::size_t(s.color[0]) * 4;
+  g.b0 = c[0]; g.g0 = c[1]; g.r0 = c[2]; g.a0 = c[3];
+  g.b1 = c[4]; g.g1 = c[5]; g.r1 = c[6]; g.a1 = c[7];
+  g.b2 = c[8]; g.g2 = c[9]; g.r2 = c[10]; g.a2 = c[11];
+  g.b3 = c[12]; g.g3 = c[13]; g.r3 = c[14]; g.a3 = c[15];
+  g.styles = s.flags[3];
+  g.oc = load_corners(s.radii_x, s.radii_y);
+  g.ic = load_corners(s.inner_radii_x, s.inner_radii_y);
+  g.curved = s.flags[0];
+  g.dash = (s.flags[1] & 1u) != 0u ? (s.color[0] + 4u) * 4u : AE_NO_DASH;
+  g.clip = load_clip(s);
+  g.dot = (s.flags[1] & 2u) != 0u ? (s.color[0] + 4u + ((s.flags[1] & 1u) != 0u ? AE_DASH_TEXELS : 0u)) * 4u : AE_NO_DASH;
+  return g;
+}
+
+hlsl_code::AeGlyph load_glyph(const ShapeInstance& s) {
+  using namespace hlsl_code;
+  AeGlyph g;
+  g.rect = ae_rect(s.rect[0], s.rect[1], s.rect[2], s.rect[3]);
+  g.original = ae_rect(s.original[0], s.original[1], s.original[2], s.original[3]);
+  g.ax = uint(s.inner[0]);
+  g.ay = uint(s.inner[1]);
+  g.page = s.flags[0];
+  g.b = s.color[0];
+  g.g = s.color[1];
+  g.r = s.color[2];
+  g.a = s.color[3];
+  g.clip = load_clip(s);
+  return g;
+}
+
+// Como ps_gradient de shape.hlsl: la tabla de paradas sale de DrawList::data.
+hlsl_code::AeGradient load_gradient(const ShapeInstance& s) {
+  using namespace hlsl_code;
+  AeGradient g;
+  g.rect = ae_rect(s.rect[0], s.rect[1], s.rect[2], s.rect[3]);
+  g.original = ae_rect(s.original[0], s.original[1], s.original[2], s.original[3]);
+  g.corners = load_corners(s.radii_x, s.radii_y);
+  g.rounded = s.flags[0];
+  g.t0 = s.inner[0];
+  g.kx = s.inner[1];
+  g.ky = s.inner[2];
+  g.opacity = s.inner[3];
+  g.stops = s.color[0];
+  g.count = s.color[1];
+  g.degenerate = s.color[2];
+  g.clip = load_clip(s);
+  return g;
+}
+
+// Como ps_shadow de shape.hlsl.
+hlsl_code::AeShadow load_shadow(const ShapeInstance& s) {
+  using namespace hlsl_code;
+  AeShadow h;
+  h.rect = ae_rect(s.rect[0], s.rect[1], s.rect[2], s.rect[3]);
+  h.source = ae_rect(s.original[0], s.original[1], s.original[2], s.original[3]);
+  h.excluded = ae_rect(s.inner_original[0], s.inner_original[1], s.inner_original[2], s.inner_original[3]);
+  h.sigma = s.inner[0];
+  h.b = s.color[0];
+  h.g = s.color[1];
+  h.r = s.color[2];
+  h.a = s.color[3];
+  h.clip = load_clip(s);
+  return h;
+}
+
+}  // namespace
+
+bool AtlasImage::apply(const DrawList& list) {
+  if (!list.atlas.follows(last)) return false;
+  if (list.atlas.id != 0) last = list.atlas;
+  for (const auto& u : list.atlas_uploads)
+    for (std::uint32_t row = 0; row < u.height; ++row)
+      std::copy_n(u.bytes.data() + std::size_t(row) * u.width, u.width,
+                  texels.data() + (std::size_t(u.page) * atlas_page_size + u.y + row) * atlas_page_size + u.x);
+  return true;
+}
+
+std::vector<std::uint8_t> emulate(const DrawList& list) {
+  AtlasImage atlas;
+  return emulate(list, atlas);
+}
+
+std::vector<std::uint8_t> emulate(const DrawList& list, AtlasImage& atlas) {
+  using namespace hlsl_code;
+  if (!atlas.apply(list)) return {};
+  atlas_texels = atlas.texels.data();
+  data_floats = list.data.data();
+  const std::size_t w = list.width, h = list.height, size = w * h * 4;
+  std::vector<std::vector<std::uint8_t>> stack;
+  stack.emplace_back(size, std::uint8_t(0));
+  for (const auto& c : list.commands) {
+    if (c.kind == CommandKind::begin_layer) {
+      stack.emplace_back(size, std::uint8_t(0));
+      continue;
+    }
+    if (c.kind == CommandKind::end_layer) {
+      const auto layer = std::move(stack.back());
+      stack.pop_back();
+      auto& dst = stack.back();
+      for (std::size_t i = 0; i < size; i += 4) {
+        const AePixel p = ae_layer(layer[i], layer[i + 1], layer[i + 2], layer[i + 3], c.opacity);
+        dst[i] = std::uint8_t(ae_over(p.b, dst[i], p.a));
+        dst[i + 1] = std::uint8_t(ae_over(p.g, dst[i + 1], p.a));
+        dst[i + 2] = std::uint8_t(ae_over(p.r, dst[i + 2], p.a));
+        dst[i + 3] = std::uint8_t(ae_over(p.a, dst[i + 3], p.a));
+      }
+      continue;
+    }
+    auto& dst = stack.back();
+    for (std::uint32_t k = c.first; k < c.first + c.count; ++k) {
+      const auto& s = list.shapes[k];
+      const bool border = s.flags[2] == std::uint32_t(ShapeKind::border);
+      const bool glyph = s.flags[2] == std::uint32_t(ShapeKind::glyph);
+      const bool gradient = s.flags[2] == std::uint32_t(ShapeKind::gradient);
+      const bool shadow = s.flags[2] == std::uint32_t(ShapeKind::shadow);
+      const AeShape shape = border || glyph || gradient || shadow ? AeShape{} : load(s);
+      const AeShadow blur = shadow ? load_shadow(s) : AeShadow{};
+      const AeGradient fill = gradient ? load_gradient(s) : AeGradient{};
+      const AeGlyph mask = glyph ? load_glyph(s) : AeGlyph{};
+      const AeBorder group = border ? load_border(s, list.data) : AeBorder{};
+      // Igual que el rasterizador: solo los píxeles de la caja dentro de la ventana.
+      const int x0 = s.box[0] < 0 ? 0 : s.box[0], y0 = s.box[1] < 0 ? 0 : s.box[1];
+      const int x1 = s.box[2] > int(w) ? int(w) : s.box[2], y1 = s.box[3] > int(h) ? int(h) : s.box[3];
+      for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) {
+          const float lx = float(x - s.box[0]), ly = float(y - s.box[1]);
+          const AePixel p = border     ? ae_border_shade(group, lx, ly)
+                            : glyph    ? ae_glyph_shade(mask, lx, ly)
+                            : gradient ? ae_gradient_shade(fill, lx, ly)
+                            : shadow   ? ae_shadow_shade(blur, lx, ly)
+                                       : ae_shade(shape, lx, ly);
+          auto* d = dst.data() + (std::size_t(y) * w + std::size_t(x)) * 4;
+          d[0] = std::uint8_t(ae_over(p.b, d[0], p.a));
+          d[1] = std::uint8_t(ae_over(p.g, d[1], p.a));
+          d[2] = std::uint8_t(ae_over(p.r, d[2], p.a));
+          d[3] = std::uint8_t(ae_over(p.a, d[3], p.a));
+        }
+    }
+  }
+  return std::move(stack.front());
+}
+
+}  // namespace aether::rendering::gpu

@@ -130,16 +130,20 @@ int main() {
     require_pixel(store, 639, 319, {255, 0, 0, 255}, "K3 (639,319)");
     require(store.resize({400, 300, 1}) == FrameStatus::ok, "resize 400x300 de nuevo");
   }
-  /* K4: radio 10, 100x100. 948800 = 120000 + 9600x1 + 400x2048.
+  /* K4: radio 10, 100x100. 383828 = 120000 + 9876x1 + 124x2048.
    * Banda central de 100x100 r10: 80x100 + 100x80 - 80x80 = 9600
-   * píxeles interiores; los 400 restantes son las 4 esquinas 10x10. */
+   * píxeles interiores; de las 4 esquinas 10x10 (400 píxeles), T4.2
+   * duodécimo paso cuenta también como interiores los que caen enteros
+   * dentro del arco: (a,b) en 1..10 con a²+b² <= 100 son 69 por esquina,
+   * 276 en total. Quedan 124 de borde. */
   {
     auto r = s::render(store, prepare({gradient(0, 0, 100, 100, 1, 0, two_stops(), 10)}));
-    require_budget(r, 948800, "K4 budget");
+    require_budget(r, 383828, "K4 budget");
     require_pixel(store, 50, 50, {129, 0, 126, 255}, "K4 (50,50)");
   }
-  /* K5: clip curvo radio 10, 200x200. 1366000 = 120000 (clear)
-   * + 858800 (gradiente: interior 39600x1 + borde 400x2048)
+  /* K5: clip curvo radio 10, 200x200. 801028 = 120000 (clear)
+   * + 293828 (gradiente: interior 39876x1 + borde 124x2048; las 276
+   * esquinas enteras dentro del arco del clip son interiores, como en K4)
    * + 387200 (clip: 40000x2 + 400x768). Ver implementation.md: el
    * presupuesto (e) es derivado a mano, no confirmado por la sonda
    * (pre-cambio es limit_exceeded); el test K5 lo verifica. */
@@ -150,7 +154,7 @@ int main() {
     auto r = s::render(store, prepare({clip,
                                        gradient(0, 0, 200, 200, 1, 0, two_stops()),
                                        p::PopClip{}}));
-    require_budget(r, 1366000, "K5 budget");
+    require_budget(r, 801028, "K5 budget");
     require_pixel(store, 100, 100, {128, 0, 127, 255}, "K5 (100,100)");
     require_pixel(store, 50, 50, {64, 0, 191, 255}, "K5 (50,50)");
     require_pixel(store, 0, 0, {0, 0, 0, 0}, "K5 (0,0) fuera del clip");
