@@ -563,6 +563,27 @@ int main(int argc,char** argv) {
     }
     CHECK(all_equal);CHECK(measure_equal);
    }
+   // Bidireccionalidad (T7.2), linea de base izquierda a derecha.
+   {
+    const auto clusters=[](const TextHost::Line& l){std::vector<std::uint32_t> v;for(const auto& g:l.glyphs)v.push_back(g.cluster);return v;};
+    // Hebreo entre latin: el tramo hebreo se invierte, los espacios quedan a nivel 0.
+    auto l=sh.shape("ab \xD7\x90\xD7\x91\xD7\x92 cd",*d,20.48);
+    CHECK((clusters(l)==std::vector<std::uint32_t>{0,1,2,7,5,3,9,10,11}));
+    if(l.glyphs.size()==9)CHECK(l.glyphs[3].glyph==1321&&l.glyphs[4].glyph==1320&&l.glyphs[5].glyph==1319);
+    NEAR(l.width,sum_advances(l));
+    // Parentesis en un tramo de derecha a izquierda: se invierten y se reflejan (L4).
+    l=sh.shape("\xD7\x90(\xD7\x91)",*d,20.48);
+    CHECK((clusters(l)==std::vector<std::uint32_t>{5,3,2,0}));
+    if(l.glyphs.size()==4)CHECK(l.glyphs[0].glyph==11&&l.glyphs[1].glyph==1320&&l.glyphs[2].glyph==12&&l.glyphs[3].glyph==1319);
+    // Numeros dentro del hebreo: nivel 2, siguen de izquierda a derecha.
+    l=sh.shape("\xD7\x90 12",*d,20.48);
+    CHECK((clusters(l)==std::vector<std::uint32_t>{3,4,2,0}));
+    // El ancho no depende del orden: igual a la suma por tramos.
+    NEAR(sh.shape("ab \xD7\x90\xD7\x91\xD7\x92 cd",*d,20.48).width,
+         sh.shape("ab",*d,20.48).width+sh.shape(" ",*d,20.48).width*2+sh.shape("\xD7\x90\xD7\x91\xD7\x92",*d,20.48).width+sh.shape("cd",*d,20.48).width);
+    // Sin caracteres de derecha a izquierda el orden es el logico.
+    CHECK((clusters(sh.shape("a (b) 1",*d,20.48))==std::vector<std::uint32_t>{0,1,2,3,4,5,6}));
+   }
    // Apagarlo vuelve a un glifo por caracter.
    sh.set_shaping(false);
    CHECK(sh.shape("office",*d,20.48).glyphs.size()==6);
