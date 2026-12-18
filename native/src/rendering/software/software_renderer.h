@@ -60,6 +60,12 @@ struct Result {
  // damage_aged: el candidato traia el cuadro anterior al confirmado y se repinto
  // la union de los dos danos sin copiar el confirmado (edad del bufer).
  bool damage_aged{};
+ // T5.4, scroll por composicion: un bloque de la lista se desplazo (scroll_dx,
+ // scroll_dy) pixeles enteros; scroll_copy_pixels pixeles se copiaron del cuadro
+ // confirmado con ese desplazamiento y solo se repintaron las cajas de dano.
+ bool scroll_composed{};
+ int scroll_dx{},scroll_dy{};
+ std::uint64_t scroll_copy_pixels{};
  FrameCost cost{}; // T1.3: coste neutral cobrado hasta el final o hasta el rechazo
  resolved::Refusal refused{}; // T1.2 paso 4: capacidad que falto cuando status es unsupported
 };

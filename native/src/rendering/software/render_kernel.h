@@ -14,6 +14,7 @@
 #include "resolved_plan.h"
 #endif
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <cmath>
@@ -2226,6 +2227,7 @@ AETHER_KERNEL_NOINLINE inline Status shadow_axes(Rect r,Rect source,Rect excl,do
 // resuelto (AETHER_RESOLVED_PLAN) la lista apunta a eventos locales y no se guarda.
 struct DamageKeys {
  std::vector<std::uint64_t> hashes,signatures;
+ std::vector<std::uint8_t> classes; // T5.4: 0 igual, 1 desplazado, 2 cambiado
  std::vector<damage::Box> boxes;
  std::vector<std::size_t> open;
 };
@@ -2259,6 +2261,7 @@ public:
  resolved::BackendCapabilities previous_caps{};
  // Memoria de trabajo del dano por rectangulos (T5.2), conservada entre cuadros.
  DamageKeys damage_before,damage_after;
+ bool scroll_hint{}; // T5.4: el cuadro anterior se compuso; se prueba el scroll primero
  damage::Scratch damage_scratch;
  void keep_previous() noexcept {
   try {
@@ -2378,24 +2381,198 @@ template<class Draws> void damage_keys(const Draws& draws,int width,int height,D
 }
 inline bool same_box(const damage::Box& a,const damage::Box& b) noexcept {return a.l==b.l&&a.t==b.t&&a.r==b.r&&a.b==b.b;}
 // Dano entre la lista anterior y la nueva (T2.5, T5.2).
-template<class Draws> void damage_between(const Draws& before,const Draws& after,int width,int height,DamageKeys& ka,DamageKeys& kb,damage::Scratch& s,damage::Region& out) {
- damage_keys(before,width,height,ka);damage_keys(after,width,height,kb);
+// Compara con las claves ya calculadas (damage_keys de las dos listas).
+template<class Draws> void damage_compare(const Draws& before,const Draws& after,int width,int height,DamageKeys& ka,DamageKeys& kb,damage::Scratch& s,damage::Region& out) {
  damage::compare(before.size(),after.size(),
   [&](std::size_t i){return ka.boxes[i];},[&](std::size_t j){return kb.boxes[j];},
   [&](std::size_t i){return ka.hashes[i];},[&](std::size_t j){return kb.hashes[j];},
   [&](std::size_t i,std::size_t j){return same_draw(before[i],after[j])&&(before[i].layer_event==0||same_box(ka.boxes[i],kb.boxes[j]));},
   width,height,s,out);
 }
+template<class Draws> void damage_between(const Draws& before,const Draws& after,int width,int height,DamageKeys& ka,DamageKeys& kb,damage::Scratch& s,damage::Region& out) {
+ damage_keys(before,width,height,ka);damage_keys(after,width,height,kb);
+ damage_compare(before,after,width,height,ka,kb,s,out);
+}
+// Scroll por composicion (T5.4). Si un bloque de dibujos se movio entero d
+// pixeles enteros (su desplazamiento de scroll cambio en d y todo lo demas de
+// cada dibujo es igual o esta movido d exactamente), las dos listas se alinean
+// (Myers) tomando por iguales los dibujos iguales y los movidos d; los que
+// entran o salen del contenedor quedan sin pareja y se repintan. Los pixeles de
+// una caja de copia C se toman del cuadro
+// confirmado en p-d, y solo se repinta donde no se puede probar que el pixel
+// nuevo en p es el viejo en p-d. Un pixel es el pliegue ordenado de los dibujos
+// que lo tocan, asi que basta con que cada dibujo de la lista de en p lo mismo
+// que su pareja en p-d:
+//  - dibujo movido: da lo mismo si sus campos son los de antes mas d, con la
+//    suma exacta en coma flotante (las diferencias pixel menos geometria, que es
+//    lo que el nucleo calcula, quedan iguales bit a bit). El rectangulo recortado
+//    puede no moverse (lo recorta el contenedor, que no se mueve): donde no
+//    coincide con el de antes movido, se repinta.
+//  - dibujo fijo: no toca ni p ni p-d, o es un relleno liso sin radios y ambos
+//    pixeles estan enteros dentro de el; si no, se repinta.
+//  - dibujo cambiado: se repinta su caja nueva, la vieja y la vieja movida.
+// Fuera de C se copia sin mover, asi que ahi se repinta lo que tocan los dibujos
+// movidos y los cambiados.
+inline bool exact_shift(double a,double b,double d) noexcept {
+ const double s=a+d;
+ if(!(s==b))return false;
+ const double bb=s-a;
+ return (a-(s-bb))+(d-bb)==0; // TwoSum: a+d es exacta
+}
+inline bool unused_rect(const Rect& r) noexcept {return r.l==0&&r.t==0&&r.r==0&&r.b==0;}
+inline bool shifted_rect(const Rect& a,const Rect& b,double dx,double dy) noexcept {
+ if(unused_rect(a)&&unused_rect(b))return true;
+ return exact_shift(a.l,b.l,dx)&&exact_shift(a.t,b.t,dy)&&exact_shift(a.r,b.r,dx)&&exact_shift(a.b,b.b,dy);
+}
+inline bool shifted_clip(const CurvedClip* a,const CurvedClip* b,double dx,double dy) noexcept {
+ for(;a&&b;a=a->outer,b=b->outer)
+  if(!shifted_rect(a->original,b->original,dx,dy)||a->radius!=b->radius||a->elliptic!=b->elliptic||(a->elliptic&&!same_corners(a->corners,b->corners)))return false;
+ return !a&&!b;
+}
+template<class Mask,class Gradient> bool same_draw_shifted(const DrawData<Mask,Gradient>& a,const DrawData<Mask,Gradient>& b,double dx,double dy) noexcept {
+ // Fuera: capas, imagenes y bordes discontinuos o punteados (su geometria se
+ // calcula en coordenadas absolutas), y sombras con radio sin tablas locales.
+ if(a.layer_event||b.layer_event||a.image||b.image||a.dash||b.dash||a.dot_geo||b.dot_geo||a.dotted||b.dotted)return false;
+ if(a.round_shadow!=b.round_shadow||(a.round_shadow&&!(a.shadow_local&&b.shadow_local)))return false;
+ return same_color(a.color,b.color)&&a.radius==b.radius&&a.inner_radius==b.inner_radius&&a.shadow==b.shadow&&a.sigma==b.sigma&&
+  same_border(a.border,b.border)&&a.layer_opacity==b.layer_opacity&&a.mask==b.mask&&same_gradient(a.gradient,b.gradient)&&
+  a.elliptic==b.elliptic&&(!a.elliptic||same_radii(a.corners,b.corners))&&
+  a.inner_elliptic==b.inner_elliptic&&(!a.inner_elliptic||same_radii(a.inner_corners,b.inner_corners))&&
+  (!a.round_shadow||(same_shadow_radii(a.shadow_radii,b.shadow_radii)&&same_shadow_radii(a.hole_radii,b.hole_radii)))&&
+  a.plain_box==b.plain_box&&
+  shifted_rect(a.original,b.original,dx,dy)&&shifted_rect(a.inner_original,b.inner_original,dx,dy)&&
+  shifted_rect(a.source,b.source,dx,dy)&&shifted_rect(a.excluded,b.excluded,dx,dy)&&shifted_rect(a.gradient_rect,b.gradient_rect,dx,dy)&&
+  // El desplazamiento solo lo guardan algunos dibujos (bordes); en los demas es 0.
+  ((a.displacement_x==0&&b.displacement_x==0)||exact_shift(a.displacement_x,b.displacement_x,dx))&&
+  ((a.displacement_y==0&&b.displacement_y==0)||exact_shift(a.displacement_y,b.displacement_y,dy))&&
+  shifted_clip(&a.clip,&b.clip,dx,dy);
+}
+// Relleno liso sin radios ni recorte curvo: en los pixeles enteros dentro de su
+// rectangulo escribe el mismo color con cobertura entera, sea cual sea el pixel.
+template<class D> bool flat_fill(const D& d) noexcept {
+ return d.layer_event==0&&!d.gradient&&!d.mask&&!d.border&&!d.shadow&&!d.image&&d.radius==0&&!d.elliptic&&!rounded(d.clip)&&
+  !(d.inner.r>d.inner.l&&d.inner.b>d.inner.t);
+}
+struct ScrollPlan { int dx{},dy{}; damage::Box copy{}; damage::Region region; };
+template<class Draws> bool scroll_between(const Draws& before,const Draws& after,int width,int height,DamageKeys& ka,DamageKeys& kb,damage::Scratch& s,ScrollPlan& out) {
+ using damage::Box;
+ const std::size_t n=before.size(),m=after.size();
+ if(n==0||m==0||n+m>std::size_t(1)<<20)return false;
+ const auto same=[&](std::size_t i,std::size_t j){return same_draw(before[i],after[j])&&(before[i].layer_event==0||same_box(ka.boxes[i],kb.boxes[j]));};
+ // Desplazamiento candidato: el de la geometria sin recortar de un dibujo.
+ const auto geometry=[](const auto& d)->const Rect&{return !unused_rect(d.original)?d.original:!unused_rect(d.source)?d.source:d.gradient_rect;};
+ const auto candidate=[&](std::size_t i,std::size_t j,double& ddx,double& ddy) {
+  const auto& a=before[i];const auto& b=after[j];
+  if(a.layer_event||b.layer_event)return false;
+  const Rect& ga=geometry(a);const Rect& gb=geometry(b);
+  if(unused_rect(ga)||unused_rect(gb))return false;
+  ddx=gb.l-ga.l;ddy=gb.t-ga.t;
+  if(!(ddx!=0||ddy!=0)||ddx!=std::trunc(ddx)||ddy!=std::trunc(ddy)||std::abs(ddx)>=double(width)||std::abs(ddy)>=double(height))return false;
+  return same_draw_shifted(a,b,ddx,ddy);
+ };
+ // Tras el prefijo igual, un dibujo de cada lista entre los siguientes: los que
+ // salen o entran del contenedor (una linea a medias son varios) no se emiten.
+ std::size_t head=0;
+ while(head<n&&head<m&&same(head,head))++head;
+ if(head==n&&head==m)return false;
+ constexpr std::size_t window=48;
+ bool have=false;double dx=0,dy=0;
+ for(std::size_t b=0;b<window&&head+b<m&&!have;++b) {
+  const Rect& gb=geometry(after[head+b]);
+  for(std::size_t a=0;a<window&&head+a<n&&!have;++a) {
+   const Rect& ga=geometry(before[head+a]);
+   if(ga.r-ga.l==gb.r-gb.l&&ga.b-ga.t==gb.b-gb.t&&candidate(head+a,head+b,dx,dy)) {
+    // Un bloque que se mueve trae varios dibujos seguidos con el mismo
+    // desplazamiento; en una lista larga uno suelto (dos letras iguales) no
+    // basta, porque alinear para nada cuesta. En una corta se prueba igual.
+    std::size_t run=1;
+    while(run<4&&head+a+run<n&&head+b+run<m&&same_draw_shifted(before[head+a+run],after[head+b+run],dx,dy))++run;
+    have=run==4||head+a+run==n||head+b+run==m||n+m<256;
+   }
+  }
+ }
+ if(!have)return false;
+ const auto shifted=[&](std::size_t i,std::size_t j){return same_draw_shifted(before[i],after[j],dx,dy);};
+ if(!damage::align(int(n),int(m),[&](int i,int j){return same(std::size_t(i),std::size_t(j))||shifted(std::size_t(i),std::size_t(j));},s))return false;
+ const int ix=int(dx),iy=int(dy);
+ const Box frame{0,0,width,height};
+ const auto mv=[&](const Box& b){return damage::moved(b,ix,iy,width,height);};
+ // Parejas en orden: la k-esima conservada de antes con la k-esima de ahora.
+ auto& pairs=kb.classes;pairs.clear(); // 0 igual, 1 movido, por pareja
+ auto& match=ka.open;match.clear();   // indice de antes de cada pareja
+ auto& matched_after=kb.open;matched_after.clear();
+ {
+  std::size_t i=0,j=0;
+  for(;;) {
+   while(i<n&&!s.keep_a[i])++i;
+   while(j<m&&!s.keep_b[j])++j;
+   if(i>=n||j>=m)break;
+   match.push_back(i);matched_after.push_back(j);pairs.push_back(same(i,j)?0:1);
+   ++i;++j;
+  }
+ }
+ Box hull_new{},hull_old{};bool any=false;
+ for(std::size_t k=0;k<pairs.size();++k)if(pairs[k]==1){any=true;hull_new=damage::join(hull_new,kb.boxes[matched_after[k]]);hull_old=damage::join(hull_old,mv(ka.boxes[match[k]]));}
+ if(!any)return false;
+ const Box copy=damage::meet(damage::meet(hull_new,hull_old),mv(frame));
+ if(damage::empty(copy))return false;
+ auto& pending=s.pending;pending.clear();
+ Box parts[4];
+ const auto add=[&](const Box& b){if(!damage::empty(b))damage::add_box(pending,b,true);};
+ const auto add_minus=[&](const Box& b,const Box& keep){const int c=damage::minus(b,keep,parts);for(int q=0;q<c;++q)add(parts[q]);};
+ const auto moved_rect=[&](const Rect& r){return Rect{r.l+dx,r.t+dy,r.r+dx,r.b+dy};};
+ for(std::size_t k=0;k<pairs.size();++k) {
+  const auto& a=before[match[k]];const auto& b=after[matched_after[k]];
+  const Box bo=ka.boxes[match[k]],bn=kb.boxes[matched_after[k]];
+  if(pairs[k]==0) {
+   if(damage::empty(bn))continue;
+   const Box bn_moved=mv(bn);
+   if(damage::empty(damage::meet(damage::join(bn,bn_moved),copy)))continue;
+   Box keep{};
+   if(flat_fill(b)){const Box in=damage::inner_box(b.rect.l,b.rect.t,b.rect.r,b.rect.b,width,height);keep=damage::meet(in,mv(in));}
+   add_minus(damage::meet(bn,copy),keep);add_minus(damage::meet(bn_moved,copy),keep);
+  } else {
+   add_minus(bo,copy);add_minus(bn,copy);
+   const auto check=[&](const Rect& ra,const Rect& rb) {
+    if(shifted_rect(ra,rb,dx,dy))return;
+    const Rect ma=moved_rect(ra);
+    const Box pa=damage::pixel_box(ma.l,ma.t,ma.r,ma.b,width,height),pb=damage::pixel_box(rb.l,rb.t,rb.r,rb.b,width,height);
+    const Rect both=intersect(ma,rb);
+    add_minus(damage::meet(damage::join(pa,pb),copy),damage::inner_box(both.l,both.t,both.r,both.b,width,height));
+   };
+   check(a.rect,b.rect);check(a.inner,b.inner);
+  }
+ }
+ // Sin pareja: lo que tocaba antes (en su sitio y movido) y lo que toca ahora.
+ for(std::size_t i=0;i<n;++i)if(!s.keep_a[i]){add(ka.boxes[i]);add(damage::meet(mv(ka.boxes[i]),copy));}
+ for(std::size_t j=0;j<m;++j)if(!s.keep_b[j])add(kb.boxes[j]);
+ damage::finish(pending,out.region,width,height);
+ if(out.region.full)return false;
+ out.dx=ix;out.dy=iy;out.copy=copy;
+ return true;
+}
+// Solo pruebas: no intentar el scroll por composicion.
+inline bool damage_no_scroll=false;
+// AETHER_NO_SCROLL_COMPOSE (distinta de vacio y de 0) apaga la composicion, para
+// medir sin ella.
+inline bool scroll_disabled_by_env() noexcept {
+ static const bool off=[]{const char* e=std::getenv("AETHER_NO_SCROLL_COMPOSE");return e&&*e&&!(e[0]=='0'&&e[1]==0);}();
+ return off;
+}
+// Solo pruebas: elegir la composicion siempre que sea posible, para probar su exactitud.
+inline bool damage_force_scroll=false;
 // Modo de verificacion del dano (T2.5): tras un repintado parcial, el nucleo
 // repinta el cuadro entero en memoria aparte y compara byte a byte. Si difiere,
 // cuenta el fallo y publica el repintado entero. Lo encienden las pruebas o la
-// variable de entorno AETHER_DAMAGE_VERIFY (distinta de vacio y de 0).
+// variable de entorno AETHER_DAMAGE_VERIFY (distinta de vacio y de 0); con la
+// variable, cada fallo se avisa tambien por la salida de errores.
 inline bool damage_verify=false;
 inline unsigned long long damage_verified_frames=0,damage_verify_mismatches=0;
-inline bool damage_verify_enabled() noexcept {
+inline bool damage_verify_from_env() noexcept {
  static const bool from_env=[]{const char* e=std::getenv("AETHER_DAMAGE_VERIFY");return e&&*e&&!(e[0]=='0'&&e[1]==0);}();
- return damage_verify||from_env;
+ return from_env;
 }
+inline bool damage_verify_enabled() noexcept {return damage_verify||damage_verify_from_env();}
 // Solo pruebas del modo de verificacion: tirar las cajas de dano (no se repinta
 // nada); la verificacion tiene que verlo y publicar el cuadro entero.
 inline bool damage_drop_boxes=false;
@@ -2545,6 +2722,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
   // el resto se copia del confirmado.
   std::span<const std::uint8_t> confirmed_pixels;std::uint64_t confirmed_sequence=0;
   damage::Region region;
+  bool scrolled=false;ScrollPlan scroll;
   if constexpr(requires(std::span<const std::uint8_t> view,Viewport cv,std::uint64_t seq){store.confirmed_view(view,cv,seq);}) {
    if(spans&&!reused_plan&&plan_cache&&plan_cache->previous&&plan_cache->previous_width==v.width&&plan_cache->previous_height==v.height&&
       std::memcmp(&plan_cache->previous_dpi,&v.dpi,sizeof v.dpi)==0&&plan_cache->previous_caps==caps) {
@@ -2552,7 +2730,30 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     const std::size_t bytes=std::size_t(v.width)*4*std::size_t(v.height);
     if(store.confirmed_view(view,cv,seq)==FrameStatus::ok&&seq==plan_cache->previous_sequence&&cv.width==v.width&&cv.height==v.height&&
        std::memcmp(&cv.dpi,&v.dpi,sizeof v.dpi)==0&&view.size()==bytes) {
-     damage_between(plan_cache->previous->draws,draws,v.width,v.height,plan_cache->damage_before,plan_cache->damage_after,plan_cache->damage_scratch,region);
+     const auto& before=plan_cache->previous->draws;
+     auto& ka=plan_cache->damage_before;auto& kb=plan_cache->damage_after;auto& scratch=plan_cache->damage_scratch;
+     damage_keys(before,v.width,v.height,ka);damage_keys(draws,v.width,v.height,kb);
+     const std::uint64_t frame_pixels=std::uint64_t(v.width)*std::uint64_t(v.height);
+     const bool may_scroll=!damage_no_scroll&&!scroll_disabled_by_env();
+     // T5.4: si un bloque se movio entero, copiarlo movido puede repintar menos.
+     // Si el cuadro anterior se compuso, se prueba primero y, si repinta menos de
+     // 1/16 del cuadro, no se calcula el dano normal (en una lista larga que se
+     // mueve entera, ese calculo cuesta mas que el repintado que queda).
+     bool tried=false;
+     if(may_scroll&&plan_cache->scroll_hint&&!damage_force_scroll) {
+      tried=true;
+      if(scroll_between(before,draws,v.width,v.height,ka,kb,scratch,scroll)&&scroll.region.pixels*16<frame_pixels){region=scroll.region;scrolled=true;}
+     }
+     if(!scrolled) {
+      damage_compare(before,draws,v.width,v.height,ka,kb,scratch,region);
+      // Si no, solo merece la pena si el dano normal es grande (1/16 del cuadro o mas).
+      if(may_scroll&&!tried&&(region.full||region.pixels*16>=frame_pixels||(damage_force_scroll&&region.pixels>0))&&
+         scroll_between(before,draws,v.width,v.height,ka,kb,scratch,scroll)) {
+       const std::uint64_t normal=region.full?frame_pixels:region.pixels;
+       if(damage_force_scroll||scroll.region.pixels+damage::area(scroll.copy)/8<normal){region=scroll.region;scrolled=true;}
+      }
+     }
+     plan_cache->scroll_hint=scrolled;
      if(!region.full){confirmed_pixels=view;confirmed_sequence=seq;if(damage_drop_boxes)region.count=0;}
     }
    }
@@ -2612,7 +2813,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
    // Edad del bufer: si el candidato trae el cuadro anterior al confirmado y se
    // sabe su dano, se repinta la union de los dos danos y no se copia nada.
    bool aged=false;
-   if(partial&&plan_cache&&!damage_ignore_age) {
+   if(partial&&plan_cache&&!damage_ignore_age&&!scrolled) {
     if(const auto* last=plan_cache->age_damage(holds,confirmed_sequence)) {
      auto& pending=plan_cache->damage_scratch.pending;pending.clear();
      for(int k=0;k<region.count;++k)damage::add_box(pending,region.boxes[k]);
@@ -2625,6 +2826,13 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     }
    }
    if(partial&&!aged)std::memcpy(pixels.data(),confirmed_pixels.data(),pixels.size());
+   // T5.4: la caja de copia viene del confirmado desplazado (otro bufer, sin solape).
+   if(partial&&scrolled) {
+    const auto& c=scroll.copy;
+    const std::size_t row_bytes=std::size_t(c.r-c.l)*4;
+    for(int y=c.t;y<c.b;++y)
+     std::memcpy(pixels.data()+std::size_t(y)*stride+std::size_t(c.l)*4,confirmed_pixels.data()+std::size_t(y-scroll.dy)*stride+std::size_t(c.l-scroll.dx)*4,row_bytes);
+   }
    // Una pasada de pintado sobre la ventana [l,r)x[t,b) de target. Fuera de la
    // ventana no escribe nada; dentro, el resultado es el del cuadro entero,
    // porque cada pixel es el pliegue ordenado de las operaciones que lo tocan.
@@ -3306,6 +3514,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     ++damage_verified_frames;damage_checked=true;
     if(std::memcmp(whole_frame.data(),pixels.data(),pixels.size())!=0) {
      ++damage_verify_mismatches;damage_mismatch=true;
+     if(damage_verify_from_env())std::fprintf(stderr,"aether: dano parcial distinto del repintado entero (%dx%d, compuesto=%d)\n",v.width,v.height,int(scrolled));
      std::memcpy(pixels.data(),whole_frame.data(),pixels.size());
     }
    }
@@ -3321,12 +3530,20 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
   if(partial&&region.count>0){painted.damage_left=region.bounds.l;painted.damage_top=region.bounds.t;painted.damage_right=region.bounds.r;painted.damage_bottom=region.bounds.b;}
   painted.damage_boxes=partial?region.count:0;painted.damage_pixels=partial?region.pixels:std::uint64_t(v.width)*std::uint64_t(v.height);
   painted.damage_verified=damage_checked;painted.damage_mismatch=damage_mismatch;painted.damage_aged=damage_aged;
+  if(partial&&scrolled){painted.scroll_composed=true;painted.scroll_dx=scroll.dx;painted.scroll_dy=scroll.dy;painted.scroll_copy_pixels=damage::area(scroll.copy);}
   if constexpr(requires(std::span<const std::uint8_t> view,Viewport cv,std::uint64_t seq){store.confirmed_view(view,cv,seq);}) {
    if(plan_cache&&plan_cache->plan&&plan_ptr==&*plan_cache->plan) {
     std::span<const std::uint8_t> view;Viewport cv;std::uint64_t seq=0;
     plan_cache->painted_sequence=store.confirmed_view(view,cv,seq)==FrameStatus::ok?seq:0;
     plan_cache->painted=painted;
-    plan_cache->record_damage(confirmed_sequence,plan_cache->painted_sequence,!partial||damage_mismatch,region.boxes,region.count);
+    if(partial&&scrolled&&!damage_mismatch) {
+     // Lo que cambio frente al confirmado: las cajas repintadas y la copia movida.
+     auto& pending=plan_cache->damage_scratch.pending;pending.clear();
+     for(int k=0;k<region.count;++k)damage::add_box(pending,region.boxes[k]);
+     damage::add_box(pending,scroll.copy);
+     damage::Region changed;damage::finish(pending,changed,v.width,v.height);
+     plan_cache->record_damage(confirmed_sequence,plan_cache->painted_sequence,changed.full,changed.boxes,changed.count);
+    } else plan_cache->record_damage(confirmed_sequence,plan_cache->painted_sequence,!partial||damage_mismatch,region.boxes,region.count);
    }
   }
   return painted;

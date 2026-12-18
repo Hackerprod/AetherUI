@@ -48,7 +48,9 @@ static std::vector<unsigned char> pixels(r::FrameStore& store){std::optional<r::
 // Elemento de una escena: un dibujo, opcionalmente dentro de un grupo de
 // opacidad (los seguidos con el mismo grupo van juntos) y con su recorte.
 struct Element { int kind{}; float x{},y{},w{},h{}; p::Color color{}; float radius{}; int group{}; bool clipped{}; float cx{},cy{},cw{},ch{}; };
-struct Scene { std::vector<Element> elements; float opacity[4]{1,.5f,.75f,.3f}; int nested{}; };
+// T5.4: los elementos [first, first+count) van dentro de un recorte (el
+// contenedor) y un desplazamiento de scroll (sx, sy).
+struct Scene { std::vector<Element> elements; float opacity[4]{1,.5f,.75f,.3f}; int nested{}; bool scroll{}; float cx{},cy{},cw{},ch{}; double sx{},sy{}; int first{},count{}; };
 static p::Radii radii(float r){return p::Radii{r,r,r,r,r,r,r,r};}
 static void emit(const Element& source,std::vector<p::Command>& out) {
  // Radios que caben en la caja (y en el hueco del borde): si no, el nucleo rechaza.
@@ -78,7 +80,10 @@ static p::Snapshot snapshot(const Scene& s) {
   out.commands.push_back(p::EndOpacity{outer});
   open=0;inner=0;
  };
- for(const auto& e:s.elements) {
+ for(std::size_t i=0;i<s.elements.size();++i) {
+  const auto& e=s.elements[i];
+  const bool begins=s.scroll&&s.count>0&&int(i)==s.first,ends=s.scroll&&s.count>0&&int(i)==s.first+s.count-1;
+  if(begins){close();out.commands.push_back(p::PushClip{{s.cx,s.cy,s.cw,s.ch},{}});out.commands.push_back(p::PushScroll{1,s.sx,s.sy});}
   if(e.group!=open) {
    close();
    if(e.group) {
@@ -88,6 +93,7 @@ static p::Snapshot snapshot(const Scene& s) {
    }
   }
   emit(e,out.commands);
+  if(ends){close();out.commands.push_back(p::PopScroll{});out.commands.push_back(p::PopClip{});}
  }
  close();
  return out;
@@ -228,6 +234,65 @@ int main() {
   CHECK(y.result.partial_paint&&y.result.damage_verified&&y.result.damage_mismatch);
   CHECK(y.used==y.fresh);
   std::cout<<"ok verificacion: un dano roto se detecta y se publica el cuadro entero\n";
+ }
+ // --- Parte 4: scroll por composicion (T5.4) ----------------------------------
+ for(int pass=0;pass<2;++pass) {
+  const int scrolls=std::getenv("SCROLL_SECUENCIAS")?std::atoi(std::getenv("SCROLL_SECUENCIAS")):3000;
+  std::mt19937 rs(54);
+  std::uniform_real_distribution<float> u(0,1);
+  std::uint64_t sframes=0,composed=0,copied=0,repainted=0,area_total=0;
+  const auto mismatches_before=k::damage_verify_mismatches;
+  for(int seq=0;seq<scrolls;++seq) {
+   const int W=32+int(rs()%48),H=32+int(rs()%48);
+   Scene s;s.scroll=true;
+   s.sy=double(rs()%20);
+   s.cx=std::floor(u(rs)*float(W)/4);s.cy=std::floor(u(rs)*float(H)/4);s.cw=float(W)/2+std::floor(u(rs)*float(W)/3);s.ch=float(H)/2+std::floor(u(rs)*float(H)/3);
+   if(rs()%3==0){s.cx+=.5f;s.ch-=.25f;} // contenedor con bordes fraccionarios
+   // Fondo de la pagina y del contenedor (relleno liso, a veces translucido).
+   if(rs()%4)s.elements.push_back({0,0,0,float(W),float(H),{.9f,.9f,.95f,1}});
+   if(rs()%3)s.elements.push_back({0,s.cx-1,s.cy-1,s.cw+2,s.ch+2,{u(rs),u(rs),u(rs),rs()%2?1.f:.6f}});
+   for(int k=int(rs()%3);k>0;--k)s.elements.push_back(random_element(rs,W,H)); // debajo, fuera del scroll
+   s.first=int(s.elements.size());
+   const int items=3+int(rs()%10);
+   for(int k=0;k<items;++k) {
+    Element e=random_element(rs,W,H);
+    e.x=s.cx+std::floor(u(rs)*s.cw*4)/4-2;e.y=s.cy+std::floor(u(rs)*s.ch*3*4)/4-4; // contenido mas alto que el contenedor
+    s.elements.push_back(e);
+   }
+   s.count=items;
+   for(int k=int(rs()%3);k>0;--k){Element e=random_element(rs,W,H);e.group=0;s.elements.push_back(e);} // encima: fijos, barra
+   r::FrameStore used;CHECK(used.resize({W,H,1})==r::FrameStatus::ok);
+   std::shared_ptr<p::PreparedFrame> previous;
+   for(int step=0;step<6;++step) {
+    if(step) {
+     const int kind=int(rs()%10);
+     if(kind<6)s.sy+=double(int(rs()%31)-15);                    // scroll vertical entero
+     else if(kind==6){s.sx+=double(int(rs()%11)-5);s.sy+=double(int(rs()%11)-5);}
+     else if(kind==7)s.sy+=.5;                                    // fraccionario: no se compone
+     else if(kind==8){s.sy+=double(int(rs()%9)-4);auto& e=s.elements[rs()%s.elements.size()];e.color.g=u(rs);} // scroll y otro cambio
+     else {s.sy+=double(int(rs()%9)-4);s.elements.back().y+=1;}   // scroll y un fijo que se mueve
+    }
+    s.sx=std::max(0.0,s.sx);s.sy=std::max(0.0,s.sy); // la lista no admite desplazamientos negativos
+    auto f=prepare(s);
+    if(!f){std::cerr<<"FAIL scroll "<<seq<<" paso "<<step<<": no se prepara\n";return 1;}
+    Painted out;
+    const std::uint64_t id=std::uint64_t(step+1);
+    if(!frame(used,W,H,*f,id,step?id-1:0,seq%10==0,out)){std::cerr<<"FAIL scroll "<<seq<<" paso "<<step<<": render\n";return 1;}
+    if(out.used!=out.fresh||(!out.oracle.empty()&&out.used!=out.oracle)) {
+     std::cerr<<"FAIL scroll "<<seq<<" paso "<<step<<": bytes distintos (compuesto="<<out.result.scroll_composed<<" d="<<out.result.scroll_dx<<","<<out.result.scroll_dy<<")\n";return 1;}
+    if(out.result.damage_mismatch){std::cerr<<"FAIL scroll "<<seq<<" paso "<<step<<": la verificacion vio una diferencia\n";return 1;}
+    ++sframes;composed+=out.result.scroll_composed;
+    if(out.result.scroll_composed){copied+=out.result.scroll_copy_pixels;repainted+=out.result.damage_pixels;area_total+=std::uint64_t(W)*std::uint64_t(H);}
+    previous=std::move(f);
+   }
+  }
+  std::cout<<"scroll: "<<scrolls<<" secuencias, "<<sframes<<" cuadros, "<<composed<<" compuestos, "
+           <<(area_total?100.0*double(copied)/double(area_total):0)<<" % del area copiada movida y "<<(area_total?100.0*double(repainted)/double(area_total):0)<<" % repintada en ellos\n";
+  CHECK(k::damage_verify_mismatches==mismatches_before);
+  CHECK(composed*50>=sframes); // con la regla de coste se compone una parte (en escenas tan pequenas, poca)
+  if(pass==0){k::damage_force_scroll=true;continue;}
+  k::damage_force_scroll=false;
+  CHECK(composed*2>=sframes); // forzada: la mayoria de los scrolls enteros se componen
  }
  std::cout<<"PASS dano por rectangulos\n";
 }

@@ -60,7 +60,9 @@ struct Scratch {
 inline constexpr std::size_t max_pending=32;
 // Union de cajas en a lo sumo max_boxes, sin solapes entre ellas (las que se
 // tocan o solapan se juntan).
-inline void add_box(std::vector<Box>& pending,Box b) {
+// Area de mas a partir de la cual se busca otro par que juntar (ver add_box).
+constexpr std::uint64_t far_growth=1024;
+inline void add_box(std::vector<Box>& pending,Box b,bool search_far=false) {
  if(empty(b))return;
  // Junta en cadena: una caja nueva puede unir a varias.
  for(;;) {
@@ -70,8 +72,25 @@ inline void add_box(std::vector<Box>& pending,Box b) {
   }
   if(!merged) {
    if(pending.size()<max_pending)break;
+   // Sin sitio: juntar la nueva con la caja que menos area de mas anade. Con
+   // search_far, si eso anade mucho (una caja lejos de las demas, como una linea
+   // arriba cuando las otras estan abajo), mirar antes si juntar dos de las que
+   // ya hay anade menos (cuesta un recorrido de pares; lo usa el scroll, T5.4).
    std::size_t best_k=0;std::uint64_t best=~std::uint64_t(0);
-   for(std::size_t k=0;k<pending.size();++k){const std::uint64_t grow=area(join(pending[k],b))-area(pending[k]);if(grow<best){best=grow;best_k=k;}}
+   for(std::size_t k=0;k<pending.size();++k){const std::uint64_t grow=area(join(pending[k],b))-area(pending[k])-area(b);if(grow<best){best=grow;best_k=k;}}
+   if(search_far&&best>far_growth) {
+    std::size_t bi=0,bj=1;std::uint64_t pair=~std::uint64_t(0);
+    for(std::size_t i=0;i<pending.size();++i)for(std::size_t j=i+1;j<pending.size();++j) {
+     const std::uint64_t grow=area(join(pending[i],pending[j]))-area(pending[i])-area(pending[j]);
+     if(grow<pair){pair=grow;bi=i;bj=j;}
+    }
+    if(pair<best) {
+     const Box u=join(pending[bi],pending[bj]);
+     pending[bj]=pending.back();pending.pop_back();pending[bi]=pending.back();pending.pop_back();
+     add_box(pending,u); // hay sitio: solo junta las que toca
+     continue;
+    }
+   }
    b=join(pending[best_k],b);pending[best_k]=pending.back();pending.pop_back();
   }
  }
@@ -103,6 +122,35 @@ inline Box pixel_box(double l,double t,double r,double b,int width,int height) n
  if(!(l<r&&t<b))return {};
  const auto c=[](double v,int hi){return int(std::clamp(v,0.0,double(hi)));};
  return {c(std::floor(l),width),c(std::floor(t),height),c(std::ceil(r),width),c(std::ceil(b),height)};
+}
+// Cajas para el scroll por composicion (T5.4): interseccion, caja desplazada y
+// recortada al objetivo, y resta de una caja menos otra en hasta cuatro tiras.
+inline Box meet(const Box& a,const Box& b) noexcept {
+ const Box m{std::max(a.l,b.l),std::max(a.t,b.t),std::min(a.r,b.r),std::min(a.b,b.b)};
+ return empty(m)?Box{}:m;
+}
+inline Box moved(const Box& b,int dx,int dy,int width,int height) noexcept {
+ if(empty(b))return {};
+ return meet({b.l+dx,b.t+dy,b.r+dx,b.b+dy},{0,0,width,height});
+}
+// a menos b: arriba y abajo a lo ancho de a, izquierda y derecha en la banda de b.
+inline int minus(const Box& a,const Box& b,Box out[4]) noexcept {
+ if(empty(a))return 0;
+ const Box m=meet(a,b);
+ if(empty(m)){out[0]=a;return 1;}
+ int n=0;
+ if(a.t<m.t)out[n++]={a.l,a.t,a.r,m.t};
+ if(m.b<a.b)out[n++]={a.l,m.b,a.r,a.b};
+ if(a.l<m.l)out[n++]={a.l,m.t,m.l,m.b};
+ if(m.r<a.r)out[n++]={m.r,m.t,a.r,m.b};
+ return n;
+}
+// Pixeles enteros dentro de un rectangulo en coma flotante: [ceil, floor).
+inline Box inner_box(double l,double t,double r,double b,int width,int height) noexcept {
+ if(!(l<r&&t<b))return {};
+ const auto c=[](double v,int hi){return int(std::clamp(v,0.0,double(hi)));};
+ const Box i{c(std::ceil(l),width),c(std::ceil(t),height),c(std::floor(r),width),c(std::floor(b),height)};
+ return empty(i)?Box{}:i;
 }
 // Alinea a[0,n) con b[0,m) (Myers, O((n+m)D), D <= max_edits) y marca en keep_a
 // y keep_b los elementos emparejados. Devuelve false si D supera el tope.

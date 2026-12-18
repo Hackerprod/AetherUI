@@ -135,6 +135,10 @@ static const BenchScene scenes[]={
         BASE ".top{padding-left:%.3fpx}"},
     {"dano_total","interfaz; cada cuadro cambia el color de fondo de toda la pagina",1,SHELL("<h1>Panel de control</h1>",CARDS,"<h2>Registro de eventos</h2>" LOG),BASE,
         BASE ".app{background:rgb(15,23,%.0f)}"},
+    /* Scroll por composicion (T5.4): el registro largo dentro del panel (overflow
+     * hidden) sube un numero entero de pixeles en cada cuadro. */
+    {"scroll_lista","interfaz; el registro largo del panel se desplaza un numero entero de pixeles en cada cuadro",1,SHELL("<h1>Panel de control</h1>","","<h2>Eventos</h2>" P4 P4 P4 P4 P4 P4),BASE ".grid{display:none}",
+        BASE ".grid{display:none}.panel h2{margin-top:-%.0fpx}"},
     /* Dano por rectangulos (T2.5, T5.2): rejilla de 10x10 baldosas que cubre la
      * pagina; cada cuadro cambia el color de 1 baldosa (1 % del area), de una fila
      * de 10 (10 %) o de las 100 (100 %). */
