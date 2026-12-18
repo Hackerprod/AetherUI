@@ -63,9 +63,11 @@ int main(){
  f=get(store);assert(f.pixels[4*f.stride+4*4]==127 && f.pixels[4*f.stride+4*4+2]==128);
  assert(s::render(store,prepare({rounded,opaque})).status==s::Status::ok);
  f=get(store);assert(f.pixels[4*f.stride+4*4]==255 && f.pixels[4*f.stride+4*4+2]==0);
- auto old=f;
  auto bad=rounded;bad.radii.top_left_x=2;
- assert(s::render(store,prepare({rounded,bad})).status==s::Status::unsupported);
+ // T4.2, primer paso: un relleno de color con radios distintos por esquina ya se pinta.
+ assert(s::render(store,prepare({rounded,bad})).status==s::Status::ok);
+ assert(s::render(store,prepare({rounded,opaque})).status==s::Status::ok);
+ auto old=get(store);
  bad=rounded;bad.radii=radii(5);assert(s::render(store,prepare({bad})).status==s::Status::unsupported);
  bad=rounded;bad.rect.width=0;assert(s::render(store,prepare({bad})).status==s::Status::unsupported);
  assert(get(store).sequence==old.sequence&&get(store).pixels==old.pixels);

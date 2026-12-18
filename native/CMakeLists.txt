@@ -41,6 +41,9 @@ add_library(aether_core SHARED
     src/rendering/preparation/aether_command_source.cpp
     src/rendering/preparation/native_command_source.cpp
     src/rendering/software/software_renderer.cpp
+    src/rendering/general/text_host.cpp
+    src/rendering/general/general_render.cpp
+    src/abi/aether_text_host.cpp
     src/dom/node.cpp
     src/dom/element_node.cpp
     src/dom/document_node.cpp
@@ -132,6 +135,20 @@ target_include_directories(aether_core
 target_compile_definitions(aether_core PRIVATE AETHER_EXPORTS)
 # Evidence collection only; no resolver reuse/fastpath. Production stays OFF.
 option(AETHER_EFFECT_CAPTURE "Capture experimental R0c preparation effects" OFF)
+# T1.2 (render propio): resuelve y valida en paralelo cada cuadro que entra al
+# rasterizador, sin cambiar lo que se pinta. Solo para pruebas.
+option(AETHER_RESOLVED_SHADOW "Resolve and validate every frame alongside the software rasterizer" OFF)
+if(AETHER_RESOLVED_SHADOW)
+    add_compile_definitions(AETHER_RESOLVED_SHADOW)
+endif()
+option(AETHER_RESOLVED_PLAN "Build the software rasterizer's paint plan from the resolved frame instead of the prepared events" OFF)
+if(AETHER_RESOLVED_PLAN)
+    add_compile_definitions(AETHER_RESOLVED_PLAN)
+endif()
+# Fase 6 (render propio): backend GPU con Direct3D 11, solo en Windows. Las
+# pruebas que no necesitan GPU se compilan siempre con las demás.
+option(AETHER_GPU_D3D11 "Build the own renderer's Direct3D 11 backend, self-test and demo (Windows)" OFF)
+include(src/rendering/gpu/gpu.cmake)
 if(AETHER_EFFECT_CAPTURE)
     target_compile_definitions(aether_core PRIVATE AETHER_EFFECT_CAPTURE=1)
 endif()
@@ -596,6 +613,394 @@ if(AETHERUI_BUILD_TESTS)
     target_compile_features(aether_gradient_cost_test PRIVATE cxx_std_20)
     set_target_properties(aether_gradient_cost_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.gradient-cost COMMAND aether_gradient_cost_test)
+    # T1.3: coste neutral del cuadro y tabla de factores de la CPU.
+    add_executable(aether_frame_cost_test tests/test_frame_cost.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_frame_cost_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_frame_cost_test PRIVATE cxx_std_20)
+    set_target_properties(aether_frame_cost_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.b2-frame-cost COMMAND aether_frame_cost_test)
+    # T1.2 paso 4: admision por capacidades del backend y motivo de cada rechazo.
+    add_executable(aether_backend_capabilities_test tests/test_backend_capabilities.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_backend_capabilities_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_backend_capabilities_test PRIVATE cxx_std_20)
+    set_target_properties(aether_backend_capabilities_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.b2-backend-capabilities COMMAND aether_backend_capabilities_test)
+
+    # T4.2: relleno de color con radios por esquina y elipticos; tramos y
+    # oraculo iguales, cobertura cerca de la verdadera y simetria exacta.
+    add_executable(aether_elliptic_fill_test tests/test_elliptic_fill.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_elliptic_fill_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_elliptic_fill_test PRIVATE cxx_std_20)
+    set_target_properties(aether_elliptic_fill_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.b2-elliptic-fill COMMAND aether_elliptic_fill_test)
+
+    # T4.4: estilos de borde punteado, doble, groove, ridge, inset y outset en
+    # lados rectos; tramos = oraculo = referencia aparte, y lo que se ve.
+    add_executable(aether_border_styles_test tests/test_border_styles.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_border_styles_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_border_styles_test PRIVATE cxx_std_20)
+    set_target_properties(aether_border_styles_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.b2-border-styles COMMAND aether_border_styles_test)
+
+    # T4.7: recortes redondeados anidados y bordes bajo un recorte redondeado;
+    # cobertura igual a las muestras del nucleo, sin fugas, tramos = oraculo.
+    add_executable(aether_nested_rounded_clip_test tests/test_nested_rounded_clip.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_nested_rounded_clip_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_nested_rounded_clip_test PRIVATE cxx_std_20)
+    set_target_properties(aether_nested_rounded_clip_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.nested-rounded-clip COMMAND aether_nested_rounded_clip_test)
+
+    # T4.2, octavo paso: lados discontinuos en bordes con radios por esquina y
+    # elipticos; longitud de arco, reparto, cobertura igual a las muestras del
+    # nucleo con una definicion escrita aparte, tramos = oraculo y cobro.
+    add_executable(aether_rounded_dash_test tests/test_rounded_dash.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_rounded_dash_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_rounded_dash_test PRIVATE cxx_std_20)
+    set_target_properties(aether_rounded_dash_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.rounded-dash COMMAND aether_rounded_dash_test)
+    add_executable(aether_rounded_dash_cuts_test tests/test_rounded_dash_cuts.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_rounded_dash_cuts_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_rounded_dash_cuts_test PRIVATE cxx_std_20)
+    set_target_properties(aether_rounded_dash_cuts_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.rounded-dash-cuts COMMAND aether_rounded_dash_cuts_test)
+
+    # T4.2, decimoquinto paso: bordes rectos con estilos fuera del interior de
+    # banda (straight_styled_sums): mismos bytes con el atajo y sin el, por
+    # tramos y por el oraculo; dot() = dot_terms.
+    add_executable(aether_straight_border_styles_test tests/test_straight_border_styles.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_straight_border_styles_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_definitions(aether_straight_border_styles_test PRIVATE AETHER_STRAIGHT_STYLE_COUNT)
+    target_compile_features(aether_straight_border_styles_test PRIVATE cxx_std_20)
+    set_target_properties(aether_straight_border_styles_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.straight-border-styles COMMAND aether_straight_border_styles_test)
+
+    # T4.2, decimosexto paso: bordes con radios con lados doble, groove o ridge
+    # con los contornos intermedios calculados una vez por pixel; mismos bytes
+    # con el atajo y sin el, y contornos iguales a inside_inset.
+    add_executable(aether_rounded_border_styles_test tests/test_rounded_border_styles.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_rounded_border_styles_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_definitions(aether_rounded_border_styles_test PRIVATE AETHER_ROUNDED_STYLE_COUNT)
+    target_compile_features(aether_rounded_border_styles_test PRIVATE cxx_std_20)
+    set_target_properties(aether_rounded_border_styles_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.rounded-border-styles COMMAND aether_rounded_border_styles_test)
+
+    # T4.2, decimoctavo paso: interior de banda doble, groove, ridge, inset u
+    # outset con la suma recordada por fila o columna; mismos bytes con el
+    # recuerdo y sin el.
+    add_executable(aether_layered_band_memo_test tests/test_layered_band_memo.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_layered_band_memo_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_definitions(aether_layered_band_memo_test PRIVATE AETHER_LAYERED_BAND_COUNT)
+    target_compile_features(aether_layered_band_memo_test PRIVATE cxx_std_20)
+    set_target_properties(aether_layered_band_memo_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.layered-band-memo COMMAND aether_layered_band_memo_test)
+
+    # T4.7, segundo paso: sombras rectangulares bajo recortes redondeados
+    # (uniformes, por esquina, elipticos y anidados): cobertura igual a la
+    # definicion por celdas escrita aparte, igual al recorte rectangular fuera
+    # de las esquinas, tramos = oraculo y cobro contado pixel a pixel.
+    add_executable(aether_shadow_rounded_clip_test tests/test_shadow_rounded_clip.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_shadow_rounded_clip_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_shadow_rounded_clip_test PRIVATE cxx_std_20)
+    # Cuenta las evaluaciones de Phi y de Psi de las sombras con radio (RS_COUNT):
+    # la prueba compara lo cobrado con lo hecho.
+    target_compile_definitions(aether_shadow_rounded_clip_test PRIVATE RS_COUNT)
+    set_target_properties(aether_shadow_rounded_clip_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.shadow-rounded-clip COMMAND aether_shadow_rounded_clip_test)
+
+    # T4.2, undecimo paso: sombras con radios repetidas en coordenadas locales.
+    # Mismos bytes con reutilizacion y sin ella, tramos = oraculo, evaluaciones
+    # hechas = cobradas, y tablas locales frente a absolutas.
+    add_executable(aether_shadow_repeated_test tests/test_shadow_repeated.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_shadow_repeated_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_shadow_repeated_test PRIVATE cxx_std_20)
+    target_compile_definitions(aether_shadow_repeated_test PRIVATE RS_COUNT)
+    set_target_properties(aether_shadow_repeated_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.shadow-repeated COMMAND aether_shadow_repeated_test)
+
+    # T4.2, decimoseptimo paso: sombras con radio sin calcular lo que da cero
+    # (tramo llano de las filas especiales y muescas sin parte en B). Mismas
+    # coberturas bit a bit con los atajos y sin ellos, y mismos bytes y trabajo
+    # al pintar por tramos y por el oraculo.
+    add_executable(aether_shadow_plain_rows_test tests/test_shadow_plain_rows.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_shadow_plain_rows_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_shadow_plain_rows_test PRIVATE cxx_std_20)
+    target_compile_definitions(aether_shadow_plain_rows_test PRIVATE RS_COUNT)
+    set_target_properties(aether_shadow_plain_rows_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.shadow-plain-rows COMMAND aether_shadow_plain_rows_test)
+
+    # T4.2, duodecimo paso: pixeles de degradado enteros dentro de una esquina curva.
+    add_executable(aether_gradient_whole_corners_test tests/test_gradient_whole_corners.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_gradient_whole_corners_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_gradient_whole_corners_test PRIVATE cxx_std_20)
+    target_compile_definitions(aether_gradient_whole_corners_test PRIVATE AETHER_GRADIENT_COUNT)
+    set_target_properties(aether_gradient_whole_corners_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.gradient-whole-corners COMMAND aether_gradient_whole_corners_test)
+
+    # T2.3: la tabla plana de mascaras del cuadro devuelve los mismos estados
+    # que el arbol al que sustituye (repetidas, limites, cancelacion).
+    add_executable(aether_mask_lookup_test tests/test_mask_lookup.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_mask_lookup_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_mask_lookup_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_mask_lookup_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    else()
+        target_compile_options(aether_mask_lookup_test PRIVATE /UNDEBUG)
+    endif()
+    set_target_properties(aether_mask_lookup_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.mask-lookup COMMAND aether_mask_lookup_test)
+
+    # T2.3: conjunto de punteros que conserva su tabla entre cuadros.
+    add_executable(aether_pointer_set_test tests/test_pointer_set.cpp)
+    target_compile_features(aether_pointer_set_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_pointer_set_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    else()
+        target_compile_options(aether_pointer_set_test PRIVATE /UNDEBUG)
+    endif()
+    set_target_properties(aether_pointer_set_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.pointer-set COMMAND aether_pointer_set_test)
+
+    # T1.6: desalojo por uso reciente en las caches del host de texto.
+    add_executable(aether_text_host_cache_test tests/test_text_host_cache.cpp
+        src/rendering/general/text_host.cpp
+        src/rendering/text/truetype_outline.cpp
+        src/rendering/text/truetype_cmap.cpp
+        src/rendering/text/truetype_raster.cpp
+        src/rendering/text/real_font_metrics.cpp)
+    target_include_directories(aether_text_host_cache_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_text_host_cache_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_text_host_cache_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    else()
+        target_compile_options(aether_text_host_cache_test PRIVATE /UNDEBUG)
+    endif()
+    set_target_properties(aether_text_host_cache_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.text-host-cache COMMAND aether_text_host_cache_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf")
+
+    # T3.2: metricas completas de la fuente (OS/2, post, hhea) y geometria de decoraciones.
+    add_executable(aether_font_tables_test tests/test_font_tables.cpp
+        src/rendering/text/real_font_metrics.cpp)
+    target_include_directories(aether_font_tables_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_font_tables_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_font_tables_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    else()
+        target_compile_options(aether_font_tables_test PRIVATE /UNDEBUG)
+    endif()
+    set_target_properties(aether_font_tables_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.font-tables COMMAND aether_font_tables_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts")
+
+    # T3.2 y T3.4 en el host de texto: altura x de OS/2, kerning GPOS y kern.
+    add_executable(aether_text_typography_test tests/test_text_typography.cpp
+        src/rendering/general/text_host.cpp
+        src/rendering/text/truetype_outline.cpp
+        src/rendering/text/truetype_cmap.cpp
+        src/rendering/text/truetype_raster.cpp
+        src/rendering/text/real_font_metrics.cpp)
+    target_include_directories(aether_text_typography_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_text_typography_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_text_typography_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    else()
+        target_compile_options(aether_text_typography_test PRIVATE /UNDEBUG)
+    endif()
+    set_target_properties(aether_text_typography_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.text-typography COMMAND aether_text_typography_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts")
+
+    # T7.2: algoritmo bidireccional de Unicode (UAX #9), conformidad con el subconjunto versionado de
+    # BidiTest.txt y BidiCharacterTest.txt (los ficheros completos con AETHER_UCD_DIR o un segundo argumento).
+    add_executable(aether_text_bidi_test tests/test_text_bidi.cpp)
+    target_compile_features(aether_text_bidi_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_text_bidi_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    else()
+        target_compile_options(aether_text_bidi_test PRIVATE /UNDEBUG)
+    endif()
+    set_target_properties(aether_text_bidi_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.text-bidi COMMAND aether_text_bidi_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/bidi")
+
+    # T7.1: modelado OpenType propio (GSUB, GPOS, kern, normalizacion, marcas sin GPOS), igual glifo a
+    # glifo al corpus de referencia de tests/fixtures/shaping (AETHER_SHAPING_CORPUS para uno mayor).
+    add_executable(aether_text_shaping_test tests/test_text_shaping.cpp)
+    target_compile_features(aether_text_shaping_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_text_shaping_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    else()
+        target_compile_options(aether_text_shaping_test PRIVATE /UNDEBUG)
+    endif()
+    set_target_properties(aether_text_shaping_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.text-shaping COMMAND aether_text_shaping_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/shaping"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts")
+
+    # T3.9: fuzzing del lector de fuentes (native/fuzz). Sin AETHER_LIBFUZZER
+    # cada objetivo es un ejecutable normal que repite las fuentes de prueba y
+    # sus mutaciones deterministas: la ejecucion corta de la bateria. Con clang y
+    # -DAETHER_LIBFUZZER=ON son objetivos libFuzzer para las ejecuciones largas
+    # (ver native/fuzz/README.md).
+    option(AETHER_LIBFUZZER "Compila native/fuzz como objetivos libFuzzer (clang)" OFF)
+    set(AETHER_FUZZ_MUTATIONS 150 CACHE STRING "Mutaciones por semilla en la ejecucion corta de native/fuzz")
+    foreach(fuzz_target font_load glyph_outline glyph_raster text_host text_shaping)
+        set(fuzz_sources fuzz/fuzz_${fuzz_target}.cpp
+            src/rendering/text/truetype_outline.cpp
+            src/rendering/text/truetype_cmap.cpp
+            src/rendering/text/truetype_raster.cpp
+            src/rendering/text/real_font_metrics.cpp)
+        if(fuzz_target STREQUAL "text_host")
+            list(APPEND fuzz_sources src/rendering/general/text_host.cpp)
+        endif()
+        add_executable(aether_fuzz_${fuzz_target} ${fuzz_sources})
+        target_include_directories(aether_fuzz_${fuzz_target} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/include")
+        target_compile_features(aether_fuzz_${fuzz_target} PRIVATE cxx_std_20)
+        set_target_properties(aether_fuzz_${fuzz_target} PROPERTIES CXX_EXTENSIONS OFF)
+        if(NOT MSVC)
+            target_compile_options(aether_fuzz_${fuzz_target} PRIVATE -Wall -Wextra -pedantic)
+        endif()
+        if(AETHER_LIBFUZZER)
+            target_compile_definitions(aether_fuzz_${fuzz_target} PRIVATE AETHER_LIBFUZZER)
+            target_compile_options(aether_fuzz_${fuzz_target} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
+            target_link_options(aether_fuzz_${fuzz_target} PRIVATE -fsanitize=fuzzer,address,undefined)
+        else()
+            add_test(NAME aether.fuzz-${fuzz_target} COMMAND aether_fuzz_${fuzz_target}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts" "--mutaciones=${AETHER_FUZZ_MUTATIONS}")
+        endif()
+    endforeach()
+
+    # Rasterizado de glifos con aristas activas: mismas mascaras que el nucleo anterior.
+    add_executable(aether_glyph_raster_exact_test tests/test_glyph_raster_exact.cpp
+        src/rendering/text/truetype_outline.cpp
+        src/rendering/text/truetype_cmap.cpp
+        src/rendering/text/truetype_raster.cpp)
+    target_include_directories(aether_glyph_raster_exact_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_glyph_raster_exact_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_glyph_raster_exact_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    else()
+        target_compile_options(aether_glyph_raster_exact_test PRIVATE /UNDEBUG)
+    endif()
+    set_target_properties(aether_glyph_raster_exact_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.glyph-raster-exact COMMAND aether_glyph_raster_exact_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf" --stride 61)
 
     # Ciclo 04 (§3.5): coste y píxeles del kernel para box-shadow (K1–K6).
     # Mismo patrón que el test de coste de gradiente: compila las fuentes
@@ -855,6 +1260,59 @@ if(AETHERUI_BUILD_TESTS)
     add_test(NAME aether.b0-opacity COMMAND aether_b0_opacity_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+
+    # Render propio (T2.1): pintar sobre una superficie usada da los mismos bytes
+    # que sobre una nueva, con capas de opacidad. Mismo enlace que b0-opacity.
+    add_executable(aether_software_clear_skip_test tests/test_software_clear_skip.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_software_clear_skip_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_software_clear_skip_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_software_clear_skip_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_software_clear_skip_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b2-clear-skip COMMAND aether_software_clear_skip_test)
+
+    # Render propio (T4.3, coste): la cache de integrales de borde de sombras
+    # entre cuadros da los mismos bytes que un FrameStore nuevo.
+    add_executable(aether_software_shadow_cache_test tests/test_software_shadow_cache.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_software_shadow_cache_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_software_shadow_cache_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_software_shadow_cache_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_software_shadow_cache_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b2-shadow-cache COMMAND aether_software_shadow_cache_test)
+
+    # Render propio (T2.2): la ruta general no vuelve a preparar una lista igual
+    # a la del cuadro anterior; bytes e informe iguales a un FrameStore nuevo.
+    add_executable(aether_general_prepared_cache_test tests/test_general_prepared_cache.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_general_prepared_cache_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_general_prepared_cache_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_general_prepared_cache_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_general_prepared_cache_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b2-prepared-cache COMMAND aether_general_prepared_cache_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf)
+    # Render propio, T3.5 y T3.6 (ABI 0.51): decoraciones de texto y font-style
+    # en la ruta general, contra el texto sin decorar y el oraculo.
+    add_executable(aether_general_text_decoration_test tests/test_general_text_decoration.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_general_text_decoration_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_general_text_decoration_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_general_text_decoration_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_general_text_decoration_test PRIVATE Threads::Threads)
+    add_test(NAME aether.text-decoration COMMAND aether_general_text_decoration_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf)
+    # Render propio, T2.5: repintado parcial por filas, contra el cuadro nuevo y el oraculo.
+    add_executable(aether_general_partial_damage_test tests/test_general_partial_damage.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_general_partial_damage_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_general_partial_damage_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_general_partial_damage_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_general_partial_damage_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b2-partial-damage COMMAND aether_general_partial_damage_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf)
 
     # Ciclo 09: box-shadow en B0. Copia verbatim del bloque b0-opacity
     # (ciclo 08): el test usa B0SourceSession + render_a8, que no se
@@ -2617,6 +3075,137 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         target_compile_options(aether_native_surface_test PRIVATE -Werror)
     endif()
     add_test(NAME aether.native-surface COMMAND aether_native_surface_test)
+    # Render propio, ruta general con texto: host de texto propio +
+    # aether_surface_render_with_text sobre la lista publica del motor.
+    add_executable(aether_native_surface_general_text_test tests/test_native_surface_general_text.c)
+    set_target_properties(aether_native_surface_general_text_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_link_libraries(aether_native_surface_general_text_test PRIVATE AetherUI::Core Threads::Threads)
+    if(NOT MSVC)
+        target_compile_options(aether_native_surface_general_text_test PRIVATE -Werror)
+    endif()
+    add_test(NAME aether.native-surface-general-text COMMAND aether_native_surface_general_text_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+    # Render propio (T1.4): la misma lista sin texto por las dos capturas,
+    # aether_surface_render y aether_surface_render_with_text.
+    add_executable(aether_native_surface_route_parity_test tests/test_native_surface_route_parity.c)
+    set_target_properties(aether_native_surface_route_parity_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_link_libraries(aether_native_surface_route_parity_test PRIVATE AetherUI::Core Threads::Threads)
+    if(NOT MSVC)
+        target_compile_options(aether_native_surface_route_parity_test PRIVATE -Werror)
+    endif()
+    add_test(NAME aether.native-surface-route-parity COMMAND aether_native_surface_route_parity_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+    # Render propio: el cuadro no depende de los pixeles que la superficie tenia
+    # antes (el nucleo no borra lo que un relleno opaco va a escribir entero).
+    add_executable(aether_native_surface_clear_skip_test tests/test_native_surface_clear_skip.c)
+    set_target_properties(aether_native_surface_clear_skip_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_link_libraries(aether_native_surface_clear_skip_test PRIVATE AetherUI::Core Threads::Threads)
+    if(NOT MSVC)
+        target_compile_options(aether_native_surface_clear_skip_test PRIVATE -Werror)
+    endif()
+    add_test(NAME aether.native-surface-clear-skip COMMAND aether_native_surface_clear_skip_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+    # Render propio: la cache de integrales de borde de sombras entre cuadros da
+    # en la misma superficie los mismos bytes que una superficie nueva y que el
+    # oraculo (roadmap T4.3, coste).
+    add_executable(aether_native_surface_shadow_cache_test tests/test_native_surface_shadow_cache.c)
+    set_target_properties(aether_native_surface_shadow_cache_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_link_libraries(aether_native_surface_shadow_cache_test PRIVATE AetherUI::Core Threads::Threads)
+    if(NOT MSVC)
+        target_compile_options(aether_native_surface_shadow_cache_test PRIVATE -Werror)
+    endif()
+    add_test(NAME aether.native-surface-shadow-cache COMMAND aether_native_surface_shadow_cache_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+    add_executable(aether_shadow_axis_cache_test tests/test_shadow_axis_cache.cpp)
+    target_include_directories(aether_shadow_axis_cache_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(aether_shadow_axis_cache_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    endif()
+    add_test(NAME aether.shadow-axis-cache COMMAND aether_shadow_axis_cache_test)
+    # Sombra de caja con radios (T4.2): cobro igual a lo evaluado, cache de filas
+    # sin efecto en los bits y error frente a una verdad independiente.
+    add_executable(aether_rounded_shadow_test tests/test_rounded_shadow.cpp)
+    target_include_directories(aether_rounded_shadow_test PRIVATE src)
+    target_compile_features(aether_rounded_shadow_test PRIVATE cxx_std_20)
+    if(NOT MSVC)
+        target_compile_options(aether_rounded_shadow_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    endif()
+    add_test(NAME aether.rounded-shadow COMMAND aether_rounded_shadow_test)
+    # Render propio: el rasterizado por tramos tiene que dar los mismos bytes que
+    # el oraculo pixel a pixel (roadmap T0.6). La variante larga solo corre con
+    # `ctest -C Nightly`.
+    add_executable(aether_native_surface_span_equivalence_test tests/test_native_surface_span_equivalence.c)
+    set_target_properties(aether_native_surface_span_equivalence_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_compile_definitions(aether_native_surface_span_equivalence_test PRIVATE EXPECTED_STRICT_SCENES=48)
+    target_link_libraries(aether_native_surface_span_equivalence_test PRIVATE AetherUI::Core Threads::Threads)
+    if(NOT MSVC)
+        target_compile_options(aether_native_surface_span_equivalence_test PRIVATE -Werror)
+    endif()
+    add_test(NAME aether.native-surface-span-equivalence COMMAND aether_native_surface_span_equivalence_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+    add_test(NAME aether.native-surface-span-equivalence-long CONFIGURATIONS Nightly COMMAND aether_native_surface_span_equivalence_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf" 2000 0x5eed1234)
+    # Benchmark del render propio por la ABI publica (roadmap T0.7). La prueba
+    # registrada es una pasada corta para que el benchmark no se rompa; las
+    # medidas se toman a mano con una build Release (ver native/bench/README.md).
+    add_executable(aether_native_surface_render_benchmark tests/benchmark_native_surface_render.c)
+    set_target_properties(aether_native_surface_render_benchmark PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_link_libraries(aether_native_surface_render_benchmark PRIVATE AetherUI::Core Threads::Threads)
+    add_test(NAME aether.native-surface-render-benchmark-smoke COMMAND aether_native_surface_render_benchmark
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf" --frames 2 --size 720p)
+    # Imagenes de referencia del render propio (roadmap T0.9): hashes en las
+    # cuatro escalas e imagenes sin comprimir a escala 1 en tests/golden/.
+    # Para regenerarlas tras revisar el cambio: ejecutar el binario con --update.
+    add_executable(aether_native_surface_golden_test tests/test_native_surface_golden.c)
+    set_target_properties(aether_native_surface_golden_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_link_libraries(aether_native_surface_golden_test PRIVATE AetherUI::Core Threads::Threads)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/native-surface-golden")
+    add_test(NAME aether.native-surface-golden COMMAND aether_native_surface_golden_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden" "${CMAKE_CURRENT_BINARY_DIR}/native-surface-golden")
+    add_executable(aether_golden_diff tests/aether_golden_diff.c)
+    set_target_properties(aether_golden_diff PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    # Almacen de cuadros (native_frame): transacciones, hilo propietario y,
+    # desde T2.1, reutilizacion de los pixeles de un cuadro reemplazado.
+    add_executable(aether_native_frame_test tests/test_native_frame.cpp src/rendering/native_frame.cpp)
+    target_include_directories(aether_native_frame_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(aether_native_frame_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    endif()
+    find_package(Threads REQUIRED)
+    target_link_libraries(aether_native_frame_test PRIVATE Threads::Threads)
+    add_test(NAME aether.native-frame COMMAND aether_native_frame_test)
+
+    # T1.1: cuadro resuelto (representacion intermedia comun a los backends).
+    # Solo cabeceras: no enlaza el nucleo ni ningun backend.
+    add_executable(aether_resolved_frame_test tests/test_resolved_frame.cpp)
+    target_include_directories(aether_resolved_frame_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(aether_resolved_frame_test PRIVATE -Wall -Wextra -pedantic -Werror)
+    endif()
+    add_test(NAME aether.resolved-frame COMMAND aether_resolved_frame_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/resolved-frame-v1.txt")
+
+    # T1.2, paso 1: resolvedor. Prepara un cuadro a mano y lo resuelve; no
+    # enlaza el rasterizador.
+    add_executable(aether_resolve_test tests/test_resolve.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_resolve_test PRIVATE src
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_resolve_test PRIVATE cxx_std_20)
+    set_target_properties(aether_resolve_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.resolve COMMAND aether_resolve_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/resolve-v1.txt")
 endif()
 # $<TARGET_OBJECTS:...> does not propagate object-library link requirements.
 get_property(surface_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
@@ -2826,7 +3415,8 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
     add_executable(aether_b0_source_test tests/test_b0_source.c)
     set_target_properties(aether_b0_source_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
     target_link_libraries(aether_b0_source_test PRIVATE AetherUI::Core Threads::Threads)
-    target_compile_options(aether_b0_source_test PRIVATE -Wall -Wextra -Werror -pedantic)
+    # -UNDEBUG: la prueba comprueba con assert() y debe hacerlo tambien en Release.
+    target_compile_options(aether_b0_source_test PRIVATE -Wall -Wextra -Werror -pedantic -UNDEBUG)
     add_test(NAME aether.b0-source COMMAND aether_b0_source_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/b0/b0_source_stylesheet_controls.html"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"

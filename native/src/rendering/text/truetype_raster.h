@@ -3,6 +3,18 @@
 #include "glyph_mask_a8.h"
 namespace aether::rendering::text::truetype {
 inline constexpr std::uint32_t q1_unhinted=1;
+// Cursiva sintetica (T3.6): bit que se suma a q1_unhinted cuando la familia no
+// trae cara cursiva ni oblicua. Inclina el contorno x' = x + y*tan(14 grados),
+// en unidades de diseno con Y hacia arriba, antes de escalar. Es el angulo por
+// defecto de CSS (oblique 14deg) y el mismo sesgo de 1/4 que usa Skia. La
+// transformacion es afin, asi que las cuadraticas siguen siendo exactas.
+inline constexpr std::uint32_t q1_synthetic_oblique=0x100;
+inline constexpr double synthetic_oblique_skew=0.24932800284318069; // tan(14 grados)
+// Negrita sintetica (T3.6): bit que pide al host de texto de la ruta general
+// engrosar la mascara despues de rasterizar. El nucleo no lo lee: rasteriza el
+// contorno igual y la mascara lleva el bit para que su clave de cache sea otra.
+inline constexpr std::uint32_t q1_synthetic_bold=0x200;
+inline constexpr bool admitted_raster_flags(std::uint32_t f) noexcept {return (f&~(q1_synthetic_oblique|q1_synthetic_bold))==q1_unhinted;}
 inline constexpr std::uint64_t max_raster_work=50000000;
 enum class RasterError { invalid_input, unsupported, numeric_failure, budget_exceeded, out_of_memory, cancelled };
 // split_segments counts retained nonhorizontal pieces (the scan cost S).

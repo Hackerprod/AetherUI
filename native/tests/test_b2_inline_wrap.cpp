@@ -46,7 +46,12 @@ int main(int argc,char**argv){assert(argc==3);regular=read(argv[1]);bold=read(ar
  // advance(x)=1212, advance(SP)=651, font size=16, hence W=24.0234375.
  // Binary-exact W and W-1/1024 distinguish equality from just-below threshold.
  assert(marker_y(render(doc("<p>x x</p>"+std::string(marker),"body{width:24.0234375px}")))==24);
- assert(marker_y(render(doc("<p>x x</p>"+std::string(marker),"body{width:24.0224609375px}")))==48);
+ // LAYOUT-FIT-EPS (cc85c9a): the engine's soft-wrap fit now carries Chrome's
+ // LayoutUnit slack, so a line that overflows by less than 1/64px still fits.
+ // W-1/1024 and W-1/128 fit; W-1/64 is the first width that wraps.
+ assert(marker_y(render(doc("<p>x x</p>"+std::string(marker),"body{width:24.0224609375px}")))==24);
+ assert(marker_y(render(doc("<p>x x</p>"+std::string(marker),"body{width:24.015625px}")))==24);
+ assert(marker_y(render(doc("<p>x x</p>"+std::string(marker),"body{width:24.0078125px}")))==48);
  render(doc("<p><span style='white-space:normal'>same mode</span></p>"));
  height("¿Qu<span>é&nbsp;tal?</span>",24,"normal",1); // overwide indivisible NBSP word
  // hmtx widths [1087,1612,1298,1260,651,803,1255,569,1087],

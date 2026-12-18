@@ -1599,6 +1599,8 @@ AETHER_API aether_status_t aether_display_list_get_command(
             out_cmd->data.draw_text.color = src.data.draw_text.color;
             out_cmd->data.draw_text.wrap = src.data.draw_text.wrap;
             out_cmd->data.draw_text.letter_spacing = src.data.draw_text.letter_spacing;
+            out_cmd->data.draw_text.font_style = src.data.draw_text.font_style; // ABI 0.51
+            out_cmd->data.draw_text.decoration = src.data.draw_text.decoration; // ABI 0.51
             break;
         case AETHER_PAINT_DRAW_TEXT_GRADIENT:
             out_cmd->data.draw_text_gradient.text = checked_strdup(src.data.draw_text_gradient.text);
@@ -1611,6 +1613,8 @@ AETHER_API aether_status_t aether_display_list_get_command(
             out_cmd->data.draw_text_gradient.gradient = copy_gradient(src.data.draw_text_gradient.gradient);
             out_cmd->data.draw_text_gradient.opacity = src.data.draw_text_gradient.opacity;
             out_cmd->data.draw_text_gradient.letter_spacing = src.data.draw_text_gradient.letter_spacing;
+            out_cmd->data.draw_text_gradient.font_style = src.data.draw_text_gradient.font_style; // ABI 0.51
+            out_cmd->data.draw_text_gradient.decoration = src.data.draw_text_gradient.decoration; // ABI 0.51
             break;
         case AETHER_PAINT_DRAW_TEXT_SHADOW:
             out_cmd->data.draw_text_shadow.text = checked_strdup(src.data.draw_text_shadow.text);
@@ -1623,6 +1627,8 @@ AETHER_API aether_status_t aether_display_list_get_command(
             out_cmd->data.draw_text_shadow.shadow = src.data.draw_text_shadow.shadow;
             out_cmd->data.draw_text_shadow.wrap = src.data.draw_text_shadow.wrap;
             out_cmd->data.draw_text_shadow.letter_spacing = src.data.draw_text_shadow.letter_spacing;
+            out_cmd->data.draw_text_shadow.font_style = src.data.draw_text_shadow.font_style; // ABI 0.51
+            out_cmd->data.draw_text_shadow.decoration = src.data.draw_text_shadow.decoration; // ABI 0.51
             break;
         case AETHER_PAINT_PUSH_CLIP:
             out_cmd->data.push_clip = src.data.push_clip;
