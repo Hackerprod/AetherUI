@@ -42,6 +42,8 @@ struct PlanLookup {
  bool auto_zwnj{true}, auto_zwj{true}, random{}, per_syllable{};
 };
 
+enum class ShaperKind : std::uint8_t { standard, arabic, hebrew, thai };
+
 struct ShapePlan {
  bool rtl{};                   // direccion pedida (la del plan)
  std::uint8_t script_direction{1}; // direccion horizontal propia de la escritura: 0 ambas, 1 LTR, 2 RTL
@@ -51,6 +53,13 @@ struct ShapePlan {
  bool has_frac{}, requested_kerning{}, fallback_glyph_classes{}, apply_gpos{}, apply_kern{};
  bool zero_marks{}, has_gpos_mark{}, adjust_mark_positioning_when_zeroing{}, fallback_mark_positioning{};
  std::uint32_t chosen_script[2]{};
+ // Modelador propio de la escritura (T7.3): arabe y siriaco (union y marcas), hebreo
+ // (presentaciones y orden de puntos), tailandes y lao (SARA AM); el resto usa el general.
+ ShaperKind shaper{ShaperKind::standard};
+ std::uint32_t arabic_masks[8]{}; // isol fina fin2 fin3 medi med2 init y ninguna (0)
+ bool arabic_fallback{};         // el arabe necesitaria las formas de presentacion (no implementado)
+ bool has_stch{};                // la fuente estira la marca de abreviatura del siriaco ('stch')
+ std::size_t stch_lookup_end{SIZE_MAX}; // tras ese numero de lookups GSUB se marcan las piezas de 'stch'
 };
 
 namespace plan_detail {
@@ -89,6 +98,23 @@ inline std::uint8_t script_direction_of(std::uint32_t tag) noexcept {
  return 1;
 }
 
+// Funciones de union del arabe en el orden de la especificacion, que es tambien el de las
+// acciones de la maquina de union (isol fina fin2 fin3 medi med2 init).
+inline constexpr std::uint32_t arabic_feature_tags[7] = {
+ make_tag('i', 's', 'o', 'l'), make_tag('f', 'i', 'n', 'a'), make_tag('f', 'i', 'n', '2'), make_tag('f', 'i', 'n', '3'),
+ make_tag('m', 'e', 'd', 'i'), make_tag('m', 'e', 'd', '2'), make_tag('i', 'n', 'i', 't')};
+
+// Modelador de una escritura, por su etiqueta OpenType y la escritura que se eligio en GSUB.
+// El siriaco solo usa el del arabe si la fuente lo nombra (no con DFLT).
+inline ShaperKind shaper_for(std::uint32_t script, std::uint32_t gsub_script) noexcept {
+ if (script == make_tag('a', 'r', 'a', 'b')) return ShaperKind::arabic;
+ if (script == make_tag('s', 'y', 'r', 'c'))
+  return gsub_script != make_tag('D', 'F', 'L', 'T') ? ShaperKind::arabic : ShaperKind::standard;
+ if (script == make_tag('t', 'h', 'a', 'i') || script == make_tag('l', 'a', 'o', ' ')) return ShaperKind::thai;
+ if (script == make_tag('h', 'e', 'b', 'r')) return ShaperKind::hebrew;
+ return ShaperKind::standard;
+}
+
 } // namespace plan_detail
 
 // Plan para una escritura (`script_tags` en orden de preferencia, p. ej. {'latn'}) e idioma
@@ -100,16 +126,40 @@ inline ShapePlan make_plan(const LayoutTables& tables, std::span<const std::uint
  ShapePlan plan;
  plan.rtl = rtl;
  plan.script_direction = script_tags.empty() ? std::uint8_t(1) : script_direction_of(script_tags[0]);
+ const std::uint32_t script = script_tags.empty() ? 0u : script_tags[0];
+
+ // Sistema de idioma de cada tabla: hace falta antes de las funciones para elegir el
+ // modelador y para las preguntas de este sobre la fuente.
+ View langsys[2];
+ unsigned required_index[2] = {no_feature, no_feature};
+ std::uint32_t required_tag[2] = {0, 0};
+ unsigned required_stage[2] = {0, 0};
+ for (int t = 0; t < 2; ++t) {
+  const View table = tables.table(t);
+  const LangSysChoice choice = choose_langsys(table, script_tags, language_tags);
+  langsys[t] = choice.langsys;
+  plan.chosen_script[t] = choice.chosen_script;
+  required_index[t] = required_feature(langsys[t]);
+  if (required_index[t] != no_feature) required_tag[t] = feature_tag(table, required_index[t]);
+ }
+ auto has_feature = [&](std::uint32_t tag) {
+  unsigned f;
+  for (int t = 0; t < 2; ++t) if (langsys_feature(tables.table(t), langsys[t], tag, f)) return true;
+  return false;
+ };
+ plan.shaper = shaper_for(script, plan.chosen_script[0]);
 
  std::vector<FeatureInfo> infos;
+ bool simple = true;
  unsigned current_stage[2] = {0, 0};
  auto add = [&](std::uint32_t tag, unsigned flags, unsigned value) {
   infos.push_back({tag, value, flags, (flags & f_global) ? value : 0u, {current_stage[0], current_stage[1]}});
  };
  auto enable = [&](std::uint32_t tag, unsigned flags = 0, unsigned value = 1) { add(tag, flags | f_global, value); };
+ auto gsub_pause = [&] { current_stage[0]++; };
 
  enable(make_tag('r', 'v', 'r', 'n'));
- current_stage[0]++; // pausa de GSUB
+ gsub_pause();
  if (!rtl) {
   enable(make_tag('l', 't', 'r', 'a'));
   enable(make_tag('l', 't', 'r', 'm'));
@@ -123,6 +173,28 @@ inline ShapePlan make_plan(const LayoutTables& tables, std::span<const std::uint
  enable(make_tag('r', 'a', 'n', 'd'), f_random, 255);
  enable(make_tag('H', 'a', 'r', 'f'));
  enable(make_tag('H', 'A', 'R', 'F'));
+ if (plan.shaper == ShaperKind::arabic) {
+  // Orden de la especificacion arabe, con pausas entre casi todas las funciones.
+  simple = false;
+  enable(make_tag('s', 't', 'c', 'h'));
+  gsub_pause();
+  enable(make_tag('c', 'c', 'm', 'p'), f_manual_zwj);
+  enable(make_tag('l', 'o', 'c', 'l'), f_manual_zwj);
+  gsub_pause();
+  for (const std::uint32_t tag : arabic_feature_tags) {
+   const bool syriac = (tag & 0xFF) == '2' || (tag & 0xFF) == '3';
+   add(tag, f_manual_zwj | (script == make_tag('a', 'r', 'a', 'b') && !syriac ? f_has_fallback : 0u), 1);
+   gsub_pause();
+  }
+  gsub_pause();
+  enable(make_tag('r', 'l', 'i', 'g'), f_manual_zwj | f_has_fallback);
+  if (script == make_tag('a', 'r', 'a', 'b')) gsub_pause();
+  enable(make_tag('c', 'a', 'l', 't'), f_manual_zwj);
+  if (!has_feature(make_tag('r', 'c', 'l', 't'))) gsub_pause();
+  enable(make_tag('l', 'i', 'g', 'a'), f_manual_zwj);
+  enable(make_tag('c', 'l', 'i', 'g'), f_manual_zwj);
+  enable(make_tag('m', 's', 'e', 't'), f_manual_zwj);
+ }
  enable(make_tag('B', 'u', 'z', 'z'));
  enable(make_tag('B', 'U', 'Z', 'Z'));
  add(make_tag('a', 'b', 'v', 'm'), f_global, 1);
@@ -140,22 +212,33 @@ inline ShapePlan make_plan(const LayoutTables& tables, std::span<const std::uint
  add(make_tag('l', 'i', 'g', 'a'), f_global, 1);
  add(make_tag('r', 'c', 'l', 't'), f_global, 1);
 
- // Mapa simple: sin ordenar, solo se unen duplicados contiguos (no hay ninguno).
+ // Con un modelador que anade funciones, se ordenan por etiqueta (estable) y se unen las
+ // repetidas: la etapa es la menor y las banderas son las de la primera, mas global y
+ // reserva de cualquiera.
+ if (!infos.empty()) {
+  if (!simple)
+   std::stable_sort(infos.begin(), infos.end(), [](const FeatureInfo& a, const FeatureInfo& b) { return a.tag < b.tag; });
+  std::size_t j = 0;
+  for (std::size_t i = 1; i < infos.size(); ++i) {
+   if (infos[i].tag != infos[j].tag) { infos[++j] = infos[i]; continue; }
+   FeatureInfo& f = infos[j];
+   if (infos[i].flags & f_global) {
+    f.flags |= f_global;
+    f.max_value = infos[i].max_value;
+    f.default_value = infos[i].default_value;
+   } else {
+    f.flags &= ~unsigned(f_global);
+    f.max_value = std::max(f.max_value, infos[i].max_value);
+   }
+   f.flags |= infos[i].flags & f_has_fallback;
+   f.stage[0] = std::min(f.stage[0], infos[i].stage[0]);
+   f.stage[1] = std::min(f.stage[1], infos[i].stage[1]);
+  }
+  infos.resize(j + 1);
+ }
+
  const std::uint32_t global_bit_shift = 31, global_bit_mask = 1u << 31;
  plan.global_mask = global_bit_mask;
-
- View langsys[2];
- unsigned required_index[2] = {no_feature, no_feature};
- std::uint32_t required_tag[2] = {0, 0};
- unsigned required_stage[2] = {0, 0};
- for (int t = 0; t < 2; ++t) {
-  const View table = tables.table(t);
-  const LangSysChoice choice = choose_langsys(table, script_tags, language_tags);
-  langsys[t] = choice.langsys;
-  plan.chosen_script[t] = choice.chosen_script;
-  required_index[t] = required_feature(langsys[t]);
-  if (required_index[t] != no_feature) required_tag[t] = feature_tag(table, required_index[t]);
- }
 
  std::vector<FeatureMap> features;
  unsigned next_bit = 4;
@@ -195,6 +278,10 @@ inline ShapePlan make_plan(const LayoutTables& tables, std::span<const std::uint
  current_stage[0]++; // pausas finales
  current_stage[1]++;
 
+ unsigned stch_stage = UINT_MAX;
+ for (const FeatureMap& f : features)
+  if (f.tag == make_tag('s', 't', 'c', 'h') && plan.shaper == ShaperKind::arabic) stch_stage = f.stage[0];
+
  std::vector<unsigned> indices;
  for (int t = 0; t < 2; ++t) {
   const View table = tables.table(t);
@@ -226,6 +313,7 @@ inline ShapePlan make_plan(const LayoutTables& tables, std::span<const std::uint
     lookups.resize(j + 1);
    }
    last = lookups.size();
+   if (t == 0 && stage == stch_stage) plan.stch_lookup_end = last;
   }
  }
 
@@ -244,13 +332,29 @@ inline ShapePlan make_plan(const LayoutTables& tables, std::span<const std::uint
  plan.requested_kerning = plan.kern_mask != 0;
  const bool has_gpos_kern = kern && kern->index[1] != no_feature;
  plan.fallback_glyph_classes = !tables.has_glyph_classes();
- plan.apply_gpos = tables.has_gpos();
+ // El hebreo solo usa GPOS si la fuente tiene la escritura 'hebr' en esa tabla; el tailandes
+ // no tiene posicionamiento de reserva (ni tabla kern ni marcas por clase).
+ const bool disable_gpos = plan.shaper == ShaperKind::hebrew && plan.chosen_script[1] != make_tag('h', 'e', 'b', 'r');
+ const bool fallback_position = plan.shaper != ShaperKind::thai;
+ plan.apply_gpos = !disable_gpos && tables.has_gpos();
  if (!has_gpos_kern || !plan.apply_gpos)
-  if (tables.has_kerning()) plan.apply_kern = true;
+  if (tables.has_kerning()) plan.apply_kern = fallback_position;
  plan.zero_marks = !plan.apply_kern || !tables.has_machine_kerning();
  plan.has_gpos_mark = one_mask(make_tag('m', 'a', 'r', 'k')) != 0;
  plan.adjust_mark_positioning_when_zeroing = !plan.apply_gpos && (!plan.apply_kern || !tables.has_cross_kerning());
- plan.fallback_mark_positioning = plan.adjust_mark_positioning_when_zeroing;
+ plan.fallback_mark_positioning = plan.adjust_mark_positioning_when_zeroing && fallback_position;
+ plan.has_stch = plan.shaper == ShaperKind::arabic && one_mask(make_tag('s', 't', 'c', 'h')) != 0;
+ if (!plan.has_stch) plan.stch_lookup_end = SIZE_MAX;
+ if (plan.shaper == ShaperKind::arabic) {
+  bool fallback = script == make_tag('a', 'r', 'a', 'b');
+  for (int a = 0; a < 7; ++a) {
+   const FeatureMap* f = find(arabic_feature_tags[a]);
+   plan.arabic_masks[a] = f ? f->one_mask : 0u;
+   const bool syriac = a == 2 || a == 3 || a == 5;
+   if (!syriac && (!f || f->index[0] != no_feature || f->index[1] != no_feature)) fallback = false;
+  }
+  plan.arabic_fallback = fallback;
+ }
  return plan;
 }
 
@@ -487,6 +591,82 @@ inline void decompose_multi_char_cluster(Context& c, unsigned end, bool short_ci
  while (b.idx < end && b.successful) decompose_current_character(c, short_circuit);
 }
 
+// Composicion del hebreo: si la normal no compone y la fuente no coloca marcas con GPOS,
+// usa las formas de presentacion que la normalizacion excluye (fuentes antiguas).
+inline bool compose_hebrew(bool has_gpos_mark, std::uint32_t a, std::uint32_t b, std::uint32_t& ab) noexcept {
+ if (compose(a, b, ab)) return true;
+ if (has_gpos_mark) return false;
+ static constexpr std::uint16_t dagesh_forms[0x05EA - 0x05D0 + 1] = {
+  0xFB30, 0xFB31, 0xFB32, 0xFB33, 0xFB34, 0xFB35, 0xFB36, 0x0000, 0xFB38, 0xFB39, 0xFB3A, 0xFB3B, 0xFB3C, 0x0000,
+  0xFB3E, 0x0000, 0xFB40, 0xFB41, 0x0000, 0xFB43, 0xFB44, 0x0000, 0xFB46, 0xFB47, 0xFB48, 0xFB49, 0xFB4A};
+ std::uint32_t r = 0;
+ switch (b) {
+  case 0x05B4: if (a == 0x05D9) r = 0xFB1D; break;                                       // hiriq
+  case 0x05B7: r = a == 0x05F2 ? 0xFB1F : a == 0x05D0 ? 0xFB2E : 0; break;              // patah
+  case 0x05B8: if (a == 0x05D0) r = 0xFB2F; break;                                       // qamats
+  case 0x05B9: if (a == 0x05D5) r = 0xFB4B; break;                                       // holam
+  case 0x05BC:                                                                           // dagesh
+   if (a >= 0x05D0 && a <= 0x05EA) r = dagesh_forms[a - 0x05D0];
+   else if (a == 0xFB2A) r = 0xFB2C;
+   else if (a == 0xFB2B) r = 0xFB2D;
+   break;
+  case 0x05BF: r = a == 0x05D1 ? 0xFB4C : a == 0x05DB ? 0xFB4D : a == 0x05E4 ? 0xFB4E : 0; break; // rafe
+  case 0x05C1: r = a == 0x05E9 ? 0xFB2A : a == 0xFB49 ? 0xFB2C : 0; break;              // punto de shin
+  case 0x05C2: r = a == 0x05E9 ? 0xFB2B : a == 0xFB49 ? 0xFB2D : 0; break;              // punto de sin
+  default: break;
+ }
+ if (!r) return false;
+ ab = r;
+ return true;
+}
+
+inline bool compose_for(const Context& c, std::uint32_t a, std::uint32_t b, std::uint32_t& ab) noexcept {
+ if (c.plan.shaper == ShaperKind::hebrew) return compose_hebrew(c.plan.has_gpos_mark, a, b, ab);
+ return compose(a, b, ab);
+}
+
+// Hebreo: patah o qamats seguido de sheva o hiriq y de meteg o una marca inferior; el
+// segundo par se intercambia para que el meteg quede junto a la vocal.
+inline void reorder_marks_hebrew(Buffer& b, unsigned start, unsigned end) {
+ for (unsigned i = start + 2; i < end; ++i) {
+  const unsigned c0 = modified_cc(b.info[i - 2]), c1 = modified_cc(b.info[i - 1]), c2 = modified_cc(b.info[i]);
+  if ((c0 == 20 || c0 == 21) && (c1 == 22 || c1 == 23) && (c2 == 25 || c2 == 220)) {
+   b.merge_clusters(i - 1, i + 1);
+   std::swap(b.info[i - 1], b.info[i]);
+   break;
+  }
+ }
+}
+
+// Arabe: las marcas modificadoras (hamza arriba o abajo y otras) pasan delante de las demas
+// de su misma clase (220 o 230), y las adelantadas se renumeran a 25 o 26 para que la
+// secuencia siga ordenada.
+inline bool is_arabic_modifier_mark(std::uint32_t u) noexcept {
+ switch (u) {
+  case 0x0654: case 0x0655: case 0x0658: case 0x06DC: case 0x06E3: case 0x06E7: case 0x06E8: case 0x08CA:
+  case 0x08CB: case 0x08CD: case 0x08CE: case 0x08CF: case 0x08D3: case 0x08F3: return true;
+  default: return false;
+ }
+}
+
+inline void reorder_marks_arabic(Buffer& b, unsigned start, unsigned end) {
+ unsigned i = start;
+ for (unsigned cc = 220; cc <= 230; cc += 10) {
+  while (i < end && modified_cc(b.info[i]) < cc) i++;
+  if (i == end) break;
+  if (modified_cc(b.info[i]) > cc) continue;
+  unsigned j = i;
+  while (j < end && modified_cc(b.info[j]) == cc && is_arabic_modifier_mark(b.info[j].codepoint)) j++;
+  if (i == j) continue;
+  b.merge_clusters(start, j);
+  std::rotate(b.info.begin() + std::ptrdiff_t(start), b.info.begin() + std::ptrdiff_t(i), b.info.begin() + std::ptrdiff_t(j));
+  const unsigned new_start = start + j - i;
+  const unsigned new_cc = cc == 220 ? 25u : 26u;
+  for (; start < new_start; ++start) set_modified_cc(b.info[start], new_cc);
+  i = j;
+ }
+}
+
 inline void normalize(Context& c) {
  Buffer& b = c.buffer;
  if (!b.len) return;
@@ -528,6 +708,8 @@ inline void normalize(Context& c) {
     if (modified_cc(b.info[end]) == 0) break;
    if (end - i > 32) { i = end; continue; }
    b.sort_by_combining_class(i, end);
+   if (c.plan.shaper == ShaperKind::arabic) reorder_marks_arabic(b, i, end);
+   else if (c.plan.shaper == ShaperKind::hebrew) reorder_marks_hebrew(b, i, end);
    i = end;
   }
  }
@@ -547,7 +729,7 @@ inline void normalize(Context& c) {
    std::uint32_t composed, glyph;
    if (is_unicode_mark(b.cur())) {
     if ((starter == b.out_len - 1 || modified_cc(b.prev()) < modified_cc(b.cur())) &&
-        compose(b.out[starter].codepoint, b.cur().codepoint, composed) && c.nominal(composed, glyph)) {
+        compose_for(c, b.out[starter].codepoint, b.cur().codepoint, composed) && c.nominal(composed, glyph)) {
      if (!b.next_glyph()) break;
      b.merge_out_clusters(starter, b.out_len);
      b.out_len--;
@@ -583,6 +765,197 @@ inline void setup_masks_fraction(Context& c) {
  }
 }
 
+inline std::int32_t clamp32(std::int64_t v) noexcept {
+ return std::int32_t(std::clamp<std::int64_t>(v, INT32_MIN, INT32_MAX));
+}
+inline std::int32_t sat_add(std::int32_t a, std::int32_t b) noexcept { return clamp32(std::int64_t(a) + b); }
+inline std::int32_t sat_sub(std::int32_t a, std::int32_t b) noexcept { return clamp32(std::int64_t(a) - b); }
+
+// Formas de union del arabe y el siriaco: una maquina de estados sobre el tipo de union de
+// cada caracter decide su forma (aislada, final, media, inicial y las del siriaco) y le pone
+// la mascara de esa funcion. Los transparentes (marcas) no cuentan.
+inline unsigned arabic_joining_type(const GlyphInfo& info) noexcept {
+ const unsigned j = joining_entry_of(info.codepoint);
+ if (j != 7) return j;
+ const unsigned gc = gc_of(info);
+ return gc == gc_Mn || gc == gc_Me || gc == gc_Cf ? 6u : 0u;
+}
+
+inline void setup_masks_arabic(Context& c) {
+ enum : std::uint8_t { ISOL, FINA, FIN2, FIN3, MEDI, MED2, INIT, NONE };
+ struct Entry { std::uint8_t prev_action, curr_action, next_state; };
+ static constexpr Entry table[7][6] = {
+  {{NONE, NONE, 0}, {NONE, ISOL, 2}, {NONE, ISOL, 1}, {NONE, ISOL, 2}, {NONE, ISOL, 1}, {NONE, ISOL, 6}},
+  {{NONE, NONE, 0}, {NONE, ISOL, 2}, {NONE, ISOL, 1}, {NONE, ISOL, 2}, {NONE, FIN2, 5}, {NONE, ISOL, 6}},
+  {{NONE, NONE, 0}, {NONE, ISOL, 2}, {INIT, FINA, 1}, {INIT, FINA, 3}, {INIT, FINA, 4}, {INIT, FINA, 6}},
+  {{NONE, NONE, 0}, {NONE, ISOL, 2}, {MEDI, FINA, 1}, {MEDI, FINA, 3}, {MEDI, FINA, 4}, {MEDI, FINA, 6}},
+  {{NONE, NONE, 0}, {NONE, ISOL, 2}, {MED2, ISOL, 1}, {MED2, ISOL, 2}, {MED2, FIN2, 5}, {MED2, ISOL, 6}},
+  {{NONE, NONE, 0}, {NONE, ISOL, 2}, {ISOL, ISOL, 1}, {ISOL, ISOL, 2}, {ISOL, FIN2, 5}, {ISOL, ISOL, 6}},
+  {{NONE, NONE, 0}, {NONE, ISOL, 2}, {NONE, ISOL, 1}, {NONE, ISOL, 2}, {NONE, FIN3, 5}, {NONE, ISOL, 6}}};
+ Buffer& b = c.buffer;
+ std::vector<std::uint8_t> action(b.len, NONE);
+ unsigned prev = UINT_MAX, state = 0;
+ for (unsigned i = 0; i < b.len; ++i) {
+  const unsigned type = arabic_joining_type(b.info[i]);
+  if (type == 6) continue;
+  const Entry& e = table[state][type];
+  if (e.prev_action != NONE && prev != UINT_MAX) action[prev] = e.prev_action;
+  action[i] = e.curr_action;
+  prev = i;
+  state = e.next_state;
+ }
+ for (unsigned i = 0; i < b.len; ++i) {
+  b.info[i].shaper_action = action[i];
+  if (action[i] != NONE) b.info[i].mask |= c.plan.arabic_masks[action[i]];
+ }
+}
+
+// Acciones de estiramiento ('stch'): piezas fijas y piezas que se repiten.
+inline constexpr std::uint8_t stch_fixed = 8, stch_repeating = 9;
+
+// Tras la etapa de 'stch': las piezas en que se multiplico un glifo son fijas (componente par)
+// o repetibles (impar).
+inline void record_stch(Context& c) {
+ Buffer& b = c.buffer;
+ for (unsigned i = 0; i < b.len; ++i)
+  if (multiplied(b.info[i])) {
+   b.info[i].shaper_action = lig_comp(b.info[i]) % 2 ? stch_repeating : stch_fixed;
+   b.flags.arabic_stch = true;
+  }
+}
+
+// Estira las piezas de 'stch' hasta cubrir la palabra que las precede (en orden logico):
+// repite las piezas repetibles y reparte lo que sobra solapandolas un poco.
+inline void apply_stch(Context& c) {
+ Buffer& b = c.buffer;
+ if (!b.flags.arabic_stch) return;
+ const bool rtl = c.rtl;
+ if (!rtl) b.reverse();
+ auto is_stch = [](const GlyphInfo& g) { return g.shaper_action == stch_fixed || g.shaper_action == stch_repeating; };
+ auto is_word = [](unsigned gc) {
+  switch (gc) {
+   case gc_Cn: case gc_Co: case gc_Lm: case gc_Lo: case gc_Mc: case gc_Me: case gc_Mn: case gc_Nd: case gc_Nl:
+   case gc_No: case gc_Sc: case gc_Sk: case gc_Sm: case gc_So: return true;
+   default: return false;
+  }
+ };
+ constexpr unsigned stch_max_glyphs = 256;
+ std::vector<std::int32_t> advance(b.len);
+ std::vector<GlyphInfo> out_info;
+ std::vector<GlyphPosition> out_pos;
+ out_info.reserve(b.len);
+ out_pos.reserve(b.len);
+ for (unsigned i = b.len; i; i--) {
+  if (!is_stch(b.info[i - 1])) {
+   out_info.push_back(b.info[i - 1]);
+   out_pos.push_back(b.pos[i - 1]);
+   continue;
+  }
+  std::int32_t w_total = 0, w_fixed = 0, w_repeating = 0;
+  int n_fixed = 0, n_repeating = 0;
+  const unsigned end = i;
+  while (i && is_stch(b.info[i - 1])) {
+   i--;
+   advance[i] = c.tables.h_advance(b.info[i].codepoint);
+   if (b.info[i].shaper_action == stch_fixed) { w_fixed = sat_add(w_fixed, advance[i]); n_fixed++; }
+   else { w_repeating = sat_add(w_repeating, advance[i]); n_repeating++; }
+  }
+  const unsigned start = i;
+  unsigned context = i;
+  while (context && !is_stch(b.info[context - 1]) &&
+         (is_default_ignorable(b.info[context - 1]) || is_word(gc_of(b.info[context - 1])))) {
+   context--;
+   w_total = sat_add(w_total, b.pos[context].x_advance);
+  }
+  i++;
+  unsigned n_copies = 0;
+  const std::int64_t w_remaining_signed = std::int64_t(w_total) - w_fixed;
+  const std::int64_t w_repeating_signed = w_repeating;
+  std::int32_t w_remaining = sat_sub(w_total, w_fixed);
+  if (w_remaining_signed > w_repeating_signed && w_repeating_signed > 0)
+   n_copies = unsigned(w_remaining_signed / w_repeating_signed - 1);
+  std::int32_t extra_repeat_overlap = 0;
+  const std::int64_t shortfall = w_remaining_signed - w_repeating_signed * (std::int64_t(n_copies) + 1);
+  if (shortfall > 0 && n_repeating > 0) {
+   ++n_copies;
+   const std::int64_t excess = (std::int64_t(n_copies) + 1) * w_repeating_signed - w_remaining_signed;
+   if (excess > 0) {
+    extra_repeat_overlap = clamp32(excess / (std::int64_t(n_copies) * n_repeating));
+    w_remaining = 0;
+   }
+  }
+  unsigned max_copies = 0;
+  if (n_repeating > 0) {
+   const unsigned base_glyphs = unsigned(n_fixed + n_repeating);
+   if (base_glyphs < stch_max_glyphs) max_copies = (stch_max_glyphs - base_glyphs) / unsigned(n_repeating);
+  }
+  n_copies = std::min(n_copies, max_copies);
+  if (!b.ensure(unsigned(out_info.size()) + i + (end - start) + n_copies * unsigned(n_repeating))) break;
+  std::int32_t x_offset = w_remaining / 2;
+  for (unsigned k = end; k > start; k--) {
+   const std::int32_t width = advance[k - 1];
+   const unsigned repeat = 1 + (b.info[k - 1].shaper_action == stch_repeating ? n_copies : 0u);
+   b.pos[k - 1].x_advance = 0;
+   for (unsigned n = 0; n < repeat; ++n) {
+    if (rtl) {
+     x_offset = sat_sub(x_offset, width);
+     if (n > 0) x_offset = sat_add(x_offset, extra_repeat_overlap);
+    }
+    b.pos[k - 1].x_offset = x_offset;
+    out_info.push_back(b.info[k - 1]);
+    out_pos.push_back(b.pos[k - 1]);
+    if (!rtl) {
+     x_offset = sat_add(x_offset, width);
+     if (n > 0) x_offset = sat_sub(x_offset, extra_repeat_overlap);
+    }
+   }
+  }
+ }
+ if (b.successful) {
+  std::reverse(out_info.begin(), out_info.end());
+  std::reverse(out_pos.begin(), out_pos.end());
+  b.info = std::move(out_info);
+  b.pos = std::move(out_pos);
+  b.len = unsigned(b.info.size());
+ }
+ if (!rtl) b.reverse();
+}
+
+// Tailandes y lao: SARA AM se descompone en NIKHAHIT y SARA AA, y el NIKHAHIT pasa delante de
+// las marcas superiores que lo preceden.
+inline void preprocess_text_thai(Buffer& b) {
+ auto is_sara_am = [](std::uint32_t x) { return (x & ~0x80u) == 0x0E33; };
+ auto is_above_base_mark = [](std::uint32_t x) {
+  x &= ~0x80u;
+  return (x >= 0x0E34 && x <= 0x0E37) || (x >= 0x0E47 && x <= 0x0E4E) || x == 0x0E31 || x == 0x0E3B;
+ };
+ b.clear_output();
+ const unsigned count = b.len;
+ for (b.idx = 0; b.idx < count;) {
+  const std::uint32_t u = b.cur().codepoint;
+  if (!is_sara_am(u)) {
+   if (!b.next_glyph()) break;
+   continue;
+  }
+  (void)b.output_glyph(u - 0x0E33 + 0x0E4D);
+  set_continuation(b.prev(), b);
+  if (!b.replace_glyph(u - 1)) break;
+  const unsigned end = b.out_len;
+  set_general_category(b.out[end - 2], gc_Mn);
+  unsigned start = end - 2;
+  while (start > 0 && is_above_base_mark(b.out[start - 1].codepoint)) start--;
+  if (start + 2 < end) {
+   b.merge_out_clusters(start, end);
+   const GlyphInfo t = b.out[end - 2];
+   std::move_backward(b.out.begin() + std::ptrdiff_t(start), b.out.begin() + std::ptrdiff_t(end - 2),
+                      b.out.begin() + std::ptrdiff_t(end - 1));
+   b.out[start] = t;
+  }
+  if (start) b.merge_out_clusters(start - 1, end);
+ }
+ b.sync();
+}
+
 // Aplica en orden los lookups del plan a todo el bufer.
 inline void apply_lookups(Context& c, int table_index) {
  Buffer& b = c.buffer;
@@ -590,7 +963,12 @@ inline void apply_lookups(Context& c, int table_index) {
  if (!table) return;
  const bool gpos = table_index == 1;
  ApplyContext ac(table_index, c.tables, b, true, !c.rtl);
- for (const PlanLookup& pl : c.plan.lookups[table_index]) {
+ const auto& lookups = c.plan.lookups[table_index];
+ const std::size_t stch_end = gpos ? SIZE_MAX : c.plan.stch_lookup_end;
+ if (stch_end == 0) record_stch(c);
+ for (std::size_t li = 0; li < lookups.size(); ++li) {
+  if (li && li == stch_end) record_stch(c);
+  const PlanLookup& pl = lookups[li];
   const LookupView l = lookup_at(table, pl.index, gpos);
   ac.set_lookup_mask(pl.mask);
   ac.auto_zwj = pl.auto_zwj;
@@ -621,6 +999,7 @@ inline void apply_lookups(Context& c, int table_index) {
    b.idx = 0;
   }
  }
+ if (stch_end != 0 && stch_end == lookups.size()) record_stch(c);
 }
 
 inline void apply_kern_table(Context& c) {
@@ -706,12 +1085,6 @@ enum : unsigned {
  double_below = 233, double_above = 234,
 };
 }
-
-inline std::int32_t clamp32(std::int64_t v) noexcept {
- return std::int32_t(std::clamp<std::int64_t>(v, INT32_MIN, INT32_MAX));
-}
-inline std::int32_t sat_add(std::int32_t a, std::int32_t b) noexcept { return clamp32(std::int64_t(a) + b); }
-inline std::int32_t sat_sub(std::int32_t a, std::int32_t b) noexcept { return clamp32(std::int64_t(a) - b); }
 
 inline unsigned recategorize_combining_class(std::uint32_t u, unsigned klass) noexcept {
  if (klass >= 200) return klass;
@@ -959,10 +1332,12 @@ inline bool shape(const LayoutTables& tables, const GlyphSource& font, const Sha
  set_props_all(c);
  form_clusters(b);
  ensure_native_direction(c);
+ if (plan.shaper == ShaperKind::thai) preprocess_text_thai(b);
  // substitute_pre
  rotate_chars(c);
  normalize(c);
  setup_masks_fraction(c);
+ if (plan.shaper == ShaperKind::arabic) setup_masks_arabic(c);
  if (plan.fallback_mark_positioning) recategorize_marks(b);
  for (unsigned i = 0; i < b.len; ++i) b.info[i].codepoint = b.info[i].glyph_index;
  for (unsigned i = 0; i < b.len; ++i) {
@@ -1012,6 +1387,7 @@ inline bool shape(const LayoutTables& tables, const GlyphSource& font, const Sha
    b.delete_glyphs_inplace([](const GlyphInfo& g) { return is_default_ignorable(g); });
   }
  }
+ if (plan.shaper == ShaperKind::arabic) apply_stch(c);
  if (!b.successful) return false;
  result.reserve(b.len);
  for (unsigned i = 0; i < b.len; ++i) {
