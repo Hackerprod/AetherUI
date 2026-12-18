@@ -1,0 +1,233 @@
+#ifdef NDEBUG
+#error assertions required
+#endif
+// Render propio, T2.5 y T5.2, dano por rectangulos: el nucleo alinea la lista de
+// dibujo nueva con la del cuadro anterior y repinta solo las cajas de los
+// dibujos sin pareja (hasta 8 rectangulos, filas y columnas recortadas); el
+// resto se copia del cuadro confirmado. Esta prueba trabaja por debajo de la
+// lista publica, con capas de opacidad anidadas, recortes, bordes, sombras y
+// degradados, y exige los mismos bytes que pintar el cuadro entero.
+// Parte 1: casos con su resultado esperado (rectangulo, varias cajas, capa).
+// Parte 2: 10.000 secuencias al azar (semilla fija) de 4 cuadros; cada cuadro
+// se compara con un repintado entero en superficie nueva, y uno de cada 25 con
+// el oraculo. El modo de verificacion va encendido y no puede fallar nunca.
+// Parte 3: el modo de verificacion ve un dano roto (se tiran las cajas) y
+// publica el cuadro entero.
+// Mutaciones comprobadas (3.000 secuencias): no partir del cuadro confirmado, no
+// borrar la ventana, empezar las columnas de un dibujo en x0 o no recortarlas
+// hacen fallar esta prueba. Siguen vivas, y son equivalentes (solo cambian el
+// coste): no recortar las columnas de una capa (fuera de la ventana la capa
+// vale 0 y componerla es la identidad), quitar la firma de capa del hash o la
+// comparacion de la caja del evento de capa (un cambio dentro de la capa ya
+// deja sin pareja al dibujo que cambia, y los eventos de capa sin pareja
+// danan toda su extension) y saltar la parte bajo la caja de una sombra solo
+// al llegar a su borde (alli la cobertura es 0 exacta y no pinta).
+#include "../src/rendering/software/software_renderer.h"
+#include "../src/rendering/software/render_kernel.h"
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <functional>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <memory>
+#include <random>
+#include <vector>
+namespace p=aether::rendering::preparation;
+namespace r=aether::rendering;
+namespace sw=aether::rendering::software;
+namespace k=aether::rendering::software::render_kernel;
+#ifdef AETHER_RESOLVED_PLAN
+constexpr bool plan_cache_enabled=false;
+#else
+constexpr bool plan_cache_enabled=true;
+#endif
+#define CHECK(x) do{ if(!(x)){std::cerr<<"FAIL "<<__LINE__<<": "#x"\n";return 1;} }while(0)
+static std::vector<unsigned char> pixels(r::FrameStore& store){std::optional<r::Frame> f;assert(store.copy_confirmed(f)==r::FrameStatus::ok&&f);return f->pixels;}
+// Elemento de una escena: un dibujo, opcionalmente dentro de un grupo de
+// opacidad (los seguidos con el mismo grupo van juntos) y con su recorte.
+struct Element { int kind{}; float x{},y{},w{},h{}; p::Color color{}; float radius{}; int group{}; bool clipped{}; float cx{},cy{},cw{},ch{}; };
+struct Scene { std::vector<Element> elements; float opacity[4]{1,.5f,.75f,.3f}; int nested{}; };
+static p::Radii radii(float r){return p::Radii{r,r,r,r,r,r,r,r};}
+static void emit(const Element& source,std::vector<p::Command>& out) {
+ // Radios que caben en la caja (y en el hueco del borde): si no, el nucleo rechaza.
+ Element e=source;
+ if(e.kind==4){e.w=std::max(e.w,5.f);e.h=std::max(e.h,5.f);} // hueco no vacio
+ e.radius=std::clamp(std::floor(std::min(e.w,e.h)/2)-2,0.f,e.radius);
+ const p::Rect rect{e.x,e.y,e.w,e.h};
+ if(e.clipped)out.push_back(p::PushClip{{e.cx,e.cy,e.cw,e.ch},{}});
+ switch(e.kind) {
+  case 0: out.push_back(p::Fill{rect,radii(e.radius),e.color});break;
+  case 1: out.push_back(p::Stroke{rect,radii(e.radius),1.5f,e.color});break;
+  case 2: {p::BoxShadow s{};s.rect=rect;s.radii=radii(e.radius);s.shadow.offset_x=1;s.shadow.offset_y=2;s.shadow.blur_radius=3;s.shadow.color=e.color;out.push_back(s);break;}
+  case 3: {p::LinearGradientFill g{};g.rect=rect;g.gradient_rect=rect;g.radii=radii(e.radius);g.direction_x=e.radius>0?.8f:1;g.direction_y=e.radius>0?.6f:0;
+           g.stops={{0,e.color},{1,{e.color.b,e.color.r,e.color.g,1}}};out.push_back(g);break;}
+  default: {p::BorderGroup b{};b.outer=rect;b.inner={e.x+2,e.y+2,std::max(0.f,e.w-4),std::max(0.f,e.h-4)};b.outer_radii=radii(e.radius);
+            b.inner_radii=radii(std::max(0.f,e.radius-2));for(int s=0;s<4;++s)b.sides[std::size_t(s)]={true,AETHER_BORDER_STYLE_SOLID,e.color};
+            b.sides[3].color={e.color.g,e.color.b,e.color.r,e.color.a};out.push_back(b);break;}
+ }
+ if(e.clipped)out.push_back(p::PopClip{});
+}
+// Los identificadores de grupo crecen a lo largo del cuadro (lo exige prepare).
+static p::Snapshot snapshot(const Scene& s) {
+ p::Snapshot out;int open=0;std::uint64_t next_id=0,outer=0,inner=0;
+ const auto close=[&]{
+  if(!open)return;
+  if(inner)out.commands.push_back(p::EndOpacity{inner});
+  out.commands.push_back(p::EndOpacity{outer});
+  open=0;inner=0;
+ };
+ for(const auto& e:s.elements) {
+  if(e.group!=open) {
+   close();
+   if(e.group) {
+    outer=++next_id;out.commands.push_back(p::BeginOpacity{outer,0,s.opacity[e.group]});
+    if(s.nested==e.group){inner=++next_id;out.commands.push_back(p::BeginOpacity{inner,outer,.6f});}
+    open=e.group;
+   }
+  }
+  emit(e,out.commands);
+ }
+ close();
+ return out;
+}
+static std::shared_ptr<p::PreparedFrame> prepare(const Scene& s) {
+ const auto snap=snapshot(s);
+ auto f=p::prepare(snap);
+ if(!std::holds_alternative<p::PreparedFrame>(f)) {
+  const auto& e=std::get<p::Error>(f);
+  std::cerr<<"preparacion: codigo "<<int(e.code)<<" en "<<(e.index?int(*e.index):-1)<<" tipo "<<(e.index?int(snap.commands[*e.index].index()):-1)<<"\n";
+  return nullptr;
+ }
+ return std::make_shared<p::PreparedFrame>(std::move(std::get<p::PreparedFrame>(f)));
+}
+static sw::Result paint(r::FrameStore& store,const p::PreparedFrame& f,bool reference=false,std::uint64_t identity=0,std::uint64_t previous=0) {
+ return sw::render_general(store,f,{},nullptr,reference,identity,previous);
+}
+// Pinta en `used` con identidades (dano parcial) y en una superficie nueva.
+struct Painted { sw::Result result; std::vector<unsigned char> used,fresh,oracle; };
+static bool frame(r::FrameStore& used,int w,int h,const p::PreparedFrame& f,std::uint64_t id,std::uint64_t previous,bool with_oracle,Painted& out) {
+ out.result=paint(used,f,false,id,previous);
+ if(out.result.status!=sw::Status::ok){std::cerr<<"estado "<<int(out.result.status)<<" motivo "<<int(out.result.refused)<<" orden "<<out.result.command_index<<"\n";return false;}
+ r::FrameStore fresh;if(fresh.resize({w,h,1})!=r::FrameStatus::ok)return false;
+ const auto b=paint(fresh,f);if(b.status!=sw::Status::ok||b.partial_paint)return false;
+ out.used=pixels(used);out.fresh=pixels(fresh);
+ if(with_oracle){r::FrameStore o;if(o.resize({w,h,1})!=r::FrameStatus::ok)return false;const auto c=paint(o,f,true);if(c.status!=sw::Status::ok)return false;out.oracle=pixels(o);}
+ return true;
+}
+static Element random_element(std::mt19937& rng,int w,int h) {
+ std::uniform_real_distribution<float> u(0,1);
+ Element e;e.kind=int(rng()%5);
+ e.x=std::floor(u(rng)*float(w-4)*4)/4;e.y=std::floor(u(rng)*float(h-4)*4)/4;
+ e.w=2+std::floor(u(rng)*float(w)/2*4)/4;e.h=2+std::floor(u(rng)*float(h)/2*4)/4;
+ e.color={u(rng),u(rng),u(rng),rng()%3?1.f:.25f+u(rng)/2};
+ e.radius=rng()%3==0?float(rng()%4):0;
+ e.group=rng()%3==0?int(1+rng()%3):0;
+ if(rng()%5==0){e.clipped=true;e.cx=e.x+1;e.cy=e.y-1;e.cw=e.w;e.ch=e.h;}
+ return e;
+}
+static void mutate(std::mt19937& rng,Scene& s,int w,int h) {
+ std::uniform_real_distribution<float> u(0,1);
+ if(s.elements.empty()){s.elements.push_back(random_element(rng,w,h));return;}
+ auto& e=s.elements[rng()%s.elements.size()];
+ switch(rng()%11) {
+  case 0: e.color.r=u(rng);break;
+  case 1: e.x+=float(int(rng()%9)-4)/4;e.y+=float(int(rng()%9)-4)/4;break;
+  case 2: e.w=std::max(1.f,e.w+float(int(rng()%9)-4)/2);break;
+  case 3: s.elements.erase(s.elements.begin()+std::ptrdiff_t(rng()%s.elements.size()));break;
+  case 4: s.elements.insert(s.elements.begin()+std::ptrdiff_t(rng()%(s.elements.size()+1)),random_element(rng,w,h));break;
+  case 5: s.opacity[1+rng()%3]=.1f+u(rng)*.9f;break;
+  case 6: e.group=int(rng()%4);break;
+  case 7: if(s.elements.size()>1){const auto i=rng()%(s.elements.size()-1);std::swap(s.elements[i],s.elements[i+1]);}break;
+  case 8: e.radius=float(rng()%5);break;
+  case 9: s.nested=s.nested?0:int(1+rng()%3);break;
+  default: break; // misma escena en un cuadro preparado nuevo
+ }
+}
+int main() {
+ if(!plan_cache_enabled){std::cout<<"SKIP sin cache de plan (AETHER_RESOLVED_PLAN)\n";return 0;}
+ k::damage_verify=true;
+ // --- Parte 1 ---------------------------------------------------------------
+ {
+  const int W=96,H=64;
+  Scene base;
+  base.elements={{0,0,0,96,64,{.95f,.95f,.97f,1}},{0,4,4,20,10,{.2f,.3f,.8f,1}},{0,70,50,20,10,{.8f,.3f,.2f,1}},
+                 {0,40,20,16,16,{.1f,.7f,.3f,1},0,1},{1,40,40,30,12,{0,0,0,1},2},{2,10,30,14,14,{0,0,0,.5f}}};
+  struct Case { const char* what; int boxes_min,boxes_max; int l_min,t_min,r_max,b_max; std::function<void(Scene&)> change; };
+  const std::vector<Case> cases{
+   {"color de una caja",1,1,4,4,24,14,[](Scene& s){s.elements[1].color.g=.31f;}},
+   {"dos cajas lejanas",2,2,4,4,90,60,[](Scene& s){s.elements[1].color.g=.32f;s.elements[2].color.g=.31f;}},
+   {"opacidad de la capa",1,1,40,20,56,36,[](Scene& s){s.opacity[1]=.55f;}},
+   {"dibujo dentro de la capa",1,1,40,20,56,36,[](Scene& s){s.elements[3].color.r=.15f;}},
+   {"sombra movida",1,2,0,20,40,64,[](Scene& s){s.elements[5].x=12;}},
+   {"caja quitada",1,1,38,38,72,54,[](Scene& s){s.elements.erase(s.elements.begin()+4);}},
+  };
+  for(const auto& c:cases) {
+   r::FrameStore used;CHECK(used.resize({W,H,1})==r::FrameStatus::ok);
+   Scene next=base;c.change(next);
+   const auto a=prepare(base),b=prepare(next);CHECK(a&&b);
+   Painted first,second;
+   CHECK(frame(used,W,H,*a,1,0,true,first));CHECK(!first.result.partial_paint);
+   CHECK(frame(used,W,H,*b,2,1,true,second));
+   if(second.used!=second.fresh||second.used!=second.oracle){std::cerr<<"FAIL "<<c.what<<": bytes distintos\n";return 1;}
+   const auto& q=second.result;
+   if(!q.partial_paint||q.damage_boxes<c.boxes_min||q.damage_boxes>c.boxes_max||q.damage_left<c.l_min||q.damage_top<c.t_min||q.damage_right>c.r_max||q.damage_bottom>c.b_max||
+      !q.damage_verified||q.damage_mismatch) {
+    std::cerr<<"FAIL "<<c.what<<": parcial="<<q.partial_paint<<" cajas="<<q.damage_boxes<<" caja "<<q.damage_left<<","<<q.damage_top<<".."<<q.damage_right<<","<<q.damage_bottom
+             <<" verificado="<<q.damage_verified<<" fallo="<<q.damage_mismatch<<"\n";return 1;}
+   std::cout<<"ok "<<c.what<<": "<<q.damage_boxes<<" caja(s), "<<q.damage_pixels<<" de "<<W*H<<" pixeles\n";
+  }
+ }
+ // --- Parte 2 ---------------------------------------------------------------
+ const int sequences=std::getenv("DANO_SECUENCIAS")?std::atoi(std::getenv("DANO_SECUENCIAS")):10000;
+ std::mt19937 rng(20261218);
+ std::uint64_t frames=0,partial=0,aged=0,boxes=0,area=0,full_area=0,changed=0;
+ const auto verified_before=k::damage_verified_frames;
+ for(int seq=0;seq<sequences;++seq) {
+  const int W=24+int(rng()%40),H=16+int(rng()%32);
+  Scene s;const int n=2+int(rng()%8);for(int i=0;i<n;++i)s.elements.push_back(random_element(rng,W,H));
+  r::FrameStore used;CHECK(used.resize({W,H,1})==r::FrameStatus::ok);
+  std::shared_ptr<p::PreparedFrame> previous;
+  std::vector<unsigned char> before; // bytes del cuadro anterior, para el area cambiada de verdad
+  for(int step=0;step<4;++step) {
+   if(step)for(int m=int(1+rng()%2);m>0;--m)mutate(rng,s,W,H);
+   auto f=prepare(s);
+   if(!f){std::cerr<<"FAIL secuencia "<<seq<<" paso "<<step<<": no se prepara\n";return 1;}
+   Painted out;
+   const std::uint64_t id=std::uint64_t(step+1);
+   if(!frame(used,W,H,*f,id,step?id-1:0,seq%25==0,out)){std::cerr<<"FAIL secuencia "<<seq<<" paso "<<step<<": render\n";return 1;}
+   if(out.used!=out.fresh||(!out.oracle.empty()&&out.used!=out.oracle)) {
+    std::cerr<<"FAIL secuencia "<<seq<<" paso "<<step<<": bytes distintos (parcial="<<out.result.partial_paint<<" cajas="<<out.result.damage_boxes<<")\n";return 1;}
+   if(out.result.damage_mismatch){std::cerr<<"FAIL secuencia "<<seq<<" paso "<<step<<": la verificacion vio una diferencia\n";return 1;}
+   ++frames;partial+=out.result.partial_paint;aged+=out.result.damage_aged;
+   if(out.result.partial_paint) {
+    boxes+=std::uint64_t(out.result.damage_boxes);area+=out.result.damage_pixels;full_area+=std::uint64_t(W)*std::uint64_t(H);
+    for(std::size_t i=0;i+4<=out.fresh.size()&&before.size()==out.fresh.size();i+=4)changed+=std::memcmp(&out.fresh[i],&before[i],4)!=0;
+   }
+   before=out.fresh;
+   previous=std::move(f); // el cuadro anterior sigue vivo durante el siguiente
+  }
+ }
+ CHECK(k::damage_verify_mismatches==0);
+ CHECK(partial*2>=frames-std::uint64_t(sequences)); // la mayoria de los cuadros tras el primero
+ CHECK(aged*3>=partial); // la edad del bufer se usa en buena parte de los parciales
+ std::cout<<"azar: "<<sequences<<" secuencias, "<<frames<<" cuadros, "<<partial<<" parciales ("<<(k::damage_verified_frames-verified_before)<<" verificados, "<<aged<<" sin copiar el confirmado), "
+          <<(partial?double(boxes)/double(partial):0)<<" cajas de media, "<<(full_area?100.0*double(area)/double(full_area):0)<<" % del area repintada, "<<(full_area?100.0*double(changed)/double(full_area):0)<<" % cambiada de verdad\n";
+ // --- Parte 3 ---------------------------------------------------------------
+ {
+  Scene a;a.elements={{0,0,0,32,32,{1,1,1,1}},{0,4,4,8,8,{0,0,1,1}}};
+  Scene b=a;b.elements[1].color={1,0,0,1};
+  const auto fa=prepare(a),fb=prepare(b);CHECK(fa&&fb);
+  r::FrameStore used;CHECK(used.resize({32,32,1})==r::FrameStatus::ok);
+  Painted x,y;CHECK(frame(used,32,32,*fa,1,0,false,x));
+  k::damage_drop_boxes=true;
+  const bool painted=frame(used,32,32,*fb,2,1,false,y);
+  k::damage_drop_boxes=false;
+  CHECK(painted);
+  CHECK(y.result.partial_paint&&y.result.damage_verified&&y.result.damage_mismatch);
+  CHECK(y.used==y.fresh);
+  std::cout<<"ok verificacion: un dano roto se detecta y se publica el cuadro entero\n";
+ }
+ std::cout<<"PASS dano por rectangulos\n";
+}

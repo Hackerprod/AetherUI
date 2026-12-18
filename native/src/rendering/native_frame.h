@@ -53,6 +53,10 @@ public:
     // write every byte before commit. Avoids allocating and clearing a frame
     // that the caller clears or overwrites anyway.
     FrameStatus prepare_for_overwrite(Token& out) noexcept;
+    // Igual, y dice que pixeles trae el candidato (T2.5, edad del bufer): la
+    // secuencia del cuadro confirmado que los tenia cuando fue sustituido, o 0 si
+    // no se sabe (bufer nuevo, candidato descartado o cambio de tamano).
+    FrameStatus prepare_for_overwrite(Token& out, std::uint64_t& holds) noexcept;
     FrameStatus commit(Token token) noexcept;
     FrameStatus discard(Token token) noexcept;
     FrameStatus copy_confirmed(std::optional<Frame>& out) const noexcept;
@@ -70,7 +74,7 @@ public:
 private:
     friend struct FrameStoreTestAccess;
     FrameStatus thread_status() const noexcept;
-    FrameStatus prepare_frame(Token& out, bool clear) noexcept;
+    FrameStatus prepare_frame(Token& out, bool clear, std::uint64_t* holds = nullptr) noexcept;
     std::thread::id owner_{std::this_thread::get_id()};
     Viewport viewport_{};
     std::optional<Frame> candidate_, confirmed_;
@@ -78,6 +82,7 @@ private:
     // for the next prepare while the viewport size does not change. Never
     // aliased by a live borrow: borrows expire on commit and discard.
     std::vector<std::uint8_t> spare_;
+    std::uint64_t spare_sequence_{}; // cuadro confirmado cuyos pixeles hay en spare_, o 0
     std::uint64_t issued_{}, active_{};
     std::uint64_t sequence_{};
     AllocationHook before_allocation_;
