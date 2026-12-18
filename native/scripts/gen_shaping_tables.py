@@ -21,6 +21,9 @@ Tablas (ordenadas, sin solapes, deterministas, sin fechas):
   shaping_script_runs    {inicio, etiqueta}: Script (Scripts.txt) como tramos consecutivos, con la
                          etiqueta OpenType de la escritura (ISO 15924 en minusculas, salvo kana, lao,
                          yi, nko y vai). Comun y desconocida = 0, heredada = 1.
+  shaping_joining_runs   {inicio, tipo}: tipo de union arabe (ArabicShaping.txt) como tramos: 0 U,
+                         1 L, 2 R, 3 D o C, 4 grupo ALAPH, 5 grupo DALATH RISH; 7 = sin entrada (se
+                         decide por la categoria general: Mn, Me y Cf unen como T, el resto como U).
 """
 import os
 import sys
@@ -168,6 +171,30 @@ def main():
     w("inline constexpr ScriptRun shaping_script_runs[] = {\n")
     for i in range(0, len(sruns), 5):
         w(" " + "".join("{0x%X,0x%X}," % r for r in sruns[i:i + 5]) + "\n")
+    w("};\n\n")
+    codes = {"U": 0, "L": 1, "R": 2, "D": 3, "C": 3, "T": 6}
+    joining = {}
+    with open(os.path.join(ucd, "ArabicShaping.txt"), encoding="utf-8") as f:
+        for line in f:
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            fields = [x.strip() for x in line.split(";")]
+            u = int(fields[0], 16)
+            if fields[3] == "ALAPH":
+                joining[u] = 4
+            elif fields[3] == "DALATH RISH":
+                joining[u] = 5
+            else:
+                joining[u] = codes[fields[2]]
+    jruns = []
+    for cp in range(MAX_CP + 1):
+        v = joining.get(cp, 7)
+        if not jruns or jruns[-1][1] != v:
+            jruns.append((cp, v))
+    w("inline constexpr ScriptRun shaping_joining_runs[] = {\n")
+    for i in range(0, len(jruns), 6):
+        w(" " + "".join("{0x%X,%d}," % r for r in jruns[i:i + 6]) + "\n")
     w("};\n")
     return 0
 

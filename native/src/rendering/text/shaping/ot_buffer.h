@@ -30,6 +30,7 @@ struct GlyphInfo {
  std::uint16_t glyph_props{};
  std::uint8_t lig_props{};
  std::uint8_t syllable{};
+ std::uint8_t shaper_action{}; // dato del modelador de la escritura (forma de union del arabe, estiramiento)
 };
 
 struct GlyphPosition {
@@ -95,7 +96,7 @@ inline void set_lig_props_for_mark(GlyphInfo& g, unsigned id, unsigned comp) noe
 
 // Banderas del bufer (equivalen a las banderas de trabajo de la referencia).
 struct BufferFlags {
- bool default_ignorables{}, cgj{}, continuations{}, space_fallback{}, gpos_attachment{};
+ bool default_ignorables{}, cgj{}, continuations{}, space_fallback{}, gpos_attachment{}, arabic_stch{};
 };
 
 class Buffer {

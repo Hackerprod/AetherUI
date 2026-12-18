@@ -151,6 +151,19 @@ inline std::uint32_t script_of(std::uint32_t u) noexcept {
  return shaping_script_runs[lo].tag;
 }
 
+// Tipo de union arabe tal como lo da ArabicShaping.txt: 0 U, 1 L, 2 R, 3 D (y C), 4 grupo
+// ALAPH, 5 grupo DALATH RISH, 7 sin entrada.
+inline unsigned joining_entry_of(std::uint32_t u) noexcept {
+ using unicode_detail::shaping_joining_runs;
+ if (u > 0x10FFFF) return 7;
+ std::size_t lo = 0, hi = std::size(shaping_joining_runs);
+ while (hi - lo > 1) {
+  const std::size_t mid = (lo + hi) / 2;
+  if (shaping_joining_runs[mid].first <= u) lo = mid; else hi = mid;
+ }
+ return unsigned(shaping_joining_runs[lo].tag);
+}
+
 inline bool is_extended_pictographic(std::uint32_t u) noexcept {
  return unicode_detail::in_ranges(unicode_detail::shaping_ext_pict, u);
 }

@@ -639,6 +639,43 @@ inline Anchor read_anchor(View a) noexcept {
  return {};
 }
 
+// Ancla valida para el enlace cursivo: formato 1, 2 o 3 completo; otro formato
+// se acepta y vale (0, 0), como en la referencia.
+inline bool anchor_ok(View a) noexcept {
+ if (a.n < 2) return false;
+ switch (a.u16(0)) {
+  case 1: return a.n >= 6;
+  case 2: return a.n >= 8;
+  case 3: return a.n >= 10;
+  default: return true;
+ }
+}
+
+inline std::int32_t sat32(std::int64_t v) noexcept {
+ return std::int32_t(std::clamp<std::int64_t>(v, INT32_MIN, INT32_MAX));
+}
+
+// Invierte la cadena cursiva previa de `i` para que todo su arbol cuelgue del
+// nuevo padre.
+inline void reverse_cursive_minor_offset(std::vector<GlyphPosition>& pos, unsigned len, unsigned i, bool horizontal,
+                                         unsigned new_parent, unsigned nesting = 0) {
+ if (nesting > max_nesting) return;
+ const int chain = pos[i].attach_chain;
+ const unsigned type = pos[i].attach_type;
+ if (!chain || !(type & attach_cursive)) return;
+ pos[i].attach_chain = 0;
+ const unsigned j = unsigned(int(i) + chain);
+ if (j >= len) return;
+ if (j == new_parent) return;
+ const int reversed = -chain;
+ if (reversed < INT16_MIN || reversed > INT16_MAX) return;
+ reverse_cursive_minor_offset(pos, len, j, horizontal, new_parent, nesting + 1);
+ if (horizontal) pos[j].y_offset = sat32(-std::int64_t(pos[i].y_offset));
+ else pos[j].x_offset = sat32(-std::int64_t(pos[i].x_offset));
+ pos[j].attach_chain = std::int16_t(reversed);
+ pos[j].attach_type = std::uint8_t(type);
+}
+
 // Matriz de anclas (BaseArray, LigatureAttach, Mark2Array): filas u16 y desplazamientos.
 inline View matrix_anchor(View m, unsigned row, unsigned col, unsigned cols, bool& found) noexcept {
  found = false;
@@ -771,6 +808,63 @@ inline bool ApplyContext::apply_gpos(View st, unsigned type) {
     return true;
    }
    return false;
+  }
+  case 3: { // Enlace cursivo (salida del anterior con entrada del actual)
+   if (st.u16(0) != 1) return false;
+   const View cov = st.off16(2);
+   const unsigned records = st.fit(6, st.u16(4), 4);
+   const auto anchor = [&](unsigned index, unsigned which) -> View {
+    if (index >= records) return {};
+    const unsigned off = st.u16(6 + std::size_t(index) * 4 + which * 2);
+    return off ? st.at(off) : View{};
+   };
+   const View entry = anchor(coverage_index(cov, g), 0);
+   if (!anchor_ok(entry)) return false;
+   auto& it = iter_input;
+   it.reset_fast(b.idx);
+   if (!it.prev()) return false;
+   const unsigned i = it.idx, j = b.idx;
+   const View exit = anchor(coverage_index(cov, b.info[i].codepoint), 1);
+   if (!anchor_ok(exit)) return false;
+   const Anchor ex = read_anchor(exit), en = read_anchor(entry);
+   auto& pos = b.pos;
+   if (horizontal) {
+    if (forward) { // izquierda a derecha
+     pos[i].x_advance = sat32(std::int64_t(ex.x) + pos[i].x_offset);
+     const std::int32_t d = sat32(std::int64_t(en.x) + pos[j].x_offset);
+     pos[j].x_advance = sat32(std::int64_t(pos[j].x_advance) - d);
+     pos[j].x_offset = sat32(std::int64_t(pos[j].x_offset) - d);
+    } else {
+     const std::int32_t d = sat32(std::int64_t(ex.x) + pos[i].x_offset);
+     pos[i].x_advance = sat32(std::int64_t(pos[i].x_advance) - d);
+     pos[i].x_offset = sat32(std::int64_t(pos[i].x_offset) - d);
+     pos[j].x_advance = sat32(std::int64_t(en.x) + pos[j].x_offset);
+    }
+   }
+   unsigned child = i, parent = j;
+   std::int32_t x_offset = sat32(std::int64_t(en.x) - ex.x), y_offset = sat32(std::int64_t(en.y) - ex.y);
+   if (!(lookup_props & lf_right_to_left)) {
+    std::swap(child, parent);
+    x_offset = sat32(-std::int64_t(x_offset));
+    y_offset = sat32(-std::int64_t(y_offset));
+   }
+   reverse_cursive_minor_offset(pos, b.len, child, horizontal, parent);
+   const int chain = int(parent) - int(child);
+   if (chain < INT16_MIN || chain > INT16_MAX) {
+    pos[child].attach_chain = 0;
+    b.idx++;
+    return true;
+   }
+   pos[child].attach_chain = std::int16_t(chain);
+   pos[child].attach_type = attach_cursive;
+   b.flags.gpos_attachment = true;
+   if (horizontal) pos[child].y_offset = y_offset; else pos[child].x_offset = x_offset;
+   if (pos[parent].attach_chain == -pos[child].attach_chain) {
+    pos[parent].attach_chain = 0;
+    if (horizontal) pos[parent].y_offset = 0; else pos[parent].x_offset = 0;
+   }
+   b.idx++;
+   return true;
   }
   case 4: { // Marca sobre base
    if (st.u16(0) != 1) return false;

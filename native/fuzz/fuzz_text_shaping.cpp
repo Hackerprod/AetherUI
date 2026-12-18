@@ -1,4 +1,4 @@
-// T7.1: modelado OpenType propio (GSUB, GPOS, kern, marcas sin GPOS) sobre una fuente
+// T7.1 y T7.3: modelado OpenType propio (GSUB, GPOS, kern, marcas sin GPOS) sobre una fuente
 // arbitraria. Las tablas de disposicion llegan del documento sin validar: cada lectura se
 // acota a su tabla y los lookups se cortan por profundidad, operaciones y longitud. Se
 // modelan varios textos (ligaduras, marcas, fracciones, ignorables) en LTR y RTL con
@@ -39,9 +39,16 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
    U"a\u0301\u0323 e\u0308\u0304 o\u031B\u0323\u0302 \u0391\u0301\u0345 \u0438\u0306 1\u20442 \u00BD",
    U"x\u200Dy\u200Cz\u00AD\u034F\u2060\uFE0F\U0001F600\U0001F3FB \u0627\u0644\u0639 (a[b]{c})",
    U"\u05D0\u05B8\u05BC \u0E01\u0E31\u0E49 \u2002\u2009\u3000 \U0001F1EA\U0001F1F8 12345 \u0301\u0301",
+   // T7.3: union arabe con marcas modificadoras, lam-alef y tatweel; siriaco con el
+   // signo de abreviatura (stch) y alaph final; tailandes y lao con SARA AM y tonos.
+   U"\u0628\u0651\u064E\u0628\u0670\u0654\u0628 \u0644\u0627\u0640\u0628\u06DD\u0661 \u0628\u200D \u200D\u0628",
+   U"\u070F\u0710\u0712\u0713\u0715 \u0710\u0717\u0710 \u0712\u0308\u0710 \u070F\u0712 \u0715\u0718",
+   U"\u0E01\u0E48\u0E33 \u0E19\u0E49\u0E33\u0E33 \u0E4D\u0E33 \u0E81\u0EC8\u0EB3 \u0E33\u0E33\u0E48",
   };
   static constexpr std::uint32_t scripts[] = {sh::make_tag('l', 'a', 't', 'n'), sh::make_tag('g', 'r', 'e', 'k'),
-                                              sh::make_tag('a', 'r', 'a', 'b'), sh::make_tag('h', 'e', 'b', 'r')};
+                                              sh::make_tag('a', 'r', 'a', 'b'), sh::make_tag('h', 'e', 'b', 'r'),
+                                              sh::make_tag('s', 'y', 'r', 'c'), sh::make_tag('t', 'h', 'a', 'i'),
+                                              sh::make_tag('l', 'a', 'o', ' ')};
   std::vector<sh::ShapedGlyph> out;
   for (const std::uint32_t script : scripts)
    for (const bool rtl : {false, true}) {

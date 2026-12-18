@@ -584,6 +584,20 @@ int main(int argc,char** argv) {
     // Sin caracteres de derecha a izquierda el orden es el logico.
     CHECK((clusters(sh.shape("a (b) 1",*d,20.48))==std::vector<std::uint32_t>{0,1,2,3,4,5,6}));
    }
+   // Escrituras complejas (T7.3) con DejaVu Sans.
+   {
+    const auto glyph_ids=[](const TextHost::Line& l){std::vector<std::uint32_t> v;for(const auto& g:l.glyphs)v.push_back(g.glyph);return v;};
+    // Arabe: tres beh se unen (final, media, inicial en orden visual); lam y alef forman una ligadura.
+    auto l=sh.shape("\xD8\xA8\xD8\xA8\xD8\xA8",*d,20.48);
+    CHECK((glyph_ids(l)==std::vector<std::uint32_t>{5258,5260,5259}));
+    NEAR(l.width,(2011+618+570)*0.01);
+    CHECK((glyph_ids(sh.shape("\xD9\x84\xD8\xA7",*d,20.48))==std::vector<std::uint32_t>{5365}));
+    CHECK((glyph_ids(sh.shape("\xD8\xA8",*d,20.48))==std::vector<std::uint32_t>{1366}));
+    // Shadda y fatha sobre beh: la marca combinada queda colocada por GPOS sobre la base.
+    l=sh.shape("\xD8\xA8\xD9\x91\xD9\x8E",*d,20.48);
+    CHECK((glyph_ids(l)==std::vector<std::uint32_t>{6020,1366}));
+    if(l.glyphs.size()==2){NEAR(l.glyphs[0].offset_x,3.88);NEAR(l.glyphs[0].advance,0.0);}
+   }
    // Apagarlo vuelve a un glifo por caracter.
    sh.set_shaping(false);
    CHECK(sh.shape("office",*d,20.48).glyphs.size()==6);
