@@ -1,7 +1,7 @@
 # Fuzzing del lector de fuentes (T3.9)
 
 Las fuentes llegan del documento (`@font-face`) y son entrada no confiable.
-Cuatro objetivos cubren todo lo que el render propio lee de un archivo TrueType:
+Cinco objetivos cubren todo lo que el render propio lee de un archivo TrueType:
 
 | Objetivo | Qué ejercita |
 |---|---|
@@ -9,6 +9,7 @@ Cuatro objetivos cubren todo lo que el render propio lee de un archivo TrueType:
 | `aether_fuzz_glyph_outline` | glifos simples y compuestos (desplazamientos, matrices, `USE_MY_METRICS`, cajas) |
 | `aether_fuzz_glyph_raster` | rasterizado del núcleo común a varios tamaños y fases, con y sin cursiva sintética |
 | `aether_fuzz_text_host` | la cara entera por el host de la ruta general: alta, negrita y cursiva sintéticas, composición con kerning y reserva, máscaras |
+| `aether_fuzz_text_shaping` | modelado OpenType propio (T7.1): `GDEF`, `GSUB`, `GPOS`, `kern`, normalización y marcas sin `GPOS`, en LTR y RTL con varias escrituras |
 
 Cada objetivo deja pasar solo `std::bad_alloc`. Un fallo es una lectura fuera de
 límites (ASan), un comportamiento indefinido (UBSan), una excepción que escapa o
