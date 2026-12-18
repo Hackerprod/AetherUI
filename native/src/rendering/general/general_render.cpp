@@ -560,7 +560,10 @@ bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& 
  auto& runs=scratch.runs;scratch.used=0;
  double pen=0;
  for(const auto& g:line.glyphs) {
-  const std::int64_t at=origin_x+std::llround(pen*4)*16;
+  // Desplazamiento del modelado (marcas): X en cuartos de pixel como la pluma;
+  // Y en pixel entero, para que la mascara conserve la fase vertical 0.
+  const std::int64_t at=origin_x+std::llround((pen+g.offset_x)*4)*16;
+  const std::int64_t rise=std::llround(g.offset_y)*64;
   pen+=g.advance+spacing;
   if(!g.drawable)continue;
   if(scratch.used==0||runs[scratch.used-1].face!=g.face) {
@@ -568,7 +571,7 @@ bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& 
    auto& fresh=runs[scratch.used++];fresh.face=g.face;fresh.glyphs.clear();fresh.at.clear();
   }
   auto& current=runs[scratch.used-1];
-  current.glyphs.push_back({g.glyph,g.cluster,0,0,0,0});current.at.push_back(at);
+  current.glyphs.push_back({g.glyph,g.cluster,0,0,0,std::int32_t(std::clamp<std::int64_t>(rise,-65536LL*64,65536LL*64))});current.at.push_back(at);
  }
  for(std::size_t r=0;r<scratch.used;++r) {
   auto& pending=runs[r];
@@ -586,7 +589,7 @@ bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& 
   if(kept.empty())continue;
   const std::int64_t first=at.front();
   for(std::size_t k=0;k<kept.size();++k) {
-   const auto offset_x=first-kernel_x,offset_y=kernel_y-baseline_y;
+   const auto offset_x=first-kernel_x,offset_y=kernel_y-baseline_y+std::int64_t(kept[k].offset_y);
    const auto advance=k+1<kept.size()?at[k+1]-at[k]:0;
    if(std::abs(offset_x)>65536LL*64||std::abs(offset_y)>65536LL*64||std::abs(advance)>65536LL*64)return false;
    kept[k].offset_x=std::int32_t(offset_x);kept[k].offset_y=std::int32_t(offset_y);kept[k].advance_x=std::int32_t(advance);

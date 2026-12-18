@@ -18,6 +18,9 @@ Tablas (ordenadas, sin solapes, deterministas, sin fechas):
   shaping_compositions   {a, b, ab}: pares de descomposicion canonica de dos codigos cuya composicion no
                          esta excluida (Full_Composition_Exclusion), ordenados por (a, b).
   shaping_ext_pict       {primero, ultimo}: Extended_Pictographic (para las secuencias ZWJ de emoji).
+  shaping_script_runs    {inicio, etiqueta}: Script (Scripts.txt) como tramos consecutivos, con la
+                         etiqueta OpenType de la escritura (ISO 15924 en minusculas, salvo kana, lao,
+                         yi, nko y vai). Comun y desconocida = 0, heredada = 1.
 """
 import os
 import sys
@@ -91,6 +94,39 @@ def main():
         else:
             merged.append((a, b))
 
+    # Script: nombre largo -> codigo ISO 15924 -> etiqueta OpenType.
+    iso = {}
+    with open(os.path.join(ucd, "PropertyValueAliases.txt"), encoding="utf-8") as f:
+        for line in f:
+            line = line.split("#", 1)[0].strip()
+            if not line.startswith("sc "):
+                continue
+            fields = [x.strip() for x in line.split(";")]
+            for name in fields[2:]:
+                iso[name] = fields[1]
+    special = {"Hira": "kana", "Kana": "kana", "Hrkt": "kana", "Laoo": "lao ", "Yiii": "yi  ",
+               "Nkoo": "nko ", "Vaii": "vai "}
+
+    def ot_tag(code):
+        if code in ("Zyyy", "Zzzz"):
+            return 0
+        if code == "Zinh":
+            return 1
+        t = special.get(code, code.lower())
+        return (ord(t[0]) << 24) | (ord(t[1]) << 16) | (ord(t[2]) << 8) | ord(t[3])
+
+    script = [0] * (MAX_CP + 1)
+    with open(os.path.join(ucd, "Scripts.txt"), encoding="utf-8") as f:
+        for line in f:
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            rng, name = [x.strip() for x in line.split(";")]
+            r = rng.split("..")
+            tag = ot_tag(iso[name])
+            for c in range(int(r[0], 16), int(r[-1], 16) + 1):
+                script[c] = tag
+
     w = sys.stdout.write
     w("// Generado por native/scripts/gen_shaping_tables.py desde la UCD 15.1. No editar a mano.\n")
     w("// Tablas Unicode del modelado OpenType propio (T7.1).\n\n")
@@ -124,6 +160,14 @@ def main():
     w("inline constexpr CodeRange shaping_ext_pict[] = {\n")
     for i in range(0, len(merged), 6):
         w(" " + "".join("{0x%X,0x%X}," % r for r in merged[i:i + 6]) + "\n")
+    w("};\n\n")
+    sruns = []
+    for cp in range(MAX_CP + 1):
+        if not sruns or sruns[-1][1] != script[cp]:
+            sruns.append((cp, script[cp]))
+    w("inline constexpr ScriptRun shaping_script_runs[] = {\n")
+    for i in range(0, len(sruns), 5):
+        w(" " + "".join("{0x%X,0x%X}," % r for r in sruns[i:i + 5]) + "\n")
     w("};\n")
     return 0
 

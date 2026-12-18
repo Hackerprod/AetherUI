@@ -1,5 +1,6 @@
 #include <atomic>
 #include "text_host.h"
+#include "../text/shaping/ot_shaper.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -242,7 +243,134 @@ const tt::Kerning* TextHost::kerning_of(Face& f) noexcept {
  if(!f.kerning_read){f.kerning_read=true;f.kerning=tt::Kerning::read(f.source->byte_view());}
  return f.kerning&&!f.kerning->empty()?f.kerning.get():nullptr;
 }
+void TextHost::set_shaping(bool on) noexcept {
+ if(shaping_==on)return;
+ shaping_=on;
+ lines_.clear(); // las lineas colocadas dependen de los glifos y avances
+ generation_=next_generation();
+}
+const text::shaping::ShapePlan& TextHost::plan_of(Face& f,std::uint32_t script) {
+ namespace sh=text::shaping;
+ if(!f.layout)f.layout=std::make_shared<const sh::LayoutTables>(f.source->byte_view());
+ const std::uint64_t key=std::uint64_t(script)|(kerning_?(std::uint64_t(1)<<32):0);
+ if(const auto it=f.plans.find(key);it!=f.plans.end())return *it->second;
+ const std::uint32_t tags[1]={script};
+ auto plan=std::make_shared<const sh::ShapePlan>(sh::make_plan(*f.layout,
+  std::span<const std::uint32_t>(tags,script>sh::script_inherited?1u:0u),{},false,kerning_));
+ return *f.plans.emplace(key,std::move(plan)).first->second;
+}
+// Modelado OpenType (T7.1). La cara de cada caracter se elige como en la ruta
+// sin modelado (primaria, reserva, .notdef de la primaria), salvo que las marcas,
+// los selectores de variacion, los unidores y los modificadores de emoji se
+// quedan en la cara del caracter anterior si esta los tiene, para que el
+// modelado los vea junto a su base. Cada tramo de una misma cara y escritura,
+// cortado en los espacios, se modela entero.
+TextHost::Line TextHost::shape_opentype(std::string_view utf8,Face& primary,double size_px,std::string_view family_list,int style) {
+ namespace sh=text::shaping;
+ Line line;line.glyphs.reserve(utf8.size());
+ std::vector<Face*> order;bool order_ready=false;
+ const auto fallback=[&]()->const std::vector<Face*>&{
+  if(!order_ready){fallback_order(order,primary,family_list,style);order_ready=true;}
+  return order;
+ };
+ struct Item { char32_t cp; std::uint32_t cluster; Face* face; std::uint32_t script; bool attaches, invisible; };
+ std::vector<Item> items;items.reserve(utf8.size());
+ for(std::size_t i=0;i<utf8.size();) {
+  const auto cluster=std::uint32_t(i);
+  std::uint32_t cp=decode_utf8(utf8,i);
+  if((cp<0x20&&cp!='\t'&&cp!='\n'&&cp!='\r')||cp==0x7F)continue;
+  if(cp=='\t'||cp=='\n'||cp=='\r')cp=' ';
+  const bool attaches=sh::is_mark_category(sh::general_category(cp))||tt::VariationMap::selector(cp)||
+   cp==0x200C||cp==0x200D||(cp>=0x1F3FB&&cp<=0x1F3FF)||(cp>=0xE0020&&cp<=0xE007F);
+  const bool invisible=tt::VariationMap::selector(cp)||sh::is_default_ignorable(cp);
+  items.push_back({char32_t(cp),cluster,nullptr,sh::script_of(cp),attaches,invisible});
+ }
+ // Cara de cada grupo (un caracter base y los que se le unen): la primera, en
+ // el orden primaria y reserva, que tenga todos sus caracteres visibles, para
+ // no partir una letra y sus marcas entre fuentes. Si ninguna los tiene todos,
+ // se elige caracter a caracter.
+ const auto covers=[&](Face& f,std::size_t from,std::size_t to){
+  for(std::size_t k=from;k<to;++k)if(!items[k].invisible&&!lookup(f,items[k].cp))return false;
+  return true;
+ };
+ for(std::size_t begin=0;begin<items.size();) {
+  std::size_t end=begin+1;
+  while(end<items.size()&&items[end].attaches)++end;
+  Face* whole=nullptr;
+  if(!items[begin].attaches) {
+   if(covers(primary,begin,end))whole=&primary;
+   else for(Face* candidate:fallback())if(covers(*candidate,begin,end)){whole=candidate;break;}
+  }
+  for(std::size_t k=begin;k<end;++k) {
+   const auto cp=items[k].cp;
+   Face* face=whole;
+   if(!face&&items[k].attaches&&k>0) {
+    Face* previous=items[k-1].face;
+    if(items[k].invisible||lookup(*previous,cp))face=previous;
+   }
+   if(!face&&lookup(primary,cp))face=&primary;
+   if(!face)for(Face* candidate:fallback())if(lookup(*candidate,cp)){face=candidate;break;}
+   if(!face) {
+    // Sin glifo en ninguna cara: los invisibles se quedan con su vecino; el
+    // resto sale como .notdef de la primaria y cuenta como ausente (salvo los
+    // espacios, que el modelado sustituye por el espacio de la cara).
+    face=items[k].invisible&&k>0?items[k-1].face:&primary;
+    if(!items[k].invisible&&sh::general_category(cp)!=sh::gc_Zs)++line.missing;
+   }
+   items[k].face=face;
+  }
+  begin=end;
+ }
+ // Escritura de los caracteres comunes y heredados: la del anterior o, al
+ // principio, la del siguiente.
+ std::uint32_t last=sh::script_common;
+ for(auto& it:items){if(it.script>sh::script_inherited)last=it.script;else if(last!=sh::script_common)it.script=last;}
+ last=sh::script_common;
+ for(auto it=items.rbegin();it!=items.rend();++it){if(it->script>sh::script_inherited)last=it->script;else if(it->script<=sh::script_inherited)it->script=last;}
+
+ struct Source final : sh::GlyphSource {
+  TextHost& host;Face& face;
+  Source(TextHost& h,Face& f):host(h),face(f){}
+  bool nominal_glyph(std::uint32_t u,std::uint32_t& g)const override {
+   const auto id=host.lookup(face,u);
+   if(!id||id>0x10000)return false;
+   g=id-1;return true;
+  }
+  bool variation_glyph(std::uint32_t u,std::uint32_t vs,std::uint32_t& g)const override {
+   if(!face.variations)return false;
+   const auto r=face.variations->find(u,vs);
+   if(r.kind==tt::VariationMap::Kind::glyph){g=r.glyph;return true;}
+   if(r.kind==tt::VariationMap::Kind::default_glyph)return nominal_glyph(u,g);
+   return false;
+  }
+ };
+ std::vector<char32_t> text;std::vector<std::uint32_t> clusters;std::vector<sh::ShapedGlyph> shaped;
+ for(std::size_t begin=0;begin<items.size();) {
+  const auto is_space=[&](std::size_t k){return items[k].cp==U' '||items[k].cp==0x00A0;};
+  std::size_t end=begin+1;
+  if(!is_space(begin))
+   while(end<items.size()&&!is_space(end)&&items[end].face==items[begin].face&&items[end].script==items[begin].script)++end;
+  Face& face=*items[begin].face;
+  text.clear();clusters.clear();
+  for(std::size_t k=begin;k<end;++k){text.push_back(items[k].cp);clusters.push_back(items[k].cluster);}
+  const auto& plan=plan_of(face,items[begin].script);
+  const Source source(*this,face);
+  if(sh::shape(*face.layout,source,plan,text,clusters,shaped)) {
+   const double scale=size_px/double(face.vertical.units_per_em);
+   for(const auto& g:shaped) {
+    const auto id=std::uint16_t(g.glyph);
+    const auto& info=glyph(face,id);
+    const double advance=double(g.x_advance)*scale;
+    line.glyphs.push_back({&face,id,g.cluster,advance,info.ok&&info.drawable,double(g.x_offset)*scale,double(g.y_offset)*scale});
+    line.width+=advance;
+   }
+  }
+  begin=end;
+ }
+ return line;
+}
 TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_px,std::string_view family_list,int style) {
+ if(shaping_)return shape_opentype(utf8,primary,size_px,family_list,style);
  Line line;line.glyphs.reserve(utf8.size());
  std::vector<std::uint32_t> scripts; // escritura de cada glifo, solo con kerning
  if(kerning_)scripts.reserve(utf8.size());

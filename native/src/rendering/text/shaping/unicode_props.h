@@ -22,6 +22,7 @@ struct CccRange { std::uint32_t first, last; std::uint8_t ccc; };
 struct Decomposition { std::uint32_t cp, a, b; };
 struct Composition { std::uint32_t a, b, ab; };
 struct CodeRange { std::uint32_t first, last; };
+struct ScriptRun { std::uint32_t first, tag; };
 #include "shaping_unicode.inc"
 
 inline constexpr std::uint32_t s_base = 0xAC00, l_base = 0x1100, v_base = 0x1161, t_base = 0x11A7;
@@ -134,6 +135,20 @@ inline bool is_default_ignorable(std::uint32_t ch) noexcept {
 
 inline bool is_variation_selector(std::uint32_t u) noexcept {
  return (u >= 0xFE00 && u <= 0xFE0F) || (u >= 0xE0100 && u <= 0xE01EF);
+}
+
+// Escritura (Script) de un codigo como etiqueta OpenType ('latn', 'arab', 'kana'...);
+// script_common para comun y desconocida, script_inherited para heredada.
+inline constexpr std::uint32_t script_common = 0, script_inherited = 1;
+inline std::uint32_t script_of(std::uint32_t u) noexcept {
+ using unicode_detail::shaping_script_runs;
+ if (u > 0x10FFFF) return script_common;
+ std::size_t lo = 0, hi = std::size(shaping_script_runs);
+ while (hi - lo > 1) {
+  const std::size_t mid = (lo + hi) / 2;
+  if (shaping_script_runs[mid].first <= u) lo = mid; else hi = mid;
+ }
+ return shaping_script_runs[lo].tag;
 }
 
 inline bool is_extended_pictographic(std::uint32_t u) noexcept {

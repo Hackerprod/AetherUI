@@ -476,6 +476,99 @@ int main(int argc,char** argv) {
   CHECK(pick2(400)==500);CHECK(pick2(450)==500);CHECK(pick2(600)==800);CHECK(pick2(350)==300);CHECK(pick2(100)==300);
  }
 
+ // T7.1: modelado OpenType en el host (apagado por defecto). Valores de la
+ // referencia para DejaVu Sans (2048 unidades) a 20.48 px: 1 unidad = 0.01 px.
+ {
+  TextHost sh;
+  CHECK(sh.add_font("DejaVu Sans",400,dejavu)==TextHost::AddStatus::ok);
+  CHECK(sh.add_font("AetherTypo",400,typo400)==TextHost::AddStatus::ok);
+  CHECK(sh.add_font("AetherFallback",400,fallback)==TextHost::AddStatus::ok);
+  auto* d=sh.select("DejaVu Sans",400);auto* t=sh.select("AetherTypo",400);
+  CHECK(d&&t);
+  if(d&&t) {
+   CHECK(!sh.shaping());
+   CHECK(sh.shape("office",*d,20.48).glyphs.size()==6); // sin modelado, un glifo por caracter
+   TextHost::PlacedLine placed;sh.keep_line("clave",placed);
+   const auto before=sh.generation();
+   sh.set_shaping(true);
+   CHECK(sh.shaping()&&sh.generation()!=before&&sh.placed_lines()==0);
+   const auto same=sh.generation();sh.set_shaping(true);CHECK(sh.generation()==same);
+   // Ligadura ffi (GSUB liga): o, ffi, c, e; el grupo de la ligadura es el de la primera f.
+   {
+    const auto l=sh.shape("office",*d,20.48);
+    CHECK(l.glyphs.size()==4);
+    if(l.glyphs.size()==4){
+     CHECK(l.glyphs[1].glyph==5044&&l.glyphs[1].cluster==1&&l.glyphs[2].cluster==4);
+     NEAR(l.glyphs[1].advance,19.80);
+    }
+    NEAR(l.width,(1253+1980+1126+1260)*0.01);NEAR(l.width,sum_advances(l));
+   }
+   // Normalizacion: e + acento agudo se compone en e con acento (un glifo).
+   {
+    const auto l=sh.shape("e\xCC\x81",*d,20.48);
+    CHECK(l.glyphs.size()==1&&l.glyphs[0].glyph==171&&l.glyphs[0].cluster==0);
+   }
+   // Marca por GPOS (mark): q + acento, sin forma compuesta; el acento queda
+   // sin avance y desplazado como en la referencia.
+   {
+    const auto l=sh.shape("q\xCC\x81",*d,20.48);
+    CHECK(l.glyphs.size()==2);
+    if(l.glyphs.size()==2){
+     CHECK(l.glyphs[0].glyph==84&&l.glyphs[1].glyph==690&&l.glyphs[1].cluster==0);
+     NEAR(l.glyphs[1].advance,0.0);NEAR(l.glyphs[1].offset_x,-1.65);NEAR(l.glyphs[1].offset_y,0.0);
+    }
+   }
+   // Kerning: sigue a set_kerning tambien con el modelado (GPOS de AetherTypo, AV -90).
+   NEAR(sh.shape("AV",*t,10.0).width,(600+600)*0.01);
+   sh.set_kerning(true);
+   NEAR(sh.shape("AV",*t,10.0).width,(600+600-90)*0.01);
+   NEAR(sh.shape("A V",*t,10.0).width,sh.shape("A",*t,10.0).width+sh.shape(" ",*t,10.0).width+sh.shape("V",*t,10.0).width);
+   // Reserva por grupos: la alfa sola sale de AetherFallback (la lista CSS va
+   // antes); con dieresis, que AetherFallback no tiene, la letra y su marca van
+   // juntas a DejaVu Sans, la primera cara que tiene las dos.
+   {
+    auto l=sh.shape("A\xCE\x91",*t,10.0,"AetherTypo, AetherFallback");
+    CHECK(l.missing==0&&l.glyphs.size()==2&&l.glyphs[0].face==t&&l.glyphs[1].face==sh.select("AetherFallback",400));
+    l=sh.shape("A\xCE\x91\xCC\x88",*t,10.0,"AetherTypo, AetherFallback");
+    CHECK(l.missing==0&&l.glyphs.size()==3&&l.glyphs[0].face==t);
+    if(l.glyphs.size()==3){CHECK(l.glyphs[1].face==d&&l.glyphs[2].face==d);NEAR(l.glyphs[2].advance,0.0);}
+    // A con dieresis: AetherTypo no tiene la marca, DejaVu Sans tiene las dos
+    // y el modelado las compone en un solo glifo.
+    l=sh.shape("A\xCC\x88",*t,10.0,"AetherTypo");
+    CHECK(l.missing==0&&l.glyphs.size()==1&&l.glyphs[0].face==d&&l.glyphs[0].cluster==0);
+   }
+   // Un caracter sin glifo en ninguna cara cuenta como ausente; los ignorables no.
+   {
+    const auto l=sh.shape("a\xE2\x80\x8D\xEF\xBF\xBF",*t,10.0);
+    CHECK(l.missing==1);
+   }
+   // Medida igual al pintado con el modelado: por palabras mas espacios.
+   {
+    const char* texts[]={"office fluffy affine AVATAR To","e\xCC\x81 q\xCC\x81 A\xCC\x88\xCC\xA3 \xCE\x91\xCC\x81 \xD0\xB8\xCC\x86",
+                         "1\xE2\x81\x84" "2 ffl Th\xC3\xA9"};
+    bool all_equal=true,measure_equal=true;
+    for(const char* text:texts) for(double size:{9.5,13.0,20.48}) {
+     const auto line=sh.shape(text,*d,size);
+     double tokens=0;std::string word;
+     const auto flush=[&]{if(!word.empty()){tokens+=sh.shape(word,*d,size).width;word.clear();}};
+     for(const char* p=text;*p;++p){
+      if(*p==' '){flush();tokens+=sh.shape(" ",*d,size).width;}
+      else word.push_back(*p);
+     }
+     flush();
+     if(std::abs(line.width-tokens)>1e-9||std::abs(line.width-sum_advances(line))>1e-9)all_equal=false;
+     auto st=style("DejaVu Sans",float(size),400);
+     const auto m=sh.measure(text,&st,-1.f,0.f);
+     if(std::abs(double(m.width)-double(float(line.width)))>0)measure_equal=false;
+    }
+    CHECK(all_equal);CHECK(measure_equal);
+   }
+   // Apagarlo vuelve a un glifo por caracter.
+   sh.set_shaping(false);
+   CHECK(sh.shape("office",*d,20.48).glyphs.size()==6);
+  }
+ }
+
  std::printf("text-typography: %d/%d comprobaciones\n",checks-failures,checks);
  if(failures){std::fprintf(stderr,"text-typography: %d fallos\n",failures);return 1;}
  std::printf("text-typography: OK\n");
