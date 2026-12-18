@@ -21,6 +21,7 @@
 #include <set>
 #include <tuple>
 #include <chrono>
+#include <bit>
 #include <cstring>
 #include <array>
 #include <optional>
@@ -216,6 +217,13 @@ inline bool gradient_no_whole=false;
 inline bool straight_styled_off=false;
 // Pruebas: desactiva rounded_styled_sums (T4.2, decimosexto paso).
 inline bool rounded_styled_off=false;
+// Pruebas: desactiva el recuerdo de layered_band_sums (T4.2, decimoctavo paso).
+inline bool layered_band_memo_off=false;
+#ifdef AETHER_LAYERED_BAND_COUNT
+// Pruebas: pixeles de interior de banda doble, groove, ridge, inset u outset y
+// cuantos toman la suma recordada.
+inline unsigned long long layered_band_pixels=0,layered_band_hits=0;
+#endif
 #ifdef AETHER_ROUNDED_STYLE_COUNT
 // Pruebas: pixeles por rounded_styled_sums y muestras con contorno intermedio.
 inline unsigned long long rounded_styled_pixels=0,rounded_styled_samples=0;
@@ -1250,6 +1258,49 @@ template<class Draw> AETHER_KERNEL_NOINLINE void rounded_styled_sums(const Draw&
   }
   sums[0]+=s.color.b*a;sums[1]+=s.color.g*a;sums[2]+=s.color.r*a;sums[3]+=a;
  }
+}
+// T4.2, decimoctavo paso: pixel de interior de banda (dash_band_pixels) de un
+// lado doble, groove, ridge, inset u outset. Con esos estilos, shade() de los
+// lados 0 y 2 solo mira la fila de la muestra (depth usa y) y el de los lados 1
+// y 3 solo la columna (depth usa x); la suma de las 256 muestras parte de 0 y
+// sus terminos y su orden solo dependen de esas 16 posiciones. Asi que dos
+// pixeles del mismo dibujo y la misma banda con los mismos bordes de fila
+// (lados 0 y 2) o de columna (1 y 3), bit a bit, dan la misma suma: se recuerda
+// la ultima de cada fila o columna (64 por eje, por la fila o la columna modulo
+// 64) y se copia. La cuenta, cuando hace falta, es la de siempre.
+struct LayeredBandMemo {
+ std::size_t draw{std::size_t(-1)};int band{-1};std::uint64_t lo{},hi{};double sums[4]{};
+};
+template<class Draw> AETHER_KERNEL_NOINLINE void layered_band_sums(const Draw& draw,std::size_t draw_index,int band,Rect b,int x,int y,LayeredBandMemo* memo,double* sums) noexcept {
+ const bool by_row=band%2==0;
+ const std::uint64_t lo=std::bit_cast<std::uint64_t>(by_row?b.t:b.l),hi=std::bit_cast<std::uint64_t>(by_row?b.b:b.r);
+ LayeredBandMemo& m=memo[(by_row?0:64)+((by_row?y:x)&63)];
+#ifdef AETHER_LAYERED_BAND_COUNT
+ ++layered_band_pixels;
+#endif
+ if(!layered_band_memo_off&&m.draw==draw_index&&m.band==band&&m.lo==lo&&m.hi==hi) {
+#ifdef AETHER_LAYERED_BAND_COUNT
+  ++layered_band_hits;
+#endif
+  for(int c=0;c<4;++c)sums[c]=m.sums[c];
+  return;
+ }
+ const auto& s=draw.border->sides[band];
+ const double a=s.color.a;
+ double term[16][3];bool paints[16];
+ for(int i=0;i<16;++i) {
+  const double px=b.l+(i+.5)*(b.r-b.l)/16,py=b.t+(i+.5)*(b.b-b.t)/16;
+  const double f=border_math::shade(*draw.border,band,px-draw.displacement_x,py-draw.displacement_y);
+  paints[i]=f>0;
+  term[i][0]=std::clamp(double(s.color.b)*f,0.0,1.0)*a;term[i][1]=std::clamp(double(s.color.g)*f,0.0,1.0)*a;
+  term[i][2]=std::clamp(double(s.color.r)*f,0.0,1.0)*a;
+ }
+ for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
+  const int i=by_row?sy:sx;
+  if(!paints[i])continue;
+  sums[0]+=term[i][0];sums[1]+=term[i][1];sums[2]+=term[i][2];sums[3]+=a;
+ }
+ if(!layered_band_memo_off){m.draw=draw_index;m.band=band;m.lo=lo;m.hi=hi;for(int c=0;c<4;++c)m.sums[c]=sums[c];}
 }
 template<class Draw> AETHER_KERNEL_NOINLINE void corner_sums(const Draw& draw,Rect b,const Corners& outer,const Corners& inner,int box,double* sums) noexcept {
  const int t=box>>box_shade_shift;
@@ -2471,6 +2522,8 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
    // siguiente dibujo.
    using SharedTables=rounded_shadow::Tables<decltype(storage.template vector<double>()),decltype(storage.template vector<int>())>;
    std::optional<SharedTables> shared_tables[max_shadow_slots];int release_slot=-1;
+   // T4.2, decimoctavo paso: sumas recordadas de interior de banda con capas.
+   LayeredBandMemo layered_memo[128];
    for(std::size_t draw_index=0;draw_index<draws.size();++draw_index) {
     if(release_slot>=0){shared_tables[release_slot].reset();release_slot=-1;}
     const auto& draw=draws[draw_index];
@@ -2703,22 +2756,9 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         // banda (dash_band_pixels). El tono de una muestra solo depende de su
         // fila (lados 0 y 2) o de su columna (1 y 3): 16 tonos con la misma
         // posicion que el bucle de muestras y la misma suma, en el mismo orden.
-        const auto& s=draw.border->sides[band];
-        const double a=s.color.a;
-        double term[16][3];bool paints[16];
-        for(int i=0;i<16;++i) {
-         const double px=b.l+(i+.5)*(b.r-b.l)/16,py=b.t+(i+.5)*(b.b-b.t)/16;
-         const double f=border_math::shade(*draw.border,band,px-draw.displacement_x,py-draw.displacement_y);
-         paints[i]=f>0;
-         term[i][0]=std::clamp(double(s.color.b)*f,0.0,1.0)*a;term[i][1]=std::clamp(double(s.color.g)*f,0.0,1.0)*a;
-         term[i][2]=std::clamp(double(s.color.r)*f,0.0,1.0)*a;
-        }
-        const bool by_row=band%2==0;
-        for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
-         const int i=by_row?sy:sx;
-         if(!paints[i])continue;
-         sums[0]+=term[i][0];sums[1]+=term[i][1];sums[2]+=term[i][2];sums[3]+=a;
-        }
+        // T4.2, decimoctavo paso: la suma, recordada por fila o columna, en
+        // layered_band_sums.
+        layered_band_sums(draw,draw_index,band,b,x,y,layered_memo,sums);
        } else if(draw.dotted && dotted_gap(*draw.border,draw.dot_geo,curved,inner_corners,b.l+(0+.5)*(b.r-b.l)/16-draw.displacement_x,b.l+(15+.5)*(b.r-b.l)/16-draw.displacement_x,
                             b.t+(0+.5)*(b.b-b.t)/16-draw.displacement_y,b.t+(15+.5)*(b.b-b.t)/16-draw.displacement_y)) {
         // T4.4, sexto paso: todos los lados que pueden poseer alguna muestra
