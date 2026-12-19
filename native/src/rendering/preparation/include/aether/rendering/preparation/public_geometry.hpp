@@ -16,7 +16,8 @@ namespace aether::rendering::preparation {
  case AETHER_PAINT_FILL_ROUNDED_RECT: case AETHER_PAINT_STROKE_ROUNDED_RECT: \
  case AETHER_PAINT_DRAW_BOX_SHADOW: case AETHER_PAINT_PUSH_CLIP: case AETHER_PAINT_POP_CLIP: \
  case AETHER_PAINT_PUSH_TRANSFORM: case AETHER_PAINT_POP_TRANSFORM: \
- case AETHER_PAINT_BEGIN_PAINT_CHUNK: case AETHER_PAINT_END_PAINT_CHUNK
+ case AETHER_PAINT_BEGIN_PAINT_CHUNK: case AETHER_PAINT_END_PAINT_CHUNK: \
+ case AETHER_PAINT_BEGIN_OPACITY_GROUP: case AETHER_PAINT_END_OPACITY_GROUP
 
 // Llama a `emit` con el comando ya construido y devuelve true, o devuelve false
 // si la etiqueta no es de geometria simple. `emit` recibe el tipo concreto
@@ -33,6 +34,10 @@ template<class Emit> inline bool translate_public_geometry(const aether_paint_co
  case AETHER_PAINT_POP_TRANSFORM: emit(PopTransform{});return true;
  case AETHER_PAINT_BEGIN_PAINT_CHUNK: emit(BeginChunk{c.data.paint_chunk.style_node_id});return true;
  case AETHER_PAINT_END_PAINT_CHUNK: emit(EndChunk{c.data.paint_chunk.style_node_id});return true;
+ // ABI 0.52: grupos de opacidad de la lista publica (la preparacion valida ids,
+ // padres, anidamiento y opacidad igual que con los grupos nativos).
+ case AETHER_PAINT_BEGIN_OPACITY_GROUP: {const auto& d=c.data.opacity_group;emit(BeginOpacity{d.group_id,d.parent_id,d.opacity});return true;}
+ case AETHER_PAINT_END_OPACITY_GROUP: emit(EndOpacity{c.data.opacity_group.group_id});return true;
  default: return false;
  }
 }
