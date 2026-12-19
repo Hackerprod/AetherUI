@@ -4,10 +4,13 @@
 #include "../text/shaped_run.h"
 #include "../text/glyph_mask_a8.h"
 #include "../software/border_math.h"
+#include "../html_ltr/image_registry.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <span>
 #include <new>
 #include <memory>
 #include <optional>
@@ -29,6 +32,12 @@ struct Work {
  // Primer texto cuya decoracion pasaria del limite de rellenos (indice publico y etiqueta).
  std::optional<std::pair<std::int32_t,std::int32_t>> decoration_limit;
  bool diagnostic{};
+ // Pixeles de las imagenes de fondo por fuente (T4.6); nulo: se rechazan.
+ const html_ltr::ImageRegistry* images{};
+ // Trabajo de raster de las capas locales de los ambitos afines (T4.1).
+ std::uint64_t extra_work{};
+ // Resultados de ambitos afines del cuadro anterior en la misma superficie (T4.1).
+ struct AffineCache* affine_cache{};
  // Reserva las cuatro columnas a la vez: crecer origin/tag/spacing de uno en
  // uno costaba unas 60 reservas por cuadro en `interfaz` (T2.3).
  void reserve(std::size_t n) {commands.reserve(n);origin.reserve(n);tag.reserve(n);spacing.reserve(n);}
@@ -271,7 +280,22 @@ std::optional<p::Error> capture(aether_display_list_t list,Work& w) {
    if(!ok)continue;
    made=p::PopScroll{};break;
   }
-  case AETHER_PAINT_DRAW_BACKGROUND_IMAGE:
+  case AETHER_PAINT_DRAW_BACKGROUND_IMAGE: {
+   // T4.6: el motor ya resuelve posicion, tamano y repeticion en teselas
+   // (has_resolved_geometry, recortadas al area de pintado); aqui solo faltan
+   // los pixeles de la fuente. Sin ellos, o sin geometria, se rechaza con motivo.
+   const auto& d=c.data.draw_background_image;
+   std::shared_ptr<const p::DecodedImage> image;
+   if(w.images&&d.has_resolved_geometry&&d.source)image=w.images->find(d.source);
+   if(!image){if(!w.diagnostic)return fail(ErrorCode::UNSUPPORTED_TAG,i,Reason::background_image);w.dropped(index,tag,Reason::background_image);continue;}
+   const auto positive=[](aether_rectf r){return std::isfinite(r.x)&&std::isfinite(r.y)&&std::isfinite(r.width)&&std::isfinite(r.height)&&r.width>0&&r.height>0;};
+   if(!positive(d.source_rect)||!positive(d.destination_rect)||!std::isfinite(d.opacity)||d.opacity<0||d.opacity>1) {
+    if(!w.diagnostic)return fail(ErrorCode::INVALID_PAYLOAD,i);
+    w.dropped(index,tag,Reason::invalid_payload);continue;
+   }
+   made=p::Image{d.destination_rect,d.source_rect,d.opacity,std::move(image)};
+   break;
+  }
   case AETHER_PAINT_APPLY_BACKDROP_FILTER:
   case AETHER_PAINT_DRAW_SCROLLBAR_CHROME:
    if(!w.diagnostic)return fail(ErrorCode::UNSUPPORTED_TAG,i,from_tag(tag));
@@ -345,25 +369,15 @@ void as_fills(const p::BorderGroup& g,std::vector<Command>& out) {
 // aplica aqui a la geometria de cada comando del ambito (rectangulos, radios,
 // grosores, sombras y tamano de fuente) y el PUSH_TRANSFORM queda como identidad.
 // Las traslaciones sueltas se dejan al kernel, igual que antes.
-// En modo diagnostico, una matriz que no es escala uniforme (rotacion, sesgo,
-// escala distinta por eje) se aproxima por la escala uniforme de igual area
-// alrededor de su punto fijo, de modo que el contenido se queda en su sitio en
-// vez de desplazarse con la parte de traslacion de la matriz.
+// Una matriz que no es escala uniforme ni traslacion (rotacion, sesgo, escala
+// distinta por eje) abre un ambito afin que pinta paint_affine (T4.1).
 struct Similarity { double s{1},tx{},ty{}; bool active{}; };
 bool uniform_scale(const p::Matrix& m) noexcept {
  return std::isfinite(m.m11)&&std::isfinite(m.dx)&&std::isfinite(m.dy)&&m.m12==0&&m.m21==0&&m.m11==m.m22&&m.m11>0;
 }
-std::optional<Similarity> approximate(const p::Matrix& m) noexcept {
- for(const float v:{m.m11,m.m12,m.m21,m.m22,m.dx,m.dy})if(!std::isfinite(v))return {};
- const double a=m.m11,b=m.m21,c=m.m12,d=m.m22; // x'=a*x+b*y+dx, y'=c*x+d*y+dy
- const double area=std::abs(a*d-b*c);
- const double s=area>1e-12?std::sqrt(area):1;
- if(!(s>1.0/1024&&s<1024))return {};
- // Punto fijo f: (I-L) f = t.
- const double ia=1-a,ib=-b,ic=-c,id=1-d,det=ia*id-ib*ic;
- if(std::abs(det)<1e-9)return Similarity{s,double(m.dx),double(m.dy),true};
- const double fx=(id*double(m.dx)-ib*double(m.dy))/det,fy=(ia*double(m.dy)-ic*double(m.dx))/det;
- return Similarity{s,(1-s)*fx,(1-s)*fy,true};
+// Matriz que aplica m y despues la similaridad k (x' = x*m11 + y*m21 + dx).
+p::Matrix compose(const p::Matrix& m,const Similarity& k) noexcept {
+ return {float(k.s*m.m11),float(k.s*m.m12),float(k.s*m.m21),float(k.s*m.m22),float(k.s*double(m.dx)+k.tx),float(k.s*double(m.dy)+k.ty)};
 }
 p::Rect scaled(p::Rect r,const Similarity& k) noexcept {
  return {float(double(r.x)*k.s+k.tx),float(double(r.y)*k.s+k.ty),float(double(r.width)*k.s),float(double(r.height)*k.s)};
@@ -377,9 +391,8 @@ void scale_shadow(aether_shadow& s,const Similarity& k) noexcept {
 }
 // La escala de dispositivo de la superficie (1.25, 1.5, 2...) entra por el mismo
 // camino: es una escala uniforme que envuelve la lista entera.
-void flatten(Work& w,float device_scale) {
- std::vector<Similarity> stack;Similarity current;
- if(device_scale!=1)current={double(device_scale),0,0,true};
+void flatten(Work& w,Similarity initial) {
+ std::vector<Similarity> stack;Similarity current=initial;
  for(std::size_t i=0;i<w.commands.size();++i) {
   auto& command=w.commands[i];
   if(auto* push=std::get_if<p::PushTransform>(&command)) {
@@ -387,8 +400,15 @@ void flatten(Work& w,float device_scale) {
    const auto& m=push->matrix;
    std::optional<Similarity> inner;
    if(uniform_scale(m)){if(current.active||m.m11!=1)inner=Similarity{double(m.m11),double(m.dx),double(m.dy),true};}
-   else if(w.diagnostic&&!translation(m)){inner=approximate(m);if(inner)w.degraded(i,Reason::transform);}
-   if(!inner)continue; // traslacion fuera de un ambito escalado, o matriz que rechazara el kernel
+   else if(!translation(m)) {
+    // T4.1: ambito afin (rotacion, sesgo, escala por eje). Lo pinta aparte
+    // paint_affine. La similaridad exterior se compone en su matriz y su
+    // contenido se queda en coordenadas locales, sin aplanar.
+    if(current.active)push->matrix=compose(m,current);
+    current=Similarity{};
+    continue;
+   }
+   if(!inner)continue; // traslacion fuera de un ambito escalado
    current={current.s*inner->s,current.s*inner->tx+current.tx,current.s*inner->ty+current.ty,true};
    push->matrix=p::identity;
    continue;
@@ -633,14 +653,16 @@ bool decorate(Work& out,const aether_text_decoration& d,p::Color color,const Tex
  return true;
 }
 // Sustituye cada Text / TextShadow por sus runs resueltos. Devuelve las mascaras.
-std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextHost* host) {
+std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextHost* host,bool trim=true) {
  std::vector<std::shared_ptr<const text::GlyphMaskA8>> masks;
  PointerSet local_seen;
  PointerSet& seen=host?host->frame_masks():local_seen;
  seen.reset();
  Work next;next.report=w.report;next.diagnostic=w.diagnostic;
  next.reserve(w.commands.size());
- if(host)host->trim_caches();
+ // Los ambitos afines (T4.1) resuelven su texto antes que el cuadro y no
+ // cuentan como cuadro nuevo: solo la llamada del cuadro poda las caches.
+ if(host&&trim)host->trim_caches();
  Displacement displacement;
  PlaceScratch scratch;std::vector<Placed> placed;
  std::string key;std::vector<std::shared_ptr<const text::GlyphMaskA8>> line_masks;
@@ -798,6 +820,613 @@ bool degrade(Work& w,std::size_t i,Reason why) {
  return true;
 }
 
+// ---- 3b. Imagenes reducidas por area (T4.6) ---------------------------------------
+// El kernel muestrea las imagenes con un bilineal, que al reducir mas de 1,25
+// veces pierde detalle y produce aliasing. Aqui, ya en pixeles de dispositivo,
+// una imagen que se reduce se sustituye por su promedio por area exacto al
+// tamano de destino (filtro de caja con cobertura fraccionaria), y el kernel la
+// pinta casi 1:1. Las teselas repetidas comparten la misma version reducida.
+struct ReducedKey {
+ const p::DecodedImage* image;float x,y,w,h;int tw,th;
+ bool operator==(const ReducedKey& o) const noexcept {return image==o.image&&x==o.x&&y==o.y&&w==o.w&&h==o.h&&tw==o.tw&&th==o.th;}
+};
+std::shared_ptr<const p::DecodedImage> area_reduce(const p::DecodedImage& in,p::Rect source,int tw,int th) {
+ auto out=std::make_shared<p::DecodedImage>();
+ out->width=tw;out->height=th;out->pixels.resize(std::size_t(tw)*std::size_t(th)*4);
+ const double sx=double(source.width)/tw,sy=double(source.height)/th;
+ // Pesos por eje: cuanto de cada columna (fila) de la imagen cae en cada texel.
+ struct Span { int first{}; std::vector<double> weight; };
+ const auto spans=[](double origin,double step,int count,int limit) {
+  std::vector<Span> result;result.resize(std::size_t(count));
+  for(int k=0;k<count;++k) {
+   const double a=origin+k*step,b=a+step;
+   Span s;s.first=int(std::floor(a));
+   for(int p=s.first;p<int(std::ceil(b));++p)s.weight.push_back((std::min(b,double(p)+1)-std::max(a,double(p)))/step);
+   // Fuera de la imagen se repite el borde, como el muestreo del kernel.
+   (void)limit;result[std::size_t(k)]=std::move(s);
+  }
+  return result;
+ };
+ const auto columns=spans(source.x,sx,tw,in.width),rows=spans(source.y,sy,th,in.height);
+ std::vector<double> line(std::size_t(tw)*4);
+ for(int v=0;v<th;++v) {
+  std::fill(line.begin(),line.end(),0.0);
+  const auto& row=rows[std::size_t(v)];
+  for(std::size_t j=0;j<row.weight.size();++j) {
+   const int y=std::clamp(row.first+int(j),0,in.height-1);const double wy=row.weight[j];
+   const auto* src=in.pixels.data()+std::size_t(y)*std::size_t(in.width)*4;
+   for(int u=0;u<tw;++u) {
+    const auto& col=columns[std::size_t(u)];double acc[4]{};
+    for(std::size_t i=0;i<col.weight.size();++i) {
+     const int x=std::clamp(col.first+int(i),0,in.width-1);const auto* p=src+std::size_t(x)*4;
+     for(int c=0;c<4;++c)acc[c]+=col.weight[i]*p[c];
+    }
+    for(int c=0;c<4;++c)line[std::size_t(u)*4+std::size_t(c)]+=wy*acc[c];
+   }
+  }
+  auto* dst=out->pixels.data()+std::size_t(v)*std::size_t(tw)*4;
+  for(int u=0;u<tw;++u) {
+   const long a=std::clamp(std::lround(line[std::size_t(u)*4+3]),0L,255L);
+   for(int c=0;c<3;++c)dst[std::size_t(u)*4+std::size_t(c)]=std::uint8_t(std::clamp(std::lround(line[std::size_t(u)*4+std::size_t(c)]),0L,a));
+   dst[std::size_t(u)*4+3]=std::uint8_t(a);
+  }
+ }
+ return out;
+}
+void reduce_images(Work& w) {
+ constexpr double threshold=1.25;
+ std::vector<std::pair<ReducedKey,std::shared_ptr<const p::DecodedImage>>> made;
+ for(auto& command:w.commands) {
+  auto* image=std::get_if<p::Image>(&command);
+  if(!image||!image->image)continue;
+  const double rx=double(image->source.width)/image->destination.width,ry=double(image->source.height)/image->destination.height;
+  if(!(rx>threshold||ry>threshold))continue;
+  const auto target=[](double dest,double src,double ratio){
+   if(!(ratio>threshold))return int(std::ceil(src));
+   return int(std::clamp(std::round(dest),1.0,std::ceil(src)));
+  };
+  const int tw=target(image->destination.width,image->source.width,rx),th=target(image->destination.height,image->source.height,ry);
+  if(tw<1||th<1||tw>8192||th>8192)continue;
+  const ReducedKey key{image->image.get(),image->source.x,image->source.y,image->source.width,image->source.height,tw,th};
+  std::shared_ptr<const p::DecodedImage> reduced;
+  for(const auto& [k,v]:made)if(k==key){reduced=v;break;}
+  if(!reduced){reduced=area_reduce(*image->image,image->source,tw,th);made.push_back({key,reduced});}
+  image->source={0,0,float(tw),float(th)};image->image=std::move(reduced);
+ }
+}
+
+// ---- 2b. Ambitos afines (T4.1) ---------------------------------------------------
+// El kernel solo acepta traslaciones. Un PUSH_TRANSFORM con rotacion, sesgo o
+// escala distinta por eje se pinta aqui, sin tocar el kernel: su contenido se
+// rasteriza en una capa local (otra pasada del mismo camino general) y la capa
+// se remuestrea a pixeles de dispositivo con la matriz completa. El resultado
+// vuelve a la lista como imagenes alineadas a pixel, que el kernel compone con
+// source-over igual que cualquier otra imagen, dentro de los recortes, grupos
+// de opacidad y orden de la lista original.
+//  - Camino exacto: si la parte lineal es una escala uniforme por una permutacion
+//    con signos (giros de 90, 180 y 270 grados, espejos), la capa se dibuja a la
+//    misma escala, alineada para que cada centro de pixel de dispositivo caiga en
+//    un centro de texel, y se copia texel a texel. Una figura girada 90 grados es
+//    byte a byte la figura dibujada ya girada.
+//  - Camino general: la capa se dibuja a dos veces el mayor valor singular de la
+//    matriz y cada pixel promedia g x g muestras bilineales de su huella.
+struct Affine { double a{1},b{},c{},d{1},e{},f{}; }; // x' = a x + c y + e; y' = b x + d y + f
+Affine affine(const p::Matrix& m) noexcept {return {m.m11,m.m12,m.m21,m.m22,m.dx,m.dy};}
+Affine then(const Affine& outer,const Affine& in) noexcept { // outer(in(p))
+ return {outer.a*in.a+outer.c*in.b,outer.b*in.a+outer.d*in.b,outer.a*in.c+outer.c*in.d,outer.b*in.c+outer.d*in.d,
+         outer.a*in.e+outer.c*in.f+outer.e,outer.b*in.e+outer.d*in.f+outer.f};
+}
+double determinant(const Affine& m) noexcept {return m.a*m.d-m.b*m.c;}
+Affine inverse(const Affine& m) noexcept {
+ const double det=determinant(m);
+ Affine r{m.d/det,-m.b/det,-m.c/det,m.a/det,0,0};
+ r.e=-(r.a*m.e+r.c*m.f);r.f=-(r.b*m.e+r.d*m.f);
+ return r;
+}
+bool finite(const Affine& m) noexcept {
+ return std::isfinite(m.a)&&std::isfinite(m.b)&&std::isfinite(m.c)&&std::isfinite(m.d)&&std::isfinite(m.e)&&std::isfinite(m.f);
+}
+struct Box {
+ double l{std::numeric_limits<double>::infinity()},t{l},r{-l},b{-l};
+ bool empty() const noexcept {return !(l<r&&t<b);}
+ void add(double x,double y) noexcept {l=std::min(l,x);t=std::min(t,y);r=std::max(r,x);b=std::max(b,y);}
+ void add(const Box& o) noexcept {if(!o.empty()){add(o.l,o.t);add(o.r,o.b);}}
+ Box intersect(const Box& o) const noexcept {return {std::max(l,o.l),std::max(t,o.t),std::min(r,o.r),std::min(b,o.b)};}
+ Box inflate(double dx,double dy) const noexcept {return {l-dx,t-dy,r+dx,b+dy};}
+};
+Box box(p::Rect r) noexcept {Box out;out.add(r.x,r.y);out.add(double(r.x)+r.width,double(r.y)+r.height);return out;}
+Box mapped(const Affine& m,const Box& in) noexcept {
+ Box out;if(in.empty())return out;
+ for(const double x:{in.l,in.r})for(const double y:{in.t,in.b})out.add(m.a*x+m.c*y+m.e,m.b*x+m.d*y+m.f);
+ return out;
+}
+// Cota de lo que pinta un texto: el rectangulo no acota los glifos (sin ajuste
+// la linea se sale de el). Se supone como mucho un em de avance por punto de
+// codigo, desbordando a cualquier lado, y un em de margen vertical.
+Box text_bounds(const std::string& text,p::Rect rect,float font_size,aether_bool_t wrap,float spacing) noexcept {
+ std::size_t points=0,breaks=0;
+ for(const unsigned char ch:text){if((ch&0xC0)!=0x80)++points;if(ch=='\n')++breaks;}
+ const double em=std::max(0.0,double(font_size)),advance=double(points)*(em+std::abs(double(spacing)));
+ double width=std::max(double(rect.width),0.0),lines=double(breaks+1);
+ if(wrap&&width>0)lines+=std::ceil(advance/std::max(width,em));
+ const double over=std::max(0.0,advance-width);
+ Box out=box(rect);
+ out.l-=over+em;out.r+=over+em;out.t-=em;out.b=std::max(out.b,double(rect.y)+lines*1.5*em)+em;
+ return out;
+}
+Box draw_bounds(const Command& c,float spacing) noexcept {
+ if(const auto* f=std::get_if<p::Fill>(&c))return box(f->rect);
+ if(const auto* s=std::get_if<p::Stroke>(&c))return box(s->rect).inflate(s->stroke_width,s->stroke_width);
+ if(const auto* g=std::get_if<p::LinearGradientFill>(&c))return box(g->rect);
+ if(const auto* b=std::get_if<p::BorderGroup>(&c))return box(b->outer);
+ if(const auto* i=std::get_if<p::Image>(&c))return box(i->destination);
+ if(const auto* s=std::get_if<p::BoxShadow>(&c)) {
+  const auto& sh=s->shadow;
+  if(sh.inset)return box(s->rect);
+  const double grow=std::abs(double(sh.spread_radius))+2*std::abs(double(sh.blur_radius))+2;
+  Box out=box(s->rect);out.l+=sh.offset_x;out.r+=sh.offset_x;out.t+=sh.offset_y;out.b+=sh.offset_y;
+  return out.inflate(grow,grow);
+ }
+ if(const auto* t=std::get_if<p::Text>(&c))return text_bounds(t->text,t->rect,t->font_size,t->wrap,spacing);
+ if(const auto* t=std::get_if<p::TextShadow>(&c)) {
+  const auto& sh=t->shadow;
+  Box out=text_bounds(t->text,t->rect,t->font_size,t->wrap,spacing);
+  out.l+=sh.offset_x;out.r+=sh.offset_x;out.t+=sh.offset_y;out.b+=sh.offset_y;
+  const double grow=std::abs(double(sh.spread_radius))+2*std::abs(double(sh.blur_radius))+2;
+  return out.inflate(grow,grow);
+ }
+ return {};
+}
+// Fin del ambito que abre el PUSH_TRANSFORM i, con todos los ambitos de dentro
+// cerrados. Sin el, el ambito se deja al kernel, que lo rechaza como antes.
+std::optional<std::size_t> scope_end(const Work& w,std::size_t i) noexcept {
+ int transforms=0,clips=0,layers=0,scrolls=0,chunks=0;
+ for(std::size_t k=i;k<w.commands.size();++k) {
+  const auto& c=w.commands[k];
+  if(std::holds_alternative<p::PushTransform>(c))++transforms;
+  else if(std::holds_alternative<p::PopTransform>(c)){if(--transforms==0)return clips||layers||scrolls||chunks?std::nullopt:std::optional{k};}
+  else if(std::holds_alternative<p::PushClip>(c))++clips;
+  else if(std::holds_alternative<p::PopClip>(c)){if(--clips<0)return std::nullopt;}
+  else if(std::holds_alternative<p::BeginOpacity>(c))++layers;
+  else if(std::holds_alternative<p::EndOpacity>(c)){if(--layers<0)return std::nullopt;}
+  else if(std::holds_alternative<p::PushScroll>(c))++scrolls;
+  else if(std::holds_alternative<p::PopScroll>(c)){if(--scrolls<0)return std::nullopt;}
+  else if(std::holds_alternative<p::BeginChunk>(c))++chunks;
+  else if(std::holds_alternative<p::EndChunk>(c)){if(--chunks<0)return std::nullopt;}
+ }
+ return std::nullopt;
+}
+// Caja local (coordenadas del ambito) de lo que pinta el contenido [from,to).
+Box content_bounds(const Work& w,std::size_t from,std::size_t to) noexcept {
+ std::vector<Affine> matrices{Affine{}};std::vector<Box> clips;Box out;
+ for(std::size_t k=from;k<to;++k) {
+  const auto& c=w.commands[k];
+  if(const auto* push=std::get_if<p::PushTransform>(&c)){matrices.push_back(then(matrices.back(),affine(push->matrix)));continue;}
+  if(std::holds_alternative<p::PopTransform>(c)){if(matrices.size()>1)matrices.pop_back();continue;}
+  if(const auto* clip=std::get_if<p::PushClip>(&c)) {
+   Box mapped_clip=mapped(matrices.back(),box(clip->rect));
+   if(!clips.empty())mapped_clip=mapped_clip.intersect(clips.back());
+   clips.push_back(mapped_clip);continue;
+  }
+  if(std::holds_alternative<p::PopClip>(c)){if(!clips.empty())clips.pop_back();continue;}
+  Box drawn=mapped(matrices.back(),draw_bounds(c,w.spacing[k]));
+  if(!clips.empty())drawn=drawn.intersect(clips.back());
+  out.add(drawn);
+ }
+ return out;
+}
+void copy_range(Work& to,const Work& from,std::size_t begin,std::size_t end) {
+ to.reserve(end-begin);
+ for(std::size_t k=begin;k<end;++k)to.push(from.commands[k],from.origin[k],from.tag[k],from.spacing[k]);
+}
+void replace_range(Work& w,std::size_t begin,std::size_t end,Work&& with) {
+ const auto b=std::ptrdiff_t(begin),e=std::ptrdiff_t(end);
+ w.commands.erase(w.commands.begin()+b,w.commands.begin()+e);w.origin.erase(w.origin.begin()+b,w.origin.begin()+e);
+ w.tag.erase(w.tag.begin()+b,w.tag.begin()+e);w.spacing.erase(w.spacing.begin()+b,w.spacing.begin()+e);
+ w.commands.insert(w.commands.begin()+b,std::make_move_iterator(with.commands.begin()),std::make_move_iterator(with.commands.end()));
+ w.origin.insert(w.origin.begin()+b,with.origin.begin(),with.origin.end());
+ w.tag.insert(w.tag.begin()+b,with.tag.begin(),with.tag.end());
+ w.spacing.insert(w.spacing.begin()+b,with.spacing.begin(),with.spacing.end());
+}
+// Una parte lineal "casi" exacta (el motor entrega seno y coseno en float: un
+// giro de 90 grados llega con cos = -4e-8) se ajusta al eje, como los degradados.
+bool snap_exact(Affine& m,double& scale) noexcept {
+ constexpr double epsilon=1e-6;
+ const double big=std::max({std::abs(m.a),std::abs(m.b),std::abs(m.c),std::abs(m.d)});
+ if(!(big>0))return false;
+ const auto zero=[&](double v){return std::abs(v)<=epsilon*big;};
+ const auto unit=[&](double v){return std::abs(std::abs(v)-big)<=epsilon*big;};
+ if(zero(m.b)&&zero(m.c)&&unit(m.a)&&unit(m.d)){m.b=m.c=0;m.a=std::copysign(big,m.a);m.d=std::copysign(big,m.d);scale=big;return true;}
+ if(zero(m.a)&&zero(m.d)&&unit(m.b)&&unit(m.c)){m.a=m.d=0;m.b=std::copysign(big,m.b);m.c=std::copysign(big,m.c);scale=big;return true;}
+ return false;
+}
+// Presupuesto de una capa local: 4 Mpx (16 MiB), para que la pasada de dentro
+// quepa en el limite de memoria del kernel aun con un grupo de opacidad y texto.
+constexpr double layer_budget=4.0*1024*1024;
+constexpr int image_tile=2048; // DecodedImage: como mucho 16 MiB por imagen
+constexpr int max_affine_depth=8;
+
+// Un ambito afin anidado en el nivel superior de otro (sin recortes, opacidades,
+// desplazamientos ni trozos abiertos entre ambos) se saca fuera con la matriz
+// compuesta: Push(M1) A Push(M2) X Pop B Pop pasa a
+// Push(M1) A Pop Push(M1*M2) X Pop Push(M1) B Pop. Asi X se remuestrea una vez
+// y no dos (capa dentro de capa). Las traslaciones abiertas entre ambos entran
+// en la matriz compuesta y se reabren para B.
+bool hoist_nested(Work& w,std::size_t i,std::size_t end) {
+ int clips=0,layers=0,scrolls=0,chunks=0;
+ std::vector<std::size_t> open; // traslaciones abiertas (indices) al nivel del ambito i
+ for(std::size_t k=i+1;k<end;++k) {
+  const auto& c=w.commands[k];
+  if(std::holds_alternative<p::PushClip>(c))++clips;
+  else if(std::holds_alternative<p::PopClip>(c))--clips;
+  else if(std::holds_alternative<p::BeginOpacity>(c))++layers;
+  else if(std::holds_alternative<p::EndOpacity>(c))--layers;
+  else if(std::holds_alternative<p::PushScroll>(c))++scrolls;
+  else if(std::holds_alternative<p::PopScroll>(c))--scrolls;
+  else if(std::holds_alternative<p::BeginChunk>(c))++chunks;
+  else if(std::holds_alternative<p::EndChunk>(c))--chunks;
+  else if(std::holds_alternative<p::PopTransform>(c)){if(!open.empty())open.pop_back();}
+  else if(const auto* push=std::get_if<p::PushTransform>(&c)) {
+   if(translation(push->matrix)){open.push_back(k);continue;}
+   if(clips||layers||scrolls||chunks)return false;
+   const auto inner_end=scope_end(w,k);
+   if(!inner_end||*inner_end>=end)return false;
+   Affine combined=affine(std::get<p::PushTransform>(w.commands[i]).matrix);
+   for(const auto t:open)combined=then(combined,affine(std::get<p::PushTransform>(w.commands[t]).matrix));
+   combined=then(combined,affine(push->matrix));
+   const auto origin=w.origin[i],tag=w.tag[i];
+   Work out;
+   copy_range(out,w,i,k);                                     // Push(M1) A con sus traslaciones
+   for(std::size_t n=0;n<open.size();++n)out.push(p::PopTransform{},origin,tag);
+   out.push(p::PopTransform{},origin,tag);                    // fin de M1
+   out.push(p::PushTransform{p::Matrix{float(combined.a),float(combined.b),float(combined.c),float(combined.d),float(combined.e),float(combined.f)}},w.origin[k],w.tag[k]);
+   copy_range(out,w,k+1,*inner_end+1);                        // X y su Pop
+   copy_range(out,w,i,i+1);                                   // Push(M1)
+   for(const auto t:open)copy_range(out,w,t,t+1);             // traslaciones reabiertas
+   copy_range(out,w,*inner_end+1,end+1);                      // B y el Pop de M1
+   replace_range(w,i,end+1,std::move(out));
+   return true;
+  }
+ }
+ return false;
+}
+// Ambitos afines ya remuestreados (T4.1). Un elemento girado que no cambia
+// mientras otra parte de la pagina si lo hace se pintaria igual: la clave lleva
+// todo lo que decide el resultado (comandos del ambito con sus indices, matriz
+// de dispositivo, traslaciones exteriores, recorte, tamano de la superficie,
+// banderas, host de texto con su generacion y registro de imagenes), en bits.
+// Se reutiliza la misma sustitucion (mismas imagenes, por puntero), asi que el
+// nucleo tambien ve que no cambio. Solo se guarda lo que no anoto incidencias.
+// Las entradas que no se usaron en el cuadro anterior se retiran.
+struct AffineCache {
+ // sources: las imagenes de origen del ambito. La clave las identifica por
+ // direccion; la entrada las retiene para que esa direccion no se reutilice
+ // con otros pixeles mientras la entrada exista.
+ struct Entry { std::vector<unsigned char> key; Work replacement; std::vector<std::shared_ptr<const p::DecodedImage>> sources; std::uint64_t extra{},used{},bytes{}; };
+ static constexpr std::uint64_t byte_budget=64u<<20;
+ std::vector<Entry> entries;std::uint64_t frame{},bytes{},hits{},stores{};
+ void begin_frame() {
+  ++frame;
+  std::erase_if(entries,[&](const Entry& e){if(e.used+1<frame){bytes-=e.bytes;return true;}return false;});
+ }
+ Entry* find(const std::vector<unsigned char>& key) {
+  for(auto& e:entries)if(e.key==key){e.used=frame;++hits;return &e;}
+  return nullptr;
+ }
+ void store(std::vector<unsigned char>&& key,const Work& replacement,std::vector<std::shared_ptr<const p::DecodedImage>>&& sources,std::uint64_t extra) {
+  std::uint64_t size=key.size();
+  for(const auto& c:replacement.commands)if(const auto* image=std::get_if<p::Image>(&c))if(image->image)size+=image->image->pixels.size();
+  if(size>byte_budget)return;
+  while(!entries.empty()&&bytes+size>byte_budget){bytes-=entries.front().bytes;entries.erase(entries.begin());}
+  Entry e;e.key=std::move(key);e.sources=std::move(sources);e.extra=extra;e.used=frame;e.bytes=size;
+  copy_range(e.replacement,replacement,0,replacement.commands.size());
+  entries.push_back(std::move(e));bytes+=size;++stores;
+ }
+};
+void write_scope_key(std::vector<unsigned char>& out,const Work& w,std::size_t from,std::size_t to);
+template<class T> void key_pod(std::vector<unsigned char>& out,const T& v) {
+ static_assert(std::is_trivially_copyable_v<T>);const auto at=out.size();out.resize(at+sizeof v);std::memcpy(out.data()+at,&v,sizeof v);
+}
+std::optional<Outcome> paint_affine(Work& w,TextHost* host,std::uint32_t flags,int depth,int width,int height);
+
+// Rasteriza el contenido de w en [from,to) como capa local de W x H con la
+// similaridad (S, -S*o): devuelve los pixeles o un fallo del cuadro.
+struct Layer { std::vector<std::uint8_t> pixels; int width{},height{}; };
+std::variant<Layer,Outcome,std::monostate> render_layer(Work& w,std::size_t from,std::size_t to,TextHost* host,std::uint32_t flags,int depth,
+ double scale,double ox,double oy,int W,int H) {
+ Work sub;sub.report=w.report;sub.diagnostic=w.diagnostic;sub.images=w.images;
+ copy_range(sub,w,from,to);
+ flatten(sub,Similarity{scale,-scale*ox,-scale*oy,true});
+ if(auto failed=paint_affine(sub,host,flags,depth+1,W,H))return *failed;
+ normalize(sub);
+ reduce_images(sub);
+ auto masks=resolve_text(sub,host,false);
+ if(sub.decoration_limit&&!w.decoration_limit)w.decoration_limit=sub.decoration_limit;
+ FrameStore store;
+ if(store.resize(Viewport{W,H,1})!=FrameStatus::ok)return Outcome{std::nullopt,software::Result{software::Status::allocation_failed}};
+ constexpr std::uint32_t max_retries=256;
+ for(;;) {
+  p::Snapshot snapshot;snapshot.commands=sub.commands;snapshot.native_text_required=false;
+  auto prepared=p::prepare(snapshot);
+  if(auto* error=std::get_if<p::Error>(&prepared)) {
+   const bool located=error->index&&*error->index<sub.origin.size();
+   const auto why=located?why_rejected(sub,*error->index,from_code(error->code)):from_code(error->code);
+   const bool fixable=error->code==ErrorCode::INVALID_PAYLOAD||error->code==ErrorCode::NUMERIC_RANGE||error->code==ErrorCode::UNSUPPORTED_TAG;
+   if(sub.diagnostic&&fixable&&error->index&&w.report->retries<max_retries&&degrade(sub,*error->index,why)){++w.report->retries;continue;}
+   if(sub.diagnostic)return std::monostate{};
+   if(located)sub.rejected(sub.origin[*error->index],sub.tag[*error->index],why);
+   // El indice del error es de la lista de la capa: se traduce al publico.
+   p::Error translated=*error;
+   if(located)translated.index=std::size_t(sub.origin[*error->index]);else translated.index.reset();
+   return Outcome{translated};
+  }
+  const auto result=software::render_general(store,std::get<p::PreparedFrame>(prepared),masks,nullptr,(flags&reference_flag)!=0);
+  if(result.status==software::Status::ok) {
+   w.extra_work+=result.pixel_budget+sub.extra_work;
+   std::span<const std::uint8_t> pixels;Viewport viewport;std::uint64_t sequence{};
+   if(store.confirmed_view(pixels,viewport,sequence)!=FrameStatus::ok||viewport.width!=W||viewport.height!=H)
+    return Outcome{std::nullopt,software::Result{software::Status::frame_failed}};
+   return Layer{std::vector<std::uint8_t>(pixels.begin(),pixels.end()),W,H};
+  }
+  const auto index=result.command_index;
+  const auto why=why_rejected(sub,index,from_status(result.status));
+  const bool fixable=result.status==software::Status::unsupported||result.status==software::Status::numeric_error||
+                     result.status==software::Status::missing_mask||result.status==software::Status::limit_exceeded;
+  if(sub.diagnostic&&fixable&&w.report->retries<max_retries&&degrade(sub,index,why)){++w.report->retries;continue;}
+  if(sub.diagnostic)return std::monostate{};
+  if(index<sub.origin.size())sub.rejected(sub.origin[index],sub.tag[index],why);
+  auto failed=result;
+  failed.command_index=index<sub.origin.size()?std::size_t(sub.origin[index]):index;
+  return Outcome{std::nullopt,failed};
+ }
+}
+
+// Remuestrea la capa a los pixeles de dispositivo de R (l,t,w,h) con la
+// inversa de la matriz y la deja en la lista como imagenes alineadas a pixel.
+struct Resample {
+ const Layer& layer;Affine inverse;double scale,ox,oy;bool exact;int gx{1},gy{1};
+ void texel(double qx,double qy,double out[4]) const noexcept {
+  // Bilineal con cero fuera de la capa (centros de texel en k+0.5).
+  const double fx=qx-0.5,fy=qy-0.5;
+  const double x0=std::floor(fx),y0=std::floor(fy),t=fx-x0,s=fy-y0;
+  const int i0=int(x0),j0=int(y0);
+  for(int dj=0;dj<2;++dj)for(int di=0;di<2;++di) {
+   const int i=i0+di,j=j0+dj;
+   if(i<0||j<0||i>=layer.width||j>=layer.height)continue;
+   const double weight=(di?t:1-t)*(dj?s:1-s);
+   const auto* p=layer.pixels.data()+(std::size_t(j)*std::size_t(layer.width)+std::size_t(i))*4;
+   for(int c=0;c<4;++c)out[c]+=weight*p[c];
+  }
+ }
+ void pixel(int X,int Y,std::uint8_t* out) const noexcept {
+  const auto local=[&](double px,double py,double& qx,double& qy) {
+   const double lx=inverse.a*px+inverse.c*py+inverse.e,ly=inverse.b*px+inverse.d*py+inverse.f;
+   qx=scale*(lx-ox);qy=scale*(ly-oy);
+  };
+  if(exact) {
+   double qx,qy;local(X+0.5,Y+0.5,qx,qy);
+   const auto i=std::int64_t(std::floor(qx)),j=std::int64_t(std::floor(qy));
+   if(i<0||j<0||i>=layer.width||j>=layer.height){std::memset(out,0,4);return;}
+   std::memcpy(out,layer.pixels.data()+(std::size_t(j)*std::size_t(layer.width)+std::size_t(i))*4,4);
+   return;
+  }
+  double sum[4]{};
+  for(int sy=0;sy<gy;++sy)for(int sx=0;sx<gx;++sx) {
+   double qx,qy;local(X+(sx+0.5)/gx,Y+(sy+0.5)/gy,qx,qy);
+   texel(qx,qy,sum);
+  }
+  const double n=double(gx)*gy;
+  const auto a=std::uint8_t(std::clamp(std::lround(sum[3]/n),0L,255L));
+  for(int c=0;c<3;++c)out[c]=std::uint8_t(std::clamp(std::lround(sum[c]/n),0L,long(a)));
+  out[3]=a;
+ }
+ // Una fila de n pixeles desde (X0,Y). El caso general avanza el punto de forma
+ // incremental, salta lo que cae fuera de la capa y usa float: la funcion
+ // pixel() es la definicion, esta su version rapida (mismo filtro).
+ void row(int X0,int Y,int n,std::uint8_t* out) const noexcept {
+  if(exact){for(int x=0;x<n;++x)pixel(X0+x,Y,out+std::size_t(x)*4);return;}
+  std::memset(out,0,std::size_t(n)*4);
+  // q(X) = base + X*step, centro del pixel.
+  const double sx=scale*inverse.a,sy=scale*inverse.b; // dq/dX
+  const double ux=scale*inverse.c,uy=scale*inverse.d; // dq/dY
+  const double py=Y+0.5;
+  const double bx=scale*(inverse.c*py+inverse.e-ox)+scale*inverse.a*0.5;
+  const double by=scale*(inverse.d*py+inverse.f-oy)+scale*inverse.b*0.5;
+  // Margen: lo que se alejan las submuestras del centro, mas el soporte bilineal.
+  const double mx=0.5*(std::abs(sx)+std::abs(ux))+1.5,my=0.5*(std::abs(sy)+std::abs(uy))+1.5;
+  double lo=double(X0),hi=double(X0+n);
+  const auto clip=[&](double base,double step,double low,double high) {
+   // base + X*step en [low,high]
+   if(step==0){if(base<low||base>high){lo=1;hi=0;}return;}
+   double a=(low-base)/step,b=(high-base)/step;if(a>b)std::swap(a,b);
+   lo=std::max(lo,std::floor(a));hi=std::min(hi,std::ceil(b)+1);
+  };
+  clip(bx,sx,-mx,double(layer.width)+mx);clip(by,sy,-my,double(layer.height)+my);
+  if(!(hi>lo))return;
+  const int xa=int(lo),xb=int(hi);
+  // Desplazamientos de las submuestras respecto del centro, en texeles.
+  float offx[256],offy[256];int count=0;
+  for(int j=0;j<gy;++j)for(int i=0;i<gx;++i) {
+   const double dx=(i+0.5)/gx-0.5,dy=(j+0.5)/gy-0.5;
+   offx[count]=float(sx*dx+ux*dy-0.5);offy[count]=float(sy*dx+uy*dy-0.5);++count;
+  }
+  const int W=layer.width,H=layer.height;const auto* pixels=layer.pixels.data();
+  const float inv_n=1.0f/float(count);
+  for(int X=xa;X<xb;++X) {
+   const double cx=bx+double(X)*sx,cy=by+double(X)*sy;
+   float acc[4]{};
+   for(int k=0;k<count;++k) {
+    const float fx=float(cx)+offx[k],fy=float(cy)+offy[k];
+    // floor sin llamar a la biblioteca (sin SSE4.1 std::floor no se expande).
+    int i0=int(fx),j0=int(fy);i0-=float(i0)>fx;j0-=float(j0)>fy;
+    const float t=fx-float(i0),u=fy-float(j0);
+    if(i0>=0&&j0>=0&&i0+1<W&&j0+1<H) {
+     const auto* p0=pixels+(std::size_t(j0)*std::size_t(W)+std::size_t(i0))*4;const auto* p1=p0+std::size_t(W)*4;
+     const float w00=(1-t)*(1-u),w10=t*(1-u),w01=(1-t)*u,w11=t*u;
+     for(int c=0;c<4;++c)acc[c]+=w00*p0[c]+w10*p0[4+c]+w01*p1[c]+w11*p1[4+c];
+     continue;
+    }
+    for(int dj=0;dj<2;++dj)for(int di=0;di<2;++di) {
+     const int i=i0+di,j=j0+dj;
+     if(i<0||j<0||i>=W||j>=H)continue;
+     const float weight=(di?t:1-t)*(dj?u:1-u);
+     const auto* p=pixels+(std::size_t(j)*std::size_t(W)+std::size_t(i))*4;
+     for(int c=0;c<4;++c)acc[c]+=weight*p[c];
+    }
+   }
+   auto* o=out+std::size_t(X-X0)*4;
+   const int a=std::clamp(int(acc[3]*inv_n+0.5f),0,255);
+   for(int c=0;c<3;++c)o[c]=std::uint8_t(std::clamp(int(acc[c]*inv_n+0.5f),0,a));
+   o[3]=std::uint8_t(a);
+  }
+ }
+};
+
+// Pinta los ambitos afines de w (en coordenadas de dispositivo salvo las
+// traslaciones que aun lleva) sobre una superficie de width x height.
+std::optional<Outcome> paint_affine(Work& w,TextHost* host,std::uint32_t flags,int depth,int width,int height) {
+ struct Saved { double x,y; };
+ std::vector<Saved> translations;double acc_x=0,acc_y=0;
+ std::vector<Box> clips{Box{0,0,double(width),double(height)}};
+ for(std::size_t i=0;i<w.commands.size();++i) {
+  auto& command=w.commands[i];
+  if(const auto* clip=std::get_if<p::PushClip>(&command)) {
+   Box c=box(clip->rect);c.l+=acc_x;c.r+=acc_x;c.t+=acc_y;c.b+=acc_y;
+   clips.push_back(c.intersect(clips.back()));continue;
+  }
+  if(std::holds_alternative<p::PopClip>(command)){if(clips.size()>1)clips.pop_back();continue;}
+  if(std::holds_alternative<p::PopTransform>(command)){if(!translations.empty()){acc_x=translations.back().x;acc_y=translations.back().y;translations.pop_back();}continue;}
+  const auto* push=std::get_if<p::PushTransform>(&command);
+  if(!push)continue;
+  if(translation(push->matrix)) {
+   translations.push_back({acc_x,acc_y});acc_x+=double(push->matrix.dx);acc_y+=double(push->matrix.dy);continue;
+  }
+  const auto end=scope_end(w,i);
+  if(!end)continue; // ambito mal cerrado: el kernel lo rechaza como antes
+  const auto origin=w.origin[i],tag=w.tag[i];
+  // Dentro de una capa, mas anidamiento del que se admite: se rechaza igual que antes.
+  if(depth>=max_affine_depth) {
+   if(!w.diagnostic){w.rejected(origin,tag,Reason::transform);return Outcome{p::Error{ErrorCode::LIMIT_EXCEEDED,std::size_t(origin),int(tag)}};}
+   w.dropped(origin,tag,Reason::transform);replace_range(w,i,*end+1,Work{});--i;continue;
+  }
+  if(hoist_nested(w,i,*end)){--i;continue;}
+  Affine device=affine(push->matrix);device.e+=acc_x;device.f+=acc_y;
+  double exact_scale=0;
+  const bool exact=snap_exact(device,exact_scale);
+  const double det=determinant(device);
+  const Box local=content_bounds(w,i+1,*end);
+  Work replacement;
+  // scale(0) y matrices degeneradas no pintan nada, como en CSS.
+  if(!finite(device)||!(std::abs(det)>1e-12)||local.empty()){replace_range(w,i,*end+1,std::move(replacement));--i;continue;}
+  Box shown=mapped(device,local).inflate(1,1).intersect(clips.back());
+  shown={std::floor(shown.l),std::floor(shown.t),std::ceil(shown.r),std::ceil(shown.b)};
+  if(shown.empty()){replace_range(w,i,*end+1,std::move(replacement));--i;continue;}
+  std::vector<unsigned char> cache_key;
+  if(w.affine_cache&&depth==0) {
+   write_scope_key(cache_key,w,i,*end+1);
+   key_pod(cache_key,device);key_pod(cache_key,acc_x);key_pod(cache_key,acc_y);key_pod(cache_key,clips.back());
+   key_pod(cache_key,width);key_pod(cache_key,height);key_pod(cache_key,flags);key_pod(cache_key,w.diagnostic);
+   key_pod(cache_key,reinterpret_cast<std::uintptr_t>(host));key_pod(cache_key,host?host->generation():std::uint64_t(0));
+   if(auto* hit=w.affine_cache->find(cache_key)) {
+    copy_range(replacement,hit->replacement,0,hit->replacement.commands.size());
+    w.extra_work+=hit->extra;
+    const auto inserted=replacement.commands.size();
+    replace_range(w,i,*end+1,std::move(replacement));
+    i+=inserted;--i;continue;
+   }
+  }
+  const std::uint32_t issues_before=w.report?w.report->issue_count:0;
+  const std::uint64_t work_before=w.extra_work;
+  const Affine inv=inverse(device);
+  const Box needed=mapped(inv,shown).intersect(local);
+  if(needed.empty()){replace_range(w,i,*end+1,std::move(replacement));--i;continue;}
+  // Valores singulares: escala de la capa y huella de un pixel de dispositivo.
+  const double T=device.a*device.a+device.b*device.b+device.c*device.c+device.d*device.d;
+  const double sigma=std::sqrt(std::max(0.0,(T+std::sqrt(std::max(0.0,T*T-4*det*det)))/2));
+  bool use_exact=exact;
+  double scale=exact?exact_scale:2*sigma;
+  double ox=0,oy=0;int W=0,H=0;
+  for(int attempt=0;attempt<64;++attempt) {
+   if(use_exact) {
+    ox=needed.l-1/scale;oy=needed.t-1/scale;
+    // Alinea los centros de pixel de dispositivo con centros de texel.
+    const double px=shown.l+0.5,py=shown.t+0.5;
+    const double qx=scale*(inv.a*px+inv.c*py+inv.e-ox),qy=scale*(inv.b*px+inv.d*py+inv.f-oy);
+    ox+=(qx-std::floor(qx)-0.5)/scale;oy+=(qy-std::floor(qy)-0.5)/scale;
+    W=int(std::ceil(scale*(needed.r-ox)))+1;H=int(std::ceil(scale*(needed.b-oy)))+1;
+   } else {
+    ox=needed.l-1/scale;oy=needed.t-1/scale;
+    W=int(std::ceil(scale*(needed.r-needed.l)))+2;H=int(std::ceil(scale*(needed.b-needed.t)))+2;
+   }
+   if(W>0&&H>0&&W<=8192&&H<=8192&&double(W)*H<=layer_budget)break;
+   // Capa demasiado grande: se baja su resolucion (pierde el camino exacto).
+   use_exact=false;
+   scale*=std::sqrt(layer_budget/std::max(1.0,double(std::max(W,1))*std::max(H,1)))*0.98;
+   scale=std::min(scale,8192.0/std::max(1.0,needed.r-needed.l+2/scale));
+   scale=std::min(scale,8192.0/std::max(1.0,needed.b-needed.t+2/scale));
+   W=H=0;
+  }
+  if(!(W>0&&H>0)) {
+   if(!w.diagnostic){w.rejected(origin,tag,Reason::limit);return Outcome{p::Error{ErrorCode::LIMIT_EXCEEDED,std::size_t(origin),int(tag)}};}
+   w.dropped(origin,tag,Reason::limit);replace_range(w,i,*end+1,std::move(replacement));--i;continue;
+  }
+  auto rendered=render_layer(w,i+1,*end,host,flags,depth,scale,ox,oy,W,H);
+  if(auto* failed=std::get_if<Outcome>(&rendered))return *failed;
+  if(std::holds_alternative<std::monostate>(rendered)) {
+   w.dropped(origin,tag,Reason::transform);replace_range(w,i,*end+1,std::move(replacement));--i;continue;
+  }
+  const auto& layer=std::get<Layer>(rendered);
+  Resample sampler{layer,inv,scale,ox,oy,use_exact};
+  if(!use_exact) {
+   // Una submuestra por texel de la capa en cada eje (redondeado: la escala de la
+   // capa lleva un poco de margen y pasar de 2 a 3 costaria 2,25 veces mas).
+   sampler.gx=int(std::clamp(std::round(scale*std::hypot(inv.a,inv.b)),2.0,16.0));
+   sampler.gy=int(std::clamp(std::round(scale*std::hypot(inv.c,inv.d)),2.0,16.0));
+  }
+  // Las traslaciones exteriores se anulan con empujes cuya suma en double (la
+  // que lleva el kernel) es cero exacto, para que la imagen caiga en enteros.
+  int cancels=0;
+  {
+   double tx=acc_x,ty=acc_y;
+   while((tx!=0||ty!=0)&&cancels<4) {
+    const float cx=float(-tx),cy=float(-ty);
+    replacement.push(p::PushTransform{p::Matrix{1,0,0,1,cx,cy}},origin,tag);
+    tx+=double(cx);ty+=double(cy);++cancels;
+   }
+  }
+  const int L=int(shown.l),Tt=int(shown.t),Wd=int(shown.r-shown.l),Hd=int(shown.b-shown.t);
+  bool painted=false;
+  for(int ty=0;ty<Hd;ty+=image_tile)for(int tx=0;tx<Wd;tx+=image_tile) {
+   const int tw=std::min(image_tile,Wd-tx),th=std::min(image_tile,Hd-ty);
+   auto image=std::make_shared<p::DecodedImage>();
+   image->width=tw;image->height=th;image->pixels.resize(std::size_t(tw)*std::size_t(th)*4);
+   bool any=false;
+   for(int y=0;y<th;++y) {
+    auto* row=image->pixels.data()+std::size_t(y)*std::size_t(tw)*4;
+    sampler.row(L+tx,Tt+ty+y,tw,row);
+    if(!any)for(int x=0;x<tw;++x)if(row[std::size_t(x)*4+3]){any=true;break;}
+   }
+   if(!any)continue;
+   p::Image draw;draw.destination={float(L+tx),float(Tt+ty),float(tw),float(th)};draw.source={0,0,float(tw),float(th)};
+   draw.opacity=1;draw.image=std::move(image);
+   replacement.push(std::move(draw),origin,tag);painted=true;
+  }
+  if(!painted)replacement=Work{};
+  else for(int k=0;k<cancels;++k)replacement.push(p::PopTransform{},origin,tag);
+  if(!cache_key.empty()&&(!w.report||w.report->issue_count==issues_before)) {
+   try {
+    std::vector<std::shared_ptr<const p::DecodedImage>> sources;
+    for(std::size_t k=i;k<=*end;++k)if(const auto* image=std::get_if<p::Image>(&w.commands[k]))if(image->image)sources.push_back(image->image);
+    w.affine_cache->store(std::move(cache_key),replacement,std::move(sources),w.extra_work-work_before);
+   } catch(...) {}
+  }
+  const auto inserted=replacement.commands.size();
+  replace_range(w,i,*end+1,std::move(replacement));
+  i+=inserted;--i; // salta lo insertado (sin ambitos abiertos); con nada, vuelve a mirar i
+ }
+ return std::nullopt;
+}
+
 // T2.2: la ultima lista preparada se conserva por superficie. La clave es la
 // lista capturada tal cual (antes de escalar y resolver texto) escrita byte a
 // byte, mas lo que cambia su preparacion: escala, banderas, anfitrion de texto
@@ -851,6 +1480,12 @@ struct KeyWriter {
  }
 };
 
+void write_scope_key(std::vector<unsigned char>& out,const Work& w,std::size_t from,std::size_t to) {
+ KeyWriter k{out};
+ k.pod(std::uint64_t(to-from));
+ for(std::size_t i=from;i<to;++i){k.command(w.commands[i]);k.pod(w.origin[i]);k.pod(w.tag[i]);k.pod(w.spacing[i]);}
+}
+
 void write_key(std::vector<unsigned char>& out,const Work& w,const Report& captured,TextHost* host,std::uint32_t flags,float device_scale) {
  out.clear();
  KeyWriter k{out};
@@ -873,13 +1508,19 @@ public:
  Report report;
  std::optional<p::PreparedFrame> prepared;
  std::vector<std::shared_ptr<const text::GlyphMaskA8>> masks;
+ // Imagenes de origen de la lista guardada: la clave las identifica por
+ // direccion y el cuadro preparado puede llevar solo sus copias reducidas.
+ std::vector<std::shared_ptr<const p::DecodedImage>> sources;
  std::uint64_t hits{},stores{};
  // Distinta para cada cuadro guardado (y entre superficies): el nucleo la usa
  // para saber que el cuadro preparado y las mascaras no cambiaron y que su plan
  // de dibujo anterior sigue valiendo.
  std::uint64_t identity{};
  static std::uint64_t next_identity() noexcept {static std::atomic<std::uint64_t> counter{0};return counter.fetch_add(1,std::memory_order_relaxed)+1;}
- void drop() noexcept {valid=false;prepared.reset();masks.clear();report.issues.clear();identity=0;}
+ // No se vacia con drop(): sus entradas no dependen del cuadro guardado.
+ AffineCache affine;
+ std::uint64_t extra_work{}; // trabajo de las capas afines del cuadro guardado
+ void drop() noexcept {valid=false;prepared.reset();masks.clear();sources.clear();report.issues.clear();identity=0;extra_work=0;}
 };
 
 PreparedListCache* prepared_cache(FrameStore& store) noexcept {
@@ -891,12 +1532,18 @@ PreparedListCache* prepared_cache(FrameStore& store) noexcept {
 
 }
 
-Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHost* host,std::uint32_t flags,float device_scale,Report& report) noexcept {
+std::uint64_t affine_cache_hits(FrameStore& store) noexcept {
+ const auto* cache=dynamic_cast<PreparedListCache*>(store.raster_cache(CacheSlot::prepared_list));
+ return cache?cache->affine.hits:0;
+}
+
+Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHost* host,std::uint32_t flags,float device_scale,Report& report,
+ const html_ltr::ImageRegistry* images) noexcept {
  report=Report{};
  std::optional<std::size_t> cursor;
  try {
   if(!list)return {p::Error{ErrorCode::INVALID_LIST}};
-  Work work;work.report=&report;work.diagnostic=(flags&diagnostic_flag)!=0;
+  Work work;work.report=&report;work.diagnostic=(flags&diagnostic_flag)!=0;work.images=images;
   if(auto error=capture(list,work))return {error}; // capture ya anoto el comando y su motivo
   if(!(device_scale>=0.25f&&device_scale<=16))return {p::Error{ErrorCode::NUMERIC_RANGE}};
   // El oraculo nunca usa la cache: sigue siendo el camino completo.
@@ -909,14 +1556,23 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
     Report captured=std::move(report);
     report=cache->report;report.reused_preparation=true;
     const auto result=software::render_general(store,*cache->prepared,cache->masks,nullptr,false,cache->identity);
-    report.raster_work=result.pixel_budget;
+    report.raster_work=result.pixel_budget+cache->extra_work; // capas de los ambitos afines, como al guardarlo
     if(result.status==software::Status::ok){++cache->hits;return {std::nullopt,result};}
     // El objetivo cambio lo bastante para que falle: se repite el camino completo.
     report=std::move(captured);cache->drop();
    }
   }
-  flatten(work,device_scale);
+  std::vector<std::shared_ptr<const p::DecodedImage>> sources;
+  if(keyed)for(const auto& c:work.commands)if(const auto* image=std::get_if<p::Image>(&c))if(image->image)sources.push_back(image->image);
+  flatten(work,Similarity{double(device_scale),0,0,device_scale!=1});
+  {
+   Viewport viewport;
+   if(store.current_viewport(viewport)!=FrameStatus::ok)return {std::nullopt,software::Result{software::Status::frame_failed}};
+   if(cache){cache->affine.begin_frame();work.affine_cache=&cache->affine;}
+   if(auto failed=paint_affine(work,host,flags,0,viewport.width,viewport.height)){if(cache)cache->drop();return *failed;}
+  }
   normalize(work);
+  reduce_images(work);
   auto masks=resolve_text(work,host);
   if(work.decoration_limit) {
    const auto [index,tag]=*work.decoration_limit;
@@ -945,7 +1601,7 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
    const bool first_try=report.retries==0;
    const auto result=software::render_general(store,std::get<p::PreparedFrame>(prepared),masks,nullptr,(flags&reference_flag)!=0,
     first_try?fresh_identity:0,first_try?previous_identity:0);
-   report.raster_work=result.pixel_budget;
+   report.raster_work=result.pixel_budget+work.extra_work;
    if(result.status==software::Status::ok) {
     if(cache) {
      cache->drop();
@@ -954,8 +1610,9 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
        cache->report=report;
        cache->prepared.emplace(std::move(std::get<p::PreparedFrame>(prepared)));
        cache->masks=std::move(masks);
+       cache->sources=std::move(sources);
        cache->key.swap(cache->next);
-       cache->valid=true;++cache->stores;cache->identity=fresh_identity;
+       cache->valid=true;++cache->stores;cache->identity=fresh_identity;cache->extra_work=work.extra_work;
       } catch(...) {cache->drop();}
      }
     }

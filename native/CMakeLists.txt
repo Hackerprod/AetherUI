@@ -44,6 +44,7 @@ add_library(aether_core SHARED
     src/rendering/general/text_host.cpp
     src/rendering/general/general_render.cpp
     src/abi/aether_text_host.cpp
+    src/abi/aether_image_store.cpp
     src/dom/node.cpp
     src/dom/element_node.cpp
     src/dom/document_node.cpp
@@ -763,6 +764,34 @@ if(AETHERUI_BUILD_TESTS)
     target_compile_features(aether_layered_band_memo_test PRIVATE cxx_std_20)
     set_target_properties(aether_layered_band_memo_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.layered-band-memo COMMAND aether_layered_band_memo_test)
+    add_executable(aether_rounded_styled_blocks_test tests/test_rounded_styled_blocks.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_rounded_styled_blocks_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_definitions(aether_rounded_styled_blocks_test PRIVATE AETHER_ROUNDED_BLOCK_COUNT)
+    target_compile_features(aether_rounded_styled_blocks_test PRIVATE cxx_std_20)
+    set_target_properties(aether_rounded_styled_blocks_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.rounded-styled-blocks COMMAND aether_rounded_styled_blocks_test)
+    # T4.2, vigesimo paso: RampCursor da los mismos bits que gradient_sample y
+    # el cuadro sale igual con el y sin el.
+    add_executable(aether_ramp_cursor_test tests/test_ramp_cursor.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_ramp_cursor_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_definitions(aether_ramp_cursor_test PRIVATE AETHER_GRADIENT_COUNT AETHER_RAMP_CURSOR_COUNT)
+    target_compile_features(aether_ramp_cursor_test PRIVATE cxx_std_20)
+    set_target_properties(aether_ramp_cursor_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.ramp-cursor COMMAND aether_ramp_cursor_test)
 
     # T4.7, segundo paso: sombras rectangulares bajo recortes redondeados
     # (uniformes, por esquina, elipticos y anidados): cobertura igual a la
@@ -1271,6 +1300,34 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_software_clear_skip_test PRIVATE Threads::Threads)
     add_test(NAME aether.b2-clear-skip COMMAND aether_software_clear_skip_test)
 
+    # Render propio (T2.5, T5.2): dano por rectangulos con capas, recortes, bordes,
+    # sombras y degradados; mismos bytes que el repintado entero en 10.000
+    # secuencias al azar, y el modo de verificacion detecta un dano roto.
+    add_executable(aether_software_damage_rects_test tests/test_software_damage_rects.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_software_damage_rects_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_software_damage_rects_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_software_damage_rects_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_software_damage_rects_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b2-damage-rects COMMAND aether_software_damage_rects_test)
+    # T5.3 segundo paso (ABI 0.52): grupos de opacidad en la lista publica, pintados
+    # como capas por la ruta general y guardados entre cuadros.
+    add_executable(aether_public_opacity_groups_test tests/test_public_opacity_groups.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_public_opacity_groups_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_public_opacity_groups_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_public_opacity_groups_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_public_opacity_groups_test PRIVATE Threads::Threads)
+    add_test(NAME aether.public-opacity-groups COMMAND aether_public_opacity_groups_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf)
+    # T5.3: medida de las capas guardadas por debajo de la lista publica (opcional).
+    add_executable(aether_kept_layers_benchmark EXCLUDE_FROM_ALL tests/benchmark_kept_layers.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_kept_layers_benchmark PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_kept_layers_benchmark PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_kept_layers_benchmark PRIVATE -ffp-contract=off)
+    target_link_libraries(aether_kept_layers_benchmark PRIVATE Threads::Threads)
+
     # Render propio (T4.3, coste): la cache de integrales de borde de sombras
     # entre cuadros da los mismos bytes que un FrameStore nuevo.
     add_executable(aether_software_shadow_cache_test tests/test_software_shadow_cache.cpp
@@ -1292,6 +1349,26 @@ if(AETHERUI_BUILD_TESTS)
     add_test(NAME aether.b2-prepared-cache COMMAND aether_general_prepared_cache_test
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf)
+    # Render propio, T4.1: transformaciones afines completas en la ruta general
+    # (giros exactos byte a byte, giros y sesgos contra la cobertura exacta).
+    add_executable(aether_general_affine_test tests/test_general_affine.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_general_affine_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_general_affine_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_general_affine_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_general_affine_test PRIVATE Threads::Threads)
+    add_test(NAME aether.native-surface-affine COMMAND aether_general_affine_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf)
+    # Render propio, T4.6: imagenes de fondo e <img> en la ruta general con un
+    # registro de imagenes (todas las combinaciones de size, position y repeat).
+    add_executable(aether_general_background_image_test tests/test_general_background_image.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_general_background_image_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_general_background_image_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_general_background_image_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_general_background_image_test PRIVATE Threads::Threads)
+    add_test(NAME aether.native-surface-background-general COMMAND aether_general_background_image_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf)
     # Render propio, T3.5 y T3.6 (ABI 0.51): decoraciones de texto y font-style
     # en la ruta general, contra el texto sin decorar y el oraculo.
     add_executable(aether_general_text_decoration_test tests/test_general_text_decoration.cpp
@@ -3086,6 +3163,16 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
     add_test(NAME aether.native-surface-general-text COMMAND aether_native_surface_general_text_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+    # Render propio (T4.6): almacen de imagenes publico y
+    # aether_surface_render_with_images sobre la lista general.
+    add_executable(aether_native_surface_image_store_test tests/test_native_surface_image_store.c)
+    set_target_properties(aether_native_surface_image_store_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_link_libraries(aether_native_surface_image_store_test PRIVATE AetherUI::Core Threads::Threads)
+    if(NOT MSVC)
+        target_compile_options(aether_native_surface_image_store_test PRIVATE -Werror)
+    endif()
+    add_test(NAME aether.native-surface-image-store COMMAND aether_native_surface_image_store_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf")
     # Render propio (T1.4): la misma lista sin texto por las dos capturas,
     # aether_surface_render y aether_surface_render_with_text.
     add_executable(aether_native_surface_route_parity_test tests/test_native_surface_route_parity.c)

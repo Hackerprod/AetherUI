@@ -47,10 +47,25 @@ struct Result {
  std::uint64_t image_uses{}, image_bytes{}; // image tiles painted; unique decoded bytes
  bool plan_reused{}; // T2.2: el plan de dibujo salio del cuadro anterior (misma identidad)
  bool paint_repeated{}; // T2.5: cuadro igual al confirmado; se copiaron sus pixeles sin pintar
- // T2.5, dano parcial: filas [damage_top, damage_bottom) que se pintaron; el resto
- // se copio del cuadro confirmado. partial_paint falso: se pinto el cuadro entero.
+ // T2.5 y T5.2, dano parcial: se repintaron damage_boxes rectangulos (damage_pixels
+ // pixeles) dentro de la caja [damage_left, damage_right) x [damage_top,
+ // damage_bottom); el resto se copio del cuadro confirmado. partial_paint falso:
+ // se pinto el cuadro entero. damage_verified: el modo de verificacion repinto el
+ // cuadro entero y lo comparo; damage_mismatch: difirio y se publico el entero.
  bool partial_paint{};
- int damage_top{},damage_bottom{};
+ int damage_left{},damage_top{},damage_right{},damage_bottom{};
+ int damage_boxes{};
+ std::uint64_t damage_pixels{};
+ bool damage_verified{},damage_mismatch{};
+ // damage_aged: el candidato traia el cuadro anterior al confirmado y se repinto
+ // la union de los dos danos sin copiar el confirmado (edad del bufer).
+ bool damage_aged{};
+ // T5.4, scroll por composicion: un bloque de la lista se desplazo (scroll_dx,
+ // scroll_dy) pixeles enteros; scroll_copy_pixels pixeles se copiaron del cuadro
+ // confirmado con ese desplazamiento y solo se repintaron las cajas de dano.
+ bool scroll_composed{};
+ int scroll_dx{},scroll_dy{};
+ std::uint64_t scroll_copy_pixels{};
  FrameCost cost{}; // T1.3: coste neutral cobrado hasta el final o hasta el rechazo
  resolved::Refusal refused{}; // T1.2 paso 4: capacidad que falto cuando status es unsupported
 };

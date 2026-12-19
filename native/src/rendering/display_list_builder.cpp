@@ -306,6 +306,11 @@ static void emit_pop_scroll_offset(std::vector<aether_paint_command_t>& cmds) { 
 static void emit_draw_scrollbar_chrome(std::vector<aether_paint_command_t>& cmds, int64_t id) { aether_paint_command_t c{}; c.tag=AETHER_PAINT_DRAW_SCROLLBAR_CHROME; c.data.draw_scrollbar_chrome={id}; cmds.push_back(c); }
 static void emit_begin_paint_chunk(std::vector<aether_paint_command_t>& cmds, int64_t id) { if (id <= 0) return; aether_paint_command_t c{}; c.tag=AETHER_PAINT_BEGIN_PAINT_CHUNK; c.data.paint_chunk={id}; cmds.push_back(c); }
 static void emit_end_paint_chunk(std::vector<aether_paint_command_t>& cmds, int64_t id) { if (id <= 0) return; aether_paint_command_t c{}; c.tag=AETHER_PAINT_END_PAINT_CHUNK; c.data.paint_chunk={id}; cmds.push_back(c); }
+static void emit_begin_opacity_group(std::vector<aether_paint_command_t>& cmds, uint64_t id, uint64_t parent, float opacity) { aether_paint_command_t c{}; c.tag=AETHER_PAINT_BEGIN_OPACITY_GROUP; c.data.opacity_group={id,parent,opacity}; cmds.push_back(c); }
+static void emit_end_opacity_group(std::vector<aether_paint_command_t>& cmds, uint64_t id, uint64_t parent, float opacity) { aether_paint_command_t c{}; c.tag=AETHER_PAINT_END_OPACITY_GROUP; c.data.opacity_group={id,parent,opacity}; cmds.push_back(c); }
+// Public opacity groups nest at most this deep (the preparation kernel's limit);
+// deeper opacity is folded into the commands as without groups.
+constexpr std::size_t max_public_opacity_depth = 8;
 
 /* ══════════════════════════════════════════════════════════════════════
    DisplayListBuilder — walks LayoutBox tree, emits paint commands
@@ -529,7 +534,20 @@ static void paint_box(aether_display_list_builder_s* builder,
         builder->opacity_events->push_back({cmds.size(),true,group_id,builder->opacity_parents.empty()?0:builder->opacity_parents.back(),own_opacity});
         builder->opacity_parents.push_back(group_id);
     }
-    ctx.effective_opacity = native ? 1.f : own_opacity * parent_ctx.inherited_opacity;
+    // Public opacity groups (ABI 0.52): an element with opacity opens a group and
+    // paints its subtree at 1, as the native groups do; past the nesting limit,
+    // or with a non-finite opacity, it folds into the commands as before.
+    const bool public_group = !native && builder->public_opacity_groups && box->kind==LAYOUT_BOX_ELEMENT &&
+        own_opacity!=1 && std::isfinite(own_opacity) && own_opacity>=0 && own_opacity<=1 &&
+        builder->opacity_parents.size() < max_public_opacity_depth;
+    std::uint64_t public_group_id=0,public_group_parent=0;
+    if(public_group) {
+        public_group_id=++builder->opacity_serial;
+        public_group_parent=builder->opacity_parents.empty()?0:builder->opacity_parents.back();
+        emit_begin_opacity_group(cmds,public_group_id,public_group_parent,own_opacity);
+        builder->opacity_parents.push_back(public_group_id);
+    }
+    ctx.effective_opacity = native||public_group ? 1.f : own_opacity * parent_ctx.inherited_opacity;
     ctx.inherited_opacity = ctx.effective_opacity;
 
     // CSS transforms are post-layout and scope over the element's own paint
@@ -721,6 +739,10 @@ static void paint_box(aether_display_list_builder_s* builder,
         builder->opacity_events->push_back({cmds.size(),false,group_id,builder->opacity_parents.size()>1?builder->opacity_parents[builder->opacity_parents.size()-2]:0,own_opacity});
         builder->opacity_parents.pop_back();
     }
+    if(public_group) {
+        emit_end_opacity_group(cmds,public_group_id,public_group_parent,own_opacity);
+        builder->opacity_parents.pop_back();
+    }
     if (has_paint_chunk) emit_end_paint_chunk(cmds, box->element->style_node_id);
 }
 
@@ -885,6 +907,9 @@ static void paint_background_and_border(aether_display_list_builder_s* builder, 
     // would square opacity for the very same element. Legacy output is unchanged.
     auto border_style = style;
     if (builder->opacity_events) border_style.opacity = 1.f;
+    // With public groups the box's own opacity is in its group (effective 1) or,
+    // past the nesting limit, folded into effective_opacity with its ancestors'.
+    else if (builder->public_opacity_groups) border_style.opacity = ctx.effective_opacity;
     // TABLES T1b: a collapsed table's cells and the table itself paint no border here; the table paints every edge band.
     if (!box->border_painted_by_table) aether_paint_border(border_style, box->border_box, radii, box->used_border, cmds);
     if (builder->border_groups && cmds.size() > border_begin &&
@@ -1469,6 +1494,7 @@ AETHER_API aether_status_t aether_display_list_build_with_styles(
     validate_native_gradient_domain(builder,layout->root->element);
     builder->border_groups = &list->border_groups;
     builder->native_gradient_output = builder->opacity_events ? list : nullptr;
+    if (!builder->opacity_events) { builder->opacity_parents.clear(); builder->opacity_serial = 0; }
     builder->canvas_background_source = nullptr;
     paint_canvas_background(builder, layout, list->commands);
     paint_box(builder, layout->root, focused_element, paint_context_s{}, list->commands);
@@ -1529,6 +1555,7 @@ AETHER_API aether_status_t aether_display_list_build_node_with_styles(
     validate_native_gradient_domain(builder,element);
     builder->border_groups = &list->border_groups;
     builder->native_gradient_output = builder->opacity_events ? list : nullptr;
+    if (!builder->opacity_events) { builder->opacity_parents.clear(); builder->opacity_serial = 0; }
     if (auto* box = layout->find_primary_box(element)) {
         paint_box(builder, box, focused_element, paint_context_s{}, list->commands);
     }
@@ -1657,6 +1684,10 @@ AETHER_API aether_status_t aether_display_list_get_command(
         case AETHER_PAINT_END_PAINT_CHUNK:
             out_cmd->data.paint_chunk = src.data.paint_chunk;
             break;
+        case AETHER_PAINT_BEGIN_OPACITY_GROUP:
+        case AETHER_PAINT_END_OPACITY_GROUP:
+            out_cmd->data.opacity_group = src.data.opacity_group;
+            break;
         case AETHER_PAINT_POP_CLIP:
         case AETHER_PAINT_POP_TRANSFORM:
         case AETHER_PAINT_POP_SCROLL_OFFSET:
@@ -1699,6 +1730,14 @@ AETHER_API void aether_paint_command_free(aether_paint_command_t* cmd) {
 }
 
 } // extern "C"
+
+AETHER_API aether_status_t aether_display_list_builder_set_opacity_groups(
+    aether_display_list_builder_t builder, aether_bool_t enabled) {
+    if (!builder) return AETHER_ERROR_NULL_ARG;
+    if (enabled != AETHER_TRUE && enabled != AETHER_FALSE) return AETHER_ERROR_INVALID_ARGUMENT;
+    builder->public_opacity_groups = enabled == AETHER_TRUE;
+    return AETHER_OK;
+}
 
 AETHER_API void aether_display_list_builder_set_contextual_text_measurer(aether_display_list_builder_t builder,
     aether_text_measurer_contextual_fn callback, void* data) {

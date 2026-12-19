@@ -2,6 +2,7 @@
 #include "aether/rendering/preparation/paint_snapshot.hpp"
 #include "../display_list_types.h"
 #include "../../../third_party/stb_image.h"
+#include <algorithm>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -34,6 +35,30 @@ aether_status_t ImageRegistry::add(std::string source, const std::uint8_t* bytes
  images_[std::move(source)] = std::move(image);
  return AETHER_OK;
 }
+
+aether_status_t ImageRegistry::add_pixels(std::string source, std::int32_t width, std::int32_t height,
+                                          const std::uint8_t* pixels, std::size_t stride) {
+ if(source.empty() || !pixels) return AETHER_ERROR_INVALID_ARGUMENT;
+ if(width < 1 || height < 1) return AETHER_ERROR_INVALID_ARGUMENT;
+ if(width > kMaxDimension || height > kMaxDimension ||
+    std::uint64_t(width)*std::uint64_t(height)*4u > kMaxDecodedBytes)
+  return AETHER_ERROR_LIMIT_EXCEEDED;
+ const std::size_t row = std::size_t(width)*4u;
+ if(stride < row) return AETHER_ERROR_INVALID_ARGUMENT;
+ auto image = std::make_shared<preparation::DecodedImage>();
+ image->width = width; image->height = height;
+ image->pixels.resize(row*std::size_t(height));
+ for(std::int32_t y = 0; y < height; ++y) {
+  const std::uint8_t* in = pixels + std::size_t(y)*stride;
+  for(std::size_t x = 0; x < row; x += 4)
+   if(in[x] > in[x+3] || in[x+1] > in[x+3] || in[x+2] > in[x+3]) return AETHER_ERROR_INVALID_ARGUMENT;
+  std::copy(in, in + row, image->pixels.begin() + std::ptrdiff_t(std::size_t(y)*row));
+ }
+ images_[std::move(source)] = std::move(image);
+ return AETHER_OK;
+}
+
+bool ImageRegistry::remove(const std::string& source) { return images_.erase(source) != 0; }
 
 std::shared_ptr<const preparation::DecodedImage> ImageRegistry::find(const std::string& source) const {
  const auto it = images_.find(source);

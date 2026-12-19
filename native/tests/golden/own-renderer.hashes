@@ -52,7 +52,7 @@ limites 4 128 80 b307a0e4413d3197
 limites 5 160 100 124149a9c05e05cf
 limites 6 192 120 00447f81867562e7
 limites 8 256 160 960dc997b6607267
-rotacion 4 0 0 rechazo:-10:50
-rotacion 5 0 0 rechazo:-10:50
-rotacion 6 0 0 rechazo:-10:50
-rotacion 8 0 0 rechazo:-10:50
+rotacion 4 128 80 c05c389300b904f0
+rotacion 5 160 100 771c7979f7d429c3
+rotacion 6 192 120 098119dba022abe2
+rotacion 8 256 160 f11e8a714211ac8a

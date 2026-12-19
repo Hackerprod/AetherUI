@@ -82,6 +82,10 @@ static double percentile(const double* sorted,int n,double p) {int i=(int)(p*n+0
 #define LOG "<p class='log'>09:41 Pago confirmado por la pasarela. El motor parte las l\xc3\xadneas y el render propio dibuja cada fragmento con sus propios glifos.</p><p class='log'>09:38 Nuevo env\xc3\xado a Bogot\xc3\xa1. Todo en orden: \xc3\xb1, \xc3\xbc y \xc2\xbf tambi\xc3\xa9n se ven.</p>"
 #define P4 LOG LOG LOG LOG
 #define BASE "body{font-family:sans-serif;font-size:14px;color:#e2e8f0}.app{display:flex;height:100vh;background:#0f172a}.side{width:220px;padding:16px;background:#111827;display:flex;flex-direction:column;gap:8px}.logo{height:40px;background:#6366f1;color:#fff;font-weight:700;font-size:18px;padding:8px 12px}.nav{height:36px;background:#1f2937;padding:9px 12px}.nav.on{background:#4f46e5;color:#fff;font-weight:700}.main{flex:1;padding:24px;display:flex;flex-direction:column;gap:16px}.top{height:56px;background:#1e293b;padding:12px 16px}h1{font-size:24px;font-weight:700;color:#fff}h2{font-size:16px;font-weight:700;margin-bottom:8px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.card{height:140px;padding:16px;background:#1e293b}.k{font-size:12px;color:#94a3b8}.v{font-size:28px;font-weight:700;color:#fff}.d{font-size:12px;color:#94a3b8}.bar{height:8px;margin-top:12px;background:#22c55e}.panel{flex:1;background:#1e293b;padding:16px;overflow:hidden}.log{margin-bottom:6px;line-height:20px}"
+/* Rejilla de 10x10 baldosas que cubre la pagina (escenas dano_1, dano_10 y dano_100). */
+#define TROW(k) "<div class='r r" #k "'><div class='c0'></div><div class='c1'></div><div class='c2'></div><div class='c3'></div><div class='c4'></div><div class='c5'></div><div class='c6'></div><div class='c7'></div><div class='c8'></div><div class='c9'></div></div>"
+#define TILES "<body><div class='g'>" TROW(0) TROW(1) TROW(2) TROW(3) TROW(4) TROW(5) TROW(6) TROW(7) TROW(8) TROW(9) "</div></body>"
+#define TILE_BASE ".g{height:100vh;background:#0f172a}.r{display:flex;height:10vh}.r div{flex:1;background:#1e293b}.c1,.c3,.c5,.c7,.c9{background:#334155}"
 /* scaled: si no es NULL, la escena cambia de tamano de letra en cada cuadro. Es un
  * formato con un %.3f que recibe el tamano en px; cada cuadro se reconstruye la lista
  * (fuera del tiempo medido) con el siguiente de scale_steps tamanos distintos, para
@@ -131,6 +135,24 @@ static const BenchScene scenes[]={
         BASE ".top{padding-left:%.3fpx}"},
     {"dano_total","interfaz; cada cuadro cambia el color de fondo de toda la pagina",1,SHELL("<h1>Panel de control</h1>",CARDS,"<h2>Registro de eventos</h2>" LOG),BASE,
         BASE ".app{background:rgb(15,23,%.0f)}"},
+    /* Scroll por composicion (T5.4): el registro largo dentro del panel (overflow
+     * hidden) sube un numero entero de pixeles en cada cuadro. */
+    {"scroll_lista","interfaz; el registro largo del panel se desplaza un numero entero de pixeles en cada cuadro",1,SHELL("<h1>Panel de control</h1>","","<h2>Eventos</h2>" P4 P4 P4 P4 P4 P4),BASE ".grid{display:none}",
+        BASE ".grid{display:none}.panel h2{margin-top:-%.0fpx}"},
+    /* Capas guardadas (T5.3, ABI 0.52): el panel con el registro largo es un grupo de
+     * opacidad cuya opacidad cambia en cada cuadro (0,08 a 0,48); su contenido no
+     * cambia. Con los grupos en la lista (escenas "capa_*"), el nucleo compone la
+     * capa guardada; contra una base sin ABI 0.52 la opacidad va en cada orden. */
+    {"capa_opacidad","interfaz; el panel con el registro largo cambia de opacidad en cada cuadro",1,SHELL("<h1>Panel de control</h1>","","<h2>Eventos</h2>" P4 P4 P4 P4 P4 P4),BASE ".grid{display:none}.panel{opacity:0.5}",
+        BASE ".grid{display:none}.panel{opacity:0.%02.0f}"},
+    {"opacidad_plegada","la misma escena que capa_opacidad con la opacidad multiplicada en cada orden (lista sin grupos)",1,SHELL("<h1>Panel de control</h1>","","<h2>Eventos</h2>" P4 P4 P4 P4 P4 P4),BASE ".grid{display:none}.panel{opacity:0.5}",
+        BASE ".grid{display:none}.panel{opacity:0.%02.0f}"},
+    /* Dano por rectangulos (T2.5, T5.2): rejilla de 10x10 baldosas que cubre la
+     * pagina; cada cuadro cambia el color de 1 baldosa (1 % del area), de una fila
+     * de 10 (10 %) o de las 100 (100 %). */
+    {"dano_1","rejilla de 100 baldosas; cada cuadro cambia el color de una",0,TILES,TILE_BASE,TILE_BASE ".r4 .c6{background:rgb(%.0f,40,90)}"},
+    {"dano_10","rejilla de 100 baldosas; cada cuadro cambia el color de una fila de 10",0,TILES,TILE_BASE,TILE_BASE ".r4 div{background:rgb(%.0f,40,90)}"},
+    {"dano_100","rejilla de 100 baldosas; cada cuadro cambia el color de todas",0,TILES,TILE_BASE,TILE_BASE ".r div{background:rgb(%.0f,40,90)}"},
     /* Radios (T4.2): las mismas cajas de "planos" con radio uniforme y con radios
      * distintos por esquina y elipticos, para medir lo que cuesta cada forma. */
     {"radios","cajas de color sin texto, radio uniforme",0,PLAIN,BASE RADIUS("16px"),NULL},
@@ -197,6 +219,10 @@ static Built build(const BenchScene* scene,const char* css,const BenchSize* size
     } else
 #endif
     OK(aether_display_list_builder_create(fake_measure,NULL,&b.builder));
+#ifdef AETHER_CAPABILITY_OPACITY_GROUPS
+    /* Escenas "capa_*" (T5.3): la lista conserva los grupos de opacidad (ABI 0.52). */
+    if(strncmp(scene->name,"capa_",5)==0)OK(aether_display_list_builder_set_opacity_groups(b.builder,AETHER_TRUE));
+#endif
     OK(aether_display_list_build(b.builder,b.layout,NULL,&b.list));
     b.style_ms=t1-t0;b.layout_ms=t2-t1;b.list_ms=now_ms()-t2;(void)host;return b;
 }

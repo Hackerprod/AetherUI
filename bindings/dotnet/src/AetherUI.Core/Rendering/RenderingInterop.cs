@@ -149,6 +149,11 @@ internal sealed class RenderingInterop : IDisposable
                         PaintCommandBounds.BoundsForRange(commands, chunk.Start, commands.Count), chunk.Depth));
                     break;
                 }
+                case 19:
+                case 20:
+                    // ABI 0.52 opacity groups are opt-in on the native builder
+                    // (aether_display_list_builder_set_opacity_groups); this binding never enables them.
+                    throw new NotSupportedException("Native display list carries opacity groups (ABI 0.52), which the managed renderer does not decode.");
                 default:
                     commands.Add(Decode(native));
                     break;

@@ -8,6 +8,7 @@
 #include <optional>
 #include <vector>
 
+namespace aether::rendering::html_ltr { class ImageRegistry; }
 namespace aether::rendering::general {
 // Solo diagnostico: aproxima u omite lo que no sabe pintar y lo enumera en el
 // informe. Nunca es un modo de produccion.
@@ -42,5 +43,12 @@ struct Outcome {
 // Hilo propietario del FrameStore y del TextHost. No lanza. Cualquier fallo
 // conserva el frame confirmado.
 // device_scale: pixeles fisicos por px CSS de la superficie (aether_surface_create_scaled).
-Outcome render_display_list(FrameStore&,aether_display_list_t,TextHost*,std::uint32_t flags,float device_scale,Report&) noexcept;
+// images (T4.6): pixeles ya decodificados por fuente para DRAW_BACKGROUND_IMAGE
+// con geometria resuelta. Sin registro, o sin la fuente en el, la imagen se
+// rechaza con motivo (background_image) como antes.
+Outcome render_display_list(FrameStore&,aether_display_list_t,TextHost*,std::uint32_t flags,float device_scale,Report&,
+ const html_ltr::ImageRegistry* images=nullptr) noexcept;
+// Para pruebas: veces que un ambito afin (T4.1) se tomo ya remuestreado del
+// cuadro anterior en esta superficie.
+std::uint64_t affine_cache_hits(FrameStore&) noexcept;
 }

@@ -229,9 +229,7 @@ int main(int argc,char** argv) {
      * el caso falla: no se da por bueno lo que no se ha ejercitado. */
     {
         static const struct { const char* name; const char* css; int tag; uint32_t reason; } cases[]={
-            {"rotacion",".q{margin:20px;width:80px;height:30px;background:#c00;transform:rotate(20deg)}",AETHER_PAINT_PUSH_TRANSFORM,AETHER_RENDER_REASON_TRANSFORM},
-            {"sesgo",".q{margin:20px;width:80px;height:30px;background:#c00;transform:skewX(20deg)}",AETHER_PAINT_PUSH_TRANSFORM,AETHER_RENDER_REASON_TRANSFORM},
-            {"escala por eje",".q{margin:20px;width:80px;height:30px;background:#c00;transform:scale(1.5,1)}",AETHER_PAINT_PUSH_TRANSFORM,AETHER_RENDER_REASON_TRANSFORM},
+            /* Giros, sesgos y escalas por eje ya se pintan (T4.1): ver el bloque de abajo. */
             /* Rellenos, recortes, degradados y trazos con radios por esquina ya se pintan (T4.2, pasos 1 a 4); un borde
              * grueso cuyas esquinas interiores no caben en el hueco, no: su figura no es la de CSS. */
             {"borde grueso con radios por esquina que no caben dentro",".q{margin:20px;width:20px;height:10px;border:20px solid #c00;border-radius:60px 2px 60px 2px/30px 2px 30px 2px}",AETHER_PAINT_STROKE_ROUNDED_RECT,AETHER_RENDER_REASON_NONUNIFORM_RADII},
@@ -260,6 +258,24 @@ int main(int argc,char** argv) {
             OK(aether_surface_render_with_text(s,a.list,host,0,NULL));
             release(&q);
         }
+    }
+    /* --- T4.1: giro, sesgo y escala por eje se pintan sin incidencias: el texto y
+     * la caja girados dejan tinta distinta de la del cuadro sin transformar. */
+    {
+        static const char* transforms[]={"rotate(20deg)","skewX(20deg)","scale(1.5,1)","matrix(.8,.3,-.2,1.1,4,2)"};
+        Scene plain=scene(host,"<body><div class='q'>Texto</div></body>","body{background:#fff;color:#000;font-family:sans-serif;font-size:16px}.q{margin:20px;width:80px;height:30px;background:#c00}",240,80);
+        aether_surface_t t=NULL;OK(aether_surface_create(240,80,&t));OK(aether_surface_render_with_text(t,plain.list,host,0,NULL));
+        int pw=0,ph=0;unsigned char* base=frame(t,&pw,&ph);
+        for(size_t k=0;k<sizeof(transforms)/sizeof(transforms[0]);++k) {
+            char css2[512];snprintf(css2,sizeof(css2),"body{background:#fff;color:#000;font-family:sans-serif;font-size:16px}.q{margin:20px;width:80px;height:30px;background:#c00;transform:%s}",transforms[k]);
+            Scene q=scene(host,"<body><div class='q'>Texto</div></body>",css2,240,80);
+            CHECK(count_tag(q.list,AETHER_PAINT_PUSH_TRANSFORM)>=1);
+            aether_surface_render_report_t rr=report();
+            if(aether_surface_render_with_text(t,q.list,host,0,&rr)!=AETHER_OK||rr.issue_count!=0){fprintf(stderr,"FAIL transform '%s': incidencias=%u motivo=%u\n",transforms[k],(unsigned)rr.issue_count,(unsigned)rr.first_issue_reason);exit(1);}
+            int kw=0,kh=0;unsigned char* px=frame(t,&kw,&kh);CHECK(memcmp(base,px,(size_t)pw*(size_t)ph*4)!=0);CHECK(ink(px,kw,kh,0,0,240,80)>100);free(px);
+            release(&q);
+        }
+        free(base);OK(aether_surface_destroy(t));release(&plain);
     }
     /* --- Rasterizado por tramos: identico byte a byte al de referencia --------
      * El rasterizador pinta por tramos lo que puede decidir sin muestrear y deja

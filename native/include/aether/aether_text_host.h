@@ -164,11 +164,10 @@ typedef struct aether_surface_render_report_s {
  * informe (sin el devuelve AETHER_ERROR_INVALID_ARGUMENT), y el informe cuenta y
  * enumera cada comando afectado con su motivo. Aproximaciones: radios no
  * uniformes -> radio minimo; borde con radio -> trazo uniforme o lados rectos;
- * sombra de caja con radio -> rectangular; rotaciones, sesgos y escalas distintas
- * por eje -> escala uniforme de igual area, sin girar; recorte redondeado no
+ * sombra de caja con radio -> rectangular; recorte redondeado no
  * admitido -> rectangular; texto con gradiente -> color medio; decoracion
  * ondulada -> recta. Omisiones: sombra
- * de texto con desenfoque, imagenes de fondo, backdrop-filter y barra de scroll. */
+ * de texto con desenfoque, imagenes de fondo sin pixeles en el almacen, backdrop-filter y barra de scroll. */
 #define AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE UINT32_C(1)
 
 /* Pinta con el rasterizador de referencia, pixel a pixel, en vez del rapido por
@@ -184,10 +183,74 @@ typedef struct aether_surface_render_report_s {
  * Las escalas uniformes (transform: scale(1.02)) y la escala de dispositivo de
  * una superficie creada con aether_surface_create_scaled() se pintan de forma
  * exacta: se aplican a la geometria y al tamano de fuente antes de rasterizar.
+ * Giros, sesgos, escalas distintas por eje y matrices afines (T4.1) se pintan
+ * en una capa local y se remuestrean con filtro bilineal; los giros de 90, 180
+ * y 270 grados y los reflejos se copian sin remuestrear. Sin almacen de
+ * imagenes, DRAW_BACKGROUND_IMAGE se rechaza: use
+ * aether_surface_render_with_images().
  * Mismo contrato de hilo, limites y frame confirmado que aether_surface_render(). */
 AETHER_API aether_status_t aether_surface_render_with_text(aether_surface_t surface,
     aether_display_list_t list, aether_text_host_t text_host, uint32_t flags,
     aether_surface_render_report_t* report);
+
+/* -- Almacen de imagenes (T4.6) -------------------------------------------
+ *
+ * Pixeles de las imagenes que pinta la ruta general. Cada DRAW_BACKGROUND_IMAGE
+ * (fondos CSS e <img>) busca su `source` en el almacen con la cadena exacta,
+ * sin normalizar ("hero.png" y "./hero.png" son entradas distintas). Sin
+ * almacen, o sin la fuente en el, el comando se rechaza (modo diagnostico: se
+ * omite) con AETHER_RENDER_REASON_BACKGROUND_IMAGE.
+ *
+ * El layout necesita el tamano intrinseco de cada imagen: pase
+ * aether_image_store_dimensions con user_data = almacen a
+ * aether_display_list_builder_set_image_dimensions_callback().
+ *
+ * Limites: como mucho 8192 px por lado y 16 MiB de pixeles por imagen; los
+ * bytes codificados, como mucho 64 MiB. Formatos: los de aether_image_decode().
+ *
+ * Hilo: anadir, quitar y destruir no pueden solaparse con ningun render ni
+ * callback de dimensiones que use el almacen. Varios renders (de superficies
+ * distintas, en hilos distintos) pueden leer el mismo almacen a la vez.
+ * Cambiar o quitar una entrada es seguro entre cuadros: lo ya preparado
+ * conserva su copia, y el cuadro siguiente usa los pixeles nuevos. */
+#define AETHER_IMAGE_STORE_API_EXPERIMENTAL 1
+typedef struct aether_image_store_s* aether_image_store_t;
+
+AETHER_API aether_status_t aether_image_store_create(aether_image_store_t* out_store);
+/* NULL se acepta y no hace nada. */
+AETHER_API aether_status_t aether_image_store_destroy(aether_image_store_t store);
+
+/* Decodifica `bytes` y guarda el resultado con la clave `source` (cadena C no
+ * vacia), sustituyendo la entrada anterior con esa clave. PARSE_FAILED si no
+ * decodifica, LIMIT_EXCEEDED si excede los limites; en ambos casos la entrada
+ * anterior se conserva. */
+AETHER_API aether_status_t aether_image_store_add(aether_image_store_t store,
+    const char* source, const uint8_t* bytes, size_t byte_count);
+
+/* Como aether_image_store_add(), pero con pixeles ya decodificados: BGRA8 con
+ * alfa premultiplicado, filas de arriba abajo, `stride` bytes por fila
+ * (>= width * 4). Se copian. INVALID_ARGUMENT si algun canal de color supera
+ * su alfa (pixeles no premultiplicados). */
+AETHER_API aether_status_t aether_image_store_add_pixels(aether_image_store_t store,
+    const char* source, int32_t width, int32_t height, const uint8_t* pixels, size_t stride);
+
+/* AETHER_OK si la quito; AETHER_ERROR_INVALID_ARGUMENT si no habia entrada. */
+AETHER_API aether_status_t aether_image_store_remove(aether_image_store_t store, const char* source);
+
+/* Numero de entradas. 0 si store es NULL. */
+AETHER_API size_t aether_image_store_count(aether_image_store_t store);
+
+/* Adaptador aether_image_dimensions_fn: user_data es el aether_image_store_t.
+ * Devuelve el tamano en pixeles de la imagen guardada con esa fuente. */
+AETHER_API aether_bool_t aether_image_store_dimensions(const char* source,
+    aether_sizef* out_size, void* user_data);
+
+/* aether_surface_render_with_text() con imagenes: identica en todo lo demas.
+ * `images` puede ser NULL (entonces se comporta exactamente igual que
+ * aether_surface_render_with_text()). */
+AETHER_API aether_status_t aether_surface_render_with_images(aether_surface_t surface,
+    aether_display_list_t list, aether_text_host_t text_host, aether_image_store_t images,
+    uint32_t flags, aether_surface_render_report_t* report);
 #ifdef __cplusplus
 }
 #endif
