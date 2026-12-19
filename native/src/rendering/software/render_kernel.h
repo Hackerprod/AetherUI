@@ -2411,6 +2411,21 @@ public:
  struct KeptLayer { std::size_t begin{},end{}; damage::Box box{}; std::vector<std::uint8_t> pixels; std::uint64_t used{}; int span{-1}; };
  struct LayerSpan { std::size_t begin{},end{}; double l{},t{},r{},b{}; damage::Box box{}; std::size_t content{}; int kept{-1}; };
  std::vector<KeptLayer> kept_layers;std::vector<LayerSpan> layer_spans;std::vector<int> span_of;std::vector<std::size_t> span_stack;
+ // Capas cuyo contenido cambia cuadro tras cuadro (un registro que se desplaza
+ // dentro de una capa quieta): al soltar una guardada sin usarla, su caja no se
+ // vuelve a guardar durante 2, 4, 8... cuadros (hasta 64), porque copiarla cada
+ // cuadro para nada cuesta. Si vuelve a valer, se guarda de nuevo.
+ struct Churn { damage::Box box{}; std::uint64_t until{}; unsigned misses{}; };
+ std::vector<Churn> churn;
+ void note_churn(const damage::Box& b) {
+  for(auto& c:churn)if(c.box.l==b.l&&c.box.t==b.t&&c.box.r==b.r&&c.box.b==b.b){c.misses=std::min(c.misses+1,6u);c.until=kept_frame+(std::uint64_t(1)<<c.misses);return;}
+  if(churn.size()>=32)churn.erase(churn.begin());
+  churn.push_back({b,kept_frame+2,1});
+ }
+ bool churning(const damage::Box& b) const noexcept {
+  for(const auto& c:churn)if(c.box.l==b.l&&c.box.t==b.t&&c.box.r==b.r&&c.box.b==b.b)return c.until>kept_frame;
+  return false;
+ }
  std::uint64_t kept_bytes{},kept_frame{},kept_identity{},previous_plan_identity{};
  std::uint64_t kept_hits{},kept_stores{},kept_evictions{};
  void drop_kept() noexcept {kept_layers.clear();kept_bytes=0;kept_identity=0;}
@@ -2582,9 +2597,14 @@ inline bool shifted_clip(const CurvedClip* a,const CurvedClip* b,double dx,doubl
  return !a&&!b;
 }
 template<class Mask,class Gradient> bool same_draw_shifted(const DrawData<Mask,Gradient>& a,const DrawData<Mask,Gradient>& b,double dx,double dy) noexcept {
- // Fuera: capas, imagenes y bordes discontinuos o punteados (su geometria se
- // calcula en coordenadas absolutas), y sombras con radio sin tablas locales.
- if(a.layer_event||b.layer_event||a.image||b.image||a.dash||b.dash||a.dot_geo||b.dot_geo||a.dotted||b.dotted)return false;
+ // Eventos de capa (T5.4, segundo paso): iguales si son del mismo tipo con la
+ // misma opacidad. La caja de la capa solo acota el trabajo (fuera de ella la
+ // capa vale 0 y componerla no cambia nada); lo que pinta lo deciden sus
+ // dibujos, que la alineacion empareja (movidos o no) uno a uno.
+ if(a.layer_event||b.layer_event)return a.layer_event==b.layer_event&&a.layer_opacity==b.layer_opacity;
+ // Fuera: imagenes y bordes discontinuos o punteados (su geometria se calcula
+ // en coordenadas absolutas), y sombras con radio sin tablas locales.
+ if(a.image||b.image||a.dash||b.dash||a.dot_geo||b.dot_geo||a.dotted||b.dotted)return false;
  if(a.round_shadow!=b.round_shadow||(a.round_shadow&&!(a.shadow_local&&b.shadow_local)))return false;
  return same_color(a.color,b.color)&&a.radius==b.radius&&a.inner_radius==b.inner_radius&&a.shadow==b.shadow&&a.sigma==b.sigma&&
   same_border(a.border,b.border)&&a.layer_opacity==b.layer_opacity&&a.mask==b.mask&&same_gradient(a.gradient,b.gradient)&&
@@ -2677,6 +2697,9 @@ template<class Draws> bool scroll_between(const Draws& before,const Draws& after
   const auto& a=before[match[k]];const auto& b=after[matched_after[k]];
   const Box bo=ka.boxes[match[k]],bn=kb.boxes[matched_after[k]];
   if(pairs[k]==0) {
+   // Un evento de capa igual (misma opacidad) no pinta nada por si mismo: lo que
+   // queda en un pixel lo deciden sus dibujos y lo de debajo, emparejados aparte.
+   if(b.layer_event)continue;
    if(damage::empty(bn))continue;
    const Box bn_moved=mv(bn);
    if(damage::empty(damage::meet(damage::join(bn,bn_moved),copy)))continue;
@@ -2724,7 +2747,7 @@ inline bool kept_layers_disabled() noexcept {
 // Las pruebas los bajan para ejercitar capas pequenas.
 inline std::size_t min_kept_content=4;inline std::uint64_t min_kept_area=4096;
 // Cuentas de todo el proceso (pruebas y medidas).
-inline unsigned long long kept_layer_hits=0,kept_layer_stores=0,kept_layer_evictions=0;
+inline unsigned long long kept_layer_hits=0,kept_layer_stores=0,kept_layer_evictions=0,kept_layer_moved=0;
 // Solo pruebas: elegir la composicion siempre que sea posible, para probar su exactitud.
 inline bool damage_force_scroll=false;
 // Modo de verificacion del dano (T2.5): tras un repintado parcial, el nucleo
@@ -2984,8 +3007,24 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         for(std::size_t k=1;k<length&&same;++k)same=same_draw(before[entry.begin+k],draws[span.begin+k]);
         if(same)found=int(s);
        }
+      // T5.4, segundo paso: la misma capa movida un numero entero de pixeles
+      // (scroll), con sus dibujos movidos igual (same_draw_shifted pinta los
+      // mismos pixeles movidos) y la caja entera dentro del objetivo en los dos
+      // cuadros (sin recortar, el contenido guardado es el de la caja entera).
+      const auto inside=[&](const damage::Box& b){return b.l>0&&b.t>0&&b.r<int(v.width)&&b.b<int(v.height);};
+      if(found<0&&entry.end<before.size()&&inside(entry.box))
+       for(std::size_t s=0;s<ls.size()&&found<0;++s) {
+        const auto& span=ls[s];
+        if(span.kept>=0||span.end-span.begin!=length||unclosed(span.begin)||!inside(span.box)||
+           span.box.r-span.box.l!=entry.box.r-entry.box.l||span.box.b-span.box.t!=entry.box.b-entry.box.t)continue;
+        const double dx=double(span.box.l-entry.box.l),dy=double(span.box.t-entry.box.t);
+        if(dx==0&&dy==0)continue;
+        bool same=true;
+        for(std::size_t k=1;k<length&&same;++k)same=same_draw_shifted(before[entry.begin+k],draws[span.begin+k],dx,dy);
+        if(same){found=int(s);entry.box=span.box;++kept_layer_moved;}
+       }
       if(found>=0){entry.begin=ls[std::size_t(found)].begin;entry.end=ls[std::size_t(found)].end;entry.span=found;ls[std::size_t(found)].kept=int(e);++e;}
-      else {kc.kept_bytes-=entry.pixels.size();entry=std::move(kc.kept_layers.back());kc.kept_layers.pop_back();}
+      else {try{kc.note_churn(entry.box);}catch(...){}kc.kept_bytes-=entry.pixels.size();entry=std::move(kc.kept_layers.back());kc.kept_layers.pop_back();}
      }
     } else kc.drop_kept();
     for(auto& span:ls)span.kept=-1;
@@ -3081,7 +3120,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     if(span.kept>=0||span.content<min_kept_content)return;
     if(box[0]!=span.box.l||box[1]!=span.box.t||box[2]!=span.box.r||box[3]!=span.box.b)return;
     const std::uint64_t area=damage::area(span.box);
-    if(area<min_kept_area)return;
+    if(area<min_kept_area||kc.churning(span.box))return;
     const std::uint64_t bytes=area*4;
     if(bytes>kept_layer_budget/2)return;
     while(kc.kept_bytes+bytes>kept_layer_budget) {

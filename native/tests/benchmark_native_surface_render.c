@@ -145,6 +145,8 @@ static const BenchScene scenes[]={
      * capa guardada; contra una base sin ABI 0.52 la opacidad va en cada orden. */
     {"capa_opacidad","interfaz; el panel con el registro largo cambia de opacidad en cada cuadro",1,SHELL("<h1>Panel de control</h1>","","<h2>Eventos</h2>" P4 P4 P4 P4 P4 P4),BASE ".grid{display:none}.panel{opacity:0.5}",
         BASE ".grid{display:none}.panel{opacity:0.%02.0f}"},
+    {"capa_scroll","scroll_lista con el panel como grupo de opacidad (0,9): el registro se desplaza dentro de la capa",1,SHELL("<h1>Panel de control</h1>","","<h2>Eventos</h2>" P4 P4 P4 P4 P4 P4),BASE ".grid{display:none}.panel{opacity:0.9}",
+        BASE ".grid{display:none}.panel{opacity:0.9}.panel h2{margin-top:-%.0fpx}"},
     {"opacidad_plegada","la misma escena que capa_opacidad con la opacidad multiplicada en cada orden (lista sin grupos)",1,SHELL("<h1>Panel de control</h1>","","<h2>Eventos</h2>" P4 P4 P4 P4 P4 P4),BASE ".grid{display:none}.panel{opacity:0.5}",
         BASE ".grid{display:none}.panel{opacity:0.%02.0f}"},
     /* Dano por rectangulos (T2.5, T5.2): rejilla de 10x10 baldosas que cubre la
