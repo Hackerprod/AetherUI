@@ -51,6 +51,26 @@ AETHER_API aether_status_t aether_text_host_set_kerning(aether_text_host_t host,
         return AETHER_OK;
     } TEXT_HOST_CATCH
 }
+AETHER_API aether_status_t aether_text_host_set_shaping(aether_text_host_t host, aether_bool_t enabled) {
+    try {
+        if (!host) return AETHER_ERROR_NULL_ARG;
+        host->host.set_shaping(enabled != 0);
+        return AETHER_OK;
+    } TEXT_HOST_CATCH
+}
+AETHER_API aether_status_t aether_text_host_set_base_direction(aether_text_host_t host, int32_t direction) {
+    try {
+        if (!host) return AETHER_ERROR_NULL_ARG;
+        using Dir = aether::rendering::general::TextHost::BaseDirection;
+        switch (direction) {
+            case AETHER_TEXT_DIRECTION_LTR: host->host.set_base_direction(Dir::ltr); break;
+            case AETHER_TEXT_DIRECTION_RTL: host->host.set_base_direction(Dir::rtl); break;
+            case AETHER_TEXT_DIRECTION_AUTO: host->host.set_base_direction(Dir::first_strong); break;
+            default: return AETHER_ERROR_INVALID_ARGUMENT;
+        }
+        return AETHER_OK;
+    } TEXT_HOST_CATCH
+}
 AETHER_API aether_status_t aether_text_host_set_fallback_families(aether_text_host_t host,
         const char* const* families, size_t count) {
     try {

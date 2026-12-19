@@ -583,6 +583,22 @@ int main(int argc,char** argv) {
          sh.shape("ab",*d,20.48).width+sh.shape(" ",*d,20.48).width*2+sh.shape("\xD7\x90\xD7\x91\xD7\x92",*d,20.48).width+sh.shape("cd",*d,20.48).width);
     // Sin caracteres de derecha a izquierda el orden es el logico.
     CHECK((clusters(sh.shape("a (b) 1",*d,20.48))==std::vector<std::uint32_t>{0,1,2,3,4,5,6}));
+    // Direccion base (ABI 0.53). Derecha a izquierda: los tramos latinos (nivel 2)
+    // conservan su orden interno, pero la linea se lee desde la derecha.
+    const double ltr_width=sh.shape("ab \xD7\x90\xD7\x91\xD7\x92 cd",*d,20.48).width;
+    sh.set_base_direction(TextHost::BaseDirection::rtl);
+    CHECK((clusters(sh.shape("ab \xD7\x90\xD7\x91\xD7\x92 cd",*d,20.48))==std::vector<std::uint32_t>{10,11,9,7,5,3,2,0,1}));
+    CHECK((clusters(sh.shape("ab cd",*d,20.48))==std::vector<std::uint32_t>{0,1,2,3,4}));
+    CHECK((clusters(sh.shape("\xD7\x90 ab",*d,20.48))==std::vector<std::uint32_t>{3,4,2,0}));
+    NEAR(sh.shape("ab \xD7\x90\xD7\x91\xD7\x92 cd",*d,20.48).width,ltr_width);
+    // La del primer fuerte: hebreo primero, derecha a izquierda; latino primero o
+    // sin fuertes, izquierda a derecha.
+    sh.set_base_direction(TextHost::BaseDirection::first_strong);
+    CHECK((clusters(sh.shape("\xD7\x90 ab",*d,20.48))==std::vector<std::uint32_t>{3,4,2,0}));
+    CHECK((clusters(sh.shape("ab \xD7\x90\xD7\x91\xD7\x92 cd",*d,20.48))==std::vector<std::uint32_t>{0,1,2,7,5,3,9,10,11}));
+    CHECK((clusters(sh.shape("12 \xD7\x90",*d,20.48))==std::vector<std::uint32_t>{3,2,0,1}));
+    sh.set_base_direction(TextHost::BaseDirection::ltr);
+    CHECK((clusters(sh.shape("\xD7\x90 ab",*d,20.48))==std::vector<std::uint32_t>{0,2,3,4}));
    }
    // Escrituras complejas (T7.3) con DejaVu Sans.
    {

@@ -210,8 +210,9 @@ internal static class NativeAbiDriftTests
     {
         var aether = ReadAetherHeader();
         var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
-        Require(minor.Success && int.Parse(minor.Groups[1].Value) == 52, "aether.h must define AETHER_ABI_VERSION_MINOR 52u.");
-        Require(NativeAbiContract.ExpectedMinor == 52 && NativeAbiContract.ExpectedVersionText == "0.52.0", "NativeAbiContract must expect ABI 0.52.0.");
+        // Relaxed from == 52 to >= 52 when ABI 0.53 (text host shaping and base direction) moved the minor; TextShapingMirrorsHeader pins 0.53.
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) >= 52, "aether.h must define AETHER_ABI_VERSION_MINOR 52u or newer.");
+        Require(NativeAbiContract.ExpectedMinor >= 52, "NativeAbiContract must expect ABI 0.52 or newer.");
         Require(NativeAbiContract.KnownCapabilities == 0xFFFF, "ABI 0.52 added capability bit 15 (mask 0xFFFF).");
         Require((NativeAbiContract.RequiredCapabilities & (1UL << 15)) == 0, "RequiredCapabilities must not require the opt-in opacity-group bit.");
         var flat = Regex.Replace(aether, @"/\*.*?\*/", "", RegexOptions.Singleline);
@@ -238,6 +239,24 @@ internal static class NativeAbiDriftTests
         Require(NativePaintCommandLayout.TextGradientFontStyle == NativePaintCommandLayout.TextGradientLetterSpacing + 4 && NativePaintCommandLayout.TextGradientDecoration == 148, "draw_text_gradient font_style 144, decoration 148.");
         Require(NativePaintCommandLayout.TextShadowFontStyle == NativePaintCommandLayout.TextShadowLetterSpacing + 4 && NativePaintCommandLayout.TextShadowDecoration == 156, "draw_text_shadow font_style 152, decoration 156.");
         Require(NativePaintCommandLayout.TextShadowDecoration + 28 <= NativePaintCommandLayout.MinimumBufferSize && NativeMethods.PaintCommandSize() == 200, "the paint command size stays 200 bytes.");
+    }
+
+    /// <summary>Render propio T7.1-T7.3 (ABI 0.53): aether_text_host_set_shaping and aether_text_host_set_base_direction in the
+    /// experimental aether_text_host.h, with the AETHER_TEXT_DIRECTION_* values; no capability bit, no struct change. Not bound by .NET.</summary>
+    internal static void TextShapingMirrorsHeader()
+    {
+        var aether = ReadAetherHeader();
+        var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) == 53, "aether.h must define AETHER_ABI_VERSION_MINOR 53u.");
+        Require(NativeAbiContract.ExpectedMinor == 53 && NativeAbiContract.ExpectedVersionText == "0.53.0", "NativeAbiContract must expect ABI 0.53.0.");
+        Require(NativeAbiContract.KnownCapabilities == 0xFFFF, "ABI 0.53 added no capability bit (mask stays 0xFFFF).");
+        var host = Regex.Replace(File.ReadAllText(Path.Combine(HeaderDirectory(), "aether_text_host.h")), @"/\*.*?\*/", "", RegexOptions.Singleline);
+        Require(Regex.IsMatch(host, @"AETHER_API\s+aether_status_t\s+aether_text_host_set_shaping\s*\(\s*aether_text_host_t\s+host\s*,\s*aether_bool_t\s+enabled\s*\)"),
+            "aether_text_host_set_shaping(aether_text_host_t, aether_bool_t) is not declared in aether_text_host.h.");
+        Require(Regex.IsMatch(host, @"AETHER_API\s+aether_status_t\s+aether_text_host_set_base_direction\s*\(\s*aether_text_host_t\s+host\s*,\s*int32_t\s+direction\s*\)"),
+            "aether_text_host_set_base_direction(aether_text_host_t, int32_t) is not declared in aether_text_host.h.");
+        foreach (var (name, value) in new[] { ("LTR", 0), ("RTL", 1), ("AUTO", 2) })
+            Require(Regex.IsMatch(host, @"#\s*define\s+AETHER_TEXT_DIRECTION_" + name + @"\s+INT32_C\(\s*" + value + @"\s*\)"), "AETHER_TEXT_DIRECTION_" + name + " must be " + value + ".");
     }
 
     internal static void EntryPointsAreExportedAndDeclared()

@@ -18,7 +18,8 @@
 //  - cursiva pedida sin cara cursiva: oblicua sintetica inclinada a la derecha;
 //  - rapido por tramos == referencia, y la linea en cache pinta igual.
 // Ademas, las funciones nuevas del host (add_font_ex, set_kerning y
-// set_fallback_families) validan sus argumentos.
+// set_fallback_families; en 0.53 set_shaping y set_base_direction) validan sus
+// argumentos, y la direccion base ordena las lineas mixtas con el modelado.
 // argv[1] = DejaVuSans.ttf, argv[2] = DejaVuSans-Bold.ttf (fixtures del repo).
 #include <aether/aether.h>
 #include <aether/aether_contextual_layout.h>
@@ -27,6 +28,7 @@
 #include "../src/rendering/general/text_host_handle.h"
 #include "../src/rendering/display_list_types.h"
 #include <cassert>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -368,6 +370,59 @@ int main(int argc,char** argv) {
   const Shot solid=shoot(long_scene,th,on_text(deco(AETHER_TEXT_DECORATION_UNDERLINE,AETHER_TEXT_DECORATION_STYLE_SOLID,RED,1)));
   CHECK(solid.ok&&!rows(solid,[&](int x,int y){return solid.red(x,y);}).empty());
   release(long_scene);
+ }
+ // ABI 0.53 (T7.1-T7.3): modelado y direccion base desde la ABI. Validan sus
+ // argumentos, cambian el estado del host y la generacion, y el orden visual de
+ // una linea mixta sigue a la direccion base solo con el modelado activo.
+ {
+  CHECK(aether_text_host_set_shaping(nullptr,AETHER_TRUE)==AETHER_ERROR_NULL_ARG);
+  CHECK(aether_text_host_set_base_direction(nullptr,AETHER_TEXT_DIRECTION_RTL)==AETHER_ERROR_NULL_ARG);
+  CHECK(aether_text_host_set_base_direction(host,3)==AETHER_ERROR_INVALID_ARGUMENT);
+  CHECK(aether_text_host_set_base_direction(host,-1)==AETHER_ERROR_INVALID_ARGUMENT);
+  CHECK(!host->host.shaping()&&host->host.base_direction()==g::TextHost::BaseDirection::ltr);
+  const auto gen0=host->host.generation();
+  OK(aether_text_host_set_base_direction(host,AETHER_TEXT_DIRECTION_LTR)); // sin cambio: misma generacion
+  CHECK(host->host.generation()==gen0);
+  OK(aether_text_host_set_base_direction(host,AETHER_TEXT_DIRECTION_AUTO));
+  CHECK(host->host.base_direction()==g::TextHost::BaseDirection::first_strong&&host->host.generation()!=gen0);
+  OK(aether_text_host_set_base_direction(host,AETHER_TEXT_DIRECTION_RTL));
+  CHECK(host->host.base_direction()==g::TextHost::BaseDirection::rtl);
+  const auto gen1=host->host.generation();
+  OK(aether_text_host_set_shaping(host,AETHER_TRUE));
+  CHECK(host->host.shaping()&&host->host.generation()!=gen1);
+  OK(aether_text_host_set_shaping(host,AETHER_FALSE));
+  OK(aether_text_host_set_base_direction(host,AETHER_TEXT_DIRECTION_LTR));
+
+  const char* hebrew_first="<body><p>\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D abc</p></body>";
+  const char* latin_first="<body><p>abc \xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D</p></body>";
+  Scene he;CHECK(build(he,host,hebrew_first,css,240,60));
+  Scene la;CHECK(build(la,host,latin_first,css,240,60));
+  Scene only;CHECK(build(only,host,"<body><p>abc xyz</p></body>",css,240,60));
+  const auto with=[&](Scene& s,bool shaping,std::int32_t dir){
+   OK(aether_text_host_set_shaping(host,shaping?AETHER_TRUE:AETHER_FALSE));
+   OK(aether_text_host_set_base_direction(host,dir));
+   return shoot(s,th,[](auto&){});
+  };
+  const auto extent=[](const Shot& s){int l=s.w,r2=-1;for(int y=0;y<s.h;++y)for(int x=0;x<s.w;++x)if(s.inked(x,y)){l=std::min(l,x);r2=std::max(r2,x);}return std::pair<int,int>{l,r2};};
+  // Sin modelado la direccion base no cambia nada.
+  const Shot off_l=with(he,false,AETHER_TEXT_DIRECTION_LTR),off_r=with(he,false,AETHER_TEXT_DIRECTION_RTL);
+  CHECK(off_l.ok&&off_r.ok&&off_l.px==off_r.px);
+  // Con modelado: base LTR y RTL dan los mismos glifos en otro orden (misma
+  // extension de tinta, pixeles distintos); AUTO sigue al primer fuerte.
+  const Shot on_l=with(he,true,AETHER_TEXT_DIRECTION_LTR),on_r=with(he,true,AETHER_TEXT_DIRECTION_RTL),on_a=with(he,true,AETHER_TEXT_DIRECTION_AUTO);
+  CHECK(on_l.ok&&on_r.ok&&on_a.ok&&on_l.px!=on_r.px&&on_a.px==on_r.px);
+  const auto el=extent(on_l),er=extent(on_r);
+  CHECK(std::abs(el.first-er.first)<=1&&std::abs((el.second-el.first)-(er.second-er.first))<=2);
+  // El hebreo ya va de derecha a izquierda con el modelado: no pinta igual que sin el.
+  CHECK(on_l.px!=off_l.px);
+  const Shot la_l=with(la,true,AETHER_TEXT_DIRECTION_LTR),la_r=with(la,true,AETHER_TEXT_DIRECTION_RTL),la_a=with(la,true,AETHER_TEXT_DIRECTION_AUTO);
+  CHECK(la_l.ok&&la_r.ok&&la_a.ok&&la_a.px==la_l.px&&la_r.px!=la_l.px);
+  // Solo latino: un unico tramo de nivel 2 en base RTL, mismo orden que en LTR.
+  const Shot only_l=with(only,true,AETHER_TEXT_DIRECTION_LTR),only_r=with(only,true,AETHER_TEXT_DIRECTION_RTL);
+  CHECK(only_l.ok&&only_r.ok&&only_l.px==only_r.px);
+  OK(aether_text_host_set_shaping(host,AETHER_FALSE));
+  OK(aether_text_host_set_base_direction(host,AETHER_TEXT_DIRECTION_LTR));
+  release(he);release(la);release(only);
  }
  release(plain_scene);
  OK(aether_text_host_destroy(host));

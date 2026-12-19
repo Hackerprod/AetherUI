@@ -136,6 +136,14 @@ public:
  // generacion y vacia las lineas.
  void set_shaping(bool on) noexcept;
  bool shaping()const noexcept{return shaping_;}
+ // Direccion base del parrafo para la bidireccionalidad (T7.2): izquierda a
+ // derecha (por defecto, la de CSS), derecha a izquierda, o la del primer
+ // caracter fuerte de la linea (UAX #9, P2-P3; izquierda a derecha si no hay).
+ // Solo cuenta con el modelado activo. Cambiarla cambia la generacion y vacia
+ // las lineas.
+ enum class BaseDirection : std::uint8_t { ltr, rtl, first_strong };
+ void set_base_direction(BaseDirection d) noexcept;
+ BaseDirection base_direction()const noexcept{return base_direction_;}
  std::shared_ptr<const text::FontInstance> instance(Face&,std::int32_t size_26_6);
  // Mascara A8 del glifo en la fase horizontal dada (0..63); nullptr si el
  // rasterizador la rechaza. phase_y es siempre 0 (linea base en pixel entero).
@@ -190,6 +198,7 @@ private:
  std::uint64_t generation_{next_generation()};
  bool kerning_{};
  bool shaping_{};
+ BaseDirection base_direction_{BaseDirection::ltr};
  std::vector<std::string> fallback_; // en minusculas
  Face* best_face(std::string_view family,int weight,int style=0) noexcept;
  Face* synthetic_of(Face&,bool oblique,bool bold) noexcept;
