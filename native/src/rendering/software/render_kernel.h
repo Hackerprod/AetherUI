@@ -89,7 +89,7 @@ struct Corners { double x[4]{},y[4]{}; };
 // que no mueve sus elementos mientras viva el plan.
 struct CurvedClip { Rect original{}; double radius{}; bool elliptic{}; Corners corners{}; const CurvedClip* outer{}; };
 struct ClipState { Rect bounds; CurvedClip curve; };
-template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; prep::Radii inner_corners{}; bool inner_elliptic{}; bool round_shadow{}; rounded_shadow::Radii shadow_radii{}; rounded_shadow::Radii hole_radii{}; const rounded_dash::Geometry* dash{}; const rounded_dot::Dots* dot_geo{}; bool dotted{}; int plain_box{}; int shadow_ox{},shadow_oy{},shadow_slot{-1}; bool shadow_local{},shadow_last{}; };
+template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; prep::Radii inner_corners{}; bool inner_elliptic{}; bool round_shadow{}; rounded_shadow::Radii shadow_radii{}; rounded_shadow::Radii hole_radii{}; const rounded_dash::Geometry* dash{}; const rounded_dot::Dots* dot_geo{}; bool dotted{}; int plain_box{}; int shadow_ox{},shadow_oy{},shadow_slot{-1}; bool shadow_local{},shadow_last{}; int layer_box[4]{}; };
 inline Rect intersect(Rect a, Rect b) noexcept {
  return {std::max(a.l,b.l),std::max(a.t,b.t),std::min(a.r,b.r),std::min(a.b,b.b)};
 }
@@ -609,6 +609,27 @@ inline unsigned byte(double v) noexcept {return unsigned(std::floor(v*255+0.5));
 // Igual que byte() para v en [0,1]: ahi floor(v*255+0.5) es truncar un valor >= 0.5.
 inline unsigned unit_byte(double v) noexcept {return unsigned(v*255+0.5);}
 inline unsigned mul(unsigned a,unsigned b) noexcept {return (a*b+127)/255;}
+// Composicion de una capa sobre lo de debajo con opacidad o, pixel a pixel:
+// alfa=mul(src[3],o) y cada canal mul(src,o)+mul(dst,255-alfa). Mismos bytes
+// con tablas: mul(.,o) en una tabla de 256 y, para los pixeles opacos de la
+// capa (alfa de origen 255, lo comun), mul(.,255-o) en otra; un pixel
+// transparente de la capa (los cuatro canales a 0) deja el destino igual,
+// porque mul(x,255)==x. El resto, con la cuenta directa.
+struct LayerComposite {
+ unsigned opacity;std::uint8_t by_opacity[256],by_rest[256];
+ explicit LayerComposite(unsigned o) noexcept:opacity(o) {
+  for(unsigned x=0;x<256;++x){by_opacity[x]=std::uint8_t(mul(x,o));by_rest[x]=std::uint8_t(mul(x,255-mul(255,o)));}
+ }
+ void row(const std::uint8_t* src,std::uint8_t* dst,int n) const noexcept {
+  for(int i=0;i<n;++i,src+=4,dst+=4) {
+   const unsigned a=src[3];
+   if(a==255){for(int c=0;c<4;++c)dst[c]=std::uint8_t(by_opacity[src[c]]+by_rest[dst[c]]);continue;}
+   if((a|src[0]|src[1]|src[2])==0)continue;
+   const unsigned inv=255-by_opacity[a];
+   for(int c=0;c<4;++c)dst[c]=std::uint8_t(by_opacity[src[c]]+mul(dst[c],inv));
+  }
+ }
+};
 inline Result failed(FrameStatus s) noexcept {
  return {s==FrameStatus::allocation_failed?Status::allocation_failed:Status::frame_failed,s};
 }
@@ -1527,6 +1548,11 @@ template<class Storage> struct FramePlan {
  decltype(std::declval<Storage&>().template vector<Draw>()) draws;
  std::size_t max_layer_depth{};
  std::uint64_t surface_bytes{};
+ // T5.3: bytes del bufer de cada profundidad de capa. Con tramos, cada capa
+ // ocupa solo su caja (la union de los rectangulos de sus dibujos, dentro del
+ // objetivo, guardada en layer_box de su evento de comienzo) y el bufer de una
+ // profundidad es el de su caja mayor; el oraculo usa el objetivo entero.
+ std::vector<std::uint64_t> layer_bytes;
  std::uint64_t mask_bytes{},glyph_uses{},mask_pixels{},image_bytes{},image_uses{};
  std::uint64_t corner_pixels{},inner_corner_pixels{},clip_corner_pixels{};
  // T4.7: los recortes redondeados que contienen a otro; CurvedClip::outer
@@ -1666,7 +1692,8 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
    if(displaced && !translated_ok)return refuse(Refusal::coordinates);
    if(const auto* begin=std::get_if<prep::BeginOpacity>(&command)) {
     ++layer_depth;max_layer_depth=std::max(layer_depth,max_layer_depth);
-    if(layer_depth>8 || surface_bytes*(layer_depth+(masks?1:0))+mask_bytes+metadata_bytes>64u*1024u*1024u || !charge(work,plan.cost,CostKind::layer_pixels,surface_bytes/4))
+    // Con tramos, la memoria de las capas se comprueba al final, con sus cajas.
+    if(layer_depth>8 || (!spans&&surface_bytes*(layer_depth+(masks?1:0))+mask_bytes+metadata_bytes>64u*1024u*1024u) || !charge(work,plan.cost,CostKind::layer_pixels,surface_bytes/4))
      return {Status::limit_exceeded,FrameStatus::ok,index,work};
     Draw d{};d.index=index;d.layer_event=1;d.layer_opacity=begin->opacity;draws.push_back(d);
    } else if(std::holds_alternative<prep::EndOpacity>(command)) {
@@ -2084,7 +2111,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      if(cancelled(cancel))return {Status::cancelled,FrameStatus::ok,index,work};
      if(++glyph_uses>text::max_frame_glyphs)return {Status::limit_exceeded,FrameStatus::ok,index,work};
      metadata_bytes+=sizeof(Draw)*2; // vector growth and per-use ownership
-     if(metadata_bytes+mask_bytes+surface_bytes*(max_layer_depth+1)>text::max_mask_bytes)
+     if(metadata_bytes+mask_bytes+surface_bytes*((spans?0:max_layer_depth)+1)>text::max_mask_bytes)
       return {Status::limit_exceeded,FrameStatus::ok,index,work};
      const auto x=bx+pen_x+g.offset_x,y=by-pen_y-g.offset_y;
      const auto floor64=[](std::int64_t n){return n/64-(n%64<0);};
@@ -2148,7 +2175,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      if(cancelled(cancel))return {Status::cancelled,FrameStatus::ok,index,work};
      if(++glyph_uses>text::max_frame_glyphs)return {Status::limit_exceeded,FrameStatus::ok,index,work};
      metadata_bytes+=sizeof(Draw)*2;
-     if(metadata_bytes+mask_bytes+surface_bytes*(max_layer_depth+1)>text::max_mask_bytes)
+     if(metadata_bytes+mask_bytes+surface_bytes*((spans?0:max_layer_depth)+1)>text::max_mask_bytes)
       return {Status::limit_exceeded,FrameStatus::ok,index,work};
      const auto x=bx+pen_x+g.offset_x,y=by-pen_y-g.offset_y;
      const auto floor64=[](std::int64_t n){return n/64-(n%64<0);};
@@ -2237,6 +2264,40 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     return {Status::limit_exceeded,FrameStatus::ok,d.index,work};
    clip_corner_pixels+=bound;
   }
+ // T5.3: caja de cada capa (union de los rectangulos de sus dibujos, [floor,
+ // ceil), dentro del objetivo; la de una capa interior entra en la exterior) y
+ // bufer de cada profundidad. Con tramos se comprueban aqui los mismos
+ // presupuestos que con capas del tamano del objetivo, con los bytes de verdad.
+ {
+  struct Open {std::size_t draw;double l,t,r,b;};
+  std::vector<Open> open;plan.layer_bytes.assign(max_layer_depth,0);
+  std::size_t last_begin=0;
+  for(std::size_t i=0;i<draws.size();++i) {
+   auto& d=draws[i];
+   if(d.layer_event==1){open.push_back({i,double(v.width),double(v.height),0,0});last_begin=i;continue;}
+   if(d.layer_event==-1) {
+    if(open.empty())continue;
+    const Open o=open.back();open.pop_back();
+    int* box=draws[o.draw].layer_box;
+    if(spans) {
+     box[0]=std::clamp(int(std::floor(o.l)),0,int(v.width));box[1]=std::clamp(int(std::floor(o.t)),0,int(v.height));
+     box[2]=std::clamp(int(std::ceil(o.r)),box[0],int(v.width));box[3]=std::clamp(int(std::ceil(o.b)),box[1],int(v.height));
+    } else {box[0]=0;box[1]=0;box[2]=int(v.width);box[3]=int(v.height);}
+    const std::uint64_t bytes=std::uint64_t(box[2]-box[0])*std::uint64_t(box[3]-box[1])*4;
+    auto& slot=plan.layer_bytes[std::min(open.size(),plan.layer_bytes.size()-1)];slot=std::max(slot,bytes);
+    if(!open.empty()){auto& p=open.back();p.l=std::min(p.l,o.l);p.t=std::min(p.t,o.t);p.r=std::max(p.r,o.r);p.b=std::max(p.b,o.b);}
+    continue;
+   }
+   if(open.empty())continue;
+   auto& p=open.back();p.l=std::min(p.l,d.rect.l);p.t=std::min(p.t,d.rect.t);p.r=std::max(p.r,d.rect.r);p.b=std::max(p.b,d.rect.b);
+  }
+  if(spans&&max_layer_depth>0) {
+   std::uint64_t layer_total=0;for(const auto b:plan.layer_bytes)layer_total+=b;
+   if((masks?surface_bytes:0)+layer_total+mask_bytes+metadata_bytes>64u*1024u*1024u ||
+      (glyph_uses>0&&metadata_bytes+mask_bytes+surface_bytes+layer_total>text::max_mask_bytes))
+    return {Status::limit_exceeded,FrameStatus::ok,draws[last_begin].index,work};
+  }
+ }
  return {Status::ok};
 }
 // La primera pasada sobre los eventos del cuadro preparado.
@@ -2884,8 +2945,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
      if(d.layer_event==-1) {
       if(kc.span_stack.empty())continue;
       auto& c=ls[kc.span_stack.back()];kc.span_stack.pop_back();c.end=i;
-      c.box.l=std::clamp(int(std::floor(c.l)),0,int(v.width));c.box.t=std::clamp(int(std::floor(c.t)),0,int(v.height));
-      c.box.r=std::clamp(int(std::ceil(c.r)),c.box.l,int(v.width));c.box.b=std::clamp(int(std::ceil(c.b)),c.box.t,int(v.height));
+      const int* lb=draws[c.begin].layer_box;c.box={lb[0],lb[1],lb[2],lb[3]};
       if(!kc.span_stack.empty()) {
        auto& p=ls[kc.span_stack.back()];
        p.l=std::min(p.l,c.l);p.t=std::min(p.t,c.t);p.r=std::max(p.r,c.r);p.b=std::max(p.b,c.b);p.content+=c.content;
@@ -2939,9 +2999,9 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
   else windows[window_count++]={0,0,v.width,v.height};
   bool damage_checked=false,damage_mismatch=false,damage_aged=false;
   auto layers=storage.layers(max_layer_depth);
-  for(auto& layer:layers) {
+  for(std::size_t d=0;d<layers.size();++d) {
    if(cancelled(cancel))return {Status::cancelled,FrameStatus::ok,index,work};
-   layer.resize(std::size_t(surface_bytes));
+   layers[d].resize(std::size_t(d<plan.layer_bytes.size()?plan.layer_bytes[d]:surface_bytes));
   }
   const auto prepared_at=std::chrono::steady_clock::now();
   typename Storage::Store::Token token;
@@ -3039,9 +3099,9 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     try {
      typename PlanCache<ClipPolicy,Storage>::KeptLayer entry;
      entry.begin=span.begin;entry.end=span.end;entry.box=span.box;entry.used=kc.kept_frame;entry.span=s;
-     const std::size_t row=std::size_t(span.box.r-span.box.l)*4;
      entry.pixels.resize(std::size_t(bytes));
-     for(int y=span.box.t;y<span.box.b;++y)std::memcpy(entry.pixels.data()+std::size_t(y-span.box.t)*row,source.data()+std::size_t(y)*stride+std::size_t(span.box.l)*4,row);
+     // El bufer de la capa tiene su origen en la caja (span.box), con paso row.
+     std::memcpy(entry.pixels.data(),source.data(),std::size_t(bytes));
      kc.kept_layers.push_back(std::move(entry));
     } catch(...) {return;}
     span.kept=int(kc.kept_layers.size()-1);kc.kept_bytes+=bytes;++kc.kept_stores;++kept_layer_stores;
@@ -3066,6 +3126,10 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
    // la caja. El oraculo limpia y compone la superficie entera.
    int layer_boxes[9][4]{};
    std::size_t layer_begin[9]{};
+   // T5.3: el bufer en el que se pinta tiene origen (tx0, ty0) y paso tstride:
+   // el objetivo entero, o la caja de la capa abierta (layer_box de su comienzo).
+   int tx0=0,ty0=0;std::size_t tstride=stride;
+   int origins[9][2]{};std::size_t strides[9]{};
    // Tintas de glifo: para un color (alfa y canales) y cada valor de mascara,
    // sa=mul(alfa,mascara) y los canales mul(canal,sa) que blend_pixel recibe.
    // Se calculan una vez por color y se reutilizan entre glifos del cuadro; los
@@ -3099,17 +3163,14 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
       auto& kc=*plan_cache;const int s=kc.span_of[draw_index];
       if(s>=0&&kc.layer_spans[std::size_t(s)].kept>=0) {
        auto& entry=kc.kept_layers[std::size_t(kc.layer_spans[std::size_t(s)].kept)];
-       const unsigned opacity=byte(draw.layer_opacity);
        const int l=std::max(entry.box.l,window_left),r=std::min(entry.box.r,window_right),t=std::max(entry.box.t,window_top),b=std::min(entry.box.b,window_bottom);
        const std::size_t kept_stride=std::size_t(entry.box.r-entry.box.l)*4;
+       const LayerComposite composite(byte(draw.layer_opacity));
        for(int y=t;y<b;++y){
         if(cancelled(cancel))return {Status::cancelled,FrameStatus::ok,index,work};
         const std::uint8_t* src=entry.pixels.data()+std::size_t(y-entry.box.t)*kept_stride+std::size_t(l-entry.box.l)*4;
-        std::uint8_t* dst=pixels.data()+std::size_t(y)*stride+std::size_t(l)*4;
-        for(int x=l;x<r;++x,src+=4,dst+=4){
-         const unsigned alpha=mul(src[3],opacity),inv=255-alpha;
-         for(int c=0;c<4;++c)dst[c]=std::uint8_t(mul(src[c],opacity)+mul(dst[c],inv));
-        }
+        std::uint8_t* dst=pixels.data()+std::size_t(y-ty0)*tstride+std::size_t(l-tx0)*4;
+        if(r>l)composite.row(src,dst,r-l);
        }
        entry.used=kc.kept_frame;++kc.kept_hits;++kept_layer_hits;kept_used=true;
        draw_index=entry.end;continue;
@@ -3117,40 +3178,36 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
      }
      layer_begin[std::min<std::size_t>(alphas.size(),8)]=draw_index;
      int* box=layer_boxes[std::min<std::size_t>(alphas.size(),8)];
-     box[0]=0;box[1]=0;box[2]=v.width;box[3]=v.height;
-     if(spans) {
-      double l=v.width,t=v.height,right=0,bottom=0;std::size_t depth=1;
-      for(std::size_t k=draw_index+1;k<draws.size()&&depth>0;++k) {
-       const auto& d=draws[k];
-       if(d.layer_event==1)++depth;else if(d.layer_event==-1)--depth;
-       else {l=std::min(l,d.rect.l);t=std::min(t,d.rect.t);right=std::max(right,d.rect.r);bottom=std::max(bottom,d.rect.b);}
-      }
-      box[0]=std::clamp(int(std::floor(l)),0,int(v.width));box[1]=std::clamp(int(std::floor(t)),0,int(v.height));
-      box[2]=std::clamp(int(std::ceil(right)),box[0],int(v.width));box[3]=std::clamp(int(std::ceil(bottom)),box[1],int(v.height));
-     }
+     // Caja de la capa en el objetivo: la que el plan guarda (union de sus
+     // dibujos con tramos, el objetivo entero en el oraculo). Su bufer la cubre.
+     const int* full=draw.layer_box;
+     for(int k=0;k<4;++k)box[k]=full[k];
      // Fuera de la ventana de pintado no se pinta nada, asi que la capa tampoco.
      box[0]=std::clamp(box[0],window_left,window_right);box[2]=std::clamp(box[2],box[0],window_right);
      box[1]=std::clamp(box[1],window_top,window_bottom);box[3]=std::clamp(box[3],box[1],window_bottom);
+     {auto* o=origins[std::min<std::size_t>(alphas.size(),8)];o[0]=tx0;o[1]=ty0;strides[std::min<std::size_t>(alphas.size(),8)]=tstride;}
      pixels=layers[alphas.size()];alphas.push_back(byte(draw.layer_opacity));
+     tx0=full[0];ty0=full[1];tstride=std::size_t(full[2]-full[0])*4;
      for(int y=box[1];y<box[3];++y){
       if(cancelled(cancel))return {Status::cancelled,FrameStatus::ok,index,work};
-      std::fill_n(pixels.data()+std::size_t(y)*stride+std::size_t(box[0])*4,std::size_t(box[2]-box[0])*4,std::uint8_t(0));
+      std::fill_n(pixels.data()+std::size_t(y-ty0)*tstride+std::size_t(box[0]-tx0)*4,std::size_t(box[2]-box[0])*4,std::uint8_t(0));
      }
      continue;
     }
     if(draw.layer_event==-1) {
      const auto source=pixels;const auto opacity=alphas.back();alphas.pop_back();
+     const int sx0=tx0,sy0=ty0;const std::size_t sstride=tstride;
      const int* box=layer_boxes[std::min<std::size_t>(alphas.size(),8)];
      // T5.3: guardar el contenido de la capa si se pinto entero en esta ventana.
      if(use_kept&&keep_layers&&alphas.size()<8)keep_layer(layer_begin[alphas.size()],box,source);
      pixels=alphas.empty()?root_pixels:std::span<std::uint8_t>(layers[alphas.size()-1]);
+     {const auto* o=origins[std::min<std::size_t>(alphas.size(),8)];tx0=o[0];ty0=o[1];tstride=strides[std::min<std::size_t>(alphas.size(),8)];}
+     const LayerComposite composite(opacity);
      for(int y=box[1];y<box[3];++y){
       if(cancelled(cancel))return {Status::cancelled,FrameStatus::ok,index,work};
-      for(int x=box[0];x<box[2];++x){
-       const auto offset=std::size_t(y)*stride+std::size_t(x)*4;
-       const unsigned alpha=mul(source[offset+3],opacity),inv=255-alpha;
-       for(int c=0;c<4;++c)pixels[offset+c]=std::uint8_t(mul(source[offset+c],opacity)+mul(pixels[offset+c],inv));
-      }
+      const std::uint8_t* src=source.data()+std::size_t(y-sy0)*sstride+std::size_t(box[0]-sx0)*4;
+      std::uint8_t* dst=pixels.data()+std::size_t(y-ty0)*tstride+std::size_t(box[0]-tx0)*4;
+      if(box[2]>box[0])composite.row(src,dst,box[2]-box[0]);
      }
      continue;
     }
@@ -3282,7 +3339,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        }
        const double scale=(b.r-b.l)*(b.b-b.t)/256;
        const unsigned sa=byte(std::clamp(sums[3]*scale,0.0,1.0)),inv=255-sa;
-       auto* p=pixels.data()+std::size_t(y)*stride+std::size_t(x)*4;
+       auto* p=pixels.data()+std::size_t(y-ty0)*tstride+std::size_t(x-tx0)*4;
        for(int c=0;c<3;++c)p[c]=std::uint8_t(std::min(sa,byte(std::clamp(sums[c]*scale,0.0,1.0)))+mul(p[c],inv));
        p[3]=std::uint8_t(sa+mul(p[3],inv));return Status::ok;
       }
@@ -3303,7 +3360,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         }
        }
        const unsigned sa=mul(alpha,mask),inv=255-sa;
-       auto* p=pixels.data()+std::size_t(y)*stride+std::size_t(x)*4;
+       auto* p=pixels.data()+std::size_t(y-ty0)*tstride+std::size_t(x-tx0)*4;
        for(int c=0;c<3;++c)p[c]=std::uint8_t(mul(channels[c],sa)+mul(p[c],inv));
        p[3]=std::uint8_t(sa+mul(p[3],inv));return Status::ok;
       }
@@ -3430,7 +3487,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        }
        const double scale=(b.r-b.l)*(b.b-b.t)/256;
        const unsigned sa=byte(std::clamp(sums[3]*scale,0.0,1.0)),inv=255-sa;
-       auto* p=pixels.data()+std::size_t(y)*stride+std::size_t(x)*4;
+       auto* p=pixels.data()+std::size_t(y-ty0)*tstride+std::size_t(x-tx0)*4;
        for(int c=0;c<3;++c)p[c]=std::uint8_t(std::min(sa,byte(std::clamp(sums[c]*scale,0.0,1.0)))+mul(p[c],inv));
        p[3]=std::uint8_t(sa+mul(p[3],inv));return Status::ok;
       }
@@ -3487,14 +3544,14 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        const double cov=std::clamp(covered,0.0,1.0);
        const double op=double(img.opacity);
        const unsigned sA=byte(sample[3]/255.0*op*cov),inv=255-sA;
-       auto* p=pixels.data()+std::size_t(y)*stride+std::size_t(x)*4;
+       auto* p=pixels.data()+std::size_t(y-ty0)*tstride+std::size_t(x-tx0)*4;
        for(int c=0;c<3;++c)p[c]=std::uint8_t(std::min(sA,byte(sample[c]/255.0*op*cov))+mul(p[c],inv));
        p[3]=std::uint8_t(sA+mul(p[3],inv));
        return Status::ok;
       }
       const unsigned coverage=byte(std::clamp(covered,0.0,1.0));
       const unsigned sa=mul(alpha,coverage),inv=255-sa;
-      auto* p=pixels.data()+std::size_t(y)*stride+std::size_t(x)*4;
+      auto* p=pixels.data()+std::size_t(y-ty0)*tstride+std::size_t(x-tx0)*4;
       for(int c=0;c<3;++c) p[c]=std::uint8_t(mul(channels[c],sa)+mul(p[c],inv));
       p[3]=std::uint8_t(sa+mul(p[3],inv));
       return Status::ok;
@@ -3515,7 +3572,8 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     for(int y=std::max(y0,window_top),y_end=std::min(y1,window_bottom);y<y_end;++y) {
      if(cancelled(cancel)) return {Status::cancelled,FrameStatus::ok,index,work};
      int x=cx0;
-     auto* const row=pixels.data()+std::size_t(y)*stride;
+     // Fila y del bufer actual; sus columnas cuentan desde tx0.
+     auto* const row=pixels.data()+std::size_t(y-ty0)*tstride;
      Status failure=Status::ok;
      // Pixeles [x,end) por el oraculo.
      const auto until=[&](int end){for(;x<end;++x){failure=pixel(x,y);if(failure!=Status::ok)return false;}return true;};
@@ -3541,7 +3599,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         }
         for(int k=0;k<count;++k) {
          if(!until(segments[k].a))break;
-         if(solid[k])blend_span(row+std::size_t(segments[k].a)*4,segments[k].b-segments[k].a,full[0],full[1],full[2],full_sa);
+         if(solid[k])blend_span(row+std::size_t((segments[k].a)-tx0)*4,segments[k].b-segments[k].a,full[0],full[1],full[2],full_sa);
          x=segments[k].b;
         }
        }
@@ -3552,7 +3610,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
        if(some(f)&&until(f.a)) {
         const auto& m=*draw.mask;
         const std::size_t base=std::size_t(double(y)-draw.original.t)*m.stride+std::size_t(double(f.a)-draw.original.l);
-        auto* p=row+std::size_t(f.a)*4;
+        auto* p=row+std::size_t((f.a)-tx0)*4;
         if(!glyph_ink)glyph_ink=&ink_for(alpha,channels);
         const GlyphInk& ink=*glyph_ink;
         const std::uint8_t* bytes=m.bytes.data()+base;
@@ -3573,7 +3631,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
       } else if(draw.shadow) {
        // Sombra separable: la misma aritmetica, sin el recorte por pixel.
        const double row_all=scratch[2*nx+std::size_t(y-y0)],row_excluded=scratch[2*nx+ny+std::size_t(y-y0)];
-       auto* p=row+std::size_t(x)*4;
+       auto* p=row+std::size_t((x)-tx0)*4;
        // Cada columna y fila guardada es finita, esta en [0,1] y su parte excluida
        // no pasa de su total (se comprobo y se acoto al calcularlas). Con redondeo
        // monotono y sin contraccion (-ffp-contract=off), a*r >= e*q da
@@ -3646,7 +3704,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         gradient_edge_sums(draw,shape,b,ex,y,vertical,horizontal,row_sample,row_known,sums);
         const double scale=(b.r-b.l)*(b.b-b.t)/256;
         const unsigned sa=byte(std::clamp(sums[3]*scale,0.0,1.0)),inv=255-sa;
-        auto* p=row+std::size_t(ex)*4;
+        auto* p=row+std::size_t((ex)-tx0)*4;
         for(int c=0;c<3;++c)p[c]=std::uint8_t(std::min(sa,byte(std::clamp(sums[c]*scale,0.0,1.0)))+mul(p[c],inv));
         p[3]=std::uint8_t(sa+mul(p[3],inv));
        };
@@ -3676,9 +3734,9 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
           unsigned c[4];
           if(draw.gradient->direction_x==0) {
            // t no depende de x: un color para todo el tramo.
-           color(run.a,c);blend_span(row+std::size_t(run.a)*4,run.b-run.a,c[0],c[1],c[2],c[3]);
+           color(run.a,c);blend_span(row+std::size_t((run.a)-tx0)*4,run.b-run.a,c[0],c[1],c[2],c[3]);
           } else {
-           auto* p=row+std::size_t(run.a)*4;
+           auto* p=row+std::size_t((run.a)-tx0)*4;
            for(int gx=run.a;gx<run.b;++gx,p+=4){color(gx,c);blend_pixel(p,c[0],c[1],c[2],c[3]);}
           }
           x=run.b;
@@ -3727,7 +3785,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
            for(int c=0;c<3;++c)memo.c[c]=std::min(memo.sa,byte(std::clamp(sums[c]*scale,0.0,1.0)));
            side_ready[side]|=1u<<on;
           }
-          if(memo.sa)blend_pixel(row+std::size_t(x)*4,memo.c[0],memo.c[1],memo.c[2],memo.sa);
+          if(memo.sa)blend_pixel(row+std::size_t((x)-tx0)*4,memo.c[0],memo.c[1],memo.c[2],memo.sa);
          }
          ++x;
         }
