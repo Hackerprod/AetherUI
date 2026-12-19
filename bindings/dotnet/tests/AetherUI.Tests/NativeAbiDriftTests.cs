@@ -185,7 +185,7 @@ internal static class NativeAbiDriftTests
         var aether = ReadAetherHeader();
         var m = Regex.Match(aether, @"#\s*define\s+AETHER_CAPABILITY_TEXT_EDIT\s+\(\s*UINT64_C\(\s*1\s*\)\s*<<\s*(\d+)\s*\)");
         Require(m.Success && int.Parse(m.Groups[1].Value) == 14, "AETHER_CAPABILITY_TEXT_EDIT must be capability bit 14 in aether.h (ABI 0.50).");
-        Require(NativeAbiContract.KnownCapabilities == 0x7FFF, "KnownCapabilities must be 0x7FFF for ABI 0.50.");
+        Require((NativeAbiContract.KnownCapabilities & 0x7FFF) == 0x7FFF, "KnownCapabilities must include bit 14 (0x7FFF since ABI 0.50; 0.52 widened it to 0xFFFF).");
         // Relaxed from == 50 to >= 50 when ABI 0.51 (text font_style and decoration) moved the minor: the 0.50 bit and calls are unchanged.
         // TextDecorationMirrorsHeader pins 0.51 exactly.
         Require(NativeAbiContract.ExpectedMinor >= 50, "NativeAbiContract must expect ABI 0.50 or newer.");
@@ -205,13 +205,29 @@ internal static class NativeAbiDriftTests
 
     /// <summary>Render propio T3.5/T3.6 (ABI 0.51): int32 font_style and the 28-byte aether_text_decoration appended to the three text payloads;
     /// no capability bit, command size stays 200. The managed pipeline ignores the new fields (the engine leaves them zero).</summary>
+    /// <summary>Render propio T5.3 (ABI 0.52): public opacity groups, opt-in on the builder, capability bit 15.</summary>
+    internal static void OpacityGroupsMirrorsHeader()
+    {
+        var aether = ReadAetherHeader();
+        var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) == 52, "aether.h must define AETHER_ABI_VERSION_MINOR 52u.");
+        Require(NativeAbiContract.ExpectedMinor == 52 && NativeAbiContract.ExpectedVersionText == "0.52.0", "NativeAbiContract must expect ABI 0.52.0.");
+        Require(NativeAbiContract.KnownCapabilities == 0xFFFF, "ABI 0.52 added capability bit 15 (mask 0xFFFF).");
+        Require((NativeAbiContract.RequiredCapabilities & (1UL << 15)) == 0, "RequiredCapabilities must not require the opt-in opacity-group bit.");
+        var flat = Regex.Replace(aether, @"/\*.*?\*/", "", RegexOptions.Singleline);
+        Require(Regex.IsMatch(flat, @"#\s*define\s+AETHER_CAPABILITY_OPACITY_GROUPS\s+\(UINT64_C\(1\)\s*<<\s*15\)"), "AETHER_CAPABILITY_OPACITY_GROUPS must be bit 15.");
+        Require(Regex.IsMatch(flat, @"AETHER_API\s+aether_status_t\s+aether_display_list_builder_set_opacity_groups\s*\("), "aether_display_list_builder_set_opacity_groups is not declared.");
+        Require(Regex.IsMatch(flat, @"struct\s*\{\s*uint64_t\s+group_id;\s*uint64_t\s+parent_id;\s*float\s+opacity;\s*\}\s*opacity_group;"), "opacity_group payload drifted (group_id, parent_id, opacity).");
+    }
+
     internal static void TextDecorationMirrorsHeader()
     {
         var aether = ReadAetherHeader();
         var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
-        Require(minor.Success && int.Parse(minor.Groups[1].Value) == 51, "aether.h must define AETHER_ABI_VERSION_MINOR 51u.");
-        Require(NativeAbiContract.ExpectedMinor == 51 && NativeAbiContract.ExpectedVersionText == "0.51.0", "NativeAbiContract must expect ABI 0.51.0.");
-        Require(NativeAbiContract.KnownCapabilities == 0x7FFF, "ABI 0.51 added no capability bit (mask stays 0x7FFF).");
+        // Relaxed from == 51 to >= 51 when ABI 0.52 (public opacity groups) moved the minor; OpacityGroupsMirrorsHeader pins 0.52.
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) >= 51, "aether.h must define AETHER_ABI_VERSION_MINOR 51u or newer.");
+        Require(NativeAbiContract.ExpectedMinor >= 51, "NativeAbiContract must expect ABI 0.51 or newer.");
+        Require((NativeAbiContract.KnownCapabilities & 0x7FFF) == 0x7FFF, "ABI 0.51 added no capability bit (bits 0-14 stay known).");
         var flat = Regex.Replace(aether, @"/\*.*?\*/", "", RegexOptions.Singleline);
         Require(Regex.IsMatch(flat, @"uint32_t\s+lines;\s*int32_t\s+style;\s*aether_color_rgba\s+color;\s*float\s+thickness;\s*\}\s*aether_text_decoration"),
             "aether_text_decoration layout drifted (lines, style, color, thickness = 28 bytes).");
@@ -276,7 +292,7 @@ internal static class NativeAbiDriftTests
         var handled = Regex.Matches(decoder, @"(?m)^\s*(?:case\s+)?(\d+)\s*(?:=>|:)").Select(m => int.Parse(m.Groups[1].Value)).ToHashSet();
         for (var i = 0; i < tags.Count; i++)
             Require(handled.Contains(i), $"Paint tag {i} ({tags[i]}) is not handled by the managed decoder.");
-        Require(tags.Count == 19 && tags[0] == "AETHER_PAINT_FILL_ROUNDED_RECT" && tags[^1] == "AETHER_PAINT_END_PAINT_CHUNK",
+        Require(tags.Count == 21 && tags[0] == "AETHER_PAINT_FILL_ROUNDED_RECT" && tags[^1] == "AETHER_PAINT_END_OPACITY_GROUP",
             $"Paint command tags changed ({tags.Count} values, last {tags[^1]}); review the managed decoder and this test.");
     }
 

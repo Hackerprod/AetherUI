@@ -43,6 +43,10 @@ struct aether_display_list_builder_s {
     std::size_t native_scroll_depth = 0;
     std::vector<std::uint64_t> opacity_parents;
     std::uint64_t opacity_serial = 0;
+    /* ABI 0.52 (aether_display_list_builder_set_opacity_groups): the public list
+       carries BEGIN/END_OPACITY_GROUP brackets instead of folding opacity into
+       each command, with the same semantics as the native groups. */
+    bool public_opacity_groups = false;
     std::vector<aether_border_group_range>* border_groups = nullptr;
     text_edit_paint_view_s text_edit;
     aether_text_measurer_contextual_fn contextual_text_measurer = nullptr;

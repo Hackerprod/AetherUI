@@ -1310,6 +1310,16 @@ if(AETHERUI_BUILD_TESTS)
     target_compile_options(aether_software_damage_rects_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
     target_link_libraries(aether_software_damage_rects_test PRIVATE Threads::Threads)
     add_test(NAME aether.b2-damage-rects COMMAND aether_software_damage_rects_test)
+    # T5.3 segundo paso (ABI 0.52): grupos de opacidad en la lista publica, pintados
+    # como capas por la ruta general y guardados entre cuadros.
+    add_executable(aether_public_opacity_groups_test tests/test_public_opacity_groups.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_public_opacity_groups_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_public_opacity_groups_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_public_opacity_groups_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_public_opacity_groups_test PRIVATE Threads::Threads)
+    add_test(NAME aether.public-opacity-groups COMMAND aether_public_opacity_groups_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf)
     # T5.3: medida de las capas guardadas por debajo de la lista publica (opcional).
     add_executable(aether_kept_layers_benchmark EXCLUDE_FROM_ALL tests/benchmark_kept_layers.cpp
         $<TARGET_OBJECTS:aether_background_image_test_core>)

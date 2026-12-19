@@ -139,6 +139,14 @@ static const BenchScene scenes[]={
      * hidden) sube un numero entero de pixeles en cada cuadro. */
     {"scroll_lista","interfaz; el registro largo del panel se desplaza un numero entero de pixeles en cada cuadro",1,SHELL("<h1>Panel de control</h1>","","<h2>Eventos</h2>" P4 P4 P4 P4 P4 P4),BASE ".grid{display:none}",
         BASE ".grid{display:none}.panel h2{margin-top:-%.0fpx}"},
+    /* Capas guardadas (T5.3, ABI 0.52): el panel con el registro largo es un grupo de
+     * opacidad cuya opacidad cambia en cada cuadro (0,08 a 0,48); su contenido no
+     * cambia. Con los grupos en la lista (escenas "capa_*"), el nucleo compone la
+     * capa guardada; contra una base sin ABI 0.52 la opacidad va en cada orden. */
+    {"capa_opacidad","interfaz; el panel con el registro largo cambia de opacidad en cada cuadro",1,SHELL("<h1>Panel de control</h1>","","<h2>Eventos</h2>" P4 P4 P4 P4 P4 P4),BASE ".grid{display:none}.panel{opacity:0.5}",
+        BASE ".grid{display:none}.panel{opacity:0.%02.0f}"},
+    {"opacidad_plegada","la misma escena que capa_opacidad con la opacidad multiplicada en cada orden (lista sin grupos)",1,SHELL("<h1>Panel de control</h1>","","<h2>Eventos</h2>" P4 P4 P4 P4 P4 P4),BASE ".grid{display:none}.panel{opacity:0.5}",
+        BASE ".grid{display:none}.panel{opacity:0.%02.0f}"},
     /* Dano por rectangulos (T2.5, T5.2): rejilla de 10x10 baldosas que cubre la
      * pagina; cada cuadro cambia el color de 1 baldosa (1 % del area), de una fila
      * de 10 (10 %) o de las 100 (100 %). */
@@ -211,6 +219,10 @@ static Built build(const BenchScene* scene,const char* css,const BenchSize* size
     } else
 #endif
     OK(aether_display_list_builder_create(fake_measure,NULL,&b.builder));
+#ifdef AETHER_CAPABILITY_OPACITY_GROUPS
+    /* Escenas "capa_*" (T5.3): la lista conserva los grupos de opacidad (ABI 0.52). */
+    if(strncmp(scene->name,"capa_",5)==0)OK(aether_display_list_builder_set_opacity_groups(b.builder,AETHER_TRUE));
+#endif
     OK(aether_display_list_build(b.builder,b.layout,NULL,&b.list));
     b.style_ms=t1-t0;b.layout_ms=t2-t1;b.list_ms=now_ms()-t2;(void)host;return b;
 }

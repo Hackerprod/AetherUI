@@ -27,7 +27,7 @@ extern "C" {
  * ABI 1.0, a major-version change denotes an incompatible ABI.
  */
 #define AETHER_ABI_VERSION_MAJOR 0u
-#define AETHER_ABI_VERSION_MINOR 51u
+#define AETHER_ABI_VERSION_MINOR 52u
 #define AETHER_ABI_VERSION_PATCH 0u
 
 #define AETHER_ABI_VERSION_MAKE(major, minor, patch) \
@@ -62,6 +62,9 @@ typedef uint64_t aether_capabilities_t;
 /* aether_text_edit.h: single-line text editing, a document-independent state transformer (aether_text_edit_apply) plus caret paint and
    geometry on the display-list builder (aether_display_list_builder_set_text_edit_view / _text_edit_*), TEXT-EDIT P1, ABI 0.50. */
 #define AETHER_CAPABILITY_TEXT_EDIT (UINT64_C(1) << 14)
+/* aether_display_list_builder_set_opacity_groups: opacity groups in the public display list
+   (AETHER_PAINT_BEGIN/END_OPACITY_GROUP), ABI 0.52. */
+#define AETHER_CAPABILITY_OPACITY_GROUPS (UINT64_C(1) << 15)
 #define AETHER_CAPABILITY_DOM           (UINT64_C(1) << 0)
 #define AETHER_CAPABILITY_STYLE_RUNTIME (UINT64_C(1) << 1)
 #define AETHER_CAPABILITY_LAYOUT        (UINT64_C(1) << 2)
@@ -1010,6 +1013,13 @@ typedef enum {
        must not paint them. */
     AETHER_PAINT_BEGIN_PAINT_CHUNK,
     AETHER_PAINT_END_PAINT_CHUNK,
+    /* ABI 0.52, only from a builder with aether_display_list_builder_set_opacity_groups
+       enabled: the commands between BEGIN and END (same group_id) are painted into a
+       transparent layer that is then composited with `opacity` (CSS opacity on an
+       element). Groups nest (parent_id is the enclosing group, 0 at the top), ids grow
+       within a list, and inside a group the commands carry no opacity of that element. */
+    AETHER_PAINT_BEGIN_OPACITY_GROUP,
+    AETHER_PAINT_END_OPACITY_GROUP,
 } aether_paint_command_tag_t;
 
 typedef struct {
@@ -1042,6 +1052,7 @@ typedef struct {
         struct { int64_t scroll_container_id; } push_scroll_offset;
         struct { int64_t scroll_container_id; } draw_scrollbar_chrome;
         struct { int64_t style_node_id; } paint_chunk;
+        struct { uint64_t group_id; uint64_t parent_id; float opacity; } opacity_group; /* ABI 0.52 */
     } data;
 } aether_paint_command_t;
 
@@ -1052,7 +1063,8 @@ AETHER_API size_t aether_paint_command_size(void);
 typedef struct aether_display_list_s*          aether_display_list_t;
 
 /* Synchronous resolved-display-list raster API. Not complete HTML/CSS rendering:
- * public lists do not retain every native metadata item (notably opacity groups).
+ * public lists do not retain every native metadata item (opacity groups only when the
+ * builder enabled them with aether_display_list_builder_set_opacity_groups, ABI 0.52).
  * Text/resources and unsupported commands fail atomically. Color alpha is supported.
  * Owner-thread only, including destroy. Caller keeps list immutable during render.
  * Arbitrary/stale handles and concurrent destroy are caller errors. DPI is fixed 1,
@@ -1153,6 +1165,13 @@ AETHER_API aether_status_t aether_display_list_builder_create(
     aether_display_list_builder_t* out_builder);
 
 AETHER_API void aether_display_list_builder_destroy(aether_display_list_builder_t builder);
+/* ABI 0.52. Off by default: CSS opacity is multiplied into each command, as before.
+   On: an element with opacity below 1 brackets its paint (and its descendants') with
+   AETHER_PAINT_BEGIN/END_OPACITY_GROUP and its commands carry no opacity of it; groups
+   nest at most 8 deep (deeper opacity is folded into the commands). Consumers must
+   paint the group as a layer. Applies to the next builds of this builder. */
+AETHER_API aether_status_t aether_display_list_builder_set_opacity_groups(
+    aether_display_list_builder_t builder, aether_bool_t enabled);
 AETHER_API void aether_display_list_builder_set_image_dimensions_callback(
     aether_display_list_builder_t builder, aether_image_dimensions_fn callback, void* user_data);
 
