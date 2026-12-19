@@ -44,6 +44,7 @@ add_library(aether_core SHARED
     src/rendering/general/text_host.cpp
     src/rendering/general/general_render.cpp
     src/abi/aether_text_host.cpp
+    src/abi/aether_image_store.cpp
     src/dom/node.cpp
     src/dom/element_node.cpp
     src/dom/document_node.cpp
@@ -3119,6 +3120,16 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
     add_test(NAME aether.native-surface-general-text COMMAND aether_native_surface_general_text_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
+    # Render propio (T4.6): almacen de imagenes publico y
+    # aether_surface_render_with_images sobre la lista general.
+    add_executable(aether_native_surface_image_store_test tests/test_native_surface_image_store.c)
+    set_target_properties(aether_native_surface_image_store_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_link_libraries(aether_native_surface_image_store_test PRIVATE AetherUI::Core Threads::Threads)
+    if(NOT MSVC)
+        target_compile_options(aether_native_surface_image_store_test PRIVATE -Werror)
+    endif()
+    add_test(NAME aether.native-surface-image-store COMMAND aether_native_surface_image_store_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf")
     # Render propio (T1.4): la misma lista sin texto por las dos capturas,
     # aether_surface_render y aether_surface_render_with_text.
     add_executable(aether_native_surface_route_parity_test tests/test_native_surface_route_parity.c)

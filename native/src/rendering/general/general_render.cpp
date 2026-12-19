@@ -1099,7 +1099,10 @@ bool hoist_nested(Work& w,std::size_t i,std::size_t end) {
 // nucleo tambien ve que no cambio. Solo se guarda lo que no anoto incidencias.
 // Las entradas que no se usaron en el cuadro anterior se retiran.
 struct AffineCache {
- struct Entry { std::vector<unsigned char> key; Work replacement; std::uint64_t extra{},used{},bytes{}; };
+ // sources: las imagenes de origen del ambito. La clave las identifica por
+ // direccion; la entrada las retiene para que esa direccion no se reutilice
+ // con otros pixeles mientras la entrada exista.
+ struct Entry { std::vector<unsigned char> key; Work replacement; std::vector<std::shared_ptr<const p::DecodedImage>> sources; std::uint64_t extra{},used{},bytes{}; };
  static constexpr std::uint64_t byte_budget=64u<<20;
  std::vector<Entry> entries;std::uint64_t frame{},bytes{},hits{},stores{};
  void begin_frame() {
@@ -1110,12 +1113,12 @@ struct AffineCache {
   for(auto& e:entries)if(e.key==key){e.used=frame;++hits;return &e;}
   return nullptr;
  }
- void store(std::vector<unsigned char>&& key,const Work& replacement,std::uint64_t extra) {
+ void store(std::vector<unsigned char>&& key,const Work& replacement,std::vector<std::shared_ptr<const p::DecodedImage>>&& sources,std::uint64_t extra) {
   std::uint64_t size=key.size();
   for(const auto& c:replacement.commands)if(const auto* image=std::get_if<p::Image>(&c))if(image->image)size+=image->image->pixels.size();
   if(size>byte_budget)return;
   while(!entries.empty()&&bytes+size>byte_budget){bytes-=entries.front().bytes;entries.erase(entries.begin());}
-  Entry e;e.key=std::move(key);e.extra=extra;e.used=frame;e.bytes=size;
+  Entry e;e.key=std::move(key);e.sources=std::move(sources);e.extra=extra;e.used=frame;e.bytes=size;
   copy_range(e.replacement,replacement,0,replacement.commands.size());
   entries.push_back(std::move(e));bytes+=size;++stores;
  }
@@ -1324,7 +1327,6 @@ std::optional<Outcome> paint_affine(Work& w,TextHost* host,std::uint32_t flags,i
    key_pod(cache_key,device);key_pod(cache_key,acc_x);key_pod(cache_key,acc_y);key_pod(cache_key,clips.back());
    key_pod(cache_key,width);key_pod(cache_key,height);key_pod(cache_key,flags);key_pod(cache_key,w.diagnostic);
    key_pod(cache_key,reinterpret_cast<std::uintptr_t>(host));key_pod(cache_key,host?host->generation():std::uint64_t(0));
-   key_pod(cache_key,reinterpret_cast<std::uintptr_t>(w.images));
    if(auto* hit=w.affine_cache->find(cache_key)) {
     copy_range(replacement,hit->replacement,0,hit->replacement.commands.size());
     w.extra_work+=hit->extra;
@@ -1412,7 +1414,11 @@ std::optional<Outcome> paint_affine(Work& w,TextHost* host,std::uint32_t flags,i
   if(!painted)replacement=Work{};
   else for(int k=0;k<cancels;++k)replacement.push(p::PopTransform{},origin,tag);
   if(!cache_key.empty()&&(!w.report||w.report->issue_count==issues_before)) {
-   try {w.affine_cache->store(std::move(cache_key),replacement,w.extra_work-work_before);} catch(...) {}
+   try {
+    std::vector<std::shared_ptr<const p::DecodedImage>> sources;
+    for(std::size_t k=i;k<=*end;++k)if(const auto* image=std::get_if<p::Image>(&w.commands[k]))if(image->image)sources.push_back(image->image);
+    w.affine_cache->store(std::move(cache_key),replacement,std::move(sources),w.extra_work-work_before);
+   } catch(...) {}
   }
   const auto inserted=replacement.commands.size();
   replace_range(w,i,*end+1,std::move(replacement));
@@ -1502,6 +1508,9 @@ public:
  Report report;
  std::optional<p::PreparedFrame> prepared;
  std::vector<std::shared_ptr<const text::GlyphMaskA8>> masks;
+ // Imagenes de origen de la lista guardada: la clave las identifica por
+ // direccion y el cuadro preparado puede llevar solo sus copias reducidas.
+ std::vector<std::shared_ptr<const p::DecodedImage>> sources;
  std::uint64_t hits{},stores{};
  // Distinta para cada cuadro guardado (y entre superficies): el nucleo la usa
  // para saber que el cuadro preparado y las mascaras no cambiaron y que su plan
@@ -1511,7 +1520,7 @@ public:
  // No se vacia con drop(): sus entradas no dependen del cuadro guardado.
  AffineCache affine;
  std::uint64_t extra_work{}; // trabajo de las capas afines del cuadro guardado
- void drop() noexcept {valid=false;prepared.reset();masks.clear();report.issues.clear();identity=0;extra_work=0;}
+ void drop() noexcept {valid=false;prepared.reset();masks.clear();sources.clear();report.issues.clear();identity=0;extra_work=0;}
 };
 
 PreparedListCache* prepared_cache(FrameStore& store) noexcept {
@@ -1553,6 +1562,8 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
     report=std::move(captured);cache->drop();
    }
   }
+  std::vector<std::shared_ptr<const p::DecodedImage>> sources;
+  if(keyed)for(const auto& c:work.commands)if(const auto* image=std::get_if<p::Image>(&c))if(image->image)sources.push_back(image->image);
   flatten(work,Similarity{double(device_scale),0,0,device_scale!=1});
   {
    Viewport viewport;
@@ -1599,6 +1610,7 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
        cache->report=report;
        cache->prepared.emplace(std::move(std::get<p::PreparedFrame>(prepared)));
        cache->masks=std::move(masks);
+       cache->sources=std::move(sources);
        cache->key.swap(cache->next);
        cache->valid=true;++cache->stores;cache->identity=fresh_identity;cache->extra_work=work.extra_work;
       } catch(...) {cache->drop();}

@@ -20,6 +20,14 @@ class ImageRegistry {
   // Decodifica con avidez. Devuelve LIMIT_EXCEEDED sin asignar píxeles si la
   // cabecera ya excede el presupuesto (§2.3); PARSE_FAILED si no decodifica.
   aether_status_t add(std::string source, const std::uint8_t* bytes, std::size_t byte_count);
+  // Píxeles ya decodificados: BGRA8 premultiplicados, filas de arriba abajo con
+  // `stride` bytes cada una (>= width*4). Copia. Mismos límites que add();
+  // INVALID_ARGUMENT si algún color supera su alfa (no premultiplicado).
+  aether_status_t add_pixels(std::string source, std::int32_t width, std::int32_t height,
+                             const std::uint8_t* pixels, std::size_t stride);
+  // false si no había entrada con esa fuente.
+  bool remove(const std::string& source);
+  std::size_t size() const noexcept { return images_.size(); }
   std::shared_ptr<const preparation::DecodedImage> find(const std::string& source) const;
   // Adaptador aether_image_dimensions_fn para el builder (user_data = registry).
   static aether_bool_t dimensions(const char* source, aether_sizef* out, void* user_data);

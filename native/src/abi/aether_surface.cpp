@@ -8,6 +8,7 @@
 #include "../rendering/html_ltr/session.h"
 #include "../rendering/html_ltr/admission.h"
 #include "../rendering/html_ltr/image_registry.h"
+#include "../rendering/general/image_store_handle.h"
 #include "../rendering/html_ltr/raster_coordinate.h"
 #include "../rendering/general/general_render.h"
 #include "../rendering/general/text_host_handle.h"
@@ -230,8 +231,9 @@ AETHER_API aether_status_t aether_surface_render(aether_surface_t surface, aethe
 // Ruta general del render propio: lista publica del motor con texto.
 // La implementacion vive en rendering/general; aqui solo esta el borde ABI
 // porque aether_surface_s es privado de este archivo.
-AETHER_API aether_status_t aether_surface_render_with_text(aether_surface_t surface,
-        aether_display_list_t list, aether_text_host_t text_host, uint32_t flags,
+namespace {
+aether_status_t render_general(aether_surface_t surface, aether_display_list_t list,
+        aether_text_host_t text_host, aether_image_store_t images, uint32_t flags,
         aether_surface_render_report_t* report) {
     try {
         if (!surface) return AETHER_ERROR_NULL_ARG;
@@ -248,7 +250,8 @@ AETHER_API aether_status_t aether_surface_render_with_text(aether_surface_t surf
         namespace g = aether::rendering::general;
         g::Report inner;
         const auto outcome = g::render_display_list(surface->store, list,
-            text_host ? &text_host->host : nullptr, flags, viewport.dpi, inner);
+            text_host ? &text_host->host : nullptr, flags, viewport.dpi, inner,
+            images ? &images->registry : nullptr);
         if (report) {
             report->commands = inner.commands; report->text_commands = inner.text_commands;
             report->glyphs = inner.glyphs; report->missing_glyphs = inner.missing_glyphs;
@@ -267,6 +270,17 @@ AETHER_API aether_status_t aether_surface_render_with_text(aether_surface_t surf
         if (outcome.preparation) return preparation_status(outcome.preparation->code);
         return rendering_status(outcome.render);
     } SURFACE_CATCH
+}
+}
+AETHER_API aether_status_t aether_surface_render_with_text(aether_surface_t surface,
+        aether_display_list_t list, aether_text_host_t text_host, uint32_t flags,
+        aether_surface_render_report_t* report) {
+    return render_general(surface, list, text_host, nullptr, flags, report);
+}
+AETHER_API aether_status_t aether_surface_render_with_images(aether_surface_t surface,
+        aether_display_list_t list, aether_text_host_t text_host, aether_image_store_t images,
+        uint32_t flags, aether_surface_render_report_t* report) {
+    return render_general(surface, list, text_host, images, flags, report);
 }
 AETHER_API aether_status_t aether_surface_copy_frame(aether_surface_t surface,
         aether_surface_frame_info* info, uint8_t* destination, size_t capacity) {
