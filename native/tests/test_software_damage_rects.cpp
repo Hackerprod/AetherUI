@@ -13,6 +13,9 @@
 // el oraculo. El modo de verificacion va encendido y no puede fallar nunca.
 // Parte 3: el modo de verificacion ve un dano roto (se tiran las cajas) y
 // publica el cuadro entero.
+// Parte 4: scroll por composicion (T5.4). Parte 5: capas guardadas (T5.3),
+// un caso fijo y secuencias al azar con cambios de opacidad, tambien con un
+// presupuesto de memoria pequeno que obliga a soltar capas.
 // Mutaciones comprobadas (3.000 secuencias): no partir del cuadro confirmado, no
 // borrar la ventana, empezar las columnas de un dibujo en x0 o no recortarlas
 // hacen fallar esta prueba. Siguen vivas, y son equivalentes (solo cambian el
@@ -293,6 +296,73 @@ int main() {
   if(pass==0){k::damage_force_scroll=true;continue;}
   k::damage_force_scroll=false;
   CHECK(composed*2>=sframes); // forzada: la mayoria de los scrolls enteros se componen
+ }
+ // --- Parte 5: capas guardadas (T5.3) ---------------------------------------
+ // Una capa de opacidad pintada entera se guarda (sus dibujos sobre
+ // transparente); si el cuadro siguiente trae la misma capa con los mismos
+ // dibujos dentro, se compone lo guardado con la opacidad nueva. Mismos bytes
+ // que el repintado entero y que el oraculo, con la verificacion encendida.
+ {
+  // Caso fijo: cinco dibujos en una capa de 100x80 cuya opacidad cambia.
+  const int W=160,H=120;
+  Scene s;s.elements={{0,0,0,160,120,{.95f,.95f,.97f,1}}};
+  for(int i=0;i<5;++i)s.elements.push_back({int(i%5),float(20+i*14),float(20+i*9),40,30,{.2f*float(i),.5f,.8f,i%2?.6f:1.f},2,1});
+  r::FrameStore used;CHECK(used.resize({W,H,1})==r::FrameStatus::ok);
+  std::shared_ptr<p::PreparedFrame> previous;
+  const auto hits_before=k::kept_layer_hits,stores_before=k::kept_layer_stores;
+  for(int step=0;step<5;++step) {
+   s.opacity[1]=.2f+.15f*float(step);
+   if(step==3)s.elements[0].color.g=.9f; // un cambio fuera de la capa
+   auto f=prepare(s);CHECK(f);
+   Painted out;const std::uint64_t id=std::uint64_t(step+1);
+   CHECK(frame(used,W,H,*f,id,step?id-1:0,true,out));
+   if(out.used!=out.fresh||out.used!=out.oracle){std::cerr<<"FAIL capa guardada paso "<<step<<": bytes distintos\n";return 1;}
+   CHECK(!out.result.damage_mismatch);
+   previous=std::move(f);
+  }
+  CHECK(k::kept_layer_stores>stores_before);
+  CHECK(k::kept_layer_hits>=hits_before+4); // pasos 1 a 4 componen lo guardado
+  std::cout<<"ok capa guardada: "<<(k::kept_layer_hits-hits_before)<<" usos, "<<(k::kept_layer_stores-stores_before)<<" guardadas\n";
+ }
+ {
+  // Al azar, con umbrales al minimo para que se guarden capas pequenas, y con
+  // un presupuesto pequeno para que se suelten. Cambios de opacidad frecuentes.
+  const auto saved_content=k::min_kept_content;const auto saved_area=k::min_kept_area;const auto saved_budget=k::kept_layer_budget;
+  k::min_kept_content=1;k::min_kept_area=1;
+  for(int pass=0;pass<2;++pass) {
+   if(pass==1)k::kept_layer_budget=4096;
+   const int kept_sequences=std::getenv("CAPAS_SECUENCIAS")?std::atoi(std::getenv("CAPAS_SECUENCIAS")):3000;
+   std::mt19937 rk(5300+pass);std::uniform_real_distribution<float> u(0,1);
+   const auto hits_before=k::kept_layer_hits,stores_before=k::kept_layer_stores,evictions_before=k::kept_layer_evictions,mismatches_before=k::damage_verify_mismatches;
+   std::uint64_t kframes=0;
+   for(int seq=0;seq<kept_sequences;++seq) {
+    const int W=24+int(rk()%56),H=16+int(rk()%48);
+    Scene s;const int n=3+int(rk()%10);
+    for(int i=0;i<n;++i){Element e=random_element(rk,W,H);if(rk()%2)e.group=1+int(rk()%3);s.elements.push_back(e);}
+    if(rk()%3==0)s.nested=1+int(rk()%3);
+    r::FrameStore used;CHECK(used.resize({W,H,1})==r::FrameStatus::ok);
+    std::shared_ptr<p::PreparedFrame> previous;
+    for(int step=0;step<5;++step) {
+     if(step) {
+      if(rk()%2)s.opacity[1+rk()%3]=.1f+u(rk)*.9f;
+      else for(int m=int(1+rk()%2);m>0;--m)mutate(rk,s,W,H);
+     }
+     auto f=prepare(s);
+     if(!f){std::cerr<<"FAIL capas "<<seq<<" paso "<<step<<": no se prepara\n";return 1;}
+     Painted out;const std::uint64_t id=std::uint64_t(step+1);
+     if(!frame(used,W,H,*f,id,step?id-1:0,seq%20==0,out)){std::cerr<<"FAIL capas "<<seq<<" paso "<<step<<": render\n";return 1;}
+     if(out.used!=out.fresh||(!out.oracle.empty()&&out.used!=out.oracle)){std::cerr<<"FAIL capas "<<seq<<" paso "<<step<<" (presupuesto "<<k::kept_layer_budget<<"): bytes distintos\n";return 1;}
+     if(out.result.damage_mismatch){std::cerr<<"FAIL capas "<<seq<<" paso "<<step<<": la verificacion vio una diferencia\n";return 1;}
+     ++kframes;previous=std::move(f);
+    }
+   }
+   std::cout<<"capas (presupuesto "<<k::kept_layer_budget<<"): "<<kept_sequences<<" secuencias, "<<kframes<<" cuadros, "<<(k::kept_layer_stores-stores_before)<<" guardadas, "
+            <<(k::kept_layer_hits-hits_before)<<" usos, "<<(k::kept_layer_evictions-evictions_before)<<" soltadas\n";
+   CHECK(k::damage_verify_mismatches==mismatches_before);
+   CHECK(k::kept_layer_hits>hits_before+std::uint64_t(kept_sequences)/10);
+   if(pass==1)CHECK(k::kept_layer_evictions>evictions_before);
+  }
+  k::min_kept_content=saved_content;k::min_kept_area=saved_area;k::kept_layer_budget=saved_budget;
  }
  std::cout<<"PASS dano por rectangulos\n";
 }

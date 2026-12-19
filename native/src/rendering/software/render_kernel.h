@@ -2262,10 +2262,25 @@ public:
  // Memoria de trabajo del dano por rectangulos (T5.2), conservada entre cuadros.
  DamageKeys damage_before,damage_after;
  bool scroll_hint{}; // T5.4: el cuadro anterior se compuso; se prueba el scroll primero
+ // T5.3, capas guardadas: el contenido pintado de una capa (sus dibujos sobre
+ // transparente, antes de aplicar su opacidad) se guarda entre cuadros. Si el
+ // cuadro siguiente trae la misma capa con los mismos dibujos dentro (same_draw
+ // contra el plan anterior, que esta vivo), se compone lo guardado con la
+ // opacidad nueva y no se pintan sus dibujos. begin y end son las posiciones de
+ // los eventos de la capa en el plan con identidad kept_identity.
+ // layer_spans son las capas del plan actual (por orden de comienzo) y span_of
+ // da, para cada posicion de comienzo, su capa (-1 en el resto); kept es la
+ // capa guardada que le corresponde (-1 si ninguna) y span, al reves.
+ struct KeptLayer { std::size_t begin{},end{}; damage::Box box{}; std::vector<std::uint8_t> pixels; std::uint64_t used{}; int span{-1}; };
+ struct LayerSpan { std::size_t begin{},end{}; double l{},t{},r{},b{}; damage::Box box{}; std::size_t content{}; int kept{-1}; };
+ std::vector<KeptLayer> kept_layers;std::vector<LayerSpan> layer_spans;std::vector<int> span_of;std::vector<std::size_t> span_stack;
+ std::uint64_t kept_bytes{},kept_frame{},kept_identity{},previous_plan_identity{};
+ std::uint64_t kept_hits{},kept_stores{},kept_evictions{};
+ void drop_kept() noexcept {kept_layers.clear();kept_bytes=0;kept_identity=0;}
  damage::Scratch damage_scratch;
  void keep_previous() noexcept {
   try {
-   previous.emplace(std::move(*plan));previous_sequence=painted_sequence;previous_width=width;previous_height=height;previous_dpi=dpi;previous_caps=caps;
+   previous.emplace(std::move(*plan));previous_plan_identity=identity;previous_sequence=painted_sequence;previous_width=width;previous_height=height;previous_dpi=dpi;previous_caps=caps;
   } catch(...) {previous.reset();}
  }
  // T2.5, edad del bufer: dano del ultimo cuadro que este nucleo confirmo, de la
@@ -2559,6 +2574,20 @@ inline bool scroll_disabled_by_env() noexcept {
  static const bool off=[]{const char* e=std::getenv("AETHER_NO_SCROLL_COMPOSE");return e&&*e&&!(e[0]=='0'&&e[1]==0);}();
  return off;
 }
+// T5.3: presupuesto de memoria de las capas guardadas (las pruebas lo bajan), y
+// AETHER_NO_KEPT_LAYERS (distinta de vacio y de 0) las apaga, para medir sin ellas.
+inline std::uint64_t kept_layer_budget=std::uint64_t(64)<<20;
+inline bool kept_layers_off=false; // solo pruebas
+inline bool kept_layers_disabled() noexcept {
+ static const bool off=[]{const char* e=std::getenv("AETHER_NO_KEPT_LAYERS");return e&&*e&&!(e[0]=='0'&&e[1]==0);}();
+ return off||kept_layers_off;
+}
+// Una capa se guarda si pinta al menos min_kept_content dibujos y su caja tiene
+// al menos min_kept_area pixeles: guardar una capa barata cuesta mas que pintarla.
+// Las pruebas los bajan para ejercitar capas pequenas.
+inline std::size_t min_kept_content=4;inline std::uint64_t min_kept_area=4096;
+// Cuentas de todo el proceso (pruebas y medidas).
+inline unsigned long long kept_layer_hits=0,kept_layer_stores=0,kept_layer_evictions=0;
 // Solo pruebas: elegir la composicion siempre que sea posible, para probar su exactitud.
 inline bool damage_force_scroll=false;
 // Modo de verificacion del dano (T2.5): tras un repintado parcial, el nucleo
@@ -2759,6 +2788,75 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
    }
   }
   const bool partial=!confirmed_pixels.empty();
+  // T5.3: tabla de capas del plan nuevo y capas guardadas que siguen valiendo.
+  bool keep_layers=false;bool kept_used=false;
+  if(spans&&plan_cache) {
+   auto& kc=*plan_cache;
+   if(!(kc.plan&&plan_ptr==&*kc.plan&&identity!=0)||kept_layers_disabled())kc.drop_kept();
+   else {
+    keep_layers=true;++kc.kept_frame;
+    // Capas con su fin, su caja (la que el pintado calcula: union de los
+    // rectangulos de sus dibujos, [floor, ceil), dentro del objetivo) y cuantos
+    // dibujos pintan dentro. La union se hereda de las capas interiores.
+    auto& ls=kc.layer_spans;ls.clear();kc.span_of.assign(draws.size(),-1);kc.span_stack.clear();
+    for(std::size_t i=0;i<draws.size();++i) {
+     const auto& d=draws[i];
+     if(d.layer_event==1) {
+      kc.span_of[i]=int(ls.size());kc.span_stack.push_back(ls.size());
+      typename PlanCache<ClipPolicy,Storage>::LayerSpan span{};span.begin=i;span.end=i;span.l=v.width;span.t=v.height;ls.push_back(span);continue;
+     }
+     if(d.layer_event==-1) {
+      if(kc.span_stack.empty())continue;
+      auto& c=ls[kc.span_stack.back()];kc.span_stack.pop_back();c.end=i;
+      c.box.l=std::clamp(int(std::floor(c.l)),0,int(v.width));c.box.t=std::clamp(int(std::floor(c.t)),0,int(v.height));
+      c.box.r=std::clamp(int(std::ceil(c.r)),c.box.l,int(v.width));c.box.b=std::clamp(int(std::ceil(c.b)),c.box.t,int(v.height));
+      if(!kc.span_stack.empty()) {
+       auto& p=ls[kc.span_stack.back()];
+       p.l=std::min(p.l,c.l);p.t=std::min(p.t,c.t);p.r=std::max(p.r,c.r);p.b=std::max(p.b,c.b);p.content+=c.content;
+      }
+      continue;
+     }
+     if(kc.span_stack.empty())continue;
+     auto& p=ls[kc.span_stack.back()];
+     p.l=std::min(p.l,d.rect.l);p.t=std::min(p.t,d.rect.t);p.r=std::max(p.r,d.rect.r);p.b=std::max(p.b,d.rect.b);++p.content;
+    }
+    // Capa sin cierre: no se guarda ni se usa.
+    for(const auto open:kc.span_stack)kc.span_of[ls[open].begin]=-1;
+    // Las guardadas siguen valiendo si el plan es el mismo, o si el plan
+    // anterior (vivo) es el suyo y el nuevo trae una capa con los mismos
+    // dibujos dentro (la opacidad de la propia capa puede cambiar).
+    const auto unclosed=[&](std::size_t begin){return kc.span_of[begin]<0;};
+    if(reused_plan&&kc.kept_identity==identity) {
+     for(std::size_t e=0;e<kc.kept_layers.size();) {
+      auto& entry=kc.kept_layers[e];
+      if(entry.begin<draws.size()&&!unclosed(entry.begin)&&ls[std::size_t(kc.span_of[entry.begin])].end==entry.end) {
+       entry.span=kc.span_of[entry.begin];ls[std::size_t(entry.span)].kept=int(e);++e;
+      } else {kc.kept_bytes-=entry.pixels.size();entry=std::move(kc.kept_layers.back());kc.kept_layers.pop_back();}
+     }
+    } else if(!kc.kept_layers.empty()&&kc.previous&&kc.kept_identity==kc.previous_plan_identity&&kc.previous_width==v.width&&kc.previous_height==v.height&&
+              std::memcmp(&kc.previous_dpi,&v.dpi,sizeof v.dpi)==0&&kc.previous_caps==caps) {
+     const auto& before=kc.previous->draws;
+     for(std::size_t e=0;e<kc.kept_layers.size();) {
+      auto& entry=kc.kept_layers[e];
+      const std::size_t length=entry.end-entry.begin;
+      int found=-1;
+      if(entry.end<before.size())
+       for(std::size_t s=0;s<ls.size()&&found<0;++s) {
+        const auto& span=ls[s];
+        if(span.kept>=0||span.end-span.begin!=length||unclosed(span.begin)||!(span.box.l==entry.box.l&&span.box.t==entry.box.t&&span.box.r==entry.box.r&&span.box.b==entry.box.b))continue;
+        bool same=true;
+        for(std::size_t k=1;k<length&&same;++k)same=same_draw(before[entry.begin+k],draws[span.begin+k]);
+        if(same)found=int(s);
+       }
+      if(found>=0){entry.begin=ls[std::size_t(found)].begin;entry.end=ls[std::size_t(found)].end;entry.span=found;ls[std::size_t(found)].kept=int(e);++e;}
+      else {kc.kept_bytes-=entry.pixels.size();entry=std::move(kc.kept_layers.back());kc.kept_layers.pop_back();}
+     }
+    } else kc.drop_kept();
+    for(auto& span:ls)span.kept=-1;
+    for(std::size_t e=0;e<kc.kept_layers.size();++e)ls[std::size_t(kc.kept_layers[e].span)].kept=int(e);
+    kc.kept_identity=identity;
+   }
+  }
   // Ventanas de pintado: las cajas de dano, o el objetivo entero.
   damage::Box windows[damage::max_boxes];int window_count=0;
   if(partial){for(int k=0;k<region.count;++k)windows[window_count++]=region.boxes[k];}
@@ -2836,7 +2934,44 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
    // Una pasada de pintado sobre la ventana [l,r)x[t,b) de target. Fuera de la
    // ventana no escribe nada; dentro, el resultado es el del cuadro entero,
    // porque cada pixel es el pliegue ordenado de las operaciones que lo tocan.
-   const auto paint_pass=[&](std::span<std::uint8_t> target,const damage::Box& window)->Result {
+   // T5.3: guarda la capa que empieza en begin si merece la pena (contenido y
+   // area minimos), su caja de pintado no quedo recortada por la ventana y cabe
+   // en el presupuesto; si no cabe, se sueltan antes las guardadas menos usadas
+   // que no se usaron en este cuadro. Sin memoria, simplemente no se guarda.
+   const auto keep_layer=[&](std::size_t begin,const int* box,std::span<const std::uint8_t> source) {
+    auto& kc=*plan_cache;const int s=kc.span_of[begin];
+    if(s<0)return;
+    auto& span=kc.layer_spans[std::size_t(s)];
+    if(span.kept>=0||span.content<min_kept_content)return;
+    if(box[0]!=span.box.l||box[1]!=span.box.t||box[2]!=span.box.r||box[3]!=span.box.b)return;
+    const std::uint64_t area=damage::area(span.box);
+    if(area<min_kept_area)return;
+    const std::uint64_t bytes=area*4;
+    if(bytes>kept_layer_budget/2)return;
+    while(kc.kept_bytes+bytes>kept_layer_budget) {
+     std::size_t oldest=kc.kept_layers.size();
+     for(std::size_t e=0;e<kc.kept_layers.size();++e)
+      if(kc.kept_layers[e].used<kc.kept_frame&&(oldest==kc.kept_layers.size()||kc.kept_layers[e].used<kc.kept_layers[oldest].used))oldest=e;
+     if(oldest==kc.kept_layers.size())return;
+     kc.layer_spans[std::size_t(kc.kept_layers[oldest].span)].kept=-1;kc.kept_bytes-=kc.kept_layers[oldest].pixels.size();
+     if(oldest+1!=kc.kept_layers.size()) {
+      kc.kept_layers[oldest]=std::move(kc.kept_layers.back());
+      kc.layer_spans[std::size_t(kc.kept_layers[oldest].span)].kept=int(oldest);
+     }
+     kc.kept_layers.pop_back();++kc.kept_evictions;++kept_layer_evictions;
+    }
+    try {
+     typename PlanCache<ClipPolicy,Storage>::KeptLayer entry;
+     entry.begin=span.begin;entry.end=span.end;entry.box=span.box;entry.used=kc.kept_frame;entry.span=s;
+     const std::size_t row=std::size_t(span.box.r-span.box.l)*4;
+     entry.pixels.resize(std::size_t(bytes));
+     for(int y=span.box.t;y<span.box.b;++y)std::memcpy(entry.pixels.data()+std::size_t(y-span.box.t)*row,source.data()+std::size_t(y)*stride+std::size_t(span.box.l)*4,row);
+     kc.kept_layers.push_back(std::move(entry));
+    } catch(...) {return;}
+    span.kept=int(kc.kept_layers.size()-1);kc.kept_bytes+=bytes;++kc.kept_stores;++kept_layer_stores;
+   };
+   // use_kept: usar y guardar capas (T5.3); la pasada de verificacion no lo hace.
+   const auto paint_pass=[&](std::span<std::uint8_t> target,const damage::Box& window,bool use_kept)->Result {
    std::span<std::uint8_t> pixels=target;
    const int window_left=window.l,window_top=window.t,window_right=window.r,window_bottom=window.b;
    for(int y=window_top;y<window_bottom;++y) {
@@ -2854,6 +2989,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
    // capa vale 0 y componerla es la identidad, asi que basta limpiar y componer
    // la caja. El oraculo limpia y compone la superficie entera.
    int layer_boxes[9][4]{};
+   std::size_t layer_begin[9]{};
    // Tintas de glifo: para un color (alfa y canales) y cada valor de mascara,
    // sa=mul(alfa,mascara) y los canales mul(canal,sa) que blend_pixel recibe.
    // Se calculan una vez por color y se reutilizan entre glifos del cuadro; los
@@ -2880,6 +3016,30 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     index=draw.index;
     if(cancelled(cancel)) return {Status::cancelled,FrameStatus::ok,index,work};
     if(draw.layer_event==1) {
+     // T5.3: capa guardada con los mismos dibujos dentro: se compone lo guardado
+     // con la opacidad de este cuadro, en la parte de su caja dentro de la ventana,
+     // con la misma cuenta que el cierre de capa, y se salta su contenido.
+     if(use_kept&&keep_layers) {
+      auto& kc=*plan_cache;const int s=kc.span_of[draw_index];
+      if(s>=0&&kc.layer_spans[std::size_t(s)].kept>=0) {
+       auto& entry=kc.kept_layers[std::size_t(kc.layer_spans[std::size_t(s)].kept)];
+       const unsigned opacity=byte(draw.layer_opacity);
+       const int l=std::max(entry.box.l,window_left),r=std::min(entry.box.r,window_right),t=std::max(entry.box.t,window_top),b=std::min(entry.box.b,window_bottom);
+       const std::size_t kept_stride=std::size_t(entry.box.r-entry.box.l)*4;
+       for(int y=t;y<b;++y){
+        if(cancelled(cancel))return {Status::cancelled,FrameStatus::ok,index,work};
+        const std::uint8_t* src=entry.pixels.data()+std::size_t(y-entry.box.t)*kept_stride+std::size_t(l-entry.box.l)*4;
+        std::uint8_t* dst=pixels.data()+std::size_t(y)*stride+std::size_t(l)*4;
+        for(int x=l;x<r;++x,src+=4,dst+=4){
+         const unsigned alpha=mul(src[3],opacity),inv=255-alpha;
+         for(int c=0;c<4;++c)dst[c]=std::uint8_t(mul(src[c],opacity)+mul(dst[c],inv));
+        }
+       }
+       entry.used=kc.kept_frame;++kc.kept_hits;++kept_layer_hits;kept_used=true;
+       draw_index=entry.end;continue;
+      }
+     }
+     layer_begin[std::min<std::size_t>(alphas.size(),8)]=draw_index;
      int* box=layer_boxes[std::min<std::size_t>(alphas.size(),8)];
      box[0]=0;box[1]=0;box[2]=v.width;box[3]=v.height;
      if(spans) {
@@ -2905,6 +3065,8 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     if(draw.layer_event==-1) {
      const auto source=pixels;const auto opacity=alphas.back();alphas.pop_back();
      const int* box=layer_boxes[std::min<std::size_t>(alphas.size(),8)];
+     // T5.3: guardar el contenido de la capa si se pinto entero en esta ventana.
+     if(use_kept&&keep_layers&&alphas.size()<8)keep_layer(layer_begin[alphas.size()],box,source);
      pixels=alphas.empty()?root_pixels:std::span<std::uint8_t>(layers[alphas.size()-1]);
      for(int y=box[1];y<box[3];++y){
       if(cancelled(cancel))return {Status::cancelled,FrameStatus::ok,index,work};
@@ -3503,19 +3665,20 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
    return {Status::ok,FrameStatus::ok,index,work};
    };
    for(int k=0;k<window_count;++k) {
-    const Result pass=paint_pass(pixels,windows[k]);
+    const Result pass=paint_pass(pixels,windows[k],true);
     if(pass.status!=Status::ok)return pass;
    }
-   if(partial&&damage_verify_enabled()) {
+   if((partial||kept_used)&&damage_verify_enabled()) {
     // Verificacion: el cuadro entero en memoria aparte, byte a byte.
     auto whole_frame=storage.template vector<std::uint8_t>();whole_frame.resize(pixels.size());
-    const Result pass=paint_pass(std::span<std::uint8_t>(whole_frame.data(),whole_frame.size()),{0,0,v.width,v.height});
+    const Result pass=paint_pass(std::span<std::uint8_t>(whole_frame.data(),whole_frame.size()),{0,0,v.width,v.height},false);
     if(pass.status!=Status::ok)return pass;
     ++damage_verified_frames;damage_checked=true;
     if(std::memcmp(whole_frame.data(),pixels.data(),pixels.size())!=0) {
      ++damage_verify_mismatches;damage_mismatch=true;
      if(damage_verify_from_env())std::fprintf(stderr,"aether: dano parcial distinto del repintado entero (%dx%d, compuesto=%d)\n",v.width,v.height,int(scrolled));
      std::memcpy(pixels.data(),whole_frame.data(),pixels.size());
+     if(plan_cache)plan_cache->drop_kept();
     }
    }
   } // No borrowed view survives commit/discard, including exception unwinding.
