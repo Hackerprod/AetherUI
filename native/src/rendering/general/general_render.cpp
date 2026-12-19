@@ -293,7 +293,28 @@ std::optional<p::Error> capture(aether_display_list_t list,Work& w) {
     if(!w.diagnostic)return fail(ErrorCode::INVALID_PAYLOAD,i);
     w.dropped(index,tag,Reason::invalid_payload);continue;
    }
-   made=p::Image{d.destination_rect,d.source_rect,d.opacity,std::move(image)};
+   // El motor calcula el origen en float: una tesela recortada puede pasarse
+   // del borde de la imagen por redondeo (6.0000005 en una de 6). Se recorta
+   // el origen a la imagen y el destino en la misma proporcion; lo que queda
+   // fuera no tiene pixeles que pintar.
+   aether_rectf src=d.source_rect,dst=d.destination_rect;
+   {
+    const double iw=image->width,ih=image->height;
+    const double sx0=src.x,sy0=src.y,sx1=double(src.x)+src.width,sy1=double(src.y)+src.height;
+    const double cx0=std::max(sx0,0.0),cy0=std::max(sy0,0.0),cx1=std::min(sx1,iw),cy1=std::min(sy1,ih);
+    if(!(cx1>cx0&&cy1>cy0))continue;
+    if(cx0!=sx0||cy0!=sy0||cx1!=sx1||cy1!=sy1) {
+     const double kx=double(dst.width)/(sx1-sx0),ky=double(dst.height)/(sy1-sy0);
+     const double dx0=dst.x+(cx0-sx0)*kx,dy0=dst.y+(cy0-sy0)*ky,dx1=dst.x+(cx1-sx0)*kx,dy1=dst.y+(cy1-sy0)*ky;
+     src={float(cx0),float(cy0),float(cx1-cx0),float(cy1-cy0)};
+     // float(cx1-cx0) puede volver a pasarse por redondeo: se ajusta hacia abajo.
+     while(double(src.x)+src.width>iw)src.width=std::nextafter(src.width,0.0f);
+     while(double(src.y)+src.height>ih)src.height=std::nextafter(src.height,0.0f);
+     dst={float(dx0),float(dy0),float(dx1-dx0),float(dy1-dy0)};
+     if(!(src.width>0&&src.height>0&&dst.width>0&&dst.height>0))continue;
+    }
+   }
+   made=p::Image{dst,src,d.opacity,std::move(image)};
    break;
   }
   case AETHER_PAINT_APPLY_BACKDROP_FILTER:
