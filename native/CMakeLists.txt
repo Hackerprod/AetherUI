@@ -777,6 +777,21 @@ if(AETHERUI_BUILD_TESTS)
     target_compile_features(aether_rounded_styled_blocks_test PRIVATE cxx_std_20)
     set_target_properties(aether_rounded_styled_blocks_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.rounded-styled-blocks COMMAND aether_rounded_styled_blocks_test)
+    # T4.2, vigesimo paso: RampCursor da los mismos bits que gradient_sample y
+    # el cuadro sale igual con el y sin el.
+    add_executable(aether_ramp_cursor_test tests/test_ramp_cursor.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_ramp_cursor_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_definitions(aether_ramp_cursor_test PRIVATE AETHER_GRADIENT_COUNT AETHER_RAMP_CURSOR_COUNT)
+    target_compile_features(aether_ramp_cursor_test PRIVATE cxx_std_20)
+    set_target_properties(aether_ramp_cursor_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.ramp-cursor COMMAND aether_ramp_cursor_test)
 
     # T4.7, segundo paso: sombras rectangulares bajo recortes redondeados
     # (uniformes, por esquina, elipticos y anidados): cobertura igual a la

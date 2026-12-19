@@ -225,6 +225,13 @@ inline bool layered_band_memo_off=false;
 // Pruebas: desactiva los bloques de 4x4 muestras de rounded_styled_sums (T4.2,
 // decimonoveno paso).
 inline bool rounded_styled_blocks_off=false;
+// Pruebas: desactiva RampCursor en gradient_edge_sums (T4.2, vigesimo paso).
+inline bool ramp_cursor_off=false;
+#ifdef AETHER_RAMP_CURSOR_COUNT
+// Pruebas: muestras oblicuas de RampCursor que reutilizan el tramo de la
+// anterior y las que lo buscan con upper_bound.
+inline unsigned long long ramp_cursor_hits=0,ramp_cursor_misses=0;
+#endif
 #ifdef AETHER_ROUNDED_BLOCK_COUNT
 // Pruebas: muestras de rounded_styled_sums cuyo lado o cuyo tono decide su
 // bloque, y las que lo buscan una a una.
@@ -288,6 +295,64 @@ template<class Gradient> void gradient_sample(const Gradient& g,Rect r,double x,
  out[2]=(a.color.r*aa+(b.color.r*ba-a.color.r*aa)*u)*g.opacity;
  out[3]=(aa+(ba-aa)*u)*g.opacity;
 }
+// T4.2, vigesimo paso: gradient_sample para muchas muestras del mismo
+// degradado, con los mismos terminos en el mismo orden (los bytes no cambian):
+//  - longitud y centro del eje, una vez (las mismas expresiones);
+//  - (x-cx)*dx de cada subcolumna y (y-cy)*dy de cada subfila los calcula quien
+//    llama, una vez, y t=.5+(xterm+yterm)/length como en gradient_sample;
+//  - el tramo de la muestra anterior se reutiliza si sigue siendo el que daria
+//    upper_bound (la primera parada con t<offset): parada i-1 sin t<offset y
+//    parada i con t<offset; si no, upper_bound. Exige paradas finitas y
+//    ordenadas; si no, valid es falso y se llama a gradient_sample.
+//  - a.color*aa y b.color*ba-a.color*aa de cada tramo, una vez por tramo.
+template<class Gradient> struct RampCursor {
+ const Gradient& g; double length,cx,cy;
+ bool valid=false; std::size_t i=~std::size_t(0);
+ double base[4]{},delta[4]{},lo=0,span=1; bool ends=true;
+ RampCursor(const Gradient& gradient,Rect r) noexcept : g(gradient),
+  length((r.r-r.l)*std::abs(gradient.direction_x)+(r.b-r.t)*std::abs(gradient.direction_y)),
+  cx((r.l+r.r)*.5),cy((r.t+r.b)*.5) {
+  if(g.stops.empty()) return;
+  for(std::size_t k=0;k<g.stops.size();++k) {
+   if(!std::isfinite(g.stops[k].offset)) return;
+   if(k && g.stops[k].offset<g.stops[k-1].offset) return;
+  }
+  valid=true;
+ }
+ double xterm(double x) const noexcept {return (x-cx)*g.direction_x;}
+ double yterm(double y) const noexcept {return (y-cy)*g.direction_y;}
+ void segment(std::size_t k) noexcept {
+  i=k;
+  const auto& a=k==0?g.stops.front():g.stops[k-1];
+  const auto& b=k==g.stops.size()?g.stops.back():g.stops[k];
+  ends=k==0||k==g.stops.size();
+  lo=a.offset;span=b.offset-a.offset;
+  const double aa=a.color.a,ba=b.color.a;
+  base[0]=a.color.b*aa;delta[0]=b.color.b*ba-a.color.b*aa;
+  base[1]=a.color.g*aa;delta[1]=b.color.g*ba-a.color.g*aa;
+  base[2]=a.color.r*aa;delta[2]=b.color.r*ba-a.color.r*aa;
+  base[3]=aa;delta[3]=ba-aa;
+ }
+ void sample(double xt,double yt,double* out) noexcept {
+#ifdef AETHER_GRADIENT_COUNT
+  ++gradient_samples;
+#endif
+  const double t=.5+(xt+yt)/length;
+  const std::size_t n=g.stops.size();
+  if(!(i<=n && (i==0||!(t<g.stops[i-1].offset)) && (i==n||t<g.stops[i].offset))) {
+#ifdef AETHER_RAMP_CURSOR_COUNT
+   ++ramp_cursor_misses;
+#endif
+   const auto upper=std::upper_bound(g.stops.begin(),g.stops.end(),t,[](double t,const auto& stop){return t<stop.offset;});
+   segment(std::size_t(upper-g.stops.begin()));
+  }
+#ifdef AETHER_RAMP_CURSOR_COUNT
+  else ++ramp_cursor_hits;
+#endif
+  const double u=ends?0:(t-lo)/span;
+  for(int c=0;c<4;++c)out[c]=(base[c]+delta[c]*u)*g.opacity;
+ }
+};
 inline bool central(Rect b,const CurvedClip& c) noexcept {
  for(const CurvedClip* k=&c;k;k=k->outer) {
   if(k->elliptic){if(!outside_corners(b,k->original,k->corners))return false;}
@@ -401,12 +466,22 @@ template<class Draw> AETHER_KERNEL_NOINLINE void gradient_edge_sums(const Draw& 
   gradient_axis_sums(draw,b,vertical,row_sample,row_known,sums);
   return;
  }
- for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx) {
+ // T4.2, vigesimo paso: eje oblicuo con RampCursor (mismos bytes que
+ // gradient_sample).
+ const bool oblique=!vertical && !horizontal;
+ RampCursor<std::remove_cvref_t<decltype(*draw.gradient)>> ramp(*draw.gradient,draw.gradient_rect);
+ const bool by_cursor=oblique && ramp.valid && !ramp_cursor_off;
+ double xt[16];
+ if(by_cursor) for(int sx=0;sx<16;++sx) xt[sx]=ramp.xterm(b.l+(sx+.5)*(b.r-b.l)/16);
+ for(int sy=0;sy<16;++sy) {
+  const double yt=by_cursor?ramp.yterm(b.t+(sy+.5)*(b.b-b.t)/16):0;
+  for(int sx=0;sx<16;++sx) {
   const double px=b.l+(sx+.5)*(b.r-b.l)/16,py=b.t+(sy+.5)*(b.b-b.t)/16;
   if(!whole && (!clip_contains(shape,px,py) ||
      (rounded(draw.clip)&&!clip_contains(draw.clip,px,py))))continue;
   double own[4];
   const double* sample=own;
+  if(by_cursor) {ramp.sample(xt[sx],yt,own);for(int c=0;c<4;++c)sums[c]+=sample[c];continue;}
   if(vertical) {
    if(!(row_known>>sy&1u)){gradient_sample(*draw.gradient,draw.gradient_rect,px,py,row_sample[sy]);row_known|=1u<<sy;}
    sample=row_sample[sy];
@@ -415,6 +490,7 @@ template<class Draw> AETHER_KERNEL_NOINLINE void gradient_edge_sums(const Draw& 
    sample=column_sample[sx];
   } else gradient_sample(*draw.gradient,draw.gradient_rect,px,py,own);
   for(int c=0;c<4;++c)sums[c]+=sample[c];
+  }
  }
 }
 // Inputs already clipped to the viewport, so integer products are <=8192^2.
