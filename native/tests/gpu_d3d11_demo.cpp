@@ -177,7 +177,12 @@ int main(int argc, char** argv) {
 
   using clock = std::chrono::steady_clock;
   const auto start = clock::now();
-  std::vector<double> prepare_ms, encode_ms, submit_ms, frame_ms;
+  std::vector<double> prepare_ms, encode_ms, submit_ms, present_ms, frame_ms, gpu_ms;
+  // Tiempo de GPU medido con consultas de tiempo: total y por tipo de shader.
+  device->set_gpu_timing(true);
+  double kind_sum[g::gpu_timing_kinds]{};
+  std::uint64_t last_gpu_frame = 0;
+  bool any_gpu = false;
   g::DrawList list;
   long frame = 0;
   auto last = clock::now();
@@ -219,8 +224,15 @@ int main(int argc, char** argv) {
       break;
     }
     auto rs = device->render(list, *chain);
+    const auto t25 = clock::now();
     if (rs == g::DeviceStatus::ok) rs = chain->present(mode);
     const auto t3 = clock::now();
+    if (g::GpuTiming gt; frame > 10 && device->latest_gpu_timing(gt) && (!any_gpu || gt.frame > last_gpu_frame)) {
+      any_gpu = true;
+      last_gpu_frame = gt.frame;
+      gpu_ms.push_back(gt.total_ms);
+      for (int k = 0; k < g::gpu_timing_kinds; ++k) kind_sum[k] += gt.kind_ms[k];
+    }
     if (rs != g::DeviceStatus::ok) {
       std::printf("fallo al pintar o presentar: %s\n", g::status_name(rs));
       break;
@@ -229,7 +241,8 @@ int main(int argc, char** argv) {
     if (frame > 10) {  // sin los primeros cuadros, que crean recursos
       prepare_ms.push_back(ms(t0, t1));
       encode_ms.push_back(ms(t1, t2));
-      submit_ms.push_back(ms(t2, t3));
+      submit_ms.push_back(ms(t2, t25));
+      present_ms.push_back(ms(t25, t3));
       frame_ms.push_back(ms(last, t3));
     }
     last = t3;
@@ -238,7 +251,16 @@ int main(int argc, char** argv) {
   std::printf("cuadros: %ld, ultima lista: %zu figuras en %zu llamadas\n", frame, list.shapes.size(), std::size_t(list.draw_calls()));
   std::printf("preparar y resolver: mediana %.3f ms, p95 %.3f ms\n", percentile(prepare_ms, .5), percentile(prepare_ms, .95));
   std::printf("codificar para la gpu: mediana %.3f ms, p95 %.3f ms\n", percentile(encode_ms, .5), percentile(encode_ms, .95));
-  std::printf("enviar y presentar: mediana %.3f ms, p95 %.3f ms\n", percentile(submit_ms, .5), percentile(submit_ms, .95));
+  std::printf("enviar a la gpu: mediana %.3f ms, p95 %.3f ms\n", percentile(submit_ms, .5), percentile(submit_ms, .95));
+  std::printf("presentar: mediana %.3f ms, p95 %.3f ms\n", percentile(present_ms, .5), percentile(present_ms, .95));
+  if (!gpu_ms.empty()) {
+    std::printf("tiempo de gpu por cuadro: mediana %.3f ms, p95 %.3f ms (%zu cuadros medidos)\n", percentile(gpu_ms, .5), percentile(gpu_ms, .95),
+                gpu_ms.size());
+    for (int k = 0; k < g::gpu_timing_kinds; ++k)
+      if (kind_sum[k] > 0) std::printf("  %-26s %.3f ms de media\n", g::gpu_timing_kind_name(k), kind_sum[k] / double(gpu_ms.size()));
+  } else {
+    std::printf("tiempo de gpu: sin medida (el dispositivo no dio consultas de tiempo)\n");
+  }
   std::printf("cuadro completo: mediana %.3f ms, p95 %.3f ms\n", percentile(frame_ms, .5), percentile(frame_ms, .95));
   chain.reset();
   DestroyWindow(hwnd);

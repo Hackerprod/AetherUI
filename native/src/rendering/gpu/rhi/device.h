@@ -65,6 +65,24 @@ class SwapchainTarget : public Target {
   virtual const char* model() const noexcept = 0;
 };
 
+// Tiempo de GPU de un cuadro ya terminado, medido con consultas de tiempo del
+// propio API: total del cuadro y reparto por tipo de pixel shader (los doce de
+// DrawList en el orden de gpu_timing_kind_name, y la composición de capas y la
+// limpieza en "otros"). Solo para diagnóstico: medir no cambia lo pintado.
+inline constexpr int gpu_timing_kinds = 13;
+struct GpuTiming {
+  std::uint64_t frame{};  // número del cuadro (cuenta los render() con medida activa)
+  double total_ms{};
+  double kind_ms[gpu_timing_kinds]{};
+};
+inline const char* gpu_timing_kind_name(int k) noexcept {
+  static const char* const names[gpu_timing_kinds] = {"relleno",           "borde",            "borde con arco",        "glifo",
+                                                      "degradado",         "sombra",           "relleno recortado",     "borde recortado",
+                                                      "borde con arco recortado", "glifo recortado", "degradado recortado", "sombra recortada",
+                                                      "otros"};
+  return k >= 0 && k < gpu_timing_kinds ? names[k] : "?";
+}
+
 class Device {
  public:
   virtual ~Device() = default;
@@ -77,6 +95,14 @@ class Device {
   // Limpia el destino a transparente y pinta la lista. El tamaño de la lista
   // tiene que ser el del destino.
   virtual DeviceStatus render(const DrawList& list, Target& target) = 0;
+  // Medida de GPU (desactivada por defecto). Con ella activa, cada render()
+  // deja consultas de tiempo que se leen sin esperar unos cuadros después;
+  // latest_gpu_timing da la última medida completa, si hay alguna.
+  virtual void set_gpu_timing(bool enabled) { (void)enabled; }
+  virtual bool latest_gpu_timing(GpuTiming& out) {
+    (void)out;
+    return false;
+  }
 };
 
 inline const char* status_name(DeviceStatus s) noexcept {

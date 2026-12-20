@@ -262,6 +262,15 @@ class D3D11Device final : public Device {
     return status == DeviceStatus::ok ? std::move(t) : nullptr;
   }
 
+  void set_gpu_timing(bool enabled) override { timing_on_ = enabled; }
+
+  bool latest_gpu_timing(GpuTiming& out) override {
+    collect_timing();
+    if (!have_timing_) return false;
+    out = last_timing_;
+    return true;
+  }
+
   DeviceStatus render(const DrawList& list, Target& target) override {
     ID3D11RenderTargetView* rtv = nullptr;
     if (auto* o = dynamic_cast<D3D11Offscreen*>(&target)) rtv = o->surface.rtv.get();
@@ -277,8 +286,10 @@ class D3D11Device final : public Device {
     if (const auto s = ensure_layers(list.width, list.height, list.max_layer_depth); s != DeviceStatus::ok) return s;
 
     auto* ctx = context_.get();
+    TimingSlot* timing = begin_timing();
     const float clear[4] = {0, 0, 0, 0};
     ctx->ClearRenderTargetView(rtv, clear);
+    stamp(timing, gpu_timing_kinds - 1);
     D3D11_VIEWPORT viewport{0, 0, float(list.width), float(list.height), 0, 1};
     ctx->RSSetViewports(1, &viewport);
     ctx->RSSetState(rasterizer_.get());
@@ -332,6 +343,7 @@ class D3D11Device final : public Device {
             bound_ps = ps;
           }
           ctx->DrawInstanced(4, j - k, 0, k);
+          stamp(timing, v);
           k = j;
         }
       } else if (c.kind == CommandKind::begin_layer) {
@@ -356,8 +368,10 @@ class D3D11Device final : public Device {
         ID3D11ShaderResourceView* none = nullptr;
         ctx->PSSetShaderResources(0, 1, &none);
         shapes_bound = false;
+        stamp(timing, gpu_timing_kinds - 1);
       }
     }
+    end_timing(timing);
     ID3D11RenderTargetView* unbound = nullptr;
     ctx->OMSetRenderTargets(1, &unbound, nullptr);
     return check(device_->GetDeviceRemovedReason());
@@ -601,6 +615,88 @@ class D3D11Device final : public Device {
   Com<ID3D11Device> device_;
   Com<ID3D11DeviceContext> context_;
   Com<IDXGIFactory> factory_;
+
+  // ---- Medida de GPU -------------------------------------------------------
+  // Un anillo de cuadros: en cada uno, una consulta TIMESTAMP_DISJOINT y una
+  // marca de tiempo al empezar y tras cada tanda de dibujo, con el tipo de
+  // shader de la tanda. Se leen con DONOTFLUSH, sin esperar a la GPU; si la
+  // ranura del cuadro aún no se pudo leer, ese cuadro no se mide.
+  struct TimingSlot {
+    Com<ID3D11Query> disjoint;
+    std::vector<Com<ID3D11Query>> stamps;
+    std::vector<int> kinds;  // tipo de la tanda que termina en cada marca (la primera, -1)
+    std::size_t used{};
+    std::uint64_t frame{};
+    bool pending{};
+  };
+  static constexpr std::size_t timing_ring = 6, timing_max_stamps = 1024;
+  bool timing_on_{};
+  TimingSlot timing_slots_[timing_ring];
+  std::uint64_t timing_frame_{};
+  GpuTiming last_timing_{};
+  bool have_timing_{};
+
+  bool query(D3D11_QUERY kind, Com<ID3D11Query>& q) {
+    if (q) return true;
+    D3D11_QUERY_DESC d{kind, 0};
+    return SUCCEEDED(device_->CreateQuery(&d, q.put()));
+  }
+
+  TimingSlot* begin_timing() {
+    if (!timing_on_) return nullptr;
+    collect_timing();
+    TimingSlot& s = timing_slots_[timing_frame_ % timing_ring];
+    if (s.pending || !query(D3D11_QUERY_TIMESTAMP_DISJOINT, s.disjoint)) {
+      ++timing_frame_;
+      return nullptr;
+    }
+    s.used = 0;
+    s.kinds.clear();
+    s.frame = timing_frame_++;
+    context_->Begin(s.disjoint.get());
+    stamp(&s, -1);
+    return &s;
+  }
+
+  void stamp(TimingSlot* s, int kind) {
+    if (!s || s->used >= timing_max_stamps) return;
+    if (s->stamps.size() <= s->used) s->stamps.resize(s->used + 1);
+    if (!query(D3D11_QUERY_TIMESTAMP, s->stamps[s->used])) return;
+    context_->End(s->stamps[s->used].get());
+    s->kinds.push_back(kind);
+    ++s->used;
+  }
+
+  void end_timing(TimingSlot* s) {
+    if (!s) return;
+    stamp(s, gpu_timing_kinds - 1);
+    context_->End(s->disjoint.get());
+    s->pending = true;
+  }
+
+  // Lee, sin esperar, las ranuras ya terminadas; se queda con la más nueva.
+  void collect_timing() {
+    for (auto& s : timing_slots_) {
+      if (!s.pending) continue;
+      D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj{};
+      if (context_->GetData(s.disjoint.get(), &dj, sizeof dj, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) continue;
+      std::vector<UINT64> t(s.used);
+      bool ready = true;
+      for (std::size_t i = 0; i < s.used && ready; ++i)
+        ready = context_->GetData(s.stamps[i].get(), &t[i], sizeof t[i], D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
+      if (!ready) continue;
+      s.pending = false;
+      if (dj.Disjoint || dj.Frequency == 0 || s.used < 2) continue;
+      GpuTiming g;
+      g.frame = s.frame;
+      const double to_ms = 1000.0 / double(dj.Frequency);
+      g.total_ms = double(t[s.used - 1] - t[0]) * to_ms;
+      for (std::size_t i = 1; i < s.used; ++i)
+        if (s.kinds[i] >= 0 && s.kinds[i] < gpu_timing_kinds) g.kind_ms[s.kinds[i]] += double(t[i] - t[i - 1]) * to_ms;
+      if (!have_timing_ || g.frame > last_timing_.frame) last_timing_ = g;
+      have_timing_ = true;
+    }
+  }
   Com<ID3D11InfoQueue> info_queue_;
   Com<ID3D11VertexShader> shape_vs_, composite_vs_;
   Com<ID3D11PixelShader> shape_ps_, border_ps_, border_arc_ps_, composite_ps_;
