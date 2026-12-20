@@ -17,6 +17,15 @@
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,std::size_t size);
 
+// Invariante rota: detener el proceso como un fallo. __builtin_trap solo existe
+// en GCC y Clang; MSVC no lo tiene, asi que alli se usa std::abort.
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <cstdlib>
+#define AETHER_FUZZ_TRAP() std::abort()
+#else
+#define AETHER_FUZZ_TRAP() __builtin_trap()
+#endif
+
 #ifndef AETHER_LIBFUZZER
 #include <algorithm>
 #include <cstdio>

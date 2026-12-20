@@ -32,7 +32,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,std::size_t size)
    const auto font=std::make_shared<const text::FontInstance>(source,0u,s,f);
    const auto out=tt::rasterize(*o,font,(a+g)&63,b&63);
    if(const auto* m=std::get_if<tt::RasterOutput>(&out)){
-    if(m->mask&&m->mask->bytes.size()!=std::size_t(m->mask->stride)*m->mask->height)__builtin_trap();
+    if(m->mask&&m->mask->bytes.size()!=std::size_t(m->mask->stride)*m->mask->height)AETHER_FUZZ_TRAP();
    }
   }
  } catch(const std::bad_alloc&) {}

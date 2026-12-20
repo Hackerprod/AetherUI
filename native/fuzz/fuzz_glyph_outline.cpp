@@ -25,7 +25,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,std::size_t size)
    const auto r=(*face)->outline(g);
    if(const auto* o=std::get_if<std::shared_ptr<const tt::Outline>>(&r)){
     // Invariantes que el rasterizador da por buenas.
-    for(const auto& c:(*o)->contours)if(c.first_segment+c.segment_count>(*o)->segments.size())__builtin_trap();
+    for(const auto& c:(*o)->contours)if(c.first_segment+c.segment_count>(*o)->segments.size())AETHER_FUZZ_TRAP();
    }
   }
   (void)(*face)->outline(n); // fuera de rango: error, nunca lectura
