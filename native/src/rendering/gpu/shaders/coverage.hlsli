@@ -56,6 +56,60 @@ AE_INLINE bool ae_outside_corners(AeRect b, AeRect o, AeCorners c) {
          !(b.r > o.r - c.x2 && b.b > o.b - c.y2) && !(b.l < o.l + c.x3 && b.b > o.b - c.y3);
 }
 
+// ¿La esquina k (0 arriba izq., 1 arriba der., 2 abajo der., 3 abajo izq.)
+// deja fuera la muestra? Es la prueba de ae_corner_inside para una esquina.
+AE_INLINE bool ae_corner_cut(AeRect o, AeCorners c, uint k, float px, float py) {
+  if (k == 0u) return px < o.l + c.x0 && py < o.t + c.y0 && !ae_in_ellipse(px - (o.l + c.x0), py - (o.t + c.y0), c.x0, c.y0);
+  if (k == 1u) return px > o.r - c.x1 && py < o.t + c.y1 && !ae_in_ellipse(px - (o.r - c.x1), py - (o.t + c.y1), c.x1, c.y1);
+  if (k == 2u) return px > o.r - c.x2 && py > o.b - c.y2 && !ae_in_ellipse(px - (o.r - c.x2), py - (o.b - c.y2), c.x2, c.y2);
+  return px < o.l + c.x3 && py > o.b - c.y3 && !ae_in_ellipse(px - (o.l + c.x3), py - (o.b - c.y3), c.x3, c.y3);
+}
+
+AE_INLINE float ae_sample_at(float lo, float size, uint s) { return lo + (float(s) + 0.5f) * size / 16.0f; }
+
+// Cuántas de las 16x16 muestras del píxel b caen dentro de las esquinas: el
+// mismo número que el bucle de 256 pruebas, sin hacerlas. Como en
+// corners_area de la CPU (T4.4): las coordenadas de las muestras crecen con
+// el índice y, dentro de la caja de la esquina k, la prueba de la elipse
+// crece al acercarse al vértice. Así (a) si la muestra extrema más cercana a
+// cada vértice no queda cortada, están todas dentro; (b) si la más lejana de
+// algún vértice queda cortada, están todas fuera. Si no, en cada fila las
+// muestras cortadas por las esquinas izquierdas son un prefijo y por las
+// derechas un sufijo: dos búsquedas binarias dan el tramo de dentro.
+AE_INLINE uint ae_corner_count(AeRect b, AeRect o, AeCorners c) {
+  float w = b.r - b.l, h = b.b - b.t;
+  float x0 = ae_sample_at(b.l, w, 0u), x1 = ae_sample_at(b.l, w, 15u);
+  float y0 = ae_sample_at(b.t, h, 0u), y1 = ae_sample_at(b.t, h, 15u);
+  if (ae_corner_cut(o, c, 0u, x1, y1) || ae_corner_cut(o, c, 1u, x0, y1) || ae_corner_cut(o, c, 2u, x0, y0) || ae_corner_cut(o, c, 3u, x1, y0))
+    return 0u;
+  if (!ae_corner_cut(o, c, 0u, x0, y0) && !ae_corner_cut(o, c, 1u, x1, y0) && !ae_corner_cut(o, c, 2u, x1, y1) && !ae_corner_cut(o, c, 3u, x0, y1))
+    return 256u;
+  uint inside = 0u;
+  AE_LOOP for (uint sy = 0u; sy < 16u; ++sy) {
+    float py = ae_sample_at(b.t, h, sy);
+    // a: primera muestra que no cortan las esquinas izquierdas (0 y 3).
+    uint lo = 0u, hi = 16u;
+    AE_LOOP for (uint i = 0u; i < 5u && lo < hi; ++i) {
+      uint mid = (lo + hi) / 2u;
+      float px = ae_sample_at(b.l, w, mid);
+      if (ae_corner_cut(o, c, 0u, px, py) || ae_corner_cut(o, c, 3u, px, py)) lo = mid + 1u;
+      else hi = mid;
+    }
+    uint a = lo;
+    // e: primera muestra que cortan las esquinas derechas (1 y 2).
+    lo = a;
+    hi = 16u;
+    AE_LOOP for (uint j = 0u; j < 5u && lo < hi; ++j) {
+      uint mid = (lo + hi) / 2u;
+      float px = ae_sample_at(b.l, w, mid);
+      if (ae_corner_cut(o, c, 1u, px, py) || ae_corner_cut(o, c, 2u, px, py)) hi = mid;
+      else lo = mid + 1u;
+    }
+    inside = inside + (lo - a);
+  }
+  return inside;
+}
+
 // Área de la figura `original` (con esquinas `c`), recortada a `clipped`,
 // dentro del píxel (x, y). `rounded` falso: rectángulo, área exacta.
 AE_INLINE float ae_shape_area(AeRect clipped, AeRect original, AeCorners c, bool rounded, float x, float y) {
@@ -64,17 +118,7 @@ AE_INLINE float ae_shape_area(AeRect clipped, AeRect original, AeCorners c, bool
   float whole = (b.r - b.l) * (b.b - b.t);
   if (!rounded) return whole;
   if (ae_outside_corners(b, original, c)) return whole;
-  uint inside = 0u;
-  float w = b.r - b.l;
-  float h = b.b - b.t;
-  AE_LOOP for (uint sy = 0u; sy < 16u; ++sy) {
-    float py = b.t + (float(sy) + 0.5f) * h / 16.0f;
-    AE_LOOP for (uint sx = 0u; sx < 16u; ++sx) {
-      float px = b.l + (float(sx) + 0.5f) * w / 16.0f;
-      if (ae_corner_inside(original, c, px, py)) inside = inside + 1u;
-    }
-  }
-  return whole * float(inside) / 256.0f;
+  return whole * float(ae_corner_count(b, original, c)) / 256.0f;
 }
 
 // floor(v*255+0.5) con v acotado a [0,1], como byte() de la CPU.
