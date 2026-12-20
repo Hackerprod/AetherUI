@@ -90,7 +90,7 @@ p::BorderGroup group(const Spec& c) {
   const double ix[4] = {std::max(0.0, c.rx[0] - c.th[3]), std::max(0.0, c.rx[1] - c.th[1]), std::max(0.0, c.rx[2] - c.th[1]), std::max(0.0, c.rx[3] - c.th[3])};
   const double iy[4] = {std::max(0.0, c.ry[0] - c.th[0]), std::max(0.0, c.ry[1] - c.th[0]), std::max(0.0, c.ry[2] - c.th[2]), std::max(0.0, c.ry[3] - c.th[2])};
   g.inner_radii = {float(ix[0]), float(iy[0]), float(ix[1]), float(iy[1]), float(ix[2]), float(iy[2]), float(ix[3]), float(iy[3])};
-  for (int k = 0; k < 4; ++k) g.sides[std::size_t(k)] = {c.th[k] > 0, std::uint32_t(c.style[k]), c.color[k]};
+  for (int k = 0; k < 4; ++k) g.sides[std::size_t(k)] = {c.th[k] > 0, c.style[k], c.color[k]};
   return g;
 }
 

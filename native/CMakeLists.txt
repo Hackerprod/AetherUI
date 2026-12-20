@@ -3701,3 +3701,23 @@ if(AETHERUI_BUILD_TESTS)
         endif()
     endforeach()
 endif()
+
+# MSVC: varias pruebas ponen opciones de GCC/Clang por objetivo sin if(NOT MSVC)
+# (-Wall -Wextra -pedantic -ffp-contract=off ...). cl rechaza /Wextra (D8021) y el
+# objetivo no compila. Aqui se quitan esas opciones en MSVC; -UNDEBUG se conserva
+# (cl lo acepta). /fp:precise de MSVC no contrae a FMA, equivalente a -ffp-contract=off.
+if(MSVC)
+    get_property(_aether_msvc_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_aether_t IN LISTS _aether_msvc_targets)
+        get_target_property(_aether_type ${_aether_t} TYPE)
+        if(_aether_type STREQUAL "INTERFACE_LIBRARY" OR _aether_type STREQUAL "UTILITY")
+            continue()
+        endif()
+        get_target_property(_aether_opts ${_aether_t} COMPILE_OPTIONS)
+        if(_aether_opts)
+            list(REMOVE_ITEM _aether_opts -Wall -Wextra -pedantic -Werror -ffp-contract=off
+                -fno-lto -ffunction-sections -fdata-sections -g -fno-omit-frame-pointer -fno-pie)
+            set_property(TARGET ${_aether_t} PROPERTY COMPILE_OPTIONS "${_aether_opts}")
+        endif()
+    endforeach()
+endif()
