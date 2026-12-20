@@ -24,6 +24,13 @@
 #define AE_BRANCH [branch]
 #define AE_INLINE
 #endif
+#ifndef AE_UNROLL
+#ifdef __cplusplus
+#define AE_UNROLL
+#else
+#define AE_UNROLL [unroll]
+#endif
+#endif
 
 struct AeRect { float l; float t; float r; float b; };
 // Radios por esquina: 0 arriba izquierda, 1 arriba derecha, 2 abajo derecha,
@@ -390,6 +397,154 @@ AE_INLINE bool ae_gradient_interior(AeGradient g, float x, float y) {
   return true;
 }
 
+// ---- Degradado por filas (T6.7, rendimiento) ---------------------------------
+//
+// En un píxel que no es interior, las 16x16 muestras se suman fila a fila sin
+// probarlas una a una. En una fila, las muestras dentro de la figura y de
+// cada curva del recorte forman un tramo: cada prueba se parte en una
+// mitad izquierda que solo puede pasar de falso a verdadero al avanzar y una
+// derecha que solo puede pasar de verdadero a falso (las mismas operaciones
+// en float que ae_clip_contains y ae_corner_inside, que son monótonas), así
+// que dos búsquedas binarias dan el tramo exacto, el mismo conjunto de
+// muestras que el bucle. Dentro del tramo t crece o decrece con la columna:
+// las muestras de cada tramo de paradas son contiguas, y su suma es la de
+// una función lineal de t (n·a + (b-a)·Σu). Diferencia con el bucle: la
+// suma de t se hace con la serie aritmética, no muestra a muestra, así que
+// puede cambiar el último bit del float.
+#define AE_ROW_CURVES 4u
+
+#if AE_CLIP_MODE != 0
+struct AeCurve { AeRect o; float r; uint elliptic; AeCorners q; };
+
+AE_INLINE AeCurve ae_load_curve(AeClip c, uint k) {
+  uint i = c.record + 16u * k;
+  AeCurve v;
+  v.o = ae_clip_box(c, i);
+  v.r = ae_data(i + 4u);
+  v.elliptic = ae_data(i + 5u) != 0.0f ? 1u : 0u;
+  v.q = ae_clip_corners(i);
+  return v;
+}
+
+// La fila py puede tener alguna muestra dentro de la curva.
+AE_INLINE bool ae_curve_row(AeCurve v, float py) {
+  if (ae_empty(v.o) || py < v.o.t || py > v.o.b) return false;
+  if (v.elliptic != 0u || v.r == 0.0f) return true;
+  float dy = py - clamp(py, v.o.t + v.r, v.o.b - v.r);
+  return dy * dy <= v.r * v.r;  // con dx = 0, el mejor caso de la fila
+}
+
+// Mitad izquierda de la prueba de la curva: verdadera desde un punto de la
+// fila en adelante.
+AE_INLINE bool ae_curve_left(AeCurve v, float px, float py) {
+  if (px < v.o.l) return false;
+  if (v.elliptic != 0u)
+    return !(px < v.o.l + v.q.x0 && py < v.o.t + v.q.y0 && !ae_in_ellipse(px - (v.o.l + v.q.x0), py - (v.o.t + v.q.y0), v.q.x0, v.q.y0)) &&
+           !(px < v.o.l + v.q.x3 && py > v.o.b - v.q.y3 && !ae_in_ellipse(px - (v.o.l + v.q.x3), py - (v.o.b - v.q.y3), v.q.x3, v.q.y3));
+  if (v.r == 0.0f) return true;
+  float dx = px - clamp(px, v.o.l + v.r, v.o.r - v.r), dy = py - clamp(py, v.o.t + v.r, v.o.b - v.r);
+  return dx >= 0.0f || dx * dx + dy * dy <= v.r * v.r;
+}
+
+// Mitad derecha: verdadera hasta un punto de la fila.
+AE_INLINE bool ae_curve_right(AeCurve v, float px, float py) {
+  if (px > v.o.r) return false;
+  if (v.elliptic != 0u)
+    return !(px > v.o.r - v.q.x1 && py < v.o.t + v.q.y1 && !ae_in_ellipse(px - (v.o.r - v.q.x1), py - (v.o.t + v.q.y1), v.q.x1, v.q.y1)) &&
+           !(px > v.o.r - v.q.x2 && py > v.o.b - v.q.y2 && !ae_in_ellipse(px - (v.o.r - v.q.x2), py - (v.o.b - v.q.y2), v.q.x2, v.q.y2));
+  if (v.r == 0.0f) return true;
+  float dx = px - clamp(px, v.o.l + v.r, v.o.r - v.r), dy = py - clamp(py, v.o.t + v.r, v.o.b - v.r);
+  return dx <= 0.0f || dx * dx + dy * dy <= v.r * v.r;
+}
+#endif
+
+// Suma de gradient_sample (sin la opacidad) en las muestras s de [s0, s1) de
+// la fila, todas en el tramo de paradas i, con t de la primera y la última.
+AE_INLINE AeColor ae_ramp_sum(AeGradient g, uint i, float n, float tfirst, float tlast) {
+  AeColor a = ae_stop_color(g, i == 0u ? 0u : i - 1u);
+  AeColor c;
+  c.b = a.b * n; c.g = a.g * n; c.r = a.r * n; c.a = a.a * n;
+  if (i > 0u && i < g.count) {
+    AeColor e = ae_stop_color(g, i);
+    float lo = ae_stop_offset(g, i - 1u);
+    float su = (n * (tfirst + tlast) * 0.5f - n * lo) / (ae_stop_offset(g, i) - lo);
+    c.b += (e.b - a.b) * su;
+    c.g += (e.g - a.g) * su;
+    c.r += (e.r - a.r) * su;
+    c.a += (e.a - a.a) * su;
+  }
+  return c;
+}
+
+AE_INLINE AeColor ae_gradient_rows(AeGradient g, AeRect b) {
+  AeColor sum;
+  sum.b = 0.0f; sum.g = 0.0f; sum.r = 0.0f; sum.a = 0.0f;
+  float w = b.r - b.l, h = b.b - b.t;
+#if AE_CLIP_MODE != 0
+  AeCurve cv[AE_ROW_CURVES];
+  uint nc = g.clip.count;
+  AE_UNROLL for (uint k = 0u; k < AE_ROW_CURVES; ++k)
+    if (k < nc) cv[k] = ae_load_curve(g.clip, k);
+#endif
+  AE_LOOP for (uint sy = 0u; sy < 16u; ++sy) {
+    float py = ae_sample_at(b.t, h, sy);
+    bool row = true;
+#if AE_CLIP_MODE != 0
+    AE_UNROLL for (uint k = 0u; k < AE_ROW_CURVES; ++k)
+      if (k < nc && !ae_curve_row(cv[k], py)) row = false;
+#endif
+    if (!row) continue;
+    // a: primera muestra que pasa todas las mitades izquierdas.
+    uint lo = 0u, hi = 16u;
+    AE_LOOP for (uint i = 0u; i < 5u && lo < hi; ++i) {
+      uint mid = (lo + hi) / 2u;
+      float px = ae_sample_at(b.l, w, mid);
+      bool left = g.rounded == 0u || (!ae_corner_cut(g.original, g.corners, 0u, px, py) && !ae_corner_cut(g.original, g.corners, 3u, px, py));
+#if AE_CLIP_MODE != 0
+      AE_UNROLL for (uint k = 0u; k < AE_ROW_CURVES; ++k)
+        if (k < nc && !ae_curve_left(cv[k], px, py)) left = false;
+#endif
+      if (left) hi = mid;
+      else lo = mid + 1u;
+    }
+    uint a = lo;
+    // e: primera muestra desde a que falla alguna mitad derecha.
+    hi = 16u;
+    AE_LOOP for (uint j = 0u; j < 5u && lo < hi; ++j) {
+      uint mid = (lo + hi) / 2u;
+      float px = ae_sample_at(b.l, w, mid);
+      bool right = g.rounded == 0u || (!ae_corner_cut(g.original, g.corners, 1u, px, py) && !ae_corner_cut(g.original, g.corners, 2u, px, py));
+#if AE_CLIP_MODE != 0
+      AE_UNROLL for (uint k = 0u; k < AE_ROW_CURVES; ++k)
+        if (k < nc && !ae_curve_right(cv[k], px, py)) right = false;
+#endif
+      if (right) lo = mid + 1u;
+      else hi = mid;
+    }
+    uint e = lo;
+    // Tramos de paradas a lo largo de [a, e): el índice es monótono en s.
+    uint s0 = a;
+    AE_LOOP while (s0 < e) {
+      float t0 = ae_gradient_t(g, ae_sample_at(b.l, w, s0), py);
+      uint seg = ae_gradient_index(g, t0, 0u);
+      // s1: primera muestra de [s0+1, e) con otro tramo.
+      uint l2 = s0 + 1u, h2 = e;
+      AE_LOOP for (uint m = 0u; m < 5u && l2 < h2; ++m) {
+        uint mid = (l2 + h2) / 2u;
+        if (ae_gradient_index(g, ae_gradient_t(g, ae_sample_at(b.l, w, mid), py), seg) == seg) l2 = mid + 1u;
+        else h2 = mid;
+      }
+      uint s1 = l2;
+      float t1 = ae_gradient_t(g, ae_sample_at(b.l, w, s1 - 1u), py);
+      AeColor c = ae_ramp_sum(g, seg, float(s1 - s0), t0, t1);
+      sum.b += c.b; sum.g += c.g; sum.r += c.r; sum.a += c.a;
+      s0 = s1;
+    }
+  }
+  sum.b *= g.opacity; sum.g *= g.opacity; sum.r *= g.opacity; sum.a *= g.opacity;
+  return sum;
+}
+
 AE_INLINE AePixel ae_gradient_shade(AeGradient g, float x, float y) {
   AePixel p;
   p.b = 0u; p.g = 0u; p.r = 0u; p.a = 0u;
@@ -402,6 +557,17 @@ AE_INLINE AePixel ae_gradient_shade(AeGradient g, float x, float y) {
   } else {
     sum.b = 0.0f; sum.g = 0.0f; sum.r = 0.0f; sum.a = 0.0f;
     float w = b.r - b.l, h = b.b - b.t;
+#if AE_CLIP_MODE != 0
+    AE_BRANCH if (g.clip.count <= AE_ROW_CURVES) {
+      sum = ae_gradient_rows(g, b);
+    } else {
+#else
+    {
+      sum = ae_gradient_rows(g, b);
+    }
+    if (false) {
+#endif
+    // Más curvas de recorte de las que caben en registros: muestra a muestra.
     // La primera búsqueda empieza por el tramo de la esquina del píxel.
     uint hint = ae_gradient_index(g, ae_gradient_t(g, b.l, b.t), 0u);
     AE_LOOP for (uint sy = 0u; sy < 16u; ++sy) {
@@ -417,6 +583,7 @@ AE_INLINE AePixel ae_gradient_shade(AeGradient g, float x, float y) {
         AeColor c = ae_gradient_color(g, t, hint);
         sum.b += c.b; sum.g += c.g; sum.r += c.r; sum.a += c.a;
       }
+    }
     }
     float scale = w * h / 256.0f;
     sum.b *= scale; sum.g *= scale; sum.r *= scale; sum.a *= scale;
