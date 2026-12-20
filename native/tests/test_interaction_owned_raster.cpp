@@ -9,6 +9,9 @@
 #include <iterator>
 #include <cstdlib>
 #include <cstring>
+#ifdef _WIN32
+#include <malloc.h>
+#endif
 using namespace aether::rendering;
 namespace h=html_ltr;namespace tt=text::truetype;namespace prep=preparation;
 // Test-only replacement: fail each owned allocation, including rebinding.
@@ -20,9 +23,18 @@ void operator delete(void* p)noexcept{std::free(p);}
 void operator delete(void* p,std::size_t)noexcept{std::free(p);}
 void operator delete[](void* p)noexcept{std::free(p);}
 void operator delete[](void* p,std::size_t)noexcept{std::free(p);}
-void* operator new(std::size_t n,std::align_val_t a){failure();void* p=nullptr;if(posix_memalign(&p,std::size_t(a),n?n:1))throw std::bad_alloc{};return p;}
-void operator delete(void* p,std::align_val_t)noexcept{std::free(p);}
-void operator delete(void* p,std::size_t,std::align_val_t)noexcept{std::free(p);}
+// Memoria alineada: posix_memalign en POSIX, _aligned_malloc en Windows (que
+// pide liberar con _aligned_free).
+#ifdef _WIN32
+static void* aligned_raw(std::size_t a,std::size_t n){return _aligned_malloc(n,a);}
+static void aligned_release(void* p){_aligned_free(p);}
+#else
+static void* aligned_raw(std::size_t a,std::size_t n){void* p=nullptr;return posix_memalign(&p,a,n)?nullptr:p;}
+static void aligned_release(void* p){std::free(p);}
+#endif
+void* operator new(std::size_t n,std::align_val_t a){failure();if(void* p=aligned_raw(std::size_t(a),n?n:1))return p;throw std::bad_alloc{};}
+void operator delete(void* p,std::align_val_t)noexcept{aligned_release(p);}
+void operator delete(void* p,std::size_t,std::align_val_t)noexcept{aligned_release(p);}
 static bool bytes(const auto& a,const auto& b){return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin());}
 int main(int argc,char** argv){
  // Independent rational oracle, including exact rounding ties.
