@@ -75,8 +75,10 @@ AETHER_API aether_status_t aether_text_host_set_kerning(aether_text_host_t host,
 AETHER_API aether_status_t aether_text_host_set_shaping(aether_text_host_t host, aether_bool_t enabled);
 /* ABI 0.53. Direccion base del parrafo con la que se ordena cada linea cuando
  * el modelado esta activo (sin el no se reordena nada). El anfitrion recibe
- * lineas ya cortadas por el layout, asi que esto decide el orden visual de los
- * tramos dentro de la linea, no su alineacion ni el corte. Por defecto
+ * cada comando de texto por separado, y hoy el motor emite uno por palabra y
+ * coloca las palabras el mismo en orden logico: esto decide el orden visual
+ * dentro de un comando (una palabra con letras de las dos direcciones), no el
+ * de las palabras de la linea, ni su alineacion ni el corte. Por defecto
  * AETHER_TEXT_DIRECTION_LTR. AETHER_TEXT_DIRECTION_AUTO toma la del primer
  * caracter fuerte de cada linea (UAX #9, P2-P3), o izquierda a derecha si no
  * hay. Otro valor: AETHER_ERROR_INVALID_ARGUMENT. Vacia las lineas ya

@@ -393,14 +393,21 @@ int main(int argc,char** argv) {
   OK(aether_text_host_set_shaping(host,AETHER_FALSE));
   OK(aether_text_host_set_base_direction(host,AETHER_TEXT_DIRECTION_LTR));
 
-  const char* hebrew_first="<body><p>\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D abc</p></body>";
-  const char* latin_first="<body><p>abc \xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D</p></body>";
+  // El motor emite un DRAW_TEXT por palabra y coloca las palabras el mismo, en
+  // orden logico: la direccion base del host solo ordena lo que cabe en un
+  // comando, asi que la prueba usa palabras mixtas sin espacios.
+  const char* hebrew_first="<body><p>\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D" "abc</p></body>"; // literal partido: \x9D seguido de "abc" se leeria como un solo escape
+  const char* latin_first="<body><p>abc\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D</p></body>";
   Scene he;CHECK(build(he,host,hebrew_first,css,240,60));
   Scene la;CHECK(build(la,host,latin_first,css,240,60));
-  Scene only;CHECK(build(only,host,"<body><p>abc xyz</p></body>",css,240,60));
-  const auto with=[&](Scene& s,bool shaping,std::int32_t dir){
-   OK(aether_text_host_set_shaping(host,shaping?AETHER_TRUE:AETHER_FALSE));
-   OK(aether_text_host_set_base_direction(host,dir));
+  Scene only;CHECK(build(only,host,"<body><p>abcxyz</p></body>",css,240,60));
+  const auto one_text=[](const Scene& s){int n=0;for(const auto& c:s.list->commands)n+=c.tag==AETHER_PAINT_DRAW_TEXT;return n==1;};
+  CHECK(one_text(he)&&one_text(la)&&one_text(only));
+  // Sin OK() dentro: devolveria int y la lambda devuelve Shot (MSVC C3487).
+  // Si el host rechaza la llamada, la toma sale con ok = false y el CHECK falla.
+  const auto with=[&](Scene& s,bool shaping,std::int32_t dir)->Shot{
+   if(aether_text_host_set_shaping(host,shaping?AETHER_TRUE:AETHER_FALSE)!=AETHER_OK||
+      aether_text_host_set_base_direction(host,dir)!=AETHER_OK){std::cerr<<"FAIL "<<__LINE__<<": set_shaping o set_base_direction\n";return Shot{};}
    return shoot(s,th,[](auto&){});
   };
   const auto extent=[](const Shot& s){int l=s.w,r2=-1;for(int y=0;y<s.h;++y)for(int x=0;x<s.w;++x)if(s.inked(x,y)){l=std::min(l,x);r2=std::max(r2,x);}return std::pair<int,int>{l,r2};};
