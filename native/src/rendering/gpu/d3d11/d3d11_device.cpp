@@ -37,6 +37,7 @@
 #include <d3d11.h>
 #include <d3d11sdklayers.h>
 #include <dxgi1_2.h>
+#include <dxgi1_5.h>
 #include <windows.h>
 
 #include <algorithm>
@@ -131,6 +132,9 @@ class D3D11Swapchain final : public SwapchainTarget {
   Com<IDXGISwapChain> chain;
   Com<ID3D11RenderTargetView> rtv;
   const char* model_{"?"};
+  // Modelo flip con DXGI_FEATURE_PRESENT_ALLOW_TEARING: la cadena se crea con
+  // ALLOW_TEARING y la presentación inmediata no espera al refresco.
+  bool tearing{};
  private:
   D3D11Device& device_;
   std::uint32_t width_, height_;
@@ -218,12 +222,21 @@ class D3D11Device final : public Device {
       d.BufferCount = 2;
       d.Scaling = DXGI_SCALING_STRETCH;
       d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+      // Sin ALLOW_TEARING, el modelo flip en ventana presenta como mucho una
+      // vez por refresco aunque el intervalo sea 0 (el DWM compone): la
+      // presentación inmediata quedaba en unos 60 cuadros por segundo.
+      BOOL allow = FALSE;
+      if (auto factory5 = factory_.as<IDXGIFactory5>())
+        if (FAILED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof allow))) allow = FALSE;
+      if (allow) d.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
       for (const auto effect : {DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL}) {
         d.SwapEffect = effect;
         Com<IDXGISwapChain1> chain;
         if (SUCCEEDED(factory2->CreateSwapChainForHwnd(device_.get(), hwnd, &d, nullptr, nullptr, chain.put()))) {
           t->chain = chain.as<IDXGISwapChain>();
-          t->model_ = effect == DXGI_SWAP_EFFECT_FLIP_DISCARD ? "flip-discard" : "flip-sequential";
+          t->tearing = allow != FALSE;
+          t->model_ = effect == DXGI_SWAP_EFFECT_FLIP_DISCARD ? (t->tearing ? "flip-discard con tearing" : "flip-discard")
+                                                              : (t->tearing ? "flip-sequential con tearing" : "flip-sequential");
           break;
         }
       }
@@ -634,14 +647,17 @@ DeviceStatus D3D11Swapchain::resize(std::uint32_t w, std::uint32_t h) {
   rtv.reset();
   device_.context()->OMSetRenderTargets(0, nullptr, nullptr);
   device_.context()->Flush();
-  if (auto s = device_.check(chain->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0)); s != DeviceStatus::ok) return s;
+  if (auto s = device_.check(chain->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, tearing ? UINT(DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) : 0u)); s != DeviceStatus::ok) return s;
   width_ = w;
   height_ = h;
   return bind_back_buffer();
 }
 
 DeviceStatus D3D11Swapchain::present(PresentMode mode) {
-  const HRESULT hr = chain->Present(mode == PresentMode::vsync ? 1 : 0, 0);
+  // ALLOW_TEARING solo con intervalo 0 (y nunca en pantalla completa exclusiva,
+  // que esta cadena no usa).
+  const bool vsync = mode == PresentMode::vsync;
+  const HRESULT hr = chain->Present(vsync ? 1 : 0, !vsync && tearing ? UINT(DXGI_PRESENT_ALLOW_TEARING) : 0u);
   if (hr == DXGI_STATUS_OCCLUDED) return DeviceStatus::ok;  // ventana tapada o minimizada: nada que mostrar
   // Con flip, Direct3D 11 rota los búferes por debajo: el 0 sigue siendo el
   // trasero y la vista de destino sigue valiendo.

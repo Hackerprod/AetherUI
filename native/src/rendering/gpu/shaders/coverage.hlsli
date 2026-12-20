@@ -624,13 +624,25 @@ AE_INLINE float ae_depth(AeBorder g, int s, float x, float y) {
 AE_INLINE float ae_side_length(AeBorder g, int s) { return s % 2 == 0 ? g.outer.r - g.outer.l : g.outer.b - g.outer.t; }
 AE_INLINE float ae_along(AeBorder g, int s, float x, float y) { return s % 2 == 0 ? x - g.outer.l : y - g.outer.t; }
 
+// floor(a / b) con b > 0, exacto aunque la división no lo sea: Direct3D 11
+// admite 2,5 ULP de error en `/`, así que en una GPU real un cociente que es
+// entero justo puede quedar una pizca por debajo. Se corrige con productos,
+// exactos con las coordenadas en rejilla fina de las escenas.
+AE_INLINE float ae_floor_div(float a, float b) {
+  float q = floor(a / b);
+  if ((q + 1.0f) * b <= a) return q + 1.0f;
+  if (q * b > a) return q - 1.0f;
+  return q;
+}
+
 // border_math::dot: puntos redondos de diámetro el grosor.
 AE_INLINE bool ae_dot(AeBorder g, int s, float x, float y) {
   float t = ae_thickness(g, s), length = ae_side_length(g, s);
   float u = ae_along(g, s, x, y), v = ae_depth(g, s, x, y) - t / 2.0f;
   float c = length / 2.0f;
   if (length > t) {
-    float n = max(1.0f, floor((length - t) / (2.0f * t) + 0.5f));
+    // floor((largo - t) / 2t + 1/2) = floor(largo / 2t), sin depender de la división.
+    float n = max(1.0f, ae_floor_div(length, 2.0f * t));
     float q = (length - t) / n;
     c = t / 2.0f + q * clamp(floor((u - t / 2.0f) / q + 0.5f), 0.0f, n);
   }
@@ -639,12 +651,17 @@ AE_INLINE bool ae_dot(AeBorder g, int s, float x, float y) {
 }
 
 // border_math::dash: trazos de unos tres grosores repartidos por igual.
+// La CPU mira |fase - round(fase)| < 1/4 con fase = u / (largo / n). Aquí
+// sin dividir: |u·n - m·largo|·4 < largo, la misma prueba multiplicada por el
+// largo. Una muestra justo en el extremo de un trazo (fase de 1/4 exacta)
+// queda fuera, como en la CPU, también en hardware (T6.4, "bordes aleatorios
+// 8" en una GTX 1650 SUPER: 7 píxeles con la división aproximada).
 AE_INLINE bool ae_dash(AeBorder g, int s, float x, float y) {
   float t = ae_thickness(g, s), length = ae_side_length(g, s);
-  float n = max(1.0f, floor(length / (6.0f * t) + 0.5f));
-  float period = length / n;
-  float phase = ae_along(g, s, x, y) / period;
-  return abs(phase - floor(phase + 0.5f)) < 0.25f;
+  float n = max(1.0f, ae_floor_div(length + 3.0f * t, 6.0f * t));
+  float un = ae_along(g, s, x, y) * n;
+  float m = floor(un / length + 0.5f);
+  return abs(un - m * length) * 4.0f < length;
 }
 
 // ---- Discontinuo con radios (T6.4, cuarto paso) -----------------------------
@@ -802,13 +819,15 @@ AE_INLINE float ae_shade_side(AeBorder g, int s, uint style, float x, float y) {
   if (style == AE_DOTTED) return ae_dot(g, s, x, y) ? 1.0f : 0.0f;
   if (style == AE_DOUBLE) {
     if (!(t >= 3.0f)) return 1.0f;
-    float d = ae_depth(g, s, x, y), b = t / 3.0f;
-    return d < b || d >= t - b ? 1.0f : 0.0f;
+    // d < t/3 o d >= t - t/3, multiplicado por 3 para no depender de la
+    // división (exacta en la CPU cuando t/3 cae en la rejilla).
+    float d3 = 3.0f * ae_depth(g, s, x, y);
+    return d3 < t || d3 >= 2.0f * t ? 1.0f : 0.0f;
   }
   if (style == AE_GROOVE || style == AE_RIDGE) {
     if (!(t >= 2.0f)) return 1.0f;
     bool dark = style == AE_GROOVE ? top_left : !top_left;
-    return (ae_depth(g, s, x, y) < t / 2.0f) == dark ? 0.65f : 1.35f;
+    return (2.0f * ae_depth(g, s, x, y) < t) == dark ? 0.65f : 1.35f;
   }
   if (style == AE_INSET) return top_left ? 0.65f : 1.35f;
   if (style == AE_OUTSET) return top_left ? 1.35f : 0.65f;
