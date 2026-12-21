@@ -74,6 +74,42 @@ AE_INLINE bool ae_corner_cut(AeRect o, AeCorners c, uint k, float px, float py) 
 
 AE_INLINE float ae_sample_at(float lo, float size, uint s) { return lo + (float(s) + 0.5f) * size / 16.0f; }
 
+// Primera muestra s (0..16) con ae_sample_at(lo, size, s) >= x, calculada
+// sin la prueba exacta: solo es el punto de partida de una corrección, así
+// que un error de redondeo o un valor no finito no cambian el resultado.
+AE_INLINE uint ae_guess(float lo, float size, float x) {
+  float g = ceil((x - lo) * 16.0f / size - 0.5f);
+  if (!(g > 0.0f)) return 0u;  // también NaN
+  return g >= 16.0f ? 16u : uint(g);
+}
+
+// Media anchura de la elipse (rx, ry) a distancia vertical d de su centro.
+AE_INLINE float ae_half_width(float d, float rx, float ry) {
+  float t = d / ry;
+  return rx * sqrt(max(0.0f, 1.0f - t * t));
+}
+
+// Dónde empieza en la fila py lo que no cortan las esquinas izquierdas, y
+// dónde acaba lo que no cortan las derechas (aproximado, para ae_guess).
+AE_INLINE float ae_corners_left(AeRect o, AeCorners c, float py) {
+  float x = -3.0e38f;
+  if (c.x0 > 0.0f && c.y0 > 0.0f && py < o.t + c.y0) x = max(x, o.l + c.x0 - ae_half_width(o.t + c.y0 - py, c.x0, c.y0));
+  if (c.x3 > 0.0f && c.y3 > 0.0f && py > o.b - c.y3) x = max(x, o.l + c.x3 - ae_half_width(py - (o.b - c.y3), c.x3, c.y3));
+  return x;
+}
+AE_INLINE float ae_corners_right(AeRect o, AeCorners c, float py) {
+  float x = 3.0e38f;
+  if (c.x1 > 0.0f && c.y1 > 0.0f && py < o.t + c.y1) x = min(x, o.r - c.x1 + ae_half_width(o.t + c.y1 - py, c.x1, c.y1));
+  if (c.x2 > 0.0f && c.y2 > 0.0f && py > o.b - c.y2) x = min(x, o.r - c.x2 + ae_half_width(py - (o.b - c.y2), c.x2, c.y2));
+  return x;
+}
+AE_INLINE bool ae_corners_keep_left(AeRect o, AeCorners c, float px, float py) {
+  return !ae_corner_cut(o, c, 0u, px, py) && !ae_corner_cut(o, c, 3u, px, py);
+}
+AE_INLINE bool ae_corners_keep_right(AeRect o, AeCorners c, float px, float py) {
+  return !ae_corner_cut(o, c, 1u, px, py) && !ae_corner_cut(o, c, 2u, px, py);
+}
+
 // Cuántas de las 16x16 muestras del píxel b caen dentro de las esquinas: el
 // mismo número que el bucle de 256 pruebas, sin hacerlas. Como en
 // corners_area de la CPU (T4.4): las coordenadas de las muestras crecen con
@@ -94,25 +130,16 @@ AE_INLINE uint ae_corner_count(AeRect b, AeRect o, AeCorners c) {
   uint inside = 0u;
   AE_LOOP for (uint sy = 0u; sy < 16u; ++sy) {
     float py = ae_sample_at(b.t, h, sy);
-    // a: primera muestra que no cortan las esquinas izquierdas (0 y 3).
-    uint lo = 0u, hi = 16u;
-    AE_LOOP for (uint i = 0u; i < 5u && lo < hi; ++i) {
-      uint mid = (lo + hi) / 2u;
-      float px = ae_sample_at(b.l, w, mid);
-      if (ae_corner_cut(o, c, 0u, px, py) || ae_corner_cut(o, c, 3u, px, py)) lo = mid + 1u;
-      else hi = mid;
-    }
-    uint a = lo;
-    // e: primera muestra que cortan las esquinas derechas (1 y 2).
-    lo = a;
-    hi = 16u;
-    AE_LOOP for (uint j = 0u; j < 5u && lo < hi; ++j) {
-      uint mid = (lo + hi) / 2u;
-      float px = ae_sample_at(b.l, w, mid);
-      if (ae_corner_cut(o, c, 1u, px, py) || ae_corner_cut(o, c, 2u, px, py)) hi = mid;
-      else lo = mid + 1u;
-    }
-    inside = inside + (lo - a);
+    // a: primera muestra que no cortan las esquinas izquierdas (0 y 3); se
+    // parte de la columna del arco y se corrige con la prueba exacta.
+    uint a = ae_guess(b.l, w, ae_corners_left(o, c, py));
+    AE_LOOP while (a > 0u && ae_corners_keep_left(o, c, ae_sample_at(b.l, w, a - 1u), py)) a = a - 1u;
+    AE_LOOP while (a < 16u && !ae_corners_keep_left(o, c, ae_sample_at(b.l, w, a), py)) a = a + 1u;
+    // e: primera muestra desde a que cortan las esquinas derechas (1 y 2).
+    uint e = max(a, ae_guess(b.l, w, ae_corners_right(o, c, py)));
+    AE_LOOP while (e > a && !ae_corners_keep_right(o, c, ae_sample_at(b.l, w, e - 1u), py)) e = e - 1u;
+    AE_LOOP while (e < 16u && ae_corners_keep_right(o, c, ae_sample_at(b.l, w, e), py)) e = e + 1u;
+    inside = inside + (e - a);
   }
   return inside;
 }
@@ -404,17 +431,17 @@ AE_INLINE bool ae_gradient_interior(AeGradient g, float x, float y) {
 // cada curva del recorte forman un tramo: cada prueba se parte en una
 // mitad izquierda que solo puede pasar de falso a verdadero al avanzar y una
 // derecha que solo puede pasar de verdadero a falso (las mismas operaciones
-// en float que ae_clip_contains y ae_corner_inside, que son monótonas), así
-// que dos búsquedas binarias dan el tramo exacto, el mismo conjunto de
-// muestras que el bucle. Dentro del tramo t crece o decrece con la columna:
+// en float que ae_clip_contains y ae_corner_inside, que son monótonas). Los
+// extremos del tramo se estiman con la raíz del arco más restrictivo y se
+// corrigen con las pruebas exactas (casi siempre una o dos), así que el tramo
+// es exacto: el mismo conjunto de muestras que el bucle. Dentro del tramo t crece o decrece con la columna:
 // las muestras de cada tramo de paradas son contiguas, y su suma es la de
 // una función lineal de t (n·a + (b-a)·Σu). Diferencia con el bucle: la
 // suma de t se hace con la serie aritmética, no muestra a muestra, así que
 // puede cambiar el último bit del float.
-#define AE_ROW_CURVES 4u
 
 #if AE_CLIP_MODE != 0
-struct AeCurve { AeRect o; float r; uint elliptic; AeCorners q; };
+struct AeCurve { AeRect o; float r; uint elliptic; uint rec; };  // radios por esquina en rec, con ae_clip_corners
 
 AE_INLINE AeCurve ae_load_curve(AeClip c, uint k) {
   uint i = c.record + 16u * k;
@@ -422,7 +449,7 @@ AE_INLINE AeCurve ae_load_curve(AeClip c, uint k) {
   v.o = ae_clip_box(c, i);
   v.r = ae_data(i + 4u);
   v.elliptic = ae_data(i + 5u) != 0.0f ? 1u : 0u;
-  v.q = ae_clip_corners(i);
+  v.rec = i;
   return v;
 }
 
@@ -438,9 +465,11 @@ AE_INLINE bool ae_curve_row(AeCurve v, float py) {
 // fila en adelante.
 AE_INLINE bool ae_curve_left(AeCurve v, float px, float py) {
   if (px < v.o.l) return false;
-  if (v.elliptic != 0u)
-    return !(px < v.o.l + v.q.x0 && py < v.o.t + v.q.y0 && !ae_in_ellipse(px - (v.o.l + v.q.x0), py - (v.o.t + v.q.y0), v.q.x0, v.q.y0)) &&
-           !(px < v.o.l + v.q.x3 && py > v.o.b - v.q.y3 && !ae_in_ellipse(px - (v.o.l + v.q.x3), py - (v.o.b - v.q.y3), v.q.x3, v.q.y3));
+  if (v.elliptic != 0u) {
+    AeCorners q = ae_clip_corners(v.rec);
+    return !(px < v.o.l + q.x0 && py < v.o.t + q.y0 && !ae_in_ellipse(px - (v.o.l + q.x0), py - (v.o.t + q.y0), q.x0, q.y0)) &&
+           !(px < v.o.l + q.x3 && py > v.o.b - q.y3 && !ae_in_ellipse(px - (v.o.l + q.x3), py - (v.o.b - q.y3), q.x3, q.y3));
+  }
   if (v.r == 0.0f) return true;
   float dx = px - clamp(px, v.o.l + v.r, v.o.r - v.r), dy = py - clamp(py, v.o.t + v.r, v.o.b - v.r);
   return dx >= 0.0f || dx * dx + dy * dy <= v.r * v.r;
@@ -449,12 +478,29 @@ AE_INLINE bool ae_curve_left(AeCurve v, float px, float py) {
 // Mitad derecha: verdadera hasta un punto de la fila.
 AE_INLINE bool ae_curve_right(AeCurve v, float px, float py) {
   if (px > v.o.r) return false;
-  if (v.elliptic != 0u)
-    return !(px > v.o.r - v.q.x1 && py < v.o.t + v.q.y1 && !ae_in_ellipse(px - (v.o.r - v.q.x1), py - (v.o.t + v.q.y1), v.q.x1, v.q.y1)) &&
-           !(px > v.o.r - v.q.x2 && py > v.o.b - v.q.y2 && !ae_in_ellipse(px - (v.o.r - v.q.x2), py - (v.o.b - v.q.y2), v.q.x2, v.q.y2));
+  if (v.elliptic != 0u) {
+    AeCorners q = ae_clip_corners(v.rec);
+    return !(px > v.o.r - q.x1 && py < v.o.t + q.y1 && !ae_in_ellipse(px - (v.o.r - q.x1), py - (v.o.t + q.y1), q.x1, q.y1)) &&
+           !(px > v.o.r - q.x2 && py > v.o.b - q.y2 && !ae_in_ellipse(px - (v.o.r - q.x2), py - (v.o.b - q.y2), q.x2, q.y2));
+  }
   if (v.r == 0.0f) return true;
   float dx = px - clamp(px, v.o.l + v.r, v.o.r - v.r), dy = py - clamp(py, v.o.t + v.r, v.o.b - v.r);
   return dx <= 0.0f || dx * dx + dy * dy <= v.r * v.r;
+}
+
+// Columnas aproximadas donde empiezan y acaban las mitades de la curva en la
+// fila py (para ae_guess; la prueba exacta corrige).
+AE_INLINE float ae_curve_left_x(AeCurve v, float py) {
+  if (v.elliptic != 0u) return max(v.o.l, ae_corners_left(v.o, ae_clip_corners(v.rec), py));
+  if (v.r == 0.0f) return v.o.l;
+  float dy = py - clamp(py, v.o.t + v.r, v.o.b - v.r);
+  return max(v.o.l, v.o.l + v.r - sqrt(max(0.0f, v.r * v.r - dy * dy)));
+}
+AE_INLINE float ae_curve_right_x(AeCurve v, float py) {
+  if (v.elliptic != 0u) return min(v.o.r, ae_corners_right(v.o, ae_clip_corners(v.rec), py));
+  if (v.r == 0.0f) return v.o.r;
+  float dy = py - clamp(py, v.o.t + v.r, v.o.b - v.r);
+  return min(v.o.r, v.o.r - v.r + sqrt(max(0.0f, v.r * v.r - dy * dy)));
 }
 #endif
 
@@ -476,52 +522,67 @@ AE_INLINE AeColor ae_ramp_sum(AeGradient g, uint i, float n, float tfirst, float
   return c;
 }
 
+// Mitades izquierda y derecha de la prueba de una muestra del degradado: la
+// figura y cada curva del recorte (cargadas cuando hacen falta; la caché de
+// texturas sirve las repeticiones).
+AE_INLINE bool ae_rows_left(AeGradient g, float px, float py) {
+  if (g.rounded != 0u && !ae_corners_keep_left(g.original, g.corners, px, py)) return false;
+#if AE_CLIP_MODE != 0
+  AE_LOOP for (uint k = 0u; k < g.clip.count; ++k)
+    if (!ae_curve_left(ae_load_curve(g.clip, k), px, py)) return false;
+#endif
+  return true;
+}
+AE_INLINE bool ae_rows_right(AeGradient g, float px, float py) {
+  if (g.rounded != 0u && !ae_corners_keep_right(g.original, g.corners, px, py)) return false;
+#if AE_CLIP_MODE != 0
+  AE_LOOP for (uint k = 0u; k < g.clip.count; ++k)
+    if (!ae_curve_right(ae_load_curve(g.clip, k), px, py)) return false;
+#endif
+  return true;
+}
+
 AE_INLINE AeColor ae_gradient_rows(AeGradient g, AeRect b) {
   AeColor sum;
   sum.b = 0.0f; sum.g = 0.0f; sum.r = 0.0f; sum.a = 0.0f;
   float w = b.r - b.l, h = b.b - b.t;
-#if AE_CLIP_MODE != 0
-  AeCurve cv[AE_ROW_CURVES];
-  uint nc = g.clip.count;
-  AE_UNROLL for (uint k = 0u; k < AE_ROW_CURVES; ++k)
-    if (k < nc) cv[k] = ae_load_curve(g.clip, k);
-#endif
   AE_LOOP for (uint sy = 0u; sy < 16u; ++sy) {
     float py = ae_sample_at(b.t, h, sy);
+    // Columnas aproximadas de los arcos más restrictivos de la fila, y si la
+    // fila tiene algo dentro de cada curva.
+    float xl = g.rounded != 0u ? ae_corners_left(g.original, g.corners, py) : -3.0e38f;
+    float xr = g.rounded != 0u ? ae_corners_right(g.original, g.corners, py) : 3.0e38f;
     bool row = true;
 #if AE_CLIP_MODE != 0
-    AE_UNROLL for (uint k = 0u; k < AE_ROW_CURVES; ++k)
-      if (k < nc && !ae_curve_row(cv[k], py)) row = false;
+    AE_LOOP for (uint k = 0u; k < g.clip.count; ++k) {
+      AeCurve v = ae_load_curve(g.clip, k);
+      if (!ae_curve_row(v, py)) row = false;
+      xl = max(xl, ae_curve_left_x(v, py));
+      xr = min(xr, ae_curve_right_x(v, py));
+    }
 #endif
     if (!row) continue;
-    // a: primera muestra que pasa todas las mitades izquierdas.
-    uint lo = 0u, hi = 16u;
-    AE_LOOP for (uint i = 0u; i < 5u && lo < hi; ++i) {
-      uint mid = (lo + hi) / 2u;
-      float px = ae_sample_at(b.l, w, mid);
-      bool left = g.rounded == 0u || (!ae_corner_cut(g.original, g.corners, 0u, px, py) && !ae_corner_cut(g.original, g.corners, 3u, px, py));
-#if AE_CLIP_MODE != 0
-      AE_UNROLL for (uint k = 0u; k < AE_ROW_CURVES; ++k)
-        if (k < nc && !ae_curve_left(cv[k], px, py)) left = false;
-#endif
-      if (left) hi = mid;
-      else lo = mid + 1u;
+    // a: primera muestra que pasa todas las mitades izquierdas; e: primera
+    // desde a que falla alguna derecha. Se parte de las columnas aproximadas
+    // y se corrige con las pruebas exactas, que son monótonas.
+    uint a = ae_guess(b.l, w, xl);
+    AE_LOOP while (a > 0u) {
+      if (!ae_rows_left(g, ae_sample_at(b.l, w, a - 1u), py)) break;
+      a = a - 1u;
     }
-    uint a = lo;
-    // e: primera muestra desde a que falla alguna mitad derecha.
-    hi = 16u;
-    AE_LOOP for (uint j = 0u; j < 5u && lo < hi; ++j) {
-      uint mid = (lo + hi) / 2u;
-      float px = ae_sample_at(b.l, w, mid);
-      bool right = g.rounded == 0u || (!ae_corner_cut(g.original, g.corners, 1u, px, py) && !ae_corner_cut(g.original, g.corners, 2u, px, py));
-#if AE_CLIP_MODE != 0
-      AE_UNROLL for (uint k = 0u; k < AE_ROW_CURVES; ++k)
-        if (k < nc && !ae_curve_right(cv[k], px, py)) right = false;
-#endif
-      if (right) lo = mid + 1u;
-      else hi = mid;
+    AE_LOOP while (a < 16u) {
+      if (ae_rows_left(g, ae_sample_at(b.l, w, a), py)) break;
+      a = a + 1u;
     }
-    uint e = lo;
+    uint e = max(a, ae_guess(b.l, w, xr));
+    AE_LOOP while (e > a) {
+      if (ae_rows_right(g, ae_sample_at(b.l, w, e - 1u), py)) break;
+      e = e - 1u;
+    }
+    AE_LOOP while (e < 16u) {
+      if (!ae_rows_right(g, ae_sample_at(b.l, w, e), py)) break;
+      e = e + 1u;
+    }
     // Tramos de paradas a lo largo de [a, e): el índice es monótono en s.
     uint s0 = a;
     AE_LOOP while (s0 < e) {
@@ -557,34 +618,7 @@ AE_INLINE AePixel ae_gradient_shade(AeGradient g, float x, float y) {
   } else {
     sum.b = 0.0f; sum.g = 0.0f; sum.r = 0.0f; sum.a = 0.0f;
     float w = b.r - b.l, h = b.b - b.t;
-#if AE_CLIP_MODE != 0
-    AE_BRANCH if (g.clip.count <= AE_ROW_CURVES) {
-      sum = ae_gradient_rows(g, b);
-    } else {
-#else
-    {
-      sum = ae_gradient_rows(g, b);
-    }
-    if (false) {
-#endif
-    // Más curvas de recorte de las que caben en registros: muestra a muestra.
-    // La primera búsqueda empieza por el tramo de la esquina del píxel.
-    uint hint = ae_gradient_index(g, ae_gradient_t(g, b.l, b.t), 0u);
-    AE_LOOP for (uint sy = 0u; sy < 16u; ++sy) {
-      float py = b.t + (float(sy) + 0.5f) * h / 16.0f;
-      AE_LOOP for (uint sx = 0u; sx < 16u; ++sx) {
-        float px = b.l + (float(sx) + 0.5f) * w / 16.0f;
-        if (!ae_in_gradient_shape(g, px, py)) continue;
-#if AE_CLIP_MODE != 0
-        if (g.clip.count > 0u && !ae_clip_contains(g.clip, px, py)) continue;
-#endif
-        float t = ae_gradient_t(g, px, py);
-        hint = ae_gradient_index(g, t, hint);
-        AeColor c = ae_gradient_color(g, t, hint);
-        sum.b += c.b; sum.g += c.g; sum.r += c.r; sum.a += c.a;
-      }
-    }
-    }
+    sum = ae_gradient_rows(g, b);
     float scale = w * h / 256.0f;
     sum.b *= scale; sum.g *= scale; sum.r *= scale; sum.a *= scale;
   }

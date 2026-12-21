@@ -262,7 +262,11 @@ class D3D11Device final : public Device {
     return status == DeviceStatus::ok ? std::move(t) : nullptr;
   }
 
-  void set_gpu_timing(bool enabled) override { timing_on_ = enabled; }
+  void set_gpu_timing(GpuTimingMode mode) override {
+    timing_on_ = mode != GpuTimingMode::off;
+    timing_detail_ = mode == GpuTimingMode::per_batch;
+  }
+  void set_skip_kinds(std::uint32_t mask) override { skip_kinds_ = mask; }
 
   bool latest_gpu_timing(GpuTiming& out) override {
     collect_timing();
@@ -289,7 +293,7 @@ class D3D11Device final : public Device {
     TimingSlot* timing = begin_timing();
     const float clear[4] = {0, 0, 0, 0};
     ctx->ClearRenderTargetView(rtv, clear);
-    stamp(timing, gpu_timing_kinds - 1);
+    if (timing_detail_) stamp(timing, gpu_timing_kinds - 1);
     D3D11_VIEWPORT viewport{0, 0, float(list.width), float(list.height), 0, 1};
     ctx->RSSetViewports(1, &viewport);
     ctx->RSSetState(rasterizer_.get());
@@ -317,17 +321,7 @@ class D3D11Device final : public Device {
         // con radios, border_arc_ps, glifos (T6.5) con glyph_ps, degradados (T6.6) con gradient_ps y sombras (T6.7) con shadow_ps. Las figuras
         // dentro de un recorte con radios (T6.9) usan la variante _clip de cada
         // uno; las demás no pagan el recorte.
-        const auto variant = [&](std::uint32_t i) {
-          const auto& sh = list.shapes[i];
-          const auto& f = sh.flags;
-          const int kind = f[2] == std::uint32_t(ShapeKind::shadow)     ? 5
-                           : f[2] == std::uint32_t(ShapeKind::gradient) ? 4
-                           : f[2] == std::uint32_t(ShapeKind::glyph)  ? 3
-                           : f[2] != std::uint32_t(ShapeKind::border) ? 0
-                           : f[1] != 0u                               ? 2
-                                                                      : 1;
-          return kind + (sh.clip[0] != no_clip ? 6 : 0);
-        };
+        const auto variant = [&](std::uint32_t i) { return shader_variant(list.shapes[i]); };
         ID3D11PixelShader* const pixel[12] = {shape_ps_.get(),      border_ps_.get(),        border_arc_ps_.get(),  glyph_ps_.get(),
                                               gradient_ps_.get(),   shadow_ps_.get(),        shape_clip_ps_.get(),  border_clip_ps_.get(),
                                               border_arc_clip_ps_.get(), glyph_clip_ps_.get(), gradient_clip_ps_.get(), shadow_clip_ps_.get()};
@@ -337,13 +331,17 @@ class D3D11Device final : public Device {
           const int v = variant(k);
           std::uint32_t j = k + 1;
           while (j < end && variant(j) == v) ++j;
+          if ((skip_kinds_ >> v) & 1u) {  // diagnóstico: este tipo no se pinta
+            k = j;
+            continue;
+          }
           ID3D11PixelShader* ps = pixel[v];
           if (ps != bound_ps) {
             ctx->PSSetShader(ps, nullptr, 0);
             bound_ps = ps;
           }
           ctx->DrawInstanced(4, j - k, 0, k);
-          stamp(timing, v);
+          if (timing_detail_) stamp(timing, v);
           k = j;
         }
       } else if (c.kind == CommandKind::begin_layer) {
@@ -368,7 +366,7 @@ class D3D11Device final : public Device {
         ID3D11ShaderResourceView* none = nullptr;
         ctx->PSSetShaderResources(0, 1, &none);
         shapes_bound = false;
-        stamp(timing, gpu_timing_kinds - 1);
+        if (timing_detail_) stamp(timing, gpu_timing_kinds - 1);
       }
     }
     end_timing(timing);
@@ -630,7 +628,8 @@ class D3D11Device final : public Device {
     bool pending{};
   };
   static constexpr std::size_t timing_ring = 6, timing_max_stamps = 1024;
-  bool timing_on_{};
+  bool timing_on_{}, timing_detail_{};
+  std::uint32_t skip_kinds_{};
   TimingSlot timing_slots_[timing_ring];
   std::uint64_t timing_frame_{};
   GpuTiming last_timing_{};

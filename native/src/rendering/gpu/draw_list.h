@@ -78,6 +78,21 @@ inline constexpr std::size_t clip_curve_texels = 4;
 //  float, como lo interpola la CPU.
 enum class ShapeKind : std::uint32_t { shape = 0, border = 1, glyph = 2, gradient = 3, shadow = 4 };
 
+
+// Pixel shader de una figura: 0 relleno o trazo, 1 borde, 2 borde con arco
+// (discontinuo o punteado con radios), 3 glifo, 4 degradado, 5 sombra; más 6
+// si va dentro de un recorte con radio. El dispositivo agrupa por este índice.
+inline int shader_variant(const ShapeInstance& s) noexcept {
+  const auto& f = s.flags;
+  const int kind = f[2] == std::uint32_t(ShapeKind::shadow)     ? 5
+                   : f[2] == std::uint32_t(ShapeKind::gradient) ? 4
+                   : f[2] == std::uint32_t(ShapeKind::glyph)    ? 3
+                   : f[2] != std::uint32_t(ShapeKind::border)   ? 0
+                   : f[1] != 0u                                 ? 2
+                                                                : 1;
+  return kind + (s.clip[0] != no_clip ? 6 : 0);
+}
+
 static_assert(sizeof(ShapeInstance) == 192, "ShapeInstance debe coincidir con Shape de shape.hlsl");
 
 enum class CommandKind : std::uint8_t {

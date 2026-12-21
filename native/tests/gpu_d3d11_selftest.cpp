@@ -359,7 +359,7 @@ int main(int argc, char** argv) {
       const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
       std::printf("20000 figuras a 1024x768: %.2f ms por cuadro (media de 20, %zu llamadas de dibujo)\n", ms / 20, list.draw_calls());
       // El mismo cuadro con consultas de tiempo de la GPU, por tipo de shader.
-      device->set_gpu_timing(true);
+      device->set_gpu_timing(g::GpuTimingMode::per_batch);
       for (int i = 0; i < 8; ++i) device->render(list, *t);
       t->read_pixels(painted);  // espera a que la GPU termine
       g::GpuTiming gt;
@@ -375,7 +375,7 @@ int main(int argc, char** argv) {
       } else {
         std::printf("20000 figuras, tiempo de gpu: sin medida\n");
       }
-      device->set_gpu_timing(false);
+      device->set_gpu_timing(g::GpuTimingMode::off);
     }
     if (options.debug_layer) require(drain(*device).empty(), "la capa de depuracion no avisa con 20000 figuras");
   }

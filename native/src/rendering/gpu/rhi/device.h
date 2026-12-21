@@ -83,6 +83,12 @@ inline const char* gpu_timing_kind_name(int k) noexcept {
   return k >= 0 && k < gpu_timing_kinds ? names[k] : "?";
 }
 
+// off: sin consultas. frame: una marca al principio y otra al final del
+// cuadro (lo que menos perturba). per_batch: además una marca tras cada tanda,
+// para el reparto por tipo; las marcas pueden vaciar el cauce entre tandas y
+// cargar a las tandas pequeñas su propio coste.
+enum class GpuTimingMode : std::uint8_t { off, frame, per_batch };
+
 class Device {
  public:
   virtual ~Device() = default;
@@ -98,7 +104,11 @@ class Device {
   // Medida de GPU (desactivada por defecto). Con ella activa, cada render()
   // deja consultas de tiempo que se leen sin esperar unos cuadros después;
   // latest_gpu_timing da la última medida completa, si hay alguna.
-  virtual void set_gpu_timing(bool enabled) { (void)enabled; }
+  virtual void set_gpu_timing(GpuTimingMode mode) { (void)mode; }
+  // Diagnóstico: las figuras de los tipos de pixel shader marcados en la
+  // máscara (bit = índice de gpu_timing_kind_name) no se pintan. Sirve para
+  // medir lo que cuesta cada tipo quitándolo del cuadro.
+  virtual void set_skip_kinds(std::uint32_t mask) { (void)mask; }
   virtual bool latest_gpu_timing(GpuTiming& out) {
     (void)out;
     return false;
