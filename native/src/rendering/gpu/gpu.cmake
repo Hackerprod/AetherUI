@@ -10,8 +10,8 @@
 #    gpu_d3d11_demo y la herramienta hlslc, que regenera los shaders con el
 #    compilador de Windows (objetivo aether_gpu_regenerate_shaders).
 #
-# El núcleo (aether_core) no enlaza nada de esto todavía: la selección de
-# backend es T1.7.
+# Con AETHER_GPU_D3D11, el núcleo (aether_core) enlaza aether_gpu_d3d11 para
+# la superficie con GPU (T6.16, src/abi/aether_gpu_surface.cpp).
 
 set(AETHER_GPU_DIR "${CMAKE_CURRENT_LIST_DIR}")
 set(AETHER_GPU_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../..")
@@ -80,9 +80,15 @@ if(AETHER_GPU_D3D11)
     aether_gpu_target_defaults(gpu_d3d11_demo)
     target_link_libraries(gpu_d3d11_demo PRIVATE aether_gpu_d3d11 user32 gdi32)
 
+    # T6.16: la superficie con GPU por la ABI pública, en una ventana real.
+    add_executable(gpu_surface_check "${AETHER_GPU_ROOT}/tests/gpu_surface_check.cpp")
+    aether_gpu_target_defaults(gpu_surface_check)
+    target_link_libraries(gpu_surface_check PRIVATE aether_core user32 gdi32)
+
     if(MINGW)
-        # Ejecutables sueltos, sin DLL de MinGW al lado.
-        foreach(t gpu_d3d11_selftest gpu_d3d11_demo)
+        # Ejecutables sueltos, sin DLL de MinGW al lado (gpu_surface_check
+        # necesita además el núcleo, aether_core, junto a él).
+        foreach(t gpu_d3d11_selftest gpu_d3d11_demo gpu_surface_check)
             target_link_options(${t} PRIVATE -static)
         endforeach()
     endif()

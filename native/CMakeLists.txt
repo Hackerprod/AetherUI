@@ -22,6 +22,7 @@ add_library(aether_core SHARED
     src/rendering/html_ltr/b0_source_session.cpp
     src/rendering/html_ltr/b2_session_provenance.cpp
     src/abi/aether_surface.cpp
+    src/abi/aether_gpu_surface.cpp
     src/abi/aether_interaction.cpp
     src/rendering/html_ltr/interaction_state.cpp
     src/rendering/html_ltr/interaction_native.cpp
@@ -150,6 +151,12 @@ endif()
 # pruebas que no necesitan GPU se compilan siempre con las demás.
 option(AETHER_GPU_D3D11 "Build the own renderer's Direct3D 11 backend, self-test and demo (Windows)" OFF)
 include(src/rendering/gpu/gpu.cmake)
+# T6.16: la superficie con GPU (aether_gpu_surface_*) usa el backend cuando
+# está; sin él, aether_gpu_surface_create devuelve AETHER_ERROR_UNSUPPORTED.
+if(AETHER_GPU_D3D11)
+    target_link_libraries(aether_core PRIVATE aether_gpu_d3d11)
+    target_compile_definitions(aether_core PRIVATE AETHER_HAS_GPU_D3D11=1)
+endif()
 if(AETHER_EFFECT_CAPTURE)
     target_compile_definitions(aether_core PRIVATE AETHER_EFFECT_CAPTURE=1)
 endif()
@@ -792,6 +799,21 @@ if(AETHERUI_BUILD_TESTS)
     target_compile_features(aether_ramp_cursor_test PRIVATE cxx_std_20)
     set_target_properties(aether_ramp_cursor_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.ramp-cursor COMMAND aether_ramp_cursor_test)
+    # T4.2, vigesimo primer paso: rounded_area, corners_area y joint_area con
+    # terminos por subcolumna y subfila dan lo mismo que muestra a muestra.
+    add_executable(aether_grid_coverage_test tests/test_grid_coverage.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_grid_coverage_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_definitions(aether_grid_coverage_test PRIVATE AETHER_GRID_COVERAGE_COUNT)
+    target_compile_features(aether_grid_coverage_test PRIVATE cxx_std_20)
+    set_target_properties(aether_grid_coverage_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.grid-coverage COMMAND aether_grid_coverage_test)
 
     # T4.7, segundo paso: sombras rectangulares bajo recortes redondeados
     # (uniformes, por esquina, elipticos y anidados): cobertura igual a la
@@ -1359,6 +1381,20 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_general_affine_test PRIVATE Threads::Threads)
     add_test(NAME aether.native-surface-affine COMMAND aether_general_affine_test
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf)
+    # Render propio, T6.16: el recorrido de la superficie con GPU (cuadro
+    # preparado -> resuelto -> lista de dibujo) sobre paginas reales, con la
+    # emulacion del shader, contra la CPU.
+    add_executable(aether_gpu_general_test tests/test_gpu_general.cpp
+        src/rendering/gpu/encoder.cpp
+        src/rendering/gpu/emulator.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_gpu_general_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_gpu_general_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_gpu_general_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_gpu_general_test PRIVATE Threads::Threads)
+    add_test(NAME aether.gpu-general COMMAND aether_gpu_general_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf)
     # Render propio, T4.6: imagenes de fondo e <img> en la ruta general con un
     # registro de imagenes (todas las combinaciones de size, position y repeat).
     add_executable(aether_general_background_image_test tests/test_general_background_image.cpp
@@ -3144,7 +3180,7 @@ foreach(surface_core_test IN ITEMS aether_stylesheet_source_order_runtime_test
         target_link_libraries(${surface_core_test} PRIVATE Threads::Threads)
     endif()
 endforeach()
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     add_executable(aether_native_surface_test tests/test_native_surface.c)
     set_target_properties(aether_native_surface_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
     target_link_libraries(aether_native_surface_test PRIVATE AetherUI::Core Threads::Threads)
@@ -3264,9 +3300,12 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
     # desde T2.1, reutilizacion de los pixeles de un cuadro reemplazado.
     add_executable(aether_native_frame_test tests/test_native_frame.cpp src/rendering/native_frame.cpp)
     target_include_directories(aether_native_frame_test PRIVATE src)
+    # La prueba usa assert() y exige NDEBUG sin definir (#error), tambien en
+    # MSVC: -UNDEBUG va fuera de la guarda (cl lo acepta como /U).
     if(NOT MSVC)
-        target_compile_options(aether_native_frame_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+        target_compile_options(aether_native_frame_test PRIVATE -Wall -Wextra -pedantic)
     endif()
+    target_compile_options(aether_native_frame_test PRIVATE -UNDEBUG)
     find_package(Threads REQUIRED)
     target_link_libraries(aether_native_frame_test PRIVATE Threads::Threads)
     add_test(NAME aether.native-frame COMMAND aether_native_frame_test)
@@ -3303,7 +3342,7 @@ foreach(surface_test_target IN LISTS surface_test_targets)
     endif()
 endforeach()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     add_executable(aether_native_html_ltr_test tests/test_native_html_ltr.c)
     set_target_properties(aether_native_html_ltr_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
     target_link_libraries(aether_native_html_ltr_test PRIVATE AetherUI::Core Threads::Threads)
@@ -3314,7 +3353,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_BINARY_DIR}/native-html-ltr")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     # Ciclo 03 (o2 del ciclo 02): test_native_html_static_controls.c existía
     # pero no estaba registrado en ningún CMakeLists; se registra aquí.
     add_executable(aether_native_html_static_controls_test tests/test_native_html_static_controls.c)
@@ -3327,7 +3366,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_BINARY_DIR}/native-html-ltr-static-controls")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     add_executable(aether_native_surface_background_image_test tests/test_native_surface_background_image.c)
     set_target_properties(aether_native_surface_background_image_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
     target_include_directories(aether_native_surface_background_image_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
@@ -3339,7 +3378,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_BINARY_DIR}/native-surface-background-image")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     # Ciclo 03 (§3.3): gradientes por la API pública de superficie (G1–G8 + G-B0).
     add_executable(aether_native_surface_gradient_test tests/test_native_surface_gradient.c)
     set_target_properties(aether_native_surface_gradient_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
@@ -3352,7 +3391,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_BINARY_DIR}/native-surface-gradient")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     # Ciclo 04 (§3.6): box-shadow por la API pública de superficie (G1–G8 + G-B0).
     add_executable(aether_native_surface_box_shadow_test tests/test_native_surface_box_shadow.c)
     set_target_properties(aether_native_surface_box_shadow_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
@@ -3365,7 +3404,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_BINARY_DIR}/native-surface-box-shadow")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     # Ciclo 05 (§3.5): translate por la API pública de superficie (G1–G8 + G-B0).
     add_executable(aether_native_surface_translate_test tests/test_native_surface_translate.c)
     set_target_properties(aether_native_surface_translate_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
@@ -3378,7 +3417,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_BINARY_DIR}/native-surface-translate")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     # Ciclo 13 (§3.1): text-shadow (blur == 0) por la API pública de
     # superficie (S-TS1–S-TS26, +39 checks).
     add_executable(aether_native_surface_text_shadow_test tests/test_native_surface_text_shadow.c)
@@ -3445,7 +3484,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_BINARY_DIR}/native-surface-scale-frac")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     # Ciclo 07 (§3.5): opacity por la API pública de superficie (O1–O8b, G7, G8, G-B0).
     add_executable(aether_native_surface_opacity_test tests/test_native_surface_opacity.c)
     set_target_properties(aether_native_surface_opacity_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
@@ -3458,7 +3497,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_BINARY_DIR}/native-surface-opacity")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     add_executable(aether_example_render_page ${CMAKE_CURRENT_SOURCE_DIR}/../examples/cpp/render-page/main.c)
     set_target_properties(aether_example_render_page PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
     target_link_libraries(aether_example_render_page PRIVATE AetherUI::Core)
@@ -3469,7 +3508,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_BINARY_DIR}/example-render-page")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     add_executable(aether_native_interaction_test tests/test_native_interaction.c)
     set_target_properties(aether_native_interaction_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
     target_link_libraries(aether_native_interaction_test PRIVATE AetherUI::Core Threads::Threads)
@@ -3481,7 +3520,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_BINARY_DIR}/native-interaction")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     add_executable(aether_native_interaction_geometry_test tests/test_native_interaction_geometry.c)
     set_target_properties(aether_native_interaction_geometry_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
     target_link_libraries(aether_native_interaction_geometry_test PRIVATE AetherUI::Core Threads::Threads)
@@ -3491,14 +3530,14 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     add_test(NAME aether.native-interaction-fractional COMMAND aether_native_interaction_geometry_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf"
         --fractional)
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     add_executable(aether_b0_source_test tests/test_b0_source.c)
     set_target_properties(aether_b0_source_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
     target_link_libraries(aether_b0_source_test PRIVATE AetherUI::Core Threads::Threads)
@@ -3511,7 +3550,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_BINARY_DIR}/b0-source.bgra")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     # Ciclo 01 (§3.5): ABI v2 con imágenes. Incluye background_image_fixtures.h
     # (mismo directorio); estilo require() sin assert() para que -DNDEBUG no
     # vacíe las comprobaciones (ver test_b0_source_v2.c).
@@ -3525,7 +3564,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     add_executable(aether_b0_dom_stylesheet_test tests/test_b0_dom_stylesheet.cpp
         $<TARGET_OBJECTS:aether_rule_index_test_core>)
     target_include_directories(aether_b0_dom_stylesheet_test PRIVATE include src src/rendering/preparation/include)
@@ -3541,7 +3580,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     add_executable(aether_b1_semantic_page_test tests/test_b1_semantic_page.cpp)
     target_link_libraries(aether_b1_semantic_page_test PRIVATE AetherUI::Core Threads::Threads)
     target_compile_options(aether_b1_semantic_page_test PRIVATE -Wall -Wextra -Werror -pedantic)
@@ -3554,7 +3593,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     foreach(test b2_inline_wrap b2_inline_failures)
         add_executable(aether_${test}_test tests/test_${test}.cpp)
         target_link_libraries(aether_${test}_test PRIVATE AetherUI::Core Threads::Threads)
@@ -3574,7 +3613,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
     add_test(NAME aether.b2-parsed-dom COMMAND aether_b2_parsed_dom_test)
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     # Private corruption build: never add these hooks to aether_core or its ABI.
     get_target_property(b2_semantics_sources aether_core SOURCES)
     add_library(aether_b2_semantics_core OBJECT ${b2_semantics_sources})
@@ -3615,7 +3654,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     add_executable(aether_source_rounded_boxes_test tests/test_source_rounded_boxes.cpp)
     target_link_libraries(aether_source_rounded_boxes_test PRIVATE AetherUI::Core)
     target_compile_options(aether_source_rounded_boxes_test PRIVATE -Wall -Wextra -Werror -pedantic)
@@ -3624,7 +3663,7 @@ if(AETHERUI_BUILD_TESTS AND UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf")
 endif()
 
-if(AETHERUI_BUILD_TESTS AND UNIX)
+if(AETHERUI_BUILD_TESTS)
     add_executable(aether_source_rounded_policy_test tests/test_source_rounded_policy.cpp
         src/style_runtime/style_runtime_core.cpp
         $<TARGET_OBJECTS:aether_rule_index_test_core>)
@@ -3698,6 +3737,26 @@ if(AETHERUI_BUILD_TESTS)
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/frozen_runtime_metadata_negative.cpp)
             set_tests_properties(aether.frozen-runtime-metadata-negative-${p0_12_neg} PROPERTIES
                 PASS_REGULAR_EXPRESSION "frozen_runtime_metadata_negative.cpp:[0-9]+:[0-9]+: error: ")
+        endif()
+    endforeach()
+endif()
+
+# MSVC: varias pruebas ponen opciones de GCC/Clang por objetivo sin if(NOT MSVC)
+# (-Wall -Wextra -pedantic -ffp-contract=off ...). cl rechaza /Wextra (D8021) y el
+# objetivo no compila. Aqui se quitan esas opciones en MSVC; -UNDEBUG se conserva
+# (cl lo acepta). /fp:precise de MSVC no contrae a FMA, equivalente a -ffp-contract=off.
+if(MSVC)
+    get_property(_aether_msvc_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_aether_t IN LISTS _aether_msvc_targets)
+        get_target_property(_aether_type ${_aether_t} TYPE)
+        if(_aether_type STREQUAL "INTERFACE_LIBRARY" OR _aether_type STREQUAL "UTILITY")
+            continue()
+        endif()
+        get_target_property(_aether_opts ${_aether_t} COMPILE_OPTIONS)
+        if(_aether_opts)
+            list(REMOVE_ITEM _aether_opts -Wall -Wextra -pedantic -Werror -ffp-contract=off
+                -fno-lto -ffunction-sections -fdata-sections -g -fno-omit-frame-pointer -fno-pie)
+            set_property(TARGET ${_aether_t} PROPERTY COMPILE_OPTIONS "${_aether_opts}")
         endif()
     endforeach()
 endif()

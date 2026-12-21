@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <pthread.h>
+#include "test_thread.h"
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x); exit(1); } } while(0)
 #define OK(x) CHECK((x)==AETHER_OK)
 typedef struct { aether_doc_t doc; aether_style_runtime_t runtime; aether_style_map_t styles; aether_layout_engine_t engine; aether_layout_result_t layout; aether_display_list_builder_t builder; aether_display_list_t list; } Scene;
@@ -54,7 +54,7 @@ int main(int argc,char** argv) {
     CHECK(aether_surface_resize(s,-1,2)==AETHER_ERROR_INVALID_ARGUMENT);unchanged(s,saved,old);CHECK(aether_surface_resize(s,8193,1)==AETHER_ERROR_INVALID_ARGUMENT);unchanged(s,saved,old);CHECK(aether_surface_resize(s,8192,2049)==AETHER_ERROR_INVALID_ARGUMENT);unchanged(s,saved,old);OK(aether_surface_render(s,a.list));metadata(query(s),20,12,5);old=info();OK(aether_surface_copy_frame(s,&old,saved,sizeof(saved)));
     OK(aether_surface_resize(s,20,12));unchanged(s,saved,old);metadata(query(s),20,12,5);OK(aether_surface_render(s,a.list));metadata(query(s),20,12,6);
     old=info();OK(aether_surface_copy_frame(s,&old,saved,sizeof(saved)));CHECK(aether_surface_render(s,NULL)==AETHER_ERROR_NULL_ARG);unchanged(s,saved,old);
-    {pthread_t t;ThreadArgs args={s,a.list};CHECK(pthread_create(&t,NULL,wrong_thread,&args)==0);CHECK(pthread_join(t,NULL)==0);unchanged(s,saved,old);}
+    {ThreadArgs args={s,a.list};CHECK(aether_test_run_in_thread(wrong_thread,&args)==0);unchanged(s,saved,old);}
     {Scene text=scene("<body>hello</body>","body{margin:0}",20,12);CHECK(aether_surface_render(s,text.list)==AETHER_ERROR_UNSUPPORTED);unchanged(s,saved,old);release(&text);}
     {Scene image=scene("<body><div></div></body>","body{margin:0}div{width:8px;height:8px;background-image:url(asset://test);background-size:8px 8px}",20,12);CHECK(aether_surface_render(s,image.list)==AETHER_ERROR_UNSUPPORTED);unchanged(s,saved,old);release(&image);}
     /* Actual main budget: clear + three 8192*2048 solid fills > 50M visits. */

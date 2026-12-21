@@ -63,6 +63,30 @@ AETHER_API aether_status_t aether_text_host_add_font_ex(aether_text_host_t host,
  * medir y al pintar. Apagado por defecto, para que medir y pintar den lo mismo
  * que antes de 0.51. Vacia las lineas ya colocadas. */
 AETHER_API aether_status_t aether_text_host_set_kerning(aether_text_host_t host, aether_bool_t enabled);
+/* ABI 0.53 (render propio, T7.1-T7.3). Activa o apaga el modelado OpenType
+ * propio al medir y al pintar: sustituciones GSUB (ligaduras, formas
+ * contextuales y de union del arabe y el siriaco, composicion de marcas),
+ * posicionamiento GPOS (pares y clases, marcas, cursivo) o la tabla kern, mas la
+ * bidireccionalidad de Unicode (UAX #9) dentro de cada linea. Escrituras con
+ * modelador propio: arabe, siriaco, hebreo, tailandes y lao; el resto usa el
+ * modelador comun. El kerning sigue a aether_text_host_set_kerning. Apagado por
+ * defecto, para que medir y pintar den lo mismo que antes de 0.53. Vacia las
+ * lineas ya colocadas. */
+AETHER_API aether_status_t aether_text_host_set_shaping(aether_text_host_t host, aether_bool_t enabled);
+/* ABI 0.53. Direccion base del parrafo con la que se ordena cada linea cuando
+ * el modelado esta activo (sin el no se reordena nada). El anfitrion recibe
+ * cada comando de texto por separado, y hoy el motor emite uno por palabra y
+ * coloca las palabras el mismo en orden logico: esto decide el orden visual
+ * dentro de un comando (una palabra con letras de las dos direcciones), no el
+ * de las palabras de la linea, ni su alineacion ni el corte. Por defecto
+ * AETHER_TEXT_DIRECTION_LTR. AETHER_TEXT_DIRECTION_AUTO toma la del primer
+ * caracter fuerte de cada linea (UAX #9, P2-P3), o izquierda a derecha si no
+ * hay. Otro valor: AETHER_ERROR_INVALID_ARGUMENT. Vacia las lineas ya
+ * colocadas. */
+#define AETHER_TEXT_DIRECTION_LTR  INT32_C(0)
+#define AETHER_TEXT_DIRECTION_RTL  INT32_C(1)
+#define AETHER_TEXT_DIRECTION_AUTO INT32_C(2)
+AETHER_API aether_status_t aether_text_host_set_base_direction(aether_text_host_t host, int32_t direction);
 /* ABI 0.51. Cadena de reserva del anfitrion: familias (o alias) que se prueban,
  * en este orden, para un caracter que no tiene ninguna familia de la lista CSS.
  * Sustituye la cadena anterior; count = 0 la vacia. Las familias que no esten

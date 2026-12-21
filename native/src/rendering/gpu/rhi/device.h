@@ -10,6 +10,7 @@
 
 #include "../draw_list.h"
 #include "../../resolved/backend_capabilities.h"
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -65,6 +66,30 @@ class SwapchainTarget : public Target {
   virtual const char* model() const noexcept = 0;
 };
 
+// Tiempo de GPU de un cuadro ya terminado, medido con consultas de tiempo del
+// propio API: total del cuadro y reparto por tipo de pixel shader (los doce de
+// DrawList en el orden de gpu_timing_kind_name, y la composición de capas y la
+// limpieza en "otros"). Solo para diagnóstico: medir no cambia lo pintado.
+inline constexpr int gpu_timing_kinds = 13;
+struct GpuTiming {
+  std::uint64_t frame{};  // número del cuadro (cuenta los render() con medida activa)
+  double total_ms{};
+  double kind_ms[gpu_timing_kinds]{};
+};
+inline const char* gpu_timing_kind_name(int k) noexcept {
+  static const char* const names[gpu_timing_kinds] = {"relleno",           "borde",            "borde con arco",        "glifo",
+                                                      "degradado",         "sombra",           "relleno recortado",     "borde recortado",
+                                                      "borde con arco recortado", "glifo recortado", "degradado recortado", "sombra recortada",
+                                                      "otros"};
+  return k >= 0 && k < gpu_timing_kinds ? names[k] : "?";
+}
+
+// off: sin consultas. frame: una marca al principio y otra al final del
+// cuadro (lo que menos perturba). per_batch: además una marca tras cada tanda,
+// para el reparto por tipo; las marcas pueden vaciar el cauce entre tandas y
+// cargar a las tandas pequeñas su propio coste.
+enum class GpuTimingMode : std::uint8_t { off, frame, per_batch };
+
 class Device {
  public:
   virtual ~Device() = default;
@@ -77,6 +102,25 @@ class Device {
   // Limpia el destino a transparente y pinta la lista. El tamaño de la lista
   // tiene que ser el del destino.
   virtual DeviceStatus render(const DrawList& list, Target& target) = 0;
+  // Copia en el destino una imagen BGRA8 premultiplicada de su mismo tamaño,
+  // de arriba abajo, con `stride` bytes por fila. Es para presentar un cuadro
+  // que pintó la CPU (T6.16), sin pasar por la lista.
+  virtual DeviceStatus upload_pixels(Target& target, const std::uint8_t* bgra, std::size_t stride) {
+    (void)target, (void)bgra, (void)stride;
+    return DeviceStatus::unsupported;
+  }
+  // Medida de GPU (desactivada por defecto). Con ella activa, cada render()
+  // deja consultas de tiempo que se leen sin esperar unos cuadros después;
+  // latest_gpu_timing da la última medida completa, si hay alguna.
+  virtual void set_gpu_timing(GpuTimingMode mode) { (void)mode; }
+  // Diagnóstico: las figuras de los tipos de pixel shader marcados en la
+  // máscara (bit = índice de gpu_timing_kind_name) no se pintan. Sirve para
+  // medir lo que cuesta cada tipo quitándolo del cuadro.
+  virtual void set_skip_kinds(std::uint32_t mask) { (void)mask; }
+  virtual bool latest_gpu_timing(GpuTiming& out) {
+    (void)out;
+    return false;
+  }
 };
 
 inline const char* status_name(DeviceStatus s) noexcept {

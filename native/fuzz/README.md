@@ -13,7 +13,7 @@ Cinco objetivos cubren todo lo que el render propio lee de un archivo TrueType:
 
 Cada objetivo deja pasar solo `std::bad_alloc`. Un fallo es una lectura fuera de
 límites (ASan), un comportamiento indefinido (UBSan), una excepción que escapa o
-una invariante rota (`__builtin_trap`).
+una invariante rota (`AETHER_FUZZ_TRAP`, que es `__builtin_trap` en GCC y Clang y `std::abort` en MSVC).
 
 ## Ejecución corta (bateria, cualquier compilador)
 

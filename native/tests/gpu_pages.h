@@ -1,0 +1,131 @@
+// Páginas de aplicación para las pruebas de la superficie con GPU (T6.16):
+// documento, estilos, layout y lista pública con el host de texto propio,
+// solo con la ABI pública. Las usan aether.gpu-general (Linux, emulación) y
+// gpu_surface_check (Windows, dispositivo real).
+#ifndef AETHER_TESTS_GPU_PAGES_H
+#define AETHER_TESTS_GPU_PAGES_H
+#include <aether/aether.h>
+#include <aether/aether_contextual_layout.h>
+#include <aether/aether_text_host.h>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+
+#define GPU_PAGES_OK(x) do { if ((x) != AETHER_OK) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); std::exit(1); } } while (0)
+
+namespace gpu_pages {
+
+struct Scene {
+  aether_doc_t doc{};
+  aether_style_runtime_t runtime{};
+  aether_style_map_t styles{};
+  aether_layout_engine_t engine{};
+  aether_layout_result_t layout{};
+  aether_display_list_builder_t builder{};
+  aether_display_list_t list{};
+  ~Scene() {
+    aether_display_list_destroy(list);
+    aether_display_list_builder_destroy(builder);
+    aether_layout_result_destroy(layout);
+    aether_layout_destroy(engine);
+    aether_style_map_destroy(styles);
+    aether_style_runtime_destroy(runtime);
+    aether_doc_destroy(doc);
+  }
+};
+
+// El mismo recorrido que cualquier anfitrión: el motor mide con el host de
+// texto y la ruta general pinta con él.
+inline void build(Scene& s, aether_text_host_t host, const char* html, const char* css, int w, int h) {
+  GPU_PAGES_OK(aether_doc_create(&s.doc));
+  GPU_PAGES_OK(aether_doc_parse_html(s.doc, html));
+  aether_style_runtime_options_t options{};
+  aether_style_environment_t env{float(w), float(h), 1, 16, 0, 0, 0};
+  int64_t sheet = 0;
+  aether_style_update_t* updates = nullptr;
+  GPU_PAGES_OK(aether_style_runtime_create(&options, &env, nullptr, nullptr, &s.runtime));
+  GPU_PAGES_OK(aether_style_runtime_add_stylesheet(s.runtime, "*{margin:0;padding:0;border:0;}html,body,div,p,span{display:block;}", 0, "reset", &sheet, nullptr));
+  GPU_PAGES_OK(aether_style_runtime_add_stylesheet(s.runtime, css, 2, "consumer", &sheet, nullptr));
+  const int32_t count = aether_style_runtime_resolve_subtree(s.runtime, aether_doc_get_document_element(s.doc), &updates);
+  if (count < 0) std::exit(1);
+  aether_style_updates_free(updates, count);
+  GPU_PAGES_OK(aether_style_runtime_create_resolved_style_map(s.runtime, s.doc, &s.styles));
+  GPU_PAGES_OK(aether_layout_create(aether_text_host_measure, host, &s.engine));
+  aether_layout_set_contextual_text_measurer(s.engine, aether_text_host_measure_contextual, host);
+  aether_layout_set_text_measure_options(s.engine, AETHER_TEXT_MEASURE_NORMAL_LINE_HEIGHT_NEGATIVE);
+  GPU_PAGES_OK(aether_layout_set_font_metrics(s.engine, aether_text_host_font_metrics, host));
+  GPU_PAGES_OK(aether_layout_layout(s.engine, s.doc, s.styles, float(w), float(h), nullptr, nullptr, &s.layout));
+  GPU_PAGES_OK(aether_display_list_builder_create(aether_text_host_measure, host, &s.builder));
+  aether_display_list_builder_set_contextual_text_measurer(s.builder, aether_text_host_measure_contextual, host);
+  GPU_PAGES_OK(aether_display_list_build(s.builder, s.layout, nullptr, &s.list));
+}
+
+inline const char* cards_html =
+    "<html><body><div class='app'><div class='bar'>Panel de control</div>"
+    "<div class='grid'>"
+    "<div class='card'><div class='head'>Ventas</div><p class='big'>12.480</p><p>Este mes, un 8 % más que el anterior.</p></div>"
+    "<div class='card'><div class='head'>Pedidos</div><p class='big'>311</p><p>Pendientes de envío: 14.</p></div>"
+    "<div class='card'><div class='head'>Clientes</div><p class='big'>2.054</p><p>Nuevos esta semana: 37.</p></div>"
+    "</div></div></body></html>";
+inline const char* cards_css =
+    "html{font-family:sans-serif;font-size:14px;line-height:20px;color:#1f2933}"
+    "body{background-color:#eef1f5}"
+    ".bar{height:40px;padding-left:16px;line-height:40px;font-weight:700;color:#ffffff;"
+    "background-image:linear-gradient(in srgb 90deg, #3056d3, #6a3fd0)}"
+    ".grid{display:flex;padding:16px}"
+    // Sombra rectangular: la sombra con radio todavía no la pinta la GPU (ver 2).
+    ".card{width:180px;margin-right:12px;padding:12px;background-color:#ffffff;border:1px solid #d5dbe3;"
+    "box-shadow:0 2px 6px rgba(0,0,0,0.18)}"
+    ".head{height:24px;line-height:24px;padding-left:8px;border-radius:6px;font-weight:700;color:#ffffff;"
+    "background-image:linear-gradient(in srgb 90deg, #1d8f6e, #2bb3a3)}"
+    ".big{font-size:24px;line-height:32px;font-weight:700}";
+
+inline const char* form_html =
+    "<html><body><div class='form'><p class='title'>Iniciar sesión</p>"
+    "<p>Correo electrónico</p><div class='input'>ana@ejemplo.com</div>"
+    "<p>Contraseña</p><div class='input'>••••••••</div>"
+    "<div class='row'><div class='button'>Entrar</div><div class='link'>¿Olvidaste la contraseña?</div></div>"
+    "</div></body></html>";
+inline const char* form_css =
+    "html{font-family:sans-serif;font-size:15px;line-height:22px;color:#222}"
+    "body{background-color:#fafafa;padding:20px}"
+    ".form{width:320px;padding:20px;background-color:#fff;border:1px solid #ccc;border-radius:12px}"
+    ".title{font-size:20px;line-height:28px;font-weight:700;margin-bottom:8px}"
+    ".input{height:32px;line-height:32px;padding-left:8px;margin-bottom:10px;border:1px solid #8a8f98;border-radius:4px;background-color:#ffffff}"
+    ".row{display:flex;margin-top:6px}"
+    ".button{width:90px;height:34px;line-height:34px;padding-left:22px;border-radius:17px;color:#fff;font-weight:700;"
+    "background-color:#2463eb;border:2px solid #1a4fc0}"
+    ".link{margin-left:16px;line-height:34px;color:#2463eb}";
+
+inline const char* borders_html =
+    "<html><body><div class='list'>"
+    "<div class='item a'>Discontinuo</div><div class='item b'>Punteado</div>"
+    "<div class='item c'>Doble</div><div class='item d'>Surco y relieve</div>"
+    "<div class='clip'><div class='inner'>Contenido recortado por un radio de 14 px</div></div>"
+    "</div></body></html>";
+inline const char* borders_css =
+    "html{font-family:sans-serif;font-size:13px;line-height:18px;color:#333}"
+    "body{background-color:#ffffff;padding:12px}"
+    ".item{width:240px;height:30px;line-height:30px;padding-left:10px;margin-bottom:8px;background-color:#f3f6fb}"
+    ".a{border:2px dashed #e0533d}.b{border:3px dotted #2b7bd6;border-radius:8px}"
+    ".c{border:6px double #3a9b57}.d{border-top:6px groove #8a6fd1;border-bottom:6px ridge #d19a2a}"
+    ".clip{width:260px;height:60px;overflow:hidden;border-radius:14px;background-color:#20232a}"
+    ".inner{width:400px;height:90px;padding:10px;color:#fff;"
+    "background-image:linear-gradient(in srgb 37deg, #ff6a3d, #5b2bd6)}";
+
+inline const char* rounded_shadow_html = "<html><body><div class='box'>Sombra con radio</div></body></html>";
+inline const char* rounded_shadow_css =
+    "html{font-family:sans-serif;font-size:14px;line-height:20px}"
+    "body{background-color:#fff;padding:30px}"
+    ".box{width:160px;height:60px;border-radius:12px;background-color:#fff;box-shadow:0 4px 12px rgba(0,0,0,0.3)}";
+
+
+struct Page { const char* name; const char* html; const char* css; int w, h; };
+inline const Page pages[] = {
+    {"tarjetas", cards_html, cards_css, 640, 240},
+    {"formulario", form_html, form_css, 400, 340},
+    {"bordes y recortes", borders_html, borders_css, 320, 300},
+};
+
+}  // namespace gpu_pages
+#endif

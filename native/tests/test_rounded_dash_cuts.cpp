@@ -52,7 +52,7 @@ p::BorderGroup group(const Spec& c) {
   const double iy[4] = {std::max(0.0, c.ry[0] - c.th[0]), std::max(0.0, c.ry[1] - c.th[0]), std::max(0.0, c.ry[2] - c.th[2]), std::max(0.0, c.ry[3] - c.th[2])};
   g.inner_radii = {float(ix[0]), float(iy[0]), float(ix[1]), float(iy[1]), float(ix[2]), float(iy[2]), float(ix[3]), float(iy[3])};
   const p::Color colors[4] = {{.9f, .2f, .1f, 1}, {.1f, .7f, .3f, 1}, {.2f, .3f, .9f, 1}, {.8f, .7f, .1f, 1}};
-  for (int k = 0; k < 4; ++k) g.sides[std::size_t(k)] = {c.th[k] > 0, std::uint32_t(c.style[k]), colors[k]};
+  for (int k = 0; k < 4; ++k) g.sides[std::size_t(k)] = {c.th[k] > 0, c.style[k], colors[k]};
   return g;
 }
 Spec random_spec(std::mt19937& rng) {

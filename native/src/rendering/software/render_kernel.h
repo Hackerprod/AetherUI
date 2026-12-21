@@ -100,6 +100,13 @@ inline bool uniform(prep::Radii r) noexcept {
  r.top_left_x==r.top_right_y && r.top_left_x==r.bottom_left_x &&
  r.top_left_x==r.bottom_left_y && r.top_left_x==r.bottom_right_x && r.top_left_x==r.bottom_right_y;
 }
+// Pruebas: vuelve al bucle de muestras de antes en rounded_area, corners_area
+// y joint_area (T4.2, vigesimo primer paso) para comparar.
+inline bool grid_coverage_off=false;
+#ifdef AETHER_GRID_COVERAGE_COUNT
+// Pruebas: pixeles que cuentan sus muestras con terminos por subcolumna y subfila.
+inline unsigned long long grid_coverage_pixels=0;
+#endif
 // Shape centers always use original geometry, never its clipped bounding box.
 inline double rounded_area(Rect clipped,Rect original,double radius,int x,int y,std::uint64_t& sampled) noexcept {
  const auto b=intersect(clipped,{double(x),double(y),double(x)+1,double(y)+1});
@@ -110,13 +117,31 @@ inline double rounded_area(Rect clipped,Rect original,double radius,int x,int y,
   return (b.r-b.l)*(b.b-b.t);
  ++sampled;
  unsigned inside=0;
- for(int sy=0;sy<16;++sy) for(int sx=0;sx<16;++sx) {
-  const double px=b.l+(sx+.5)*(b.r-b.l)/16;
-  const double py=b.t+(sy+.5)*(b.b-b.t)/16;
-  const double cx=std::clamp(px,o.l+r,o.r-r),cy=std::clamp(py,o.t+r,o.b-r);
-  const double dx=px-cx,dy=py-cy;
-  if(dx*dx+dy*dy<=r*r) ++inside;
+ if(grid_coverage_off) {
+  for(int sy=0;sy<16;++sy) for(int sx=0;sx<16;++sx) {
+   const double px=b.l+(sx+.5)*(b.r-b.l)/16;
+   const double py=b.t+(sy+.5)*(b.b-b.t)/16;
+   const double cx=std::clamp(px,o.l+r,o.r-r),cy=std::clamp(py,o.t+r,o.b-r);
+   const double dx=px-cx,dy=py-cy;
+   if(dx*dx+dy*dy<=r*r) ++inside;
+  }
+  return (b.r-b.l)*(b.b-b.t)*inside/256;
  }
+#ifdef AETHER_GRID_COVERAGE_COUNT
+ ++grid_coverage_pixels;
+#endif
+ // T4.2, vigesimo primer paso: dx*dx solo depende de la subcolumna y dy*dy
+ // solo de la subfila; se calculan una vez cada uno con las mismas
+ // expresiones, y cada muestra suma y compara como antes (mismos bits).
+ double ddx[16],ddy[16];
+ for(int i=0;i<16;++i) {
+  const double px=b.l+(i+.5)*(b.r-b.l)/16;
+  const double py=b.t+(i+.5)*(b.b-b.t)/16;
+  const double dx=px-std::clamp(px,o.l+r,o.r-r),dy=py-std::clamp(py,o.t+r,o.b-r);
+  ddx[i]=dx*dx;ddy[i]=dy*dy;
+ }
+ const double rr=r*r;
+ for(int sy=0;sy<16;++sy) for(int sx=0;sx<16;++sx) if(ddx[sx]+ddy[sy]<=rr) ++inside;
  return (b.r-b.l)*(b.b-b.t)*inside/256;
 }
 inline bool contains(Rect o,double r,double x,double y) noexcept {
@@ -171,6 +196,71 @@ AETHER_KERNEL_INLINE bool corner_cut(Rect o,const Corners& c,int k,double px,dou
   default: return px<o.l+c.x[3] && py>o.b-c.y[3] && !in_ellipse(px-(o.l+c.x[3]),py-(o.b-c.y[3]),c.x[3],c.y[3]);
  }
 }
+// T4.2, vigesimo primer paso: contains() y corner_inside() sobre la rejilla de
+// 16x16 muestras de la caja b. Lo que solo depende de la subcolumna (la
+// muestra px, sus pruebas de limite y de caja de esquina, el termino en x)
+// o de la subfila se calcula una vez, con las mismas expresiones; cada
+// muestra solo suma y compara. inside(sx,sy) da lo mismo que la funcion
+// original en esa muestra, bit a bit.
+struct CircleGrid {
+ bool none,any;unsigned col=0,row=0;double X[16]{},Y[16]{},T;
+ CircleGrid(Rect o,double r,Rect b) noexcept : none(empty(o)),any(!(r==0)),T(r*r) {
+  for(int i=0;i<16;++i) {
+   const double px=b.l+(i+.5)*(b.r-b.l)/16,py=b.t+(i+.5)*(b.b-b.t)/16;
+   if(!(px<o.l || px>o.r)){col|=1u<<i;if(any){const double dx=px-std::clamp(px,o.l+r,o.r-r);X[i]=dx*dx;}}
+   if(!(py<o.t || py>o.b)){row|=1u<<i;if(any){const double dy=py-std::clamp(py,o.t+r,o.b-r);Y[i]=dy*dy;}}
+  }
+ }
+ bool inside(int sx,int sy) const noexcept {
+  if(none || !(col>>sx&1u) || !(row>>sy&1u)) return false;
+  return !any || X[sx]+Y[sy]<=T;
+ }
+};
+struct CornerGrid {
+ unsigned col[4]{},row[4]{};double X[4][16]{},Y[4][16]{},T[4]{};
+ CornerGrid(Rect o,const Corners& c,Rect b) noexcept {
+  for(int k=0;k<4;++k){const double rx=c.x[k],ry=c.y[k];T[k]=rx==ry?rx*rx:(rx*rx)*(ry*ry);}
+  for(int i=0;i<16;++i) {
+   const double px=b.l+(i+.5)*(b.r-b.l)/16,py=b.t+(i+.5)*(b.b-b.t)/16;
+   for(int k=0;k<4;++k) {
+    const double rx=c.x[k],ry=c.y[k];
+    const double ex=k==0||k==3?o.l+c.x[k]:o.r-c.x[k],ey=k<2?o.t+c.y[k]:o.b-c.y[k];
+    if(k==0||k==3?px<ex:px>ex)col[k]|=1u<<i;
+    if(k<2?py<ey:py>ey)row[k]|=1u<<i;
+    const double dx=px-ex,dy=py-ey;
+    if(rx==ry){X[k][i]=dx*dx;Y[k][i]=dy*dy;}
+    else{X[k][i]=dx*dx*(ry*ry);Y[k][i]=dy*dy*(rx*rx);}
+   }
+  }
+ }
+ bool inside(int sx,int sy) const noexcept {
+  for(int k=0;k<4;++k)
+   if((col[k]>>sx&1u) && (row[k]>>sy&1u) && !(X[k][sx]+Y[k][sy]<=T[k])) return false;
+  return true;
+ }
+};
+// clip_contains() sobre la misma rejilla: cada nivel de la cadena, en el mismo
+// orden, con CircleGrid (y CornerGrid si es eliptico). Hasta 4 niveles; con mas,
+// ok es falso y quien llama usa clip_contains.
+struct ClipGrid {
+ int levels=0;bool ok=false;std::optional<CircleGrid> box[4];std::optional<CornerGrid> cut[4];
+ ClipGrid(const CurvedClip& c,Rect b) noexcept {
+  for(const CurvedClip* k=&c;k;k=k->outer)++levels;
+  if(levels>4) return;
+  ok=true;int i=0;
+  for(const CurvedClip* k=&c;k;k=k->outer,++i) {
+   if(!k->elliptic) box[i].emplace(k->original,k->radius,b);
+   else {box[i].emplace(k->original,0,b);cut[i].emplace(k->original,k->corners,b);}
+  }
+ }
+ bool inside(int sx,int sy) const noexcept {
+  for(int i=0;i<levels;++i) {
+   if(!box[i]->inside(sx,sy)) return false;
+   if(cut[i] && !cut[i]->inside(sx,sy)) return false;
+  }
+  return true;
+ }
+};
 inline double corners_area(Rect clipped,Rect original,const Corners& c,int x,int y,std::uint64_t& sampled) noexcept {
  const auto b=intersect(clipped,{double(x),double(y),double(x)+1,double(y)+1});
  if(empty(b)) return 0;
@@ -198,6 +288,13 @@ inline double corners_area(Rect clipped,Rect original,const Corners& c,int x,int
  }
  if(none) inside=0;
  else if(whole) inside=256;
+ else if(!grid_coverage_off) {
+#ifdef AETHER_GRID_COVERAGE_COUNT
+  ++grid_coverage_pixels;
+#endif
+  const CornerGrid g(original,c,b);
+  for(int sy=0;sy<16;++sy) for(int sx=0;sx<16;++sx) if(g.inside(sx,sy)) ++inside;
+ }
  else for(int sy=0;sy<16;++sy) for(int sx=0;sx<16;++sx) {
   const double px=b.l+(sx+.5)*(b.r-b.l)/16;
   const double py=b.t+(sy+.5)*(b.b-b.t)/16;
@@ -363,6 +460,35 @@ inline bool central(Rect b,const CurvedClip& c) noexcept {
 }
 template<class Draw> double joint_area(const Draw& d,Rect b,std::uint64_t& sampled) noexcept {
  ++sampled;unsigned count=0;
+ if(!grid_coverage_off) {
+#ifdef AETHER_GRID_COVERAGE_COUNT
+  ++grid_coverage_pixels;
+#endif
+  // T4.2, vigesimo primer paso: figura y hueco por rejilla (mismos bits); el
+  // recorte, solo en las muestras dentro de la figura y fuera del hueco, como antes.
+  const auto in_shape=[&](bool elliptic,Rect o,double r,const prep::Radii& corners,auto&& with)->decltype(auto){
+   if(elliptic){const CircleGrid box(o,0,b);const CornerGrid cut(o,corners_of(corners),b);
+    return with([&](int sx,int sy){return box.inside(sx,sy)&&cut.inside(sx,sy);});}
+   const CircleGrid g(o,r,b);
+   return with([&](int sx,int sy){return g.inside(sx,sy);});
+  };
+  // Recorte: tambien por rejilla (ClipGrid), si tiene hasta 4 niveles; si no,
+  // clip_contains en cada muestra.
+  const ClipGrid clip(d.clip,b);
+  in_shape(d.elliptic,d.original,d.radius,d.corners,[&](auto shape){
+   in_shape(d.inner_elliptic,d.inner_original,d.inner_radius,d.inner_corners,[&](auto hole){
+    for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx) {
+     if(!shape(sx,sy) || hole(sx,sy)) continue;
+     if(clip.ok) {if(clip.inside(sx,sy)) ++count;continue;}
+     const double x=b.l+(sx+.5)*(b.r-b.l)/16,y=b.t+(sy+.5)*(b.b-b.t)/16;
+     if(clip_contains(d.clip,x,y)) ++count;
+    }
+    return 0;
+   });
+   return 0;
+  });
+  return (b.r-b.l)*(b.b-b.t)*count/256;
+ }
  for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx){
   const double x=b.l+(sx+.5)*(b.r-b.l)/16,y=b.t+(sy+.5)*(b.b-b.t)/16;
   const bool shape=d.elliptic?contains(d.original,0,x,y)&&corner_inside(d.original,corners_of(d.corners),x,y):contains(d.original,d.radius,x,y);
@@ -2411,6 +2537,21 @@ public:
  struct KeptLayer { std::size_t begin{},end{}; damage::Box box{}; std::vector<std::uint8_t> pixels; std::uint64_t used{}; int span{-1}; };
  struct LayerSpan { std::size_t begin{},end{}; double l{},t{},r{},b{}; damage::Box box{}; std::size_t content{}; int kept{-1}; };
  std::vector<KeptLayer> kept_layers;std::vector<LayerSpan> layer_spans;std::vector<int> span_of;std::vector<std::size_t> span_stack;
+ // Capas cuyo contenido cambia cuadro tras cuadro (un registro que se desplaza
+ // dentro de una capa quieta): al soltar una guardada sin usarla, su caja no se
+ // vuelve a guardar durante 2, 4, 8... cuadros (hasta 64), porque copiarla cada
+ // cuadro para nada cuesta. Si vuelve a valer, se guarda de nuevo.
+ struct Churn { damage::Box box{}; std::uint64_t until{}; unsigned misses{}; };
+ std::vector<Churn> churn;
+ void note_churn(const damage::Box& b) {
+  for(auto& c:churn)if(c.box.l==b.l&&c.box.t==b.t&&c.box.r==b.r&&c.box.b==b.b){c.misses=std::min(c.misses+1,6u);c.until=kept_frame+(std::uint64_t(1)<<c.misses);return;}
+  if(churn.size()>=32)churn.erase(churn.begin());
+  churn.push_back({b,kept_frame+2,1});
+ }
+ bool churning(const damage::Box& b) const noexcept {
+  for(const auto& c:churn)if(c.box.l==b.l&&c.box.t==b.t&&c.box.r==b.r&&c.box.b==b.b)return c.until>kept_frame;
+  return false;
+ }
  std::uint64_t kept_bytes{},kept_frame{},kept_identity{},previous_plan_identity{};
  std::uint64_t kept_hits{},kept_stores{},kept_evictions{};
  void drop_kept() noexcept {kept_layers.clear();kept_bytes=0;kept_identity=0;}
@@ -2582,9 +2723,14 @@ inline bool shifted_clip(const CurvedClip* a,const CurvedClip* b,double dx,doubl
  return !a&&!b;
 }
 template<class Mask,class Gradient> bool same_draw_shifted(const DrawData<Mask,Gradient>& a,const DrawData<Mask,Gradient>& b,double dx,double dy) noexcept {
- // Fuera: capas, imagenes y bordes discontinuos o punteados (su geometria se
- // calcula en coordenadas absolutas), y sombras con radio sin tablas locales.
- if(a.layer_event||b.layer_event||a.image||b.image||a.dash||b.dash||a.dot_geo||b.dot_geo||a.dotted||b.dotted)return false;
+ // Eventos de capa (T5.4, segundo paso): iguales si son del mismo tipo con la
+ // misma opacidad. La caja de la capa solo acota el trabajo (fuera de ella la
+ // capa vale 0 y componerla no cambia nada); lo que pinta lo deciden sus
+ // dibujos, que la alineacion empareja (movidos o no) uno a uno.
+ if(a.layer_event||b.layer_event)return a.layer_event==b.layer_event&&a.layer_opacity==b.layer_opacity;
+ // Fuera: imagenes y bordes discontinuos o punteados (su geometria se calcula
+ // en coordenadas absolutas), y sombras con radio sin tablas locales.
+ if(a.image||b.image||a.dash||b.dash||a.dot_geo||b.dot_geo||a.dotted||b.dotted)return false;
  if(a.round_shadow!=b.round_shadow||(a.round_shadow&&!(a.shadow_local&&b.shadow_local)))return false;
  return same_color(a.color,b.color)&&a.radius==b.radius&&a.inner_radius==b.inner_radius&&a.shadow==b.shadow&&a.sigma==b.sigma&&
   same_border(a.border,b.border)&&a.layer_opacity==b.layer_opacity&&a.mask==b.mask&&same_gradient(a.gradient,b.gradient)&&
@@ -2677,6 +2823,9 @@ template<class Draws> bool scroll_between(const Draws& before,const Draws& after
   const auto& a=before[match[k]];const auto& b=after[matched_after[k]];
   const Box bo=ka.boxes[match[k]],bn=kb.boxes[matched_after[k]];
   if(pairs[k]==0) {
+   // Un evento de capa igual (misma opacidad) no pinta nada por si mismo: lo que
+   // queda en un pixel lo deciden sus dibujos y lo de debajo, emparejados aparte.
+   if(b.layer_event)continue;
    if(damage::empty(bn))continue;
    const Box bn_moved=mv(bn);
    if(damage::empty(damage::meet(damage::join(bn,bn_moved),copy)))continue;
@@ -2724,7 +2873,7 @@ inline bool kept_layers_disabled() noexcept {
 // Las pruebas los bajan para ejercitar capas pequenas.
 inline std::size_t min_kept_content=4;inline std::uint64_t min_kept_area=4096;
 // Cuentas de todo el proceso (pruebas y medidas).
-inline unsigned long long kept_layer_hits=0,kept_layer_stores=0,kept_layer_evictions=0;
+inline unsigned long long kept_layer_hits=0,kept_layer_stores=0,kept_layer_evictions=0,kept_layer_moved=0;
 // Solo pruebas: elegir la composicion siempre que sea posible, para probar su exactitud.
 inline bool damage_force_scroll=false;
 // Modo de verificacion del dano (T2.5): tras un repintado parcial, el nucleo
@@ -2984,8 +3133,24 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         for(std::size_t k=1;k<length&&same;++k)same=same_draw(before[entry.begin+k],draws[span.begin+k]);
         if(same)found=int(s);
        }
+      // T5.4, segundo paso: la misma capa movida un numero entero de pixeles
+      // (scroll), con sus dibujos movidos igual (same_draw_shifted pinta los
+      // mismos pixeles movidos) y la caja entera dentro del objetivo en los dos
+      // cuadros (sin recortar, el contenido guardado es el de la caja entera).
+      const auto inside=[&](const damage::Box& b){return b.l>0&&b.t>0&&b.r<int(v.width)&&b.b<int(v.height);};
+      if(found<0&&entry.end<before.size()&&inside(entry.box))
+       for(std::size_t s=0;s<ls.size()&&found<0;++s) {
+        const auto& span=ls[s];
+        if(span.kept>=0||span.end-span.begin!=length||unclosed(span.begin)||!inside(span.box)||
+           span.box.r-span.box.l!=entry.box.r-entry.box.l||span.box.b-span.box.t!=entry.box.b-entry.box.t)continue;
+        const double dx=double(span.box.l-entry.box.l),dy=double(span.box.t-entry.box.t);
+        if(dx==0&&dy==0)continue;
+        bool same=true;
+        for(std::size_t k=1;k<length&&same;++k)same=same_draw_shifted(before[entry.begin+k],draws[span.begin+k],dx,dy);
+        if(same){found=int(s);entry.box=span.box;++kept_layer_moved;}
+       }
       if(found>=0){entry.begin=ls[std::size_t(found)].begin;entry.end=ls[std::size_t(found)].end;entry.span=found;ls[std::size_t(found)].kept=int(e);++e;}
-      else {kc.kept_bytes-=entry.pixels.size();entry=std::move(kc.kept_layers.back());kc.kept_layers.pop_back();}
+      else {try{kc.note_churn(entry.box);}catch(...){}kc.kept_bytes-=entry.pixels.size();entry=std::move(kc.kept_layers.back());kc.kept_layers.pop_back();}
      }
     } else kc.drop_kept();
     for(auto& span:ls)span.kept=-1;
@@ -3081,7 +3246,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     if(span.kept>=0||span.content<min_kept_content)return;
     if(box[0]!=span.box.l||box[1]!=span.box.t||box[2]!=span.box.r||box[3]!=span.box.b)return;
     const std::uint64_t area=damage::area(span.box);
-    if(area<min_kept_area)return;
+    if(area<min_kept_area||kc.churning(span.box))return;
     const std::uint64_t bytes=area*4;
     if(bytes>kept_layer_budget/2)return;
     while(kc.kept_bytes+bytes>kept_layer_budget) {

@@ -293,7 +293,28 @@ std::optional<p::Error> capture(aether_display_list_t list,Work& w) {
     if(!w.diagnostic)return fail(ErrorCode::INVALID_PAYLOAD,i);
     w.dropped(index,tag,Reason::invalid_payload);continue;
    }
-   made=p::Image{d.destination_rect,d.source_rect,d.opacity,std::move(image)};
+   // El motor calcula el origen en float: una tesela recortada puede pasarse
+   // del borde de la imagen por redondeo (6.0000005 en una de 6). Se recorta
+   // el origen a la imagen y el destino en la misma proporcion; lo que queda
+   // fuera no tiene pixeles que pintar.
+   aether_rectf src=d.source_rect,dst=d.destination_rect;
+   {
+    const double iw=image->width,ih=image->height;
+    const double sx0=src.x,sy0=src.y,sx1=double(src.x)+src.width,sy1=double(src.y)+src.height;
+    const double cx0=std::max(sx0,0.0),cy0=std::max(sy0,0.0),cx1=std::min(sx1,iw),cy1=std::min(sy1,ih);
+    if(!(cx1>cx0&&cy1>cy0))continue;
+    if(cx0!=sx0||cy0!=sy0||cx1!=sx1||cy1!=sy1) {
+     const double kx=double(dst.width)/(sx1-sx0),ky=double(dst.height)/(sy1-sy0);
+     const double dx0=dst.x+(cx0-sx0)*kx,dy0=dst.y+(cy0-sy0)*ky,dx1=dst.x+(cx1-sx0)*kx,dy1=dst.y+(cy1-sy0)*ky;
+     src={float(cx0),float(cy0),float(cx1-cx0),float(cy1-cy0)};
+     // float(cx1-cx0) puede volver a pasarse por redondeo: se ajusta hacia abajo.
+     while(double(src.x)+src.width>iw)src.width=std::nextafter(src.width,0.0f);
+     while(double(src.y)+src.height>ih)src.height=std::nextafter(src.height,0.0f);
+     dst={float(dx0),float(dy0),float(dx1-dx0),float(dy1-dy0)};
+     if(!(src.width>0&&src.height>0&&dst.width>0&&dst.height>0))continue;
+    }
+   }
+   made=p::Image{dst,src,d.opacity,std::move(image)};
    break;
   }
   case AETHER_PAINT_APPLY_BACKDROP_FILTER:
@@ -1538,7 +1559,7 @@ std::uint64_t affine_cache_hits(FrameStore& store) noexcept {
 }
 
 Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHost* host,std::uint32_t flags,float device_scale,Report& report,
- const html_ltr::ImageRegistry* images) noexcept {
+ const html_ltr::ImageRegistry* images,PreparedSink* sink) noexcept {
  report=Report{};
  std::optional<std::size_t> cursor;
  try {
@@ -1547,7 +1568,7 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
   if(auto error=capture(list,work))return {error}; // capture ya anoto el comando y su motivo
   if(!(device_scale>=0.25f&&device_scale<=16))return {p::Error{ErrorCode::NUMERIC_RANGE}};
   // El oraculo nunca usa la cache: sigue siendo el camino completo.
-  PreparedListCache* cache=(flags&reference_flag)?nullptr:prepared_cache(store);
+  PreparedListCache* cache=(flags&reference_flag)||sink?nullptr:prepared_cache(store);
   bool keyed=false;
   if(cache) {
    try {write_key(cache->next,work,report,host,flags,device_scale);keyed=cache->next.size()<=PreparedListCache::key_budget;}
@@ -1599,6 +1620,8 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
     return {*error};
    }
    const bool first_try=report.retries==0;
+   // T6.16: el receptor (la GPU) pinta el cuadro si puede; si no, la CPU.
+   if(sink&&sink->paint(std::get<p::PreparedFrame>(prepared),masks))return {std::nullopt,software::Result{}};
    const auto result=software::render_general(store,std::get<p::PreparedFrame>(prepared),masks,nullptr,(flags&reference_flag)!=0,
     first_try?fresh_identity:0,first_try?previous_identity:0);
    report.raster_work=result.pixel_budget+work.extra_work;

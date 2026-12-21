@@ -5,7 +5,9 @@
 #include "../native_frame.h"
 #include "../software/software_renderer.h"
 #include <aether/rendering/preparation/paint_snapshot.hpp>
+#include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace aether::rendering::html_ltr { class ImageRegistry; }
@@ -40,6 +42,15 @@ struct Outcome {
  std::optional<preparation::Error> preparation; // fallo antes del rasterizador
  software::Result render{};                     // valido si !preparation
 };
+// T6.16: un backend que puede pintar el cuadro ya preparado antes que el
+// rasterizador de la CPU (la superficie con GPU). paint devuelve true si lo
+// pintó; con false sigue la CPU sobre el FrameStore, como sin él. Con un
+// receptor no se usa la caché de cuadros preparados.
+struct PreparedSink {
+ virtual bool paint(const preparation::PreparedFrame& frame,std::span<const std::shared_ptr<const text::GlyphMaskA8>> masks) noexcept = 0;
+protected:
+ ~PreparedSink() = default;
+};
 // Hilo propietario del FrameStore y del TextHost. No lanza. Cualquier fallo
 // conserva el frame confirmado.
 // device_scale: pixeles fisicos por px CSS de la superficie (aether_surface_create_scaled).
@@ -47,7 +58,7 @@ struct Outcome {
 // con geometria resuelta. Sin registro, o sin la fuente en el, la imagen se
 // rechaza con motivo (background_image) como antes.
 Outcome render_display_list(FrameStore&,aether_display_list_t,TextHost*,std::uint32_t flags,float device_scale,Report&,
- const html_ltr::ImageRegistry* images=nullptr) noexcept;
+ const html_ltr::ImageRegistry* images=nullptr,PreparedSink* sink=nullptr) noexcept;
 // Para pruebas: veces que un ambito afin (T4.1) se tomo ya remuestreado del
 // cuadro anterior en esta superficie.
 std::uint64_t affine_cache_hits(FrameStore&) noexcept;

@@ -37,6 +37,7 @@
 #include <d3d11.h>
 #include <d3d11sdklayers.h>
 #include <dxgi1_2.h>
+#include <dxgi1_5.h>
 #include <windows.h>
 
 #include <algorithm>
@@ -131,6 +132,9 @@ class D3D11Swapchain final : public SwapchainTarget {
   Com<IDXGISwapChain> chain;
   Com<ID3D11RenderTargetView> rtv;
   const char* model_{"?"};
+  // Modelo flip con DXGI_FEATURE_PRESENT_ALLOW_TEARING: la cadena se crea con
+  // ALLOW_TEARING y la presentación inmediata no espera al refresco.
+  bool tearing{};
  private:
   D3D11Device& device_;
   std::uint32_t width_, height_;
@@ -218,12 +222,21 @@ class D3D11Device final : public Device {
       d.BufferCount = 2;
       d.Scaling = DXGI_SCALING_STRETCH;
       d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+      // Sin ALLOW_TEARING, el modelo flip en ventana presenta como mucho una
+      // vez por refresco aunque el intervalo sea 0 (el DWM compone): la
+      // presentación inmediata quedaba en unos 60 cuadros por segundo.
+      BOOL allow = FALSE;
+      if (auto factory5 = factory_.as<IDXGIFactory5>())
+        if (FAILED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof allow))) allow = FALSE;
+      if (allow) d.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
       for (const auto effect : {DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL}) {
         d.SwapEffect = effect;
         Com<IDXGISwapChain1> chain;
         if (SUCCEEDED(factory2->CreateSwapChainForHwnd(device_.get(), hwnd, &d, nullptr, nullptr, chain.put()))) {
           t->chain = chain.as<IDXGISwapChain>();
-          t->model_ = effect == DXGI_SWAP_EFFECT_FLIP_DISCARD ? "flip-discard" : "flip-sequential";
+          t->tearing = allow != FALSE;
+          t->model_ = effect == DXGI_SWAP_EFFECT_FLIP_DISCARD ? (t->tearing ? "flip-discard con tearing" : "flip-discard")
+                                                              : (t->tearing ? "flip-sequential con tearing" : "flip-sequential");
           break;
         }
       }
@@ -249,6 +262,31 @@ class D3D11Device final : public Device {
     return status == DeviceStatus::ok ? std::move(t) : nullptr;
   }
 
+  void set_gpu_timing(GpuTimingMode mode) override {
+    timing_on_ = mode != GpuTimingMode::off;
+    timing_detail_ = mode == GpuTimingMode::per_batch;
+  }
+  void set_skip_kinds(std::uint32_t mask) override { skip_kinds_ = mask; }
+
+  bool latest_gpu_timing(GpuTiming& out) override {
+    collect_timing();
+    if (!have_timing_) return false;
+    out = last_timing_;
+    return true;
+  }
+
+  DeviceStatus upload_pixels(Target& target, const std::uint8_t* bgra, std::size_t stride) override {
+    ID3D11RenderTargetView* rtv = nullptr;
+    if (auto* o = dynamic_cast<D3D11Offscreen*>(&target)) rtv = o->surface.rtv.get();
+    else if (auto* s = dynamic_cast<D3D11Swapchain*>(&target)) rtv = s->rtv.get();
+    if (!rtv || !bgra || stride < std::size_t(target.width()) * 4 || stride > 0xffffffffu) return DeviceStatus::invalid;
+    Com<ID3D11Resource> resource;
+    rtv->GetResource(resource.put());
+    if (!resource) return DeviceStatus::invalid;
+    context_->UpdateSubresource(resource.get(), 0, nullptr, bgra, UINT(stride), 0);
+    return DeviceStatus::ok;
+  }
+
   DeviceStatus render(const DrawList& list, Target& target) override {
     ID3D11RenderTargetView* rtv = nullptr;
     if (auto* o = dynamic_cast<D3D11Offscreen*>(&target)) rtv = o->surface.rtv.get();
@@ -264,8 +302,10 @@ class D3D11Device final : public Device {
     if (const auto s = ensure_layers(list.width, list.height, list.max_layer_depth); s != DeviceStatus::ok) return s;
 
     auto* ctx = context_.get();
+    TimingSlot* timing = begin_timing();
     const float clear[4] = {0, 0, 0, 0};
     ctx->ClearRenderTargetView(rtv, clear);
+    if (timing_detail_) stamp(timing, gpu_timing_kinds - 1);
     D3D11_VIEWPORT viewport{0, 0, float(list.width), float(list.height), 0, 1};
     ctx->RSSetViewports(1, &viewport);
     ctx->RSSetState(rasterizer_.get());
@@ -293,17 +333,7 @@ class D3D11Device final : public Device {
         // con radios, border_arc_ps, glifos (T6.5) con glyph_ps, degradados (T6.6) con gradient_ps y sombras (T6.7) con shadow_ps. Las figuras
         // dentro de un recorte con radios (T6.9) usan la variante _clip de cada
         // uno; las demás no pagan el recorte.
-        const auto variant = [&](std::uint32_t i) {
-          const auto& sh = list.shapes[i];
-          const auto& f = sh.flags;
-          const int kind = f[2] == std::uint32_t(ShapeKind::shadow)     ? 5
-                           : f[2] == std::uint32_t(ShapeKind::gradient) ? 4
-                           : f[2] == std::uint32_t(ShapeKind::glyph)  ? 3
-                           : f[2] != std::uint32_t(ShapeKind::border) ? 0
-                           : f[1] != 0u                               ? 2
-                                                                      : 1;
-          return kind + (sh.clip[0] != no_clip ? 6 : 0);
-        };
+        const auto variant = [&](std::uint32_t i) { return shader_variant(list.shapes[i]); };
         ID3D11PixelShader* const pixel[12] = {shape_ps_.get(),      border_ps_.get(),        border_arc_ps_.get(),  glyph_ps_.get(),
                                               gradient_ps_.get(),   shadow_ps_.get(),        shape_clip_ps_.get(),  border_clip_ps_.get(),
                                               border_arc_clip_ps_.get(), glyph_clip_ps_.get(), gradient_clip_ps_.get(), shadow_clip_ps_.get()};
@@ -313,12 +343,17 @@ class D3D11Device final : public Device {
           const int v = variant(k);
           std::uint32_t j = k + 1;
           while (j < end && variant(j) == v) ++j;
+          if ((skip_kinds_ >> v) & 1u) {  // diagnóstico: este tipo no se pinta
+            k = j;
+            continue;
+          }
           ID3D11PixelShader* ps = pixel[v];
           if (ps != bound_ps) {
             ctx->PSSetShader(ps, nullptr, 0);
             bound_ps = ps;
           }
           ctx->DrawInstanced(4, j - k, 0, k);
+          if (timing_detail_) stamp(timing, v);
           k = j;
         }
       } else if (c.kind == CommandKind::begin_layer) {
@@ -343,8 +378,10 @@ class D3D11Device final : public Device {
         ID3D11ShaderResourceView* none = nullptr;
         ctx->PSSetShaderResources(0, 1, &none);
         shapes_bound = false;
+        if (timing_detail_) stamp(timing, gpu_timing_kinds - 1);
       }
     }
+    end_timing(timing);
     ID3D11RenderTargetView* unbound = nullptr;
     ctx->OMSetRenderTargets(1, &unbound, nullptr);
     return check(device_->GetDeviceRemovedReason());
@@ -588,6 +625,89 @@ class D3D11Device final : public Device {
   Com<ID3D11Device> device_;
   Com<ID3D11DeviceContext> context_;
   Com<IDXGIFactory> factory_;
+
+  // ---- Medida de GPU -------------------------------------------------------
+  // Un anillo de cuadros: en cada uno, una consulta TIMESTAMP_DISJOINT y una
+  // marca de tiempo al empezar y tras cada tanda de dibujo, con el tipo de
+  // shader de la tanda. Se leen con DONOTFLUSH, sin esperar a la GPU; si la
+  // ranura del cuadro aún no se pudo leer, ese cuadro no se mide.
+  struct TimingSlot {
+    Com<ID3D11Query> disjoint;
+    std::vector<Com<ID3D11Query>> stamps;
+    std::vector<int> kinds;  // tipo de la tanda que termina en cada marca (la primera, -1)
+    std::size_t used{};
+    std::uint64_t frame{};
+    bool pending{};
+  };
+  static constexpr std::size_t timing_ring = 6, timing_max_stamps = 1024;
+  bool timing_on_{}, timing_detail_{};
+  std::uint32_t skip_kinds_{};
+  TimingSlot timing_slots_[timing_ring];
+  std::uint64_t timing_frame_{};
+  GpuTiming last_timing_{};
+  bool have_timing_{};
+
+  bool query(D3D11_QUERY kind, Com<ID3D11Query>& q) {
+    if (q) return true;
+    D3D11_QUERY_DESC d{kind, 0};
+    return SUCCEEDED(device_->CreateQuery(&d, q.put()));
+  }
+
+  TimingSlot* begin_timing() {
+    if (!timing_on_) return nullptr;
+    collect_timing();
+    TimingSlot& s = timing_slots_[timing_frame_ % timing_ring];
+    if (s.pending || !query(D3D11_QUERY_TIMESTAMP_DISJOINT, s.disjoint)) {
+      ++timing_frame_;
+      return nullptr;
+    }
+    s.used = 0;
+    s.kinds.clear();
+    s.frame = timing_frame_++;
+    context_->Begin(s.disjoint.get());
+    stamp(&s, -1);
+    return &s;
+  }
+
+  void stamp(TimingSlot* s, int kind) {
+    if (!s || s->used >= timing_max_stamps) return;
+    if (s->stamps.size() <= s->used) s->stamps.resize(s->used + 1);
+    if (!query(D3D11_QUERY_TIMESTAMP, s->stamps[s->used])) return;
+    context_->End(s->stamps[s->used].get());
+    s->kinds.push_back(kind);
+    ++s->used;
+  }
+
+  void end_timing(TimingSlot* s) {
+    if (!s) return;
+    stamp(s, gpu_timing_kinds - 1);
+    context_->End(s->disjoint.get());
+    s->pending = true;
+  }
+
+  // Lee, sin esperar, las ranuras ya terminadas; se queda con la más nueva.
+  void collect_timing() {
+    for (auto& s : timing_slots_) {
+      if (!s.pending) continue;
+      D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj{};
+      if (context_->GetData(s.disjoint.get(), &dj, sizeof dj, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) continue;
+      std::vector<UINT64> t(s.used);
+      bool ready = true;
+      for (std::size_t i = 0; i < s.used && ready; ++i)
+        ready = context_->GetData(s.stamps[i].get(), &t[i], sizeof t[i], D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
+      if (!ready) continue;
+      s.pending = false;
+      if (dj.Disjoint || dj.Frequency == 0 || s.used < 2) continue;
+      GpuTiming g;
+      g.frame = s.frame;
+      const double to_ms = 1000.0 / double(dj.Frequency);
+      g.total_ms = double(t[s.used - 1] - t[0]) * to_ms;
+      for (std::size_t i = 1; i < s.used; ++i)
+        if (s.kinds[i] >= 0 && s.kinds[i] < gpu_timing_kinds) g.kind_ms[s.kinds[i]] += double(t[i] - t[i - 1]) * to_ms;
+      if (!have_timing_ || g.frame > last_timing_.frame) last_timing_ = g;
+      have_timing_ = true;
+    }
+  }
   Com<ID3D11InfoQueue> info_queue_;
   Com<ID3D11VertexShader> shape_vs_, composite_vs_;
   Com<ID3D11PixelShader> shape_ps_, border_ps_, border_arc_ps_, composite_ps_;
@@ -634,14 +754,17 @@ DeviceStatus D3D11Swapchain::resize(std::uint32_t w, std::uint32_t h) {
   rtv.reset();
   device_.context()->OMSetRenderTargets(0, nullptr, nullptr);
   device_.context()->Flush();
-  if (auto s = device_.check(chain->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0)); s != DeviceStatus::ok) return s;
+  if (auto s = device_.check(chain->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, tearing ? UINT(DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) : 0u)); s != DeviceStatus::ok) return s;
   width_ = w;
   height_ = h;
   return bind_back_buffer();
 }
 
 DeviceStatus D3D11Swapchain::present(PresentMode mode) {
-  const HRESULT hr = chain->Present(mode == PresentMode::vsync ? 1 : 0, 0);
+  // ALLOW_TEARING solo con intervalo 0 (y nunca en pantalla completa exclusiva,
+  // que esta cadena no usa).
+  const bool vsync = mode == PresentMode::vsync;
+  const HRESULT hr = chain->Present(vsync ? 1 : 0, !vsync && tearing ? UINT(DXGI_PRESENT_ALLOW_TEARING) : 0u);
   if (hr == DXGI_STATUS_OCCLUDED) return DeviceStatus::ok;  // ventana tapada o minimizada: nada que mostrar
   // Con flip, Direct3D 11 rota los búferes por debajo: el 0 sigue siendo el
   // trasero y la vista de destino sigue valiendo.

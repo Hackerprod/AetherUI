@@ -268,12 +268,13 @@ int main() {
    std::shared_ptr<p::PreparedFrame> previous;
    for(int step=0;step<6;++step) {
     if(step) {
-     const int kind=int(rs()%10);
+     const int kind=int(rs()%11);
      if(kind<6)s.sy+=double(int(rs()%31)-15);                    // scroll vertical entero
      else if(kind==6){s.sx+=double(int(rs()%11)-5);s.sy+=double(int(rs()%11)-5);}
      else if(kind==7)s.sy+=.5;                                    // fraccionario: no se compone
      else if(kind==8){s.sy+=double(int(rs()%9)-4);auto& e=s.elements[rs()%s.elements.size()];e.color.g=u(rs);} // scroll y otro cambio
-     else {s.sy+=double(int(rs()%9)-4);s.elements.back().y+=1;}   // scroll y un fijo que se mueve
+     else if(kind==9){s.sy+=double(int(rs()%9)-4);s.elements.back().y+=1;}   // scroll y un fijo que se mueve
+     else {s.sy+=double(int(rs()%31)-15);s.opacity[1+rs()%3]=.1f+u(rs)*.9f;}  // scroll y una capa que cambia de opacidad
     }
     s.sx=std::max(0.0,s.sx);s.sy=std::max(0.0,s.sy); // la lista no admite desplazamientos negativos
     auto f=prepare(s);
@@ -333,7 +334,7 @@ int main() {
    if(pass==1)k::kept_layer_budget=4096;
    const int kept_sequences=std::getenv("CAPAS_SECUENCIAS")?std::atoi(std::getenv("CAPAS_SECUENCIAS")):3000;
    std::mt19937 rk(5300+pass);std::uniform_real_distribution<float> u(0,1);
-   const auto hits_before=k::kept_layer_hits,stores_before=k::kept_layer_stores,evictions_before=k::kept_layer_evictions,mismatches_before=k::damage_verify_mismatches;
+   const auto hits_before=k::kept_layer_hits,stores_before=k::kept_layer_stores,evictions_before=k::kept_layer_evictions,mismatches_before=k::damage_verify_mismatches,moved_before=k::kept_layer_moved;
    std::uint64_t kframes=0;
    for(int seq=0;seq<kept_sequences;++seq) {
     const int W=24+int(rk()%56),H=16+int(rk()%48);
@@ -344,7 +345,15 @@ int main() {
     std::shared_ptr<p::PreparedFrame> previous;
     for(int step=0;step<5;++step) {
      if(step) {
-      if(rk()%2)s.opacity[1+rk()%3]=.1f+u(rk)*.9f;
+      const int what=int(rk()%3);
+      if(what==0)s.opacity[1+rk()%3]=.1f+u(rk)*.9f;
+      else if(what==1) {
+       // Un grupo entero se mueve un numero entero de pixeles (como en un scroll),
+       // a veces cambiando tambien su opacidad.
+       const float gx=float(int(rk()%7)-3),gy=float(int(rk()%7)-3);const int g=1+int(rk()%3);
+       for(auto& e:s.elements)if(e.group==g){e.x+=gx;e.y+=gy;if(e.clipped){e.cx+=gx;e.cy+=gy;}}
+       if(rk()%2)s.opacity[g]=.1f+u(rk)*.9f;
+      }
       else for(int m=int(1+rk()%2);m>0;--m)mutate(rk,s,W,H);
      }
      auto f=prepare(s);
@@ -357,10 +366,11 @@ int main() {
     }
    }
    std::cout<<"capas (presupuesto "<<k::kept_layer_budget<<"): "<<kept_sequences<<" secuencias, "<<kframes<<" cuadros, "<<(k::kept_layer_stores-stores_before)<<" guardadas, "
-            <<(k::kept_layer_hits-hits_before)<<" usos, "<<(k::kept_layer_evictions-evictions_before)<<" soltadas\n";
+            <<(k::kept_layer_hits-hits_before)<<" usos, "<<(k::kept_layer_evictions-evictions_before)<<" soltadas, "<<(k::kept_layer_moved-moved_before)<<" movidas\n";
    CHECK(k::damage_verify_mismatches==mismatches_before);
    CHECK(k::kept_layer_hits>hits_before+std::uint64_t(kept_sequences)/10);
    if(pass==1)CHECK(k::kept_layer_evictions>evictions_before);
+   CHECK(k::kept_layer_moved>moved_before); // T5.4: capas guardadas que se movieron con su grupo
   }
   k::min_kept_content=saved_content;k::min_kept_area=saved_area;k::kept_layer_budget=saved_budget;
  }

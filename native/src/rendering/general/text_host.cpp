@@ -250,6 +250,12 @@ void TextHost::set_shaping(bool on) noexcept {
  lines_.clear(); // las lineas colocadas dependen de los glifos y avances
  generation_=next_generation();
 }
+void TextHost::set_base_direction(BaseDirection d) noexcept {
+ if(base_direction_==d)return;
+ base_direction_=d;
+ lines_.clear(); // el orden visual depende de la direccion base
+ generation_=next_generation();
+}
 const text::shaping::ShapePlan& TextHost::plan_of(Face& f,std::uint32_t script,bool rtl) {
  namespace sh=text::shaping;namespace bidi=text::bidi;
  if(!f.layout)f.layout=std::make_shared<const sh::LayoutTables>(f.source->byte_view());
@@ -345,18 +351,21 @@ TextHost::Line TextHost::shape_opentype(std::string_view utf8,Face& primary,doub
    return false;
   }
  };
- // Bidireccionalidad (UAX #9, T7.2): la linea es un parrafo de direccion base
- // izquierda a derecha (la de CSS y DirectWrite por defecto). Solo hace falta
- // si hay algun caracter desde el hebreo en adelante: por debajo de U+0590
- // ninguno es R, AL, AN ni un control de direccion.
+ // Bidireccionalidad (UAX #9, T7.2): la linea es un parrafo con la direccion
+ // base del anfitrion (izquierda a derecha por defecto, la de CSS y DirectWrite).
+ // Con base izquierda a derecha o la del primer fuerte solo hace falta si hay
+ // algun caracter desde el hebreo en adelante: por debajo de U+0590 ninguno es
+ // R, AL, AN ni un control de direccion. Con base derecha a izquierda, siempre.
  std::vector<std::uint8_t> levels;
- bool mixed=false;
- for(const auto& it:items)if(it.cp>=0x0590){mixed=true;break;}
+ bool mixed=base_direction_==BaseDirection::rtl;
+ if(!mixed)for(const auto& it:items)if(it.cp>=0x0590){mixed=true;break;}
  if(mixed) {
   std::vector<char32_t> cps;cps.reserve(items.size());
   for(const auto& it:items)cps.push_back(it.cp);
+  const auto base=base_direction_==BaseDirection::rtl?bidi::direction::rtl:
+                  base_direction_==BaseDirection::first_strong?bidi::direction::auto_ltr:bidi::direction::ltr;
   bidi::bidi_result resolved;
-  if(bidi::resolve(cps,bidi::direction::ltr,resolved)!=bidi::status::ok||
+  if(bidi::resolve(cps,base,resolved)!=bidi::status::ok||
      bidi::line_levels(resolved,0,cps.size(),levels,bidi::removed_policy::keep)!=bidi::status::ok)levels.clear();
   mixed=false;
   for(const auto level:levels)if(level!=0){mixed=true;break;}
@@ -411,7 +420,19 @@ TextHost::Line TextHost::shape_opentype(std::string_view utf8,Face& primary,doub
  return line;
 }
 TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_px,std::string_view family_list,int style) {
- if(shaping_)return shape_opentype(utf8,primary,size_px,family_list,style);
+ if(shaping_) {
+  if(shaped_generation_!=generation_){shaped_.clear();shaped_generation_=generation_;}
+  auto& key=shaped_key_;key.clear();
+  const auto raw=[&](const auto& v){key.append(reinterpret_cast<const char*>(&v),sizeof(v));};
+  const Face* face=&primary;raw(face);raw(size_px);raw(style);
+  key.append(family_list);key.push_back('\0');key.append(utf8);
+  if(const auto it=shaped_.find(std::string_view(key));it!=shaped_.end()){++shaped_hits_;return it->second;}
+  ++shaped_misses_;
+  Line line=shape_opentype(utf8,primary,size_px,family_list,style);
+  if(shaped_.size()>=max_shaped_lines)shaped_.clear();
+  shaped_.emplace(key,line);
+  return line;
+ }
  Line line;line.glyphs.reserve(utf8.size());
  std::vector<std::uint32_t> scripts; // escritura de cada glifo, solo con kerning
  if(kerning_)scripts.reserve(utf8.size());

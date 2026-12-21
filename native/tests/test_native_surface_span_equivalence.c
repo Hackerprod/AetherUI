@@ -69,38 +69,60 @@ static void put(Buf* b,const char* format,...) {
     va_list args;va_start(args,format);int n=vsnprintf(b->text+b->used,sizeof(b->text)-b->used,format,args);va_end(args);
     CHECK(n>=0&&(size_t)n<sizeof(b->text)-b->used);b->used+=(size_t)n;
 }
+/* Cada sorteo va en su propia sentencia. El orden en que se evaluan los
+ * argumentos de una llamada no esta fijado en C, y con los sorteos dentro de
+ * los argumentos GCC y MSVC generaban escenas distintas con la misma semilla
+ * (en MSVC la generada 41 salia del modo estricto). El orden de aqui es el que
+ * seguia GCC, asi que las 48 escenas de Linux no cambian. */
+typedef struct { char text[16]; } Len;
+typedef struct { char text[32]; } Color;
 /* Longitudes con y sin parte fraccionaria: los cantos fraccionarios son los que
  * separan los pixeles enteros (tramo) de los parciales (oraculo). */
-static const char* len(uint32_t max) {
-    static char slots[8][16];static unsigned next;char* s=slots[next++&7];
+static Len len(uint32_t max) {
     static const char* const fractions[]={"",".25",".5",".3",".75",".0625","",""};
-    snprintf(s,16,"%u%spx",(unsigned)rnd(max+1),fractions[rnd(8)]);return s;
+    Len l;const char* fraction=fractions[rnd(8)];const unsigned whole=(unsigned)rnd(max+1);
+    snprintf(l.text,sizeof(l.text),"%u%spx",whole,fraction);return l;
 }
-static const char* color(void) {
-    static char slots[8][32];static unsigned next;char* s=slots[next++&7];
+static Color color(void) {
     static const char* const alphas[]={"1","1",".5",".35",".8",".04"};
-    snprintf(s,32,"rgba(%u,%u,%u,%s)",(unsigned)rnd(256),(unsigned)rnd(256),(unsigned)rnd(256),alphas[rnd(6)]);return s;
+    Color c;const char* alpha=alphas[rnd(6)];
+    const unsigned blue=(unsigned)rnd(256);const unsigned green=(unsigned)rnd(256);const unsigned red=(unsigned)rnd(256);
+    snprintf(c.text,sizeof(c.text),"rgba(%u,%u,%u,%s)",red,green,blue,alpha);return c;
 }
 enum { KINDS=13 };
 static void box(Buf* b,const char* cls,uint32_t kind) {
-    put(b,".%s{margin:%s %s;height:%s;",cls,len(9),len(14),len(40));
-    if(rnd(3)==0)put(b,"width:%s;",len(260));
+    {const Len height=len(40);const Len side=len(14);const Len top=len(9);put(b,".%s{margin:%s %s;height:%s;",cls,top.text,side.text,height.text);}
+    if(rnd(3)==0){const Len width=len(260);put(b,"width:%s;",width.text);}
     switch(kind) {
-    case 0: put(b,"padding:%s;background:%s;",len(8),color());break;
-    case 1: put(b,"background:%s;border-radius:%s;",color(),len(18));break;
-    case 2: put(b,"border:%s solid %s;",len(9),color());if(rnd(2))put(b,"background:%s;",color());break;
-    case 3: put(b,"border:%s solid %s;border-radius:%s;",len(7),color(),len(16));break;
-    case 4: put(b,"border-style:solid;border-width:%s %s %s %s;border-color:%s %s %s %s;",len(9),len(12),len(6),len(14),color(),color(),color(),color());if(rnd(2))put(b,"background:%s;",color());break;
+    case 0: {const Color fill=color();const Len padding=len(8);put(b,"padding:%s;background:%s;",padding.text,fill.text);break;}
+    case 1: {const Len radius=len(18);const Color fill=color();put(b,"background:%s;border-radius:%s;",fill.text,radius.text);break;}
+    case 2: {const Color edge=color();const Len width=len(9);put(b,"border:%s solid %s;",width.text,edge.text);
+             if(rnd(2)){const Color fill=color();put(b,"background:%s;",fill.text);}break;}
+    case 3: {const Len radius=len(16);const Color edge=color();const Len width=len(7);put(b,"border:%s solid %s;border-radius:%s;",width.text,edge.text,radius.text);break;}
+    case 4: {const Color left=color();const Color bottom=color();const Color right=color();const Color top=color();
+             const Len wl=len(14);const Len wb=len(6);const Len wr=len(12);const Len wt=len(9);
+             put(b,"border-style:solid;border-width:%s %s %s %s;border-color:%s %s %s %s;",wt.text,wr.text,wb.text,wl.text,top.text,right.text,bottom.text,left.text);
+             if(rnd(2)){const Color fill=color();put(b,"background:%s;",fill.text);}break;}
     case 5: {static const char* const axes[]={"0deg","90deg","180deg","270deg","to right","to bottom"};
-             put(b,"background:linear-gradient(%s,%s,%s",axes[rnd(6)],color(),color());if(rnd(2))put(b,",%s",color());put(b,");");break;}
-    case 6: {const unsigned stop=10+rnd(80);put(b,"background:linear-gradient(%udeg,%s %u%%,%s %u%%,%s);",(unsigned)rnd(360),color(),stop,color(),stop,color());break;}
-    case 7: put(b,"background:linear-gradient(%udeg,%s,%s);border-radius:%s;",(unsigned)(rnd(4)*90+rnd(2)*30),color(),color(),len(14));break;
-    case 8: put(b,"background:%s;box-shadow:%d.%upx %dpx %s %s %s;",color(),(int)rnd(13)-6,(unsigned)rnd(2)*5,(int)rnd(13)-6,len(18),len(5),color());
-            if(rnd(2))put(b,"border-radius:%s;",len(16));break;
-    case 9: put(b,"background:%s;opacity:.%u;",color(),(unsigned)(2+rnd(7)));break;
-    case 10: put(b,"overflow:hidden;background:%s;",color());if(rnd(2))put(b,"border-radius:%s;",len(12));break;
-    case 11: put(b,"background:%s;transform:translate(%d.%upx,%d.25px);",color(),(int)rnd(15)-7,(unsigned)rnd(2)*5,(int)rnd(9)-4);break;
-    default: put(b,"color:%s;text-shadow:%dpx %dpx 0 %s;",color(),(int)rnd(5)-2,(int)rnd(5)-2,color());break;
+             const Color second=color();const Color first=color();const char* axis=axes[rnd(6)];
+             put(b,"background:linear-gradient(%s,%s,%s",axis,first.text,second.text);
+             if(rnd(2)){const Color third=color();put(b,",%s",third.text);}put(b,");");break;}
+    case 6: {const unsigned stop=10+rnd(80);const Color third=color();const Color second=color();const Color first=color();const unsigned angle=(unsigned)rnd(360);
+             put(b,"background:linear-gradient(%udeg,%s %u%%,%s %u%%,%s);",angle,first.text,stop,second.text,stop,third.text);break;}
+    case 7: {const Len radius=len(14);const Color second=color();const Color first=color();
+             const unsigned quarter=(unsigned)rnd(4)*90;const unsigned tilt=(unsigned)rnd(2)*30;
+             put(b,"background:linear-gradient(%udeg,%s,%s);border-radius:%s;",quarter+tilt,first.text,second.text,radius.text);break;}
+    case 8: {const Color shade=color();const Len spread=len(5);const Len blur=len(18);const int dy=(int)rnd(13)-6;
+             const unsigned half=(unsigned)rnd(2)*5;const int dx=(int)rnd(13)-6;const Color fill=color();
+             put(b,"background:%s;box-shadow:%d.%upx %dpx %s %s %s;",fill.text,dx,half,dy,blur.text,spread.text,shade.text);
+             if(rnd(2)){const Len radius=len(16);put(b,"border-radius:%s;",radius.text);}break;}
+    case 9: {const unsigned tenths=(unsigned)(2+rnd(7));const Color fill=color();put(b,"background:%s;opacity:.%u;",fill.text,tenths);break;}
+    case 10: {const Color fill=color();put(b,"overflow:hidden;background:%s;",fill.text);
+              if(rnd(2)){const Len radius=len(12);put(b,"border-radius:%s;",radius.text);}break;}
+    case 11: {const int dy=(int)rnd(9)-4;const unsigned half=(unsigned)rnd(2)*5;const int dx=(int)rnd(15)-7;const Color fill=color();
+              put(b,"background:%s;transform:translate(%d.%upx,%d.25px);",fill.text,dx,half,dy);break;}
+    default: {const Color shade=color();const int dy=(int)rnd(5)-2;const int dx=(int)rnd(5)-2;const Color ink=color();
+              put(b,"color:%s;text-shadow:%dpx %dpx 0 %s;",ink.text,dx,dy,shade.text);break;}
     }
     put(b,"}");
 }
@@ -108,7 +130,9 @@ static const char* const generated_html="<body><div class='o'><div class='a'><p>
 static void generate(Buf* b) {
     static const char* const classes[]={"a","b","c","d","e","f","g","h"};
     b->used=0;b->text[0]=0;
-    put(b,"body{background:%s;color:%s;font-family:sans-serif;font-size:%upx}.o{padding:%s;}",rnd(2)?"#fff":color(),color(),(unsigned)(11+rnd(9)),len(10));
+    const Len padding=len(10);const unsigned size=11+(unsigned)rnd(9);const Color ink=color();
+    const int white=rnd(2)!=0;Color page={"#fff"};if(!white)page=color();
+    put(b,"body{background:%s;color:%s;font-family:sans-serif;font-size:%upx}.o{padding:%s;}",page.text,ink.text,size,padding.text);
     for(size_t i=0;i<sizeof(classes)/sizeof(classes[0]);++i)box(b,classes[i],rnd(KINDS));
 }
 

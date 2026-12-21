@@ -56,7 +56,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     for (const auto text : texts) {
      if (!sh::shape(tables, font, plan, std::span(text.data(), text.size()), {}, out)) continue;
      // Invariantes: cada glifo de salida pertenece a un grupo del texto.
-     for (const auto& g : out) if (g.cluster >= text.size()) __builtin_trap();
+     for (const auto& g : out) if (g.cluster >= text.size()) AETHER_FUZZ_TRAP();
     }
    }
  } catch (const std::bad_alloc&) {}

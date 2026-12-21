@@ -8,8 +8,13 @@
 // redimensionar. Al cerrar imprime los tiempos de CPU por cuadro (preparar,
 // resolver, codificar, enviar a la GPU y presentar).
 //
-// Uso: gpu_d3d11_demo [--warp | --hardware] [--immediate] [--frames N]
+// Uso: gpu_d3d11_demo [--warp | --hardware] [--immediate] [--frames N] [--detalle] [--perfil]
 //   --immediate  presenta sin esperar al vsync (para ver el coste real)
+//   --detalle    reparte el tiempo de GPU por tipo de shader con una marca
+//                tras cada tanda (las marcas añaden su propio coste)
+//   --perfil     tras los cuadros normales, 150 cuadros sin cada tipo de
+//                shader presente: lo que baja el tiempo de GPU es lo que
+//                cuesta ese tipo (implica --immediate)
 //   --frames N   se cierra solo tras N cuadros (por defecto, al cerrar la ventana)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -134,16 +139,23 @@ int main(int argc, char** argv) {
   g::d3d11::Options options;
   auto mode = g::PresentMode::vsync;
   long frames_limit = -1;
+  bool detail = false, profile = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--warp") options.adapter = g::d3d11::Adapter::warp;
     else if (a == "--hardware") options.adapter = g::d3d11::Adapter::hardware;
     else if (a == "--immediate") mode = g::PresentMode::immediate;
     else if (a == "--frames" && i + 1 < argc) frames_limit = std::atol(argv[++i]);
+    else if (a == "--detalle") detail = true;
+    else if (a == "--perfil") profile = true;
     else {
-      std::printf("uso: %s [--warp | --hardware] [--immediate] [--frames N]\n", argv[0]);
+      std::printf("uso: %s [--warp | --hardware] [--immediate] [--frames N] [--detalle] [--perfil]\n", argv[0]);
       return 2;
     }
+  }
+  if (profile) {
+    mode = g::PresentMode::immediate;
+    if (frames_limit < 0) frames_limit = 300;
   }
   g::DeviceStatus status{};
   auto device = g::d3d11::create_device(options, status);
@@ -177,11 +189,41 @@ int main(int argc, char** argv) {
 
   using clock = std::chrono::steady_clock;
   const auto start = clock::now();
-  std::vector<double> prepare_ms, encode_ms, submit_ms, frame_ms;
+  std::vector<double> prepare_ms, encode_ms, submit_ms, present_ms, frame_ms, gpu_ms;
+  // Tiempo de GPU medido con consultas de tiempo: total y, con --detalle, por tipo de shader.
+  device->set_gpu_timing(detail ? g::GpuTimingMode::per_batch : g::GpuTimingMode::frame);
+  // --perfil: fases de 150 cuadros, cada una sin un tipo de shader presente.
+  constexpr long phase_frames = 150, phase_settle = 20;
+  std::size_t variant_count[12]{};
+  std::vector<int> phases;  // tipos que se quitan, en orden
+  std::size_t phase = 0;
+  long phase_start = 0;
+  std::vector<double> phase_ms;
+  std::vector<std::pair<int, double>> phase_result;
+  double kind_sum[g::gpu_timing_kinds]{};
+  std::uint64_t last_gpu_frame = 0;
+  bool any_gpu = false;
   g::DrawList list;
   long frame = 0;
   auto last = clock::now();
-  while (running && (frames_limit < 0 || frame < frames_limit)) {
+  bool phases_built = false;
+  while (running && (frames_limit < 0 || frame < frames_limit || (profile && (!phases_built || phase < phases.size())))) {
+    if (profile && frame >= frames_limit) {
+      if (!phases_built) {
+        phases_built = true;
+        for (int v = 0; v < 12; ++v)
+          if (variant_count[v]) phases.push_back(v);
+        if (phases.empty()) break;
+        phase_start = frame;
+        device->set_skip_kinds(1u << phases[0]);
+      } else if (frame - phase_start >= phase_frames) {
+        phase_result.push_back({phases[phase], percentile(phase_ms, .5)});
+        phase_ms.clear();
+        if (++phase >= phases.size()) break;
+        phase_start = frame;
+        device->set_skip_kinds(1u << phases[phase]);
+      }
+    }
     MSG msg;
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
       TranslateMessage(&msg);
@@ -218,18 +260,34 @@ int main(int argc, char** argv) {
       std::printf("la gpu rechaza la escena: %s en el comando %zu\n", resolved::refusal_name(e.refused), std::size_t(e.source));
       break;
     }
+    if (!profile || frame < frames_limit) {
+      for (auto& n : variant_count) n = 0;
+      for (const auto& sh : list.shapes) ++variant_count[g::shader_variant(sh)];
+    }
     auto rs = device->render(list, *chain);
+    const auto t25 = clock::now();
     if (rs == g::DeviceStatus::ok) rs = chain->present(mode);
     const auto t3 = clock::now();
+    if (g::GpuTiming gt; frame > 10 && device->latest_gpu_timing(gt) && (!any_gpu || gt.frame > last_gpu_frame)) {
+      any_gpu = true;
+      last_gpu_frame = gt.frame;
+      if (profile && frame >= frames_limit) {
+        if (frame - phase_start >= phase_settle) phase_ms.push_back(gt.total_ms);
+      } else {
+        gpu_ms.push_back(gt.total_ms);
+        for (int k = 0; k < g::gpu_timing_kinds; ++k) kind_sum[k] += gt.kind_ms[k];
+      }
+    }
     if (rs != g::DeviceStatus::ok) {
       std::printf("fallo al pintar o presentar: %s\n", g::status_name(rs));
       break;
     }
     const auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
-    if (frame > 10) {  // sin los primeros cuadros, que crean recursos
+    if (frame > 10 && !(profile && frame >= frames_limit)) {  // sin los primeros cuadros, que crean recursos
       prepare_ms.push_back(ms(t0, t1));
       encode_ms.push_back(ms(t1, t2));
-      submit_ms.push_back(ms(t2, t3));
+      submit_ms.push_back(ms(t2, t25));
+      present_ms.push_back(ms(t25, t3));
       frame_ms.push_back(ms(last, t3));
     }
     last = t3;
@@ -238,8 +296,23 @@ int main(int argc, char** argv) {
   std::printf("cuadros: %ld, ultima lista: %zu figuras en %zu llamadas\n", frame, list.shapes.size(), std::size_t(list.draw_calls()));
   std::printf("preparar y resolver: mediana %.3f ms, p95 %.3f ms\n", percentile(prepare_ms, .5), percentile(prepare_ms, .95));
   std::printf("codificar para la gpu: mediana %.3f ms, p95 %.3f ms\n", percentile(encode_ms, .5), percentile(encode_ms, .95));
-  std::printf("enviar y presentar: mediana %.3f ms, p95 %.3f ms\n", percentile(submit_ms, .5), percentile(submit_ms, .95));
+  std::printf("enviar a la gpu: mediana %.3f ms, p95 %.3f ms\n", percentile(submit_ms, .5), percentile(submit_ms, .95));
+  std::printf("presentar: mediana %.3f ms, p95 %.3f ms\n", percentile(present_ms, .5), percentile(present_ms, .95));
+  if (!gpu_ms.empty()) {
+    std::printf("tiempo de gpu por cuadro: mediana %.3f ms, p95 %.3f ms (%zu cuadros medidos)\n", percentile(gpu_ms, .5), percentile(gpu_ms, .95),
+                gpu_ms.size());
+    for (int k = 0; detail && k < g::gpu_timing_kinds; ++k)
+      if (kind_sum[k] > 0) std::printf("  %-26s %.3f ms de media\n", g::gpu_timing_kind_name(k), kind_sum[k] / double(gpu_ms.size()));
+  } else {
+    std::printf("tiempo de gpu: sin medida (el dispositivo no dio consultas de tiempo)\n");
+  }
   std::printf("cuadro completo: mediana %.3f ms, p95 %.3f ms\n", percentile(frame_ms, .5), percentile(frame_ms, .95));
+  if (profile && !gpu_ms.empty()) {
+    const double whole = percentile(gpu_ms, .5);
+    std::printf("perfil (gpu sin cada tipo, %ld cuadros por fase):\n", phase_frames - phase_settle);
+    for (const auto& [v, ms] : phase_result)
+      std::printf("  sin %-26s %.3f ms (cuesta %.3f ms, %zu figuras)\n", g::gpu_timing_kind_name(v), ms, whole - ms, variant_count[v]);
+  }
   chain.reset();
   DestroyWindow(hwnd);
   return 0;

@@ -210,6 +210,9 @@ internal static class NativeAbiDriftTests
     {
         var aether = ReadAetherHeader();
         var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
+        // Relaxed from == 52 to >= 52 when ABI 0.53 (text host shaping and base direction) moved the minor; TextShapingMirrorsHeader pins 0.53.
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) >= 52, "aether.h must define AETHER_ABI_VERSION_MINOR 52u or newer.");
+        Require(NativeAbiContract.ExpectedMinor >= 52, "NativeAbiContract must expect ABI 0.52 or newer.");
         Require(minor.Success && int.Parse(minor.Groups[1].Value) == 52, "aether.h must define AETHER_ABI_VERSION_MINOR 52u.");
         Require(NativeAbiContract.ExpectedMinor == 52 && NativeAbiContract.ExpectedVersionText == "0.52.0", "NativeAbiContract must expect ABI 0.52.0.");
         Require(NativeAbiContract.KnownCapabilities == 0xFFFF, "ABI 0.52 added capability bit 15 (mask 0xFFFF).");
@@ -238,6 +241,43 @@ internal static class NativeAbiDriftTests
         Require(NativePaintCommandLayout.TextGradientFontStyle == NativePaintCommandLayout.TextGradientLetterSpacing + 4 && NativePaintCommandLayout.TextGradientDecoration == 148, "draw_text_gradient font_style 144, decoration 148.");
         Require(NativePaintCommandLayout.TextShadowFontStyle == NativePaintCommandLayout.TextShadowLetterSpacing + 4 && NativePaintCommandLayout.TextShadowDecoration == 156, "draw_text_shadow font_style 152, decoration 156.");
         Require(NativePaintCommandLayout.TextShadowDecoration + 28 <= NativePaintCommandLayout.MinimumBufferSize && NativeMethods.PaintCommandSize() == 200, "the paint command size stays 200 bytes.");
+    }
+
+    /// <summary>Render propio T7.1-T7.3 (ABI 0.53): aether_text_host_set_shaping and aether_text_host_set_base_direction in the
+    /// experimental aether_text_host.h, with the AETHER_TEXT_DIRECTION_* values; no capability bit, no struct change. Not bound by .NET.</summary>
+    internal static void TextShapingMirrorsHeader()
+    {
+        var aether = ReadAetherHeader();
+        var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
+        // Relaxed from == 53 to >= 53 when ABI 0.54 (GPU surface) moved the minor; GpuSurfaceMirrorsHeader pins 0.54.
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) >= 53, "aether.h must define AETHER_ABI_VERSION_MINOR 53u or newer.");
+        Require(NativeAbiContract.ExpectedMinor >= 53, "NativeAbiContract must expect ABI 0.53 or newer.");
+        Require(NativeAbiContract.KnownCapabilities == 0xFFFF, "ABI 0.53 added no capability bit (mask stays 0xFFFF).");
+        var host = Regex.Replace(File.ReadAllText(Path.Combine(HeaderDirectory(), "aether_text_host.h")), @"/\*.*?\*/", "", RegexOptions.Singleline);
+        Require(Regex.IsMatch(host, @"AETHER_API\s+aether_status_t\s+aether_text_host_set_shaping\s*\(\s*aether_text_host_t\s+host\s*,\s*aether_bool_t\s+enabled\s*\)"),
+            "aether_text_host_set_shaping(aether_text_host_t, aether_bool_t) is not declared in aether_text_host.h.");
+        Require(Regex.IsMatch(host, @"AETHER_API\s+aether_status_t\s+aether_text_host_set_base_direction\s*\(\s*aether_text_host_t\s+host\s*,\s*int32_t\s+direction\s*\)"),
+            "aether_text_host_set_base_direction(aether_text_host_t, int32_t) is not declared in aether_text_host.h.");
+        foreach (var (name, value) in new[] { ("LTR", 0), ("RTL", 1), ("AUTO", 2) })
+            Require(Regex.IsMatch(host, @"#\s*define\s+AETHER_TEXT_DIRECTION_" + name + @"\s+INT32_C\(\s*" + value + @"\s*\)"), "AETHER_TEXT_DIRECTION_" + name + " must be " + value + ".");
+    }
+
+    /// <summary>Render propio T6.16 (ABI 0.54): the GPU surface (aether_gpu_surface.h) paints a general-path list in a window
+    /// through Direct3D 11 and falls back to the CPU per frame; no capability bit, no struct change in aether.h.</summary>
+    internal static void GpuSurfaceMirrorsHeader()
+    {
+        var aether = ReadAetherHeader();
+        var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) == 54, "aether.h must define AETHER_ABI_VERSION_MINOR 54u.");
+        Require(NativeAbiContract.ExpectedMinor == 54 && NativeAbiContract.ExpectedVersionText == "0.54.0", "NativeAbiContract must expect ABI 0.54.0.");
+        Require(NativeAbiContract.KnownCapabilities == 0xFFFF, "ABI 0.54 added no capability bit (mask stays 0xFFFF).");
+        var gpu = Regex.Replace(File.ReadAllText(Path.Combine(HeaderDirectory(), "aether_gpu_surface.h")), @"/\*.*?\*/", "", RegexOptions.Singleline);
+        foreach (var name in new[] { "aether_gpu_surface_create", "aether_gpu_surface_destroy", "aether_gpu_surface_resize", "aether_gpu_surface_render" })
+            Require(Regex.IsMatch(gpu, @"AETHER_API\s+aether_status_t\s+" + name + @"\s*\("), name + " is not declared in aether_gpu_surface.h.");
+        Require(Regex.IsMatch(gpu, @"AETHER_API\s+size_t\s+aether_gpu_surface_report_size\s*\(\s*void\s*\)"), "aether_gpu_surface_report_size(void) is not declared.");
+        foreach (var (name, value) in new[] { ("SURFACE_VSYNC", 1), ("SURFACE_CPU_ONLY", 2), ("SURFACE_WARP", 4), ("SURFACE_PATH_NONE", 0), ("SURFACE_PATH_GPU", 1), ("SURFACE_PATH_CPU", 2),
+                                              ("REFUSAL_NONE", 0), ("REFUSAL_UNSUPPORTED", 1), ("REFUSAL_DEVICE", 2), ("REFUSAL_LIMIT", 3) })
+            Require(Regex.IsMatch(gpu, @"#\s*define\s+AETHER_GPU_" + name + @"\s+" + value + @"u\b"), "AETHER_GPU_" + name + " must be " + value + "u.");
     }
 
     internal static void EntryPointsAreExportedAndDeclared()
