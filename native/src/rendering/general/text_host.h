@@ -144,6 +144,15 @@ public:
  enum class BaseDirection : std::uint8_t { ltr, rtl, first_strong };
  void set_base_direction(BaseDirection d) noexcept;
  BaseDirection base_direction()const noexcept{return base_direction_;}
+ // Cache de lineas modeladas: con el modelado activo, shape() guarda cada
+ // resultado por texto, familias, cara, tamano y estilo, porque modelar cuesta
+ // unas 25 veces mas que el camino sin modelado y el layout mide las mismas
+ // palabras una y otra vez. Se vacia cuando cambia la generacion (fuentes,
+ // alias, reserva, kerning, modelado o direccion) y entera al llegar al tope.
+ static constexpr std::size_t max_shaped_lines=16384;
+ std::size_t shaped_lines()const noexcept{return shaped_.size();}
+ std::uint64_t shaped_hits()const noexcept{return shaped_hits_;}
+ std::uint64_t shaped_misses()const noexcept{return shaped_misses_;}
  std::shared_ptr<const text::FontInstance> instance(Face&,std::int32_t size_26_6);
  // Mascara A8 del glifo en la fase horizontal dada (0..63); nullptr si el
  // rasterizador la rechaza. phase_y es siempre 0 (linea base en pixel entero).
@@ -211,6 +220,10 @@ private:
  void evict() ;
  struct LineHash { using is_transparent=void; std::size_t operator()(std::string_view k)const noexcept{return std::hash<std::string_view>{}(k);} };
  std::unordered_map<std::string,PlacedLine,LineHash,std::equal_to<>> lines_;
+ std::unordered_map<std::string,Line,LineHash,std::equal_to<>> shaped_;
+ std::uint64_t shaped_generation_{};
+ std::uint64_t shaped_hits_{},shaped_misses_{};
+ std::string shaped_key_; // memoria de la clave, reutilizada entre llamadas
  std::uint64_t frame_{1};
  PointerSet frame_masks_;
 };

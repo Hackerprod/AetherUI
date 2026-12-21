@@ -420,7 +420,19 @@ TextHost::Line TextHost::shape_opentype(std::string_view utf8,Face& primary,doub
  return line;
 }
 TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_px,std::string_view family_list,int style) {
- if(shaping_)return shape_opentype(utf8,primary,size_px,family_list,style);
+ if(shaping_) {
+  if(shaped_generation_!=generation_){shaped_.clear();shaped_generation_=generation_;}
+  auto& key=shaped_key_;key.clear();
+  const auto raw=[&](const auto& v){key.append(reinterpret_cast<const char*>(&v),sizeof(v));};
+  const Face* face=&primary;raw(face);raw(size_px);raw(style);
+  key.append(family_list);key.push_back('\0');key.append(utf8);
+  if(const auto it=shaped_.find(std::string_view(key));it!=shaped_.end()){++shaped_hits_;return it->second;}
+  ++shaped_misses_;
+  Line line=shape_opentype(utf8,primary,size_px,family_list,style);
+  if(shaped_.size()>=max_shaped_lines)shaped_.clear();
+  shaped_.emplace(key,line);
+  return line;
+ }
  Line line;line.glyphs.reserve(utf8.size());
  std::vector<std::uint32_t> scripts; // escritura de cada glifo, solo con kerning
  if(kerning_)scripts.reserve(utf8.size());

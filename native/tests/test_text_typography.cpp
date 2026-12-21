@@ -614,9 +614,39 @@ int main(int argc,char** argv) {
     CHECK((glyph_ids(l)==std::vector<std::uint32_t>{6020,1366}));
     if(l.glyphs.size()==2){NEAR(l.glyphs[0].offset_x,3.88);NEAR(l.glyphs[0].advance,0.0);}
    }
+   // Cache de lineas modeladas: la segunda vez es un acierto con el mismo
+   // resultado; cambiar el kerning (la generacion) la vacia y se vuelve a
+   // modelar; otro tamano, otra cara u otro estilo son claves distintas.
+   {
+    const auto same=[](const TextHost::Line& a,const TextHost::Line& b){
+     if(a.glyphs.size()!=b.glyphs.size()||a.width!=b.width||a.missing!=b.missing)return false;
+     for(std::size_t k=0;k<a.glyphs.size();++k){const auto& x=a.glyphs[k];const auto& y=b.glyphs[k];
+      if(x.face!=y.face||x.glyph!=y.glyph||x.cluster!=y.cluster||x.advance!=y.advance||x.offset_x!=y.offset_x||x.offset_y!=y.offset_y||x.drawable!=y.drawable)return false;}
+     return true;
+    };
+    sh.set_kerning(true);
+    const auto h0=sh.shaped_hits(),m0=sh.shaped_misses();
+    const auto first=sh.shape("AVATAR office",*d,20.48);
+    const auto again=sh.shape("AVATAR office",*d,20.48);
+    CHECK(sh.shaped_misses()==m0+1&&sh.shaped_hits()==h0+1&&same(first,again));
+    sh.shape("AVATAR office",*d,20.5);sh.shape("AVATAR office",*t,20.48);sh.shape("AVATAR office",*d,20.48,{},2);
+    CHECK(sh.shaped_misses()==m0+4);
+    sh.set_kerning(false);
+    const auto plain=sh.shape("AVATAR office",*d,20.48);
+    CHECK(sh.shaped_misses()==m0+5&&sh.shaped_lines()==1&&plain.width>first.width);
+    // Con la cache recien vaciada, el resultado es el de modelar sin cache.
+    sh.set_kerning(true);
+    CHECK(same(sh.shape("AVATAR office",*d,20.48),first));
+    // Tope: al llegar a max_shaped_lines se vacia entera.
+    for(std::size_t i=0;i<TextHost::max_shaped_lines+10;++i)sh.shape("w"+std::to_string(i),*d,12);
+    CHECK(sh.shaped_lines()<=TextHost::max_shaped_lines&&sh.shaped_lines()>0);
+    sh.set_kerning(false);
+   }
    // Apagarlo vuelve a un glifo por caracter.
    sh.set_shaping(false);
+   const auto misses=sh.shaped_misses();
    CHECK(sh.shape("office",*d,20.48).glyphs.size()==6);
+   CHECK(sh.shaped_misses()==misses); // sin modelado no se usa la cache
   }
  }
 
