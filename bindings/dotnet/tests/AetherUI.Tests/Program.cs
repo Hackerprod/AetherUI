@@ -115,6 +115,7 @@ internal static class Program
         ("Native ABI drift: text font_style and decoration (ABI 0.51) appended to the three text payloads, no capability bit", NativeAbiDriftTests.TextDecorationMirrorsHeader),
         ("Native ABI drift: public opacity groups (ABI 0.52), opt-in on the builder, capability bit 15", NativeAbiDriftTests.OpacityGroupsMirrorsHeader),
         ("Native ABI drift: text host shaping and base direction (ABI 0.53) in aether_text_host.h, no capability bit", NativeAbiDriftTests.TextShapingMirrorsHeader),
+        ("Native ABI drift: GPU surface (ABI 0.54) in aether_gpu_surface.h, no capability bit", NativeAbiDriftTests.GpuSurfaceMirrorsHeader),
         ("TEXT-EDIT P1: caret-aware single-line editing (insert at caret, grapheme / pair-safe delete, events, rebuilds, click, scroll, blink)", TextEditTests.Run),
         ("Font metrics (ABI 0.48): the managed callback registers, answers through the ABI and clears", FontMetricsInteropTests.Run),
         ("Inline fragments (ABI 0.49): the opted-in host publishes the per-line rectangles of plain inline elements", InlineFragmentsInteropTests.Run),

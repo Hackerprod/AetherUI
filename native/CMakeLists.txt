@@ -22,6 +22,7 @@ add_library(aether_core SHARED
     src/rendering/html_ltr/b0_source_session.cpp
     src/rendering/html_ltr/b2_session_provenance.cpp
     src/abi/aether_surface.cpp
+    src/abi/aether_gpu_surface.cpp
     src/abi/aether_interaction.cpp
     src/rendering/html_ltr/interaction_state.cpp
     src/rendering/html_ltr/interaction_native.cpp
@@ -150,6 +151,12 @@ endif()
 # pruebas que no necesitan GPU se compilan siempre con las demás.
 option(AETHER_GPU_D3D11 "Build the own renderer's Direct3D 11 backend, self-test and demo (Windows)" OFF)
 include(src/rendering/gpu/gpu.cmake)
+# T6.16: la superficie con GPU (aether_gpu_surface_*) usa el backend cuando
+# está; sin él, aether_gpu_surface_create devuelve AETHER_ERROR_UNSUPPORTED.
+if(AETHER_GPU_D3D11)
+    target_link_libraries(aether_core PRIVATE aether_gpu_d3d11)
+    target_compile_definitions(aether_core PRIVATE AETHER_HAS_GPU_D3D11=1)
+endif()
 if(AETHER_EFFECT_CAPTURE)
     target_compile_definitions(aether_core PRIVATE AETHER_EFFECT_CAPTURE=1)
 endif()
@@ -1374,6 +1381,20 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_general_affine_test PRIVATE Threads::Threads)
     add_test(NAME aether.native-surface-affine COMMAND aether_general_affine_test
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf)
+    # Render propio, T6.16: el recorrido de la superficie con GPU (cuadro
+    # preparado -> resuelto -> lista de dibujo) sobre paginas reales, con la
+    # emulacion del shader, contra la CPU.
+    add_executable(aether_gpu_general_test tests/test_gpu_general.cpp
+        src/rendering/gpu/encoder.cpp
+        src/rendering/gpu/emulator.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_gpu_general_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_gpu_general_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_gpu_general_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_gpu_general_test PRIVATE Threads::Threads)
+    add_test(NAME aether.gpu-general COMMAND aether_gpu_general_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf)
     # Render propio, T4.6: imagenes de fondo e <img> en la ruta general con un
     # registro de imagenes (todas las combinaciones de size, position y repeat).
     add_executable(aether_general_background_image_test tests/test_general_background_image.cpp

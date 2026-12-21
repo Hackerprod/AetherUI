@@ -10,6 +10,7 @@
 
 #include "../draw_list.h"
 #include "../../resolved/backend_capabilities.h"
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -101,6 +102,13 @@ class Device {
   // Limpia el destino a transparente y pinta la lista. El tamaño de la lista
   // tiene que ser el del destino.
   virtual DeviceStatus render(const DrawList& list, Target& target) = 0;
+  // Copia en el destino una imagen BGRA8 premultiplicada de su mismo tamaño,
+  // de arriba abajo, con `stride` bytes por fila. Es para presentar un cuadro
+  // que pintó la CPU (T6.16), sin pasar por la lista.
+  virtual DeviceStatus upload_pixels(Target& target, const std::uint8_t* bgra, std::size_t stride) {
+    (void)target, (void)bgra, (void)stride;
+    return DeviceStatus::unsupported;
+  }
   // Medida de GPU (desactivada por defecto). Con ella activa, cada render()
   // deja consultas de tiempo que se leen sin esperar unos cuadros después;
   // latest_gpu_timing da la última medida completa, si hay alguna.

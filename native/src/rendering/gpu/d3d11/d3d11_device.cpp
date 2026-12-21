@@ -275,6 +275,18 @@ class D3D11Device final : public Device {
     return true;
   }
 
+  DeviceStatus upload_pixels(Target& target, const std::uint8_t* bgra, std::size_t stride) override {
+    ID3D11RenderTargetView* rtv = nullptr;
+    if (auto* o = dynamic_cast<D3D11Offscreen*>(&target)) rtv = o->surface.rtv.get();
+    else if (auto* s = dynamic_cast<D3D11Swapchain*>(&target)) rtv = s->rtv.get();
+    if (!rtv || !bgra || stride < std::size_t(target.width()) * 4 || stride > 0xffffffffu) return DeviceStatus::invalid;
+    Com<ID3D11Resource> resource;
+    rtv->GetResource(resource.put());
+    if (!resource) return DeviceStatus::invalid;
+    context_->UpdateSubresource(resource.get(), 0, nullptr, bgra, UINT(stride), 0);
+    return DeviceStatus::ok;
+  }
+
   DeviceStatus render(const DrawList& list, Target& target) override {
     ID3D11RenderTargetView* rtv = nullptr;
     if (auto* o = dynamic_cast<D3D11Offscreen*>(&target)) rtv = o->surface.rtv.get();

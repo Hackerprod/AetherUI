@@ -1,0 +1,258 @@
+// Render propio, T6.16: comprobación en Windows de la superficie con GPU por
+// la ABI pública (libaether_core / aether_core.dll), en una ventana real.
+//
+//   gpu_surface_check.exe DejaVuSans.ttf DejaVuSans-Bold.ttf [--warp] [--vsync] [--frames N] [--mostrar S]
+//
+//  1. ABI 0.54, tamaño del informe y argumentos inválidos.
+//  2. Las páginas de tests/gpu_pages.h, a escala 1, 1,25, 1,5 y 2, las pinta
+//     la GPU (camino GPU, sin rechazo).
+//  3. La sombra con radio cae a la CPU con su motivo y su comando, y el
+//     cuadro siguiente sin ella vuelve a la GPU.
+//  4. CPU_ONLY pinta todo por la CPU; cambiar de tamaño sigue pintando.
+//  5. Tiempo por cuadro (pintar y presentar, medido en la CPU) de la página
+//     de tarjetas por la GPU y por la CPU, con --frames cuadros (60 por
+//     defecto) en modo inmediato.
+// Con --mostrar S, deja S segundos en pantalla la página de tarjetas pintada
+// por la GPU y luego la sombra con radio pintada por la CPU, para mirarlas.
+// La igualdad de los píxeles con la CPU la comprueban aether.gpu-general (en
+// Linux, con la emulación del shader) y gpu_d3d11_selftest (en la GPU).
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <aether/aether.h>
+#include <aether/aether_gpu_surface.h>
+#include <aether/aether_text_host.h>
+#include "gpu_pages.h"
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+static int failures = 0, checks = 0;
+#define EXPECT(x) do { ++checks; if (!(x)) { ++failures; std::fprintf(stderr, "FALLO linea %d: %s\n", __LINE__, #x); } } while (0)
+
+static std::vector<unsigned char> slurp(const char* path) {
+  std::ifstream f(path, std::ios::binary);
+  if (!f.good()) {
+    std::fprintf(stderr, "no se puede leer %s\n", path);
+    std::exit(2);
+  }
+  return {std::istreambuf_iterator<char>(f), {}};
+}
+
+static void pump() {
+  MSG msg;
+  while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+}
+
+static HWND make_window(int w, int h) {
+  WNDCLASSW wc{};
+  wc.lpfnWndProc = DefWindowProcW;
+  wc.hInstance = GetModuleHandleW(nullptr);
+  wc.lpszClassName = L"AetherGpuSurfaceCheck";
+  wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+  RegisterClassW(&wc);
+  RECT rc{0, 0, w, h};
+  AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
+  HWND hwnd = CreateWindowW(wc.lpszClassName, L"AetherUI - superficie con GPU", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT,
+                            CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top, nullptr, nullptr, wc.hInstance, nullptr);
+  ShowWindow(hwnd, SW_SHOW);
+  UpdateWindow(hwnd);
+  pump();
+  return hwnd;
+}
+
+// La cadena de presentación es del tamaño del cuadro: la ventana se ajusta a él.
+static void set_client(HWND hwnd, int w, int h) {
+  RECT rc{0, 0, w, h};
+  AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
+  SetWindowPos(hwnd, nullptr, 0, 0, rc.right - rc.left, rc.bottom - rc.top, SWP_NOMOVE | SWP_NOZORDER);
+  pump();
+  RECT client{};
+  GetClientRect(hwnd, &client);
+  if (client.right != w || client.bottom != h) std::printf("aviso: la ventana quedó de %ldx%ld en vez de %dx%d\n", client.right, client.bottom, w, h);
+}
+
+static aether_gpu_surface_report_t report_with(aether_surface_render_report_t* inner) {
+  aether_gpu_surface_report_t r;
+  std::memset(&r, 0xa5, sizeof(r));
+  r.size = uint32_t(sizeof(r));
+  r.render = inner;
+  return r;
+}
+
+static const char* path_name(uint32_t p) {
+  return p == AETHER_GPU_SURFACE_PATH_GPU ? "GPU" : p == AETHER_GPU_SURFACE_PATH_CPU ? "CPU" : "ninguno";
+}
+
+// Vuelve a pintar el mismo cuadro durante `seconds`, como el bucle de una
+// aplicación, para poder mirarlo (o capturarlo) en pantalla.
+static void hold(int seconds, const char* what, aether_gpu_surface_t surface, aether_display_list_t list, aether_text_host_t host) {
+  if (seconds <= 0) return;
+  std::printf("en pantalla: %s\n", what);
+  std::fflush(stdout);
+  const auto end = GetTickCount64() + ULONGLONG(seconds) * 1000;
+  while (GetTickCount64() < end) {
+    auto rep = report_with(nullptr);
+    aether_gpu_surface_render(surface, list, host, nullptr, 0, &rep);
+    pump();
+    Sleep(15);
+  }
+}
+
+static double median(std::vector<double> v) {
+  if (v.empty()) return 0;
+  std::sort(v.begin(), v.end());
+  return v[v.size() / 2];
+}
+
+int main(int argc, char** argv) {
+  if (argc < 3) {
+    std::fprintf(stderr, "uso: gpu_surface_check DejaVuSans.ttf DejaVuSans-Bold.ttf [--warp] [--vsync] [--frames N] [--mostrar S]\n");
+    return 2;
+  }
+  uint32_t extra = 0;
+  int frames = 60;
+  int hold_seconds = 0;
+  for (int i = 3; i < argc; ++i) {
+    if (!std::strcmp(argv[i], "--warp")) extra |= AETHER_GPU_SURFACE_WARP;
+    else if (!std::strcmp(argv[i], "--vsync")) extra |= AETHER_GPU_SURFACE_VSYNC;
+    else if (!std::strcmp(argv[i], "--frames") && i + 1 < argc) frames = std::max(1, std::atoi(argv[++i]));
+    else if (!std::strcmp(argv[i], "--mostrar") && i + 1 < argc) hold_seconds = std::max(0, std::atoi(argv[++i]));
+  }
+  const auto regular = slurp(argv[1]);
+  const auto bold = slurp(argv[2]);
+  aether_text_host_t host = nullptr;
+  GPU_PAGES_OK(aether_text_host_create(&host));
+  GPU_PAGES_OK(aether_text_host_add_font(host, "DejaVu Sans", 400, regular.data(), regular.size()));
+  GPU_PAGES_OK(aether_text_host_add_font(host, "DejaVu Sans", 700, bold.data(), bold.size()));
+  GPU_PAGES_OK(aether_text_host_add_alias(host, "sans-serif", "DejaVu Sans"));
+
+  // 1. Contrato.
+  const uint32_t version = aether_abi_version();
+  std::printf("ABI del núcleo: %u.%u.%u\n", unsigned(AETHER_ABI_VERSION_GET_MAJOR(version)), unsigned(AETHER_ABI_VERSION_GET_MINOR(version)), unsigned(AETHER_ABI_VERSION_GET_PATCH(version)));
+  EXPECT(version == AETHER_ABI_VERSION_CURRENT);
+  EXPECT(aether_gpu_surface_report_size() == sizeof(aether_gpu_surface_report_t));
+  HWND hwnd = make_window(640, 360);
+  EXPECT(hwnd != nullptr);
+  aether_gpu_surface_t s = nullptr;
+  EXPECT(aether_gpu_surface_create(hwnd, 640, 360, 4, 0, nullptr) == AETHER_ERROR_NULL_ARG);
+  EXPECT(aether_gpu_surface_create(nullptr, 640, 360, 4, 0, &s) == AETHER_ERROR_NULL_ARG && !s);
+  EXPECT(aether_gpu_surface_create(hwnd, 640, 360, 3, 0, &s) == AETHER_ERROR_INVALID_ARGUMENT && !s);
+  EXPECT(aether_gpu_surface_create(hwnd, 640, 360, 4, 64, &s) == AETHER_ERROR_INVALID_ARGUMENT && !s);
+  EXPECT(aether_gpu_surface_destroy(nullptr) == AETHER_OK);
+
+  // 2. Páginas por la GPU, a cada escala.
+  for (const uint32_t quarters : {4u, 5u, 6u, 8u})
+    for (const auto& page : gpu_pages::pages) {
+      const int w = int((page.w * quarters + 2) / 4), h = int((page.h * quarters + 2) / 4);
+      set_client(hwnd, w, h);
+      aether_gpu_surface_t surface = nullptr;
+      const auto created = aether_gpu_surface_create(hwnd, page.w, page.h, quarters, extra, &surface);
+      EXPECT(created == AETHER_OK && surface);
+      if (created != AETHER_OK) continue;
+      gpu_pages::Scene scene;
+      gpu_pages::build(scene, host, page.html, page.css, page.w, page.h);
+      aether_surface_render_report_t inner;
+      std::memset(&inner, 0, sizeof(inner));
+      inner.size = uint32_t(sizeof(inner));
+      auto rep = report_with(&inner);
+      const auto st = aether_gpu_surface_render(surface, scene.list, host, nullptr, 0, &rep);
+      std::printf("%s a escala %.2f: estado %d, camino %s, rechazo %u en el comando %d, %u comandos, %u glifos\n", page.name,
+                  quarters / 4.0, int(st), path_name(rep.path), rep.gpu_refusal, rep.gpu_refused_index, inner.commands, inner.glyphs);
+      EXPECT(st == AETHER_OK);
+      EXPECT(rep.path == AETHER_GPU_SURFACE_PATH_GPU && rep.gpu_refusal == AETHER_GPU_REFUSAL_NONE && rep.gpu_refused_index == -1);
+      EXPECT(rep.gpu_frames == 1 && rep.cpu_frames == 0);
+      pump();
+      if (quarters == 4 && &page == &gpu_pages::pages[0]) hold(hold_seconds, "tarjetas por la GPU", surface, scene.list, host);
+      EXPECT(aether_gpu_surface_destroy(surface) == AETHER_OK);
+    }
+
+  // 3. Sombra con radio: por la CPU; el siguiente cuadro vuelve a la GPU.
+  {
+    set_client(hwnd, 260, 140);
+    EXPECT(aether_gpu_surface_create(hwnd, 260, 140, 4, extra, &s) == AETHER_OK);
+    gpu_pages::Scene rounded;
+    gpu_pages::build(rounded, host, gpu_pages::rounded_shadow_html, gpu_pages::rounded_shadow_css, 260, 140);
+    auto rep = report_with(nullptr);
+    EXPECT(aether_gpu_surface_render(s, rounded.list, host, nullptr, 0, &rep) == AETHER_OK);
+    std::printf("sombra con radio: camino %s, rechazo %u en el comando %d\n", path_name(rep.path), rep.gpu_refusal, rep.gpu_refused_index);
+    EXPECT(rep.path == AETHER_GPU_SURFACE_PATH_CPU && rep.gpu_refusal == AETHER_GPU_REFUSAL_UNSUPPORTED && rep.gpu_refused_index >= 0);
+    EXPECT(rep.cpu_frames == 1 && rep.gpu_frames == 0);
+    hold(hold_seconds, "sombra con radio por la CPU", s, rounded.list, host);
+    gpu_pages::Scene plain;
+    gpu_pages::build(plain, host, gpu_pages::form_html, gpu_pages::form_css, 260, 140);
+    rep = report_with(nullptr);
+    EXPECT(aether_gpu_surface_render(s, plain.list, host, nullptr, 0, &rep) == AETHER_OK);
+    EXPECT(rep.path == AETHER_GPU_SURFACE_PATH_GPU && rep.gpu_frames == 1 && rep.cpu_frames >= 1);
+    // Argumentos del cuadro.
+    EXPECT(aether_gpu_surface_render(s, plain.list, host, nullptr, 1, &rep) == AETHER_ERROR_INVALID_ARGUMENT);
+    EXPECT(aether_gpu_surface_render(s, nullptr, host, nullptr, 0, &rep) == AETHER_ERROR_NULL_ARG);
+    auto bad = report_with(nullptr);
+    bad.size = 8;
+    EXPECT(aether_gpu_surface_render(s, plain.list, host, nullptr, 0, &bad) == AETHER_ERROR_INVALID_ARGUMENT);
+    // 4. Cambio de tamaño, y tamaño cero (suspendida).
+    set_client(hwnd, 400, 340);
+    EXPECT(aether_gpu_surface_resize(s, 400, 340) == AETHER_OK);
+    gpu_pages::Scene form;
+    gpu_pages::build(form, host, gpu_pages::form_html, gpu_pages::form_css, 400, 340);
+    rep = report_with(nullptr);
+    EXPECT(aether_gpu_surface_render(s, form.list, host, nullptr, 0, &rep) == AETHER_OK && rep.path == AETHER_GPU_SURFACE_PATH_GPU);
+    EXPECT(aether_gpu_surface_resize(s, 0, 0) == AETHER_OK);
+    EXPECT(aether_gpu_surface_render(s, form.list, host, nullptr, 0, &rep) == AETHER_ERROR_SUSPENDED);
+    EXPECT(aether_gpu_surface_resize(s, 400, 340) == AETHER_OK);
+    EXPECT(aether_gpu_surface_destroy(s) == AETHER_OK);
+    s = nullptr;
+  }
+
+  // 4 y 5. CPU_ONLY y tiempos de la página de tarjetas.
+  {
+    const auto& page = gpu_pages::pages[0];
+    set_client(hwnd, page.w, page.h);
+    gpu_pages::Scene scene;
+    gpu_pages::build(scene, host, page.html, page.css, page.w, page.h);
+    for (const uint32_t mode : {0u, uint32_t(AETHER_GPU_SURFACE_CPU_ONLY)}) {
+      aether_gpu_surface_t surface = nullptr;
+      EXPECT(aether_gpu_surface_create(hwnd, page.w, page.h, 4, extra | mode, &surface) == AETHER_OK);
+      if (!surface) continue;
+      std::vector<double> ms;
+      uint32_t path = 0;
+      for (int f = 0; f < frames + 5; ++f) {
+        auto rep = report_with(nullptr);
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto st = aether_gpu_surface_render(surface, scene.list, host, nullptr, 0, &rep);
+        const auto t1 = std::chrono::steady_clock::now();
+        if (st != AETHER_OK) {
+          EXPECT(st == AETHER_OK);
+          break;
+        }
+        path = rep.path;
+        if (f >= 5) ms.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+        pump();
+      }
+      const bool cpu_only = mode != 0;
+      EXPECT(path == (cpu_only ? AETHER_GPU_SURFACE_PATH_CPU : AETHER_GPU_SURFACE_PATH_GPU));
+      std::sort(ms.begin(), ms.end());
+      std::printf("%s, %s: pintar y presentar, mediana %.3f ms, p95 %.3f ms (%zu cuadros)\n", page.name,
+                  cpu_only ? "por la CPU" : "por la GPU", median(ms), ms.empty() ? 0.0 : ms[std::min(ms.size() - 1, ms.size() * 95 / 100)],
+                  ms.size());
+      EXPECT(aether_gpu_surface_destroy(surface) == AETHER_OK);
+    }
+  }
+
+  DestroyWindow(hwnd);
+  aether_text_host_destroy(host);
+  if (failures) {
+    std::printf("FALLO: %d de %d comprobaciones\n", failures, checks);
+    return 1;
+  }
+  std::printf("OK: %d comprobaciones\n", checks);
+  return 0;
+}

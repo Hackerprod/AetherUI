@@ -1559,7 +1559,7 @@ std::uint64_t affine_cache_hits(FrameStore& store) noexcept {
 }
 
 Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHost* host,std::uint32_t flags,float device_scale,Report& report,
- const html_ltr::ImageRegistry* images) noexcept {
+ const html_ltr::ImageRegistry* images,PreparedSink* sink) noexcept {
  report=Report{};
  std::optional<std::size_t> cursor;
  try {
@@ -1568,7 +1568,7 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
   if(auto error=capture(list,work))return {error}; // capture ya anoto el comando y su motivo
   if(!(device_scale>=0.25f&&device_scale<=16))return {p::Error{ErrorCode::NUMERIC_RANGE}};
   // El oraculo nunca usa la cache: sigue siendo el camino completo.
-  PreparedListCache* cache=(flags&reference_flag)?nullptr:prepared_cache(store);
+  PreparedListCache* cache=(flags&reference_flag)||sink?nullptr:prepared_cache(store);
   bool keyed=false;
   if(cache) {
    try {write_key(cache->next,work,report,host,flags,device_scale);keyed=cache->next.size()<=PreparedListCache::key_budget;}
@@ -1620,6 +1620,8 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
     return {*error};
    }
    const bool first_try=report.retries==0;
+   // T6.16: el receptor (la GPU) pinta el cuadro si puede; si no, la CPU.
+   if(sink&&sink->paint(std::get<p::PreparedFrame>(prepared),masks))return {std::nullopt,software::Result{}};
    const auto result=software::render_general(store,std::get<p::PreparedFrame>(prepared),masks,nullptr,(flags&reference_flag)!=0,
     first_try?fresh_identity:0,first_try?previous_identity:0);
    report.raster_work=result.pixel_budget+work.extra_work;
