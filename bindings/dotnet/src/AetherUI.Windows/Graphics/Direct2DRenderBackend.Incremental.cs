@@ -89,7 +89,7 @@ public sealed partial class Direct2DRenderBackend
         CheckDiagnosticRenderThread();
         try
         {
-            RenderIncrementalCore(displayList, clearColor, plan, allowDeviceRetry: true);
+            RenderIncrementalCore(displayList, clearColor, plan, allowDeviceRetry: !_frameGateRequired);
             _lastIncrementalStartIndex = plan.FirstChangedIndex;
             CompleteDiagnosticRender();
         }
@@ -157,7 +157,9 @@ public sealed partial class Direct2DRenderBackend
 
         UpdateRetainedFrameCache(target, displayList, plan.DirtyRects);
 
+        ConsumeFrameAuthorization();
         var presentResult = _swapChain!.Present(1, PresentFlags.None);
+        RecordPresentStatus(presentResult.Code);
         if (presentResult.Failure)
         {
             if (RecoverFromDeviceLoss(presentResult, allowDeviceRetry))
