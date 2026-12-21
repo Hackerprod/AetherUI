@@ -202,7 +202,9 @@ internal sealed class Win32UiDispatcherWindow : IDisposable
         {
             // :703-718: let the enclosing loop see the quit again. Do NOT schedule work here: WM_QUIT is only returned when the queue is
             // otherwise idle, so a have-work message posted now would loop (have-work first -> re-post quit -> ...).
+            NativeWindow.MessagePumpTraceForTesting?.Invoke($"dispatcher-replacement: observed WM_QUIT wParam={message.WParam} nativeThread={NativeMethods.GetCurrentThreadId()}");
             NativeMethods.PostQuitMessage(unchecked((int)message.WParam));
+            NativeWindow.MessagePumpTraceForTesting?.Invoke($"dispatcher-replacement: reposted WM_QUIT nativeThread={NativeMethods.GetCurrentThreadId()}");
             return;
         }
 
