@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using AetherUI.Core.Native;
 using AetherUI.Css;
+using AetherUI.Layout;
 using AetherUI.Primitives;
 using AetherUI.Rendering;
 using AetherUI.Windows.Graphics;
@@ -92,7 +93,9 @@ internal static class NativeGpuModuleTests
             using (backend)
             {
                 var style = new ComputedStyle { FontFamily = "Segoe UI", FontSize = 16, FontWeight = FontWeight.Normal };
-                var metrics = backend.MeasureText("Hola", style, 24f);
+                // Por la interfaz de altura de línea, como la llama el motor: en la clase,
+                // MeasureText("Hola", style, 24f) es la sobrecarga de ancho máximo.
+                var metrics = ((ITextMeasurerLineHeight)backend).MeasureText("Hola", style, 24f);
                 Expect.True(metrics.Width > 10 && metrics.Height == 24, $"medida con el host propio: {metrics}");
                 var list = new DisplayList(
                 [

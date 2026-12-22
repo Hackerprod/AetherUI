@@ -57,9 +57,22 @@ static void pump() {
   }
 }
 
+// Sin esto Windows recorta la ventana al tamaño de la pantalla (y con DPI
+// virtualizado, al de la pantalla escalada): el panel de 1920x1080 o de 4K
+// se presentaría estirado sobre una ventana más pequeña.
+static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_GETMINMAXINFO) {
+    auto* info = reinterpret_cast<MINMAXINFO*>(lp);
+    info->ptMaxTrackSize.x = info->ptMaxSize.x = 16384;
+    info->ptMaxTrackSize.y = info->ptMaxSize.y = 16384;
+    return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
 static HWND make_window(int w, int h) {
   WNDCLASSW wc{};
-  wc.lpfnWndProc = DefWindowProcW;
+  wc.lpfnWndProc = window_proc;
   wc.hInstance = GetModuleHandleW(nullptr);
   wc.lpszClassName = L"AetherGpuSurfaceCheck";
   wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
@@ -75,14 +88,19 @@ static HWND make_window(int w, int h) {
 }
 
 // La cadena de presentación es del tamaño del cuadro: la ventana se ajusta a él.
-static void set_client(HWND hwnd, int w, int h) {
+// Pone el área de cliente en w x h píxeles y dice si lo consiguió.
+static bool set_client(HWND hwnd, int w, int h) {
   RECT rc{0, 0, w, h};
   AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
   SetWindowPos(hwnd, nullptr, 0, 0, rc.right - rc.left, rc.bottom - rc.top, SWP_NOMOVE | SWP_NOZORDER);
   pump();
   RECT client{};
   GetClientRect(hwnd, &client);
-  if (client.right != w || client.bottom != h) std::printf("aviso: la ventana quedó de %ldx%ld en vez de %dx%d\n", client.right, client.bottom, w, h);
+  if (client.right != w || client.bottom != h) {
+    std::printf("aviso: la ventana quedó de %ldx%ld en vez de %dx%d\n", client.right, client.bottom, w, h);
+    return false;
+  }
+  return true;
 }
 
 static aether_gpu_surface_report_t report_with(aether_surface_render_report_t* inner) {
@@ -123,6 +141,9 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "uso: gpu_surface_check DejaVuSans.ttf DejaVuSans-Bold.ttf [--warp] [--vsync] [--frames N] [--mostrar S]\n");
     return 2;
   }
+  // Píxeles reales: sin esto, con la pantalla escalada, Windows virtualiza
+  // las coordenadas y la ventana no llega al tamaño pedido.
+  SetProcessDPIAware();
   uint32_t extra = 0;
   int frames = 60;
   int hold_seconds = 0;
@@ -228,7 +249,9 @@ int main(int argc, char** argv) {
     };
     for (const auto& page : timed) {
       const int pw = int((page.w * page.quarters + 2) / 4), ph = int((page.h * page.quarters + 2) / 4);
-      set_client(hwnd, pw, ph);
+      // El tiempo solo vale si la ventana tiene el tamaño de la superficie.
+      const bool sized = set_client(hwnd, pw, ph);
+      EXPECT(sized);
       // Dos versiones de la página que se alternan cuadro a cuadro (la barra de
       // arriba cambia de color), para que ningún camino se ahorre el cuadro
       // por ser igual al anterior; con la misma lista siempre, el segundo
@@ -264,9 +287,11 @@ int main(int argc, char** argv) {
         EXPECT(path == (cpu_only ? AETHER_GPU_SURFACE_PATH_CPU : AETHER_GPU_SURFACE_PATH_GPU));
         if (!cpu_only && path != AETHER_GPU_SURFACE_PATH_GPU) std::printf("  (rechazo %u en el comando %d)\n", refusal, refused);
         std::sort(ms.begin(), ms.end());
-        std::printf("%s, %s, %s: pintar y presentar, mediana %.3f ms, p95 %.3f ms (%zu cuadros)\n", page.name,
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        std::printf("%s, %s, %s: pintar y presentar, mediana %.3f ms, p95 %.3f ms (%zu cuadros, superficie %dx%d, ventana %ldx%ld)\n", page.name,
                     changing ? "cambiando" : "sin cambios", cpu_only ? "por la CPU" : "por la GPU", median(ms), ms.empty() ? 0.0 : ms[std::min(ms.size() - 1, ms.size() * 95 / 100)],
-                    ms.size());
+                    ms.size(), pw, ph, client.right, client.bottom);
         EXPECT(aether_gpu_surface_destroy(surface) == AETHER_OK);
       }
     }
