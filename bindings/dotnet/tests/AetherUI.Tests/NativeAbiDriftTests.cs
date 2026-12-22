@@ -213,8 +213,6 @@ internal static class NativeAbiDriftTests
         // Relaxed from == 52 to >= 52 when ABI 0.53 (text host shaping and base direction) moved the minor; TextShapingMirrorsHeader pins 0.53.
         Require(minor.Success && int.Parse(minor.Groups[1].Value) >= 52, "aether.h must define AETHER_ABI_VERSION_MINOR 52u or newer.");
         Require(NativeAbiContract.ExpectedMinor >= 52, "NativeAbiContract must expect ABI 0.52 or newer.");
-        Require(minor.Success && int.Parse(minor.Groups[1].Value) == 52, "aether.h must define AETHER_ABI_VERSION_MINOR 52u.");
-        Require(NativeAbiContract.ExpectedMinor == 52 && NativeAbiContract.ExpectedVersionText == "0.52.0", "NativeAbiContract must expect ABI 0.52.0.");
         Require(NativeAbiContract.KnownCapabilities == 0xFFFF, "ABI 0.52 added capability bit 15 (mask 0xFFFF).");
         Require((NativeAbiContract.RequiredCapabilities & (1UL << 15)) == 0, "RequiredCapabilities must not require the opt-in opacity-group bit.");
         var flat = Regex.Replace(aether, @"/\*.*?\*/", "", RegexOptions.Singleline);

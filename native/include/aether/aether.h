@@ -28,7 +28,6 @@ extern "C" {
  */
 #define AETHER_ABI_VERSION_MAJOR 0u
 #define AETHER_ABI_VERSION_MINOR 54u
-#define AETHER_ABI_VERSION_MINOR 52u
 #define AETHER_ABI_VERSION_PATCH 0u
 
 #define AETHER_ABI_VERSION_MAKE(major, minor, patch) \
