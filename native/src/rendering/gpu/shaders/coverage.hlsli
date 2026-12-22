@@ -643,8 +643,9 @@ struct AeShadow {
   AeRect rect; AeRect source; AeRect excluded; float sigma;
   uint b; uint g; uint r; uint a;
   AeClip clip;
-  // T6.7, segunda parte: radios de la figura y del hueco (round 1 si alguno).
-  uint round; AeCorners figure; AeCorners hole;
+  // T6.7, segunda parte: round 1 con radios; tiles, primer float de su
+  // registro de baldosas en la textura de datos.
+  uint round; uint tiles;
 };
 
 // Phi(-u) para u >= 0, la cola de la normal.
@@ -742,344 +743,24 @@ AE_INLINE float ae_clipped_shadow(AeShadow s, float x, float y) {
 
 // ---- Sombras exteriores con radios (T6.7, segunda parte) ----------------------
 //
-// La rama de rounded_shadow.h de la CPU, en float: la figura S (source con los
-// radios de figure) es su rectángulo menos la muesca de cada esquina, y cada
-// muesca es un rectángulo pegado al vértice más dos partes del arco integradas
-// con Gauss-Legendre de 16 nodos por tramo de 3 sigma (la parte casi vertical
-// en v, la casi horizontal en u). Los nodos se calculan aquí con las mismas
-// fórmulas que corner_nodes; solo cuentan los que caen a menos de 6 sigma del
-// píxel (más lejos, Phi(-6) = 1e-9). El hueco B (excluded con los radios de
-// hole): un píxel que cruza su arco suma sus 16x16 subceldas de centro fuera
-// de B, cada una integrada en forma cerrada; uno entero en una muesca de B no
-// resta nada; los demás restan B como rectángulo. Sin desenfoque, 16x16
-// muestras en los píxeles que tocan una caja de esquina de S o de B.
-
-#define AE_RS_REACH 6.0f
-#define AE_RS_SEGMENT 3.0f
-
-static const float ae_gl_x[8] = {0.0950125098f, 0.2816035508f, 0.4580167777f, 0.6178762444f,
-                                 0.7554044084f, 0.8656312024f, 0.9445750231f, 0.9894009350f};
-static const float ae_gl_w[8] = {0.1894506105f, 0.1826034150f, 0.1691565194f, 0.1495959888f,
-                                 0.1246289713f, 0.0951585117f, 0.0622535239f, 0.0271524594f};
-
-AE_INLINE float ae_cx_of(AeCorners c, uint k) { return k == 0u ? c.x0 : (k == 1u ? c.x1 : (k == 2u ? c.x2 : c.x3)); }
-AE_INLINE float ae_cy_of(AeCorners c, uint k) { return k == 0u ? c.y0 : (k == 1u ? c.y1 : (k == 2u ? c.y2 : c.y3)); }
-AE_INLINE bool ae_any_corner(AeCorners c) {
-  return (c.x0 > 0.0f && c.y0 > 0.0f) || (c.x1 > 0.0f && c.y1 > 0.0f) || (c.x2 > 0.0f && c.y2 > 0.0f) || (c.x3 > 0.0f && c.y3 > 0.0f);
-}
-
-// shape_in de la CPU: dentro de o (cerrado) y de sus esquinas.
-AE_INLINE bool ae_shape_in(AeRect o, AeCorners c, float px, float py) {
-  if (!(o.r > o.l && o.b > o.t) || px < o.l || px > o.r || py < o.t || py > o.b) return false;
-  return ae_corner_inside(o, c, px, py);
-}
-
-// corner_box de la CPU.
-AE_INLINE AeRect ae_corner_box(AeRect o, AeCorners c, uint k) {
-  float rx = ae_cx_of(c, k), ry = ae_cy_of(c, k);
-  if (k == 0u) return ae_rect(o.l, o.t, o.l + rx, o.t + ry);
-  if (k == 1u) return ae_rect(o.r - rx, o.t, o.r, o.t + ry);
-  if (k == 2u) return ae_rect(o.r - rx, o.b - ry, o.r, o.b);
-  return ae_rect(o.l, o.b - ry, o.l + rx, o.b);
-}
-
-// touches_corner: el píxel recortado p tiene área común con alguna caja de esquina.
-AE_INLINE bool ae_touches_corner(AeRect p, AeRect o, AeCorners c) {
+// Lejos de las esquinas, una sombra con radios es la rectangular. Cerca de
+// ellas el codificador calcula la cobertura en la CPU, con las tablas de
+// rounded_shadow.h (los mismos números que el render de CPU), y la guarda en
+// el atlas como bytes: una baldosa por esquina, que dura entre cuadros y se
+// comparte entre sombras con la misma geometría local. El registro (8 texels,
+// 8 floats por esquina): caja local [l, r) x [t, b) en píxeles de la figura,
+// página y esquina de la baldosa en el atlas; caja vacía si no hay baldosa.
+// Sin atlas (la composición, que no pinta sombras) se queda la rectangular.
+AE_INLINE uint ae_shadow_tile(uint record, float x, float y, uint u) {
+#ifdef AE_ATLAS
   AE_LOOP for (uint k = 0u; k < 4u; ++k) {
-    if (!(ae_cx_of(c, k) > 0.0f && ae_cy_of(c, k) > 0.0f)) continue;
-    AeRect q = ae_corner_box(o, c, k);
-    if (p.l < q.r && p.r > q.l && p.t < q.b && p.b > q.t) return true;
+    uint i = record + 8u * k;
+    float l = ae_data(i), t = ae_data(i + 1u), r = ae_data(i + 2u), b = ae_data(i + 3u);
+    if (x >= l && x < r && y >= t && y < b)
+      return ae_atlas(uint(ae_data(i + 4u)), uint(ae_data(i + 5u) + (x - l)), uint(ae_data(i + 6u) + (y - t)));
   }
-  return false;
-}
-
-// hole_of: 0 B como rectángulo, 1 nada que restar, 2 por subceldas.
-AE_INLINE uint ae_hole_of(AeRect p, AeRect b, AeCorners c) {
-  if (!ae_touches_corner(p, b, c)) return 0u;
-  AE_LOOP for (uint k = 0u; k < 4u; ++k) {
-    float rx = ae_cx_of(c, k), ry = ae_cy_of(c, k);
-    if (!(rx > 0.0f && ry > 0.0f)) continue;
-    bool left = k == 0u || k == 3u, top = k < 2u;
-    float cx = left ? b.l + rx : b.r - rx, cy = top ? b.t + ry : b.b - ry;
-    bool quadrant = (left ? p.r <= cx : p.l >= cx) && (top ? p.b <= cy : p.t >= cy);
-    if (quadrant && !ae_in_ellipse((left ? p.r : p.l) - cx, (top ? p.b : p.t) - cy, rx, ry)) return 1u;
-  }
-  if (ae_shape_in(b, c, p.l, p.t) && ae_shape_in(b, c, p.r, p.t) && ae_shape_in(b, c, p.l, p.b) && ae_shape_in(b, c, p.r, p.b))
-    return 0u;
-  return 2u;
-}
-
-// bump de la CPU: Phi((hi-v)/s) - Phi((lo-v)/s), cada término en su cola buena.
-AE_INLINE float ae_bump(float lo, float hi, float v, float s) {
-  if (!(hi > lo)) return 0.0f;
-  float w = (lo - v) / s, u = (hi - v) / s;
-  if (w >= 8.0f || u <= -8.0f) return 0.0f;
-  if (w >= 0.0f) return ae_phi_tail(w) - (u >= 8.0f ? 0.0f : ae_phi_tail(u));
-  if (u <= 0.0f) return ae_phi_tail(-u) - (w <= -8.0f ? 0.0f : ae_phi_tail(-w));
-  return 1.0f - (u >= 8.0f ? 0.0f : ae_phi_tail(u)) - (w <= -8.0f ? 0.0f : ae_phi_tail(-w));
-}
-
-// Una esquina de S en el marco canónico (corner_of de la CPU): x de las
-// esquinas de la derecha e y de las de abajo con el signo cambiado.
-struct AeNotch {
-  uint present;
-  float fx; float fy;
-  float vx; float vy; float cx; float cy; float rx; float ry;
-  float us; float vs;
-  float from_v; float step_v; uint parts_v;  // parte v: posición cy + from_v + ...
-  float from_h; float step_h; uint parts_h;  // parte h: posición cx + from_h + ...
-};
-
-AE_INLINE uint ae_part_segments(float length, float sigma) {
-  if (!(length > 0.0f)) return 0u;
-  return uint(max(1.0f, ceil(length / (AE_RS_SEGMENT * sigma))));
-}
-
-AE_INLINE AeNotch ae_notch_of(AeRect s, AeCorners r, uint k, float sigma) {
-  AeNotch c;
-  c.present = 0u;
-  c.fx = 1.0f; c.fy = 1.0f; c.vx = 0.0f; c.vy = 0.0f; c.cx = 0.0f; c.cy = 0.0f; c.rx = 0.0f; c.ry = 0.0f;
-  c.us = 0.0f; c.vs = 0.0f; c.from_v = 0.0f; c.step_v = 0.0f; c.parts_v = 0u; c.from_h = 0.0f; c.step_h = 0.0f; c.parts_h = 0u;
-  float rx = ae_cx_of(r, k), ry = ae_cy_of(r, k);
-  if (!(rx > 0.0f && ry > 0.0f)) return c;
-  c.present = 1u;
-  c.fx = (k == 1u || k == 2u) ? -1.0f : 1.0f;
-  c.fy = k >= 2u ? -1.0f : 1.0f;
-  c.rx = rx; c.ry = ry;
-  c.vx = c.fx > 0.0f ? s.l : -s.r;
-  c.vy = c.fy > 0.0f ? s.t : -s.b;
-  c.cx = c.vx + rx; c.cy = c.vy + ry;
-  // Punto de pendiente 1: sin y cos de atan2(rx, ry).
-  float h = sqrt(rx * rx + ry * ry);
-  float sn = rx / h, cs = ry / h;
-  c.us = c.cx - rx * sn;
-  c.vs = c.cy - ry * cs;
-  c.from_v = -ry * cs;
-  c.parts_v = ae_part_segments(c.cy - c.vs, sigma);
-  c.step_v = c.parts_v > 0u ? -c.from_v / float(c.parts_v) : 0.0f;
-  c.from_h = -rx * sn;
-  c.parts_h = ae_part_segments(c.cx - c.us, sigma);
-  c.step_h = c.parts_h > 0u ? -c.from_h / float(c.parts_h) : 0.0f;
-  return c;
-}
-
-// Intervalo canónico de [lo, hi] con signo f.
-AE_INLINE float ae_canon_lo(float lo, float hi, float f) { return f > 0.0f ? lo : -hi; }
-AE_INLINE float ae_canon_hi(float lo, float hi, float f) { return f > 0.0f ? hi : -lo; }
-
-// ¿Toca el píxel p (marco real) la zona de la esquina? La CPU la extiende
-// reach sigmas alrededor de [vértice, centro].
-AE_INLINE bool ae_in_notch_zone(AeNotch c, AeRect p, float sigma) {
-  float x0 = ae_canon_lo(p.l, p.r, c.fx), x1 = ae_canon_hi(p.l, p.r, c.fx);
-  float y0 = ae_canon_lo(p.t, p.b, c.fy), y1 = ae_canon_hi(p.t, p.b, c.fy);
-  float d = AE_RS_REACH * sigma;
-  return x1 > c.vx - d && x0 < c.cx + d && y1 > c.vy - d && y0 < c.cy + d;
-}
-
-// Tramos [first, last] de una parte con nodos en [lo - reach, hi + reach].
-AE_INLINE uint ae_first_segment(float base, float step, uint parts, float lo, float sigma) {
-  float s = floor((lo - AE_RS_REACH * sigma - base) / step);
-  return uint(clamp(s, 0.0f, float(parts)));
-}
-AE_INLINE uint ae_end_segment(float base, float step, uint parts, float hi, float sigma) {
-  float s = floor((hi + AE_RS_REACH * sigma - base) / step) + 1.0f;
-  return uint(clamp(s, 0.0f, float(parts)));
-}
-
-// Muesca integrada sobre el píxel entero (all) y sobre el píxel recortado a la
-// caja de B (part), en el marco canónico. part solo si with_part.
-AE_INLINE AeAxis ae_notch_pixel(AeNotch c, AeRect p, AeRect q, uint with_part, float sigma) {
-  float x0 = ae_canon_lo(p.l, p.r, c.fx), x1 = ae_canon_hi(p.l, p.r, c.fx);
-  float y0 = ae_canon_lo(p.t, p.b, c.fy), y1 = ae_canon_hi(p.t, p.b, c.fy);
-  float qx0 = ae_canon_lo(q.l, q.r, c.fx), qx1 = ae_canon_hi(q.l, q.r, c.fx);
-  float qy0 = ae_canon_lo(q.t, q.b, c.fy), qy1 = ae_canon_hi(q.t, q.b, c.fy);
-  AeAxis o;
-  o.all = ae_shadow_integral(x0, x1, c.vx, c.us, sigma) * ae_shadow_integral(y0, y1, c.vy, c.vs, sigma);
-  o.part = 0.0f;
-  if (with_part != 0u) o.part = ae_shadow_integral(qx0, qx1, c.vx, c.us, sigma) * ae_shadow_integral(qy0, qy1, c.vy, c.vs, sigma);
-  // Parte v: nodo en v (fila), tramo [vx, l(v)] en la columna.
-  float base = c.cy + c.from_v;
-  uint s0 = ae_first_segment(base, c.step_v, c.parts_v, y0, sigma), s1 = ae_end_segment(base, c.step_v, c.parts_v, y1, sigma);
-  AE_LOOP for (uint s = s0; s < s1; ++s) {
-    float mid = c.from_v + (float(s) + 0.5f) * c.step_v, half = 0.5f * c.step_v;
-    AE_LOOP for (uint i = 0u; i < 16u; ++i) {
-      float g = ae_gl_x[i >> 1u];
-      float pp = (i & 1u) != 0u ? mid + half * g : mid - half * g;
-      float t = pp / c.ry;
-      float pos = c.cy + pp, edge = c.cx - c.rx * sqrt(max(0.0f, 1.0f - t * t)), w = half * ae_gl_w[i >> 1u];
-      float b = ae_bump(y0, y1, pos, sigma);
-      if (b != 0.0f) o.all += w * b * ae_shadow_integral(x0, x1, c.vx, edge, sigma);
-      if (with_part != 0u) {
-        float bq = ae_bump(qy0, qy1, pos, sigma);
-        if (bq != 0.0f) o.part += w * bq * ae_shadow_integral(qx0, qx1, c.vx, edge, sigma);
-      }
-    }
-  }
-  // Parte h: nodo en u (columna), tramo [vy, m(u)] en la fila.
-  base = c.cx + c.from_h;
-  s0 = ae_first_segment(base, c.step_h, c.parts_h, x0, sigma);
-  s1 = ae_end_segment(base, c.step_h, c.parts_h, x1, sigma);
-  AE_LOOP for (uint s = s0; s < s1; ++s) {
-    float mid = c.from_h + (float(s) + 0.5f) * c.step_h, half = 0.5f * c.step_h;
-    AE_LOOP for (uint i = 0u; i < 16u; ++i) {
-      float g = ae_gl_x[i >> 1u];
-      float pp = (i & 1u) != 0u ? mid + half * g : mid - half * g;
-      float t = pp / c.rx;
-      float pos = c.cx + pp, edge = c.cy - c.ry * sqrt(max(0.0f, 1.0f - t * t)), w = half * ae_gl_w[i >> 1u];
-      float b = ae_bump(x0, x1, pos, sigma);
-      if (b != 0.0f) o.all += w * b * ae_shadow_integral(y0, y1, c.vy, edge, sigma);
-      if (with_part != 0u) {
-        float bq = ae_bump(qx0, qx1, pos, sigma);
-        if (bq != 0.0f) o.part += w * bq * ae_shadow_integral(qy0, qy1, c.vy, edge, sigma);
-      }
-    }
-  }
-  return o;
-}
-
-// Subceldas de fuera de B de un píxel que cruza su arco: por subfila, hasta
-// dos tramos [a, b) de columnas (B es convexo), en 5 bits cada borde.
-struct AeRuns { uint row[16]; uint any; };
-struct AeCells { float v[16]; };
-
-AE_INLINE AeRuns ae_runs(AeRect p, AeRect b, AeCorners c) {
-  AeRuns o;
-  o.any = 0u;
-  float w = (p.r - p.l) / 16.0f, h = (p.b - p.t) / 16.0f;
-  AE_LOOP for (uint sy = 0u; sy < 16u; ++sy) {
-    float py = p.t + (float(sy) + 0.5f) * h;
-    uint code = 0u, runs = 0u, open = 99u;
-    AE_LOOP for (uint sx = 0u; sx <= 16u; ++sx) {
-      bool outside = sx < 16u && !ae_shape_in(b, c, p.l + (float(sx) + 0.5f) * w, py);
-      if (outside && open == 99u) open = sx;
-      if (!outside && open != 99u) {
-        if (runs < 2u) code |= (open | (sx << 5u)) << (10u * runs);
-        runs += 1u;
-        open = 99u;
-      }
-    }
-    o.row[sy] = code;
-    if (code != 0u) o.any = 1u;
-  }
-  return o;
-}
-
-// Suma, sobre las subceldas de fuera, de f(columna) * g(fila).
-AE_INLINE float ae_over(AeRuns r, AeCells f, AeCells g) {
-  float pre[17];
-  pre[0] = 0.0f;
-  AE_LOOP for (uint i = 0u; i < 16u; ++i) pre[i + 1u] = pre[i] + f.v[i];
-  float t = 0.0f;
-  AE_LOOP for (uint sy = 0u; sy < 16u; ++sy) {
-    uint code = r.row[sy];
-    if (code == 0u || g.v[sy] == 0.0f) continue;
-    uint a0 = code & 31u, b0 = (code >> 5u) & 31u, a1 = (code >> 10u) & 31u, b1 = (code >> 15u) & 31u;
-    t += g.v[sy] * ((pre[b0] - pre[a0]) + (pre[b1] - pre[a1]));
-  }
-  return t;
-}
-
-// Bordes de las subceldas en un eje, canónicos con signo f: celda i es [lo_i, hi_i].
-AE_INLINE float ae_sub_lo(float l, float r, uint i, float f) {
-  float a = l + float(i) * (r - l) / 16.0f, b = i == 15u ? r : l + float(i + 1u) * (r - l) / 16.0f;
-  return f > 0.0f ? a : -b;
-}
-AE_INLINE float ae_sub_hi(float l, float r, uint i, float f) {
-  float a = l + float(i) * (r - l) / 16.0f, b = i == 15u ? r : l + float(i + 1u) * (r - l) / 16.0f;
-  return f > 0.0f ? b : -a;
-}
-
-AE_INLINE float ae_sampled_shadow(AeShadow s, AeRect p) {
-  AeRuns runs = ae_runs(p, s.excluded, s.hole);
-  if (runs.any == 0u) return 0.0f;
-  AeCells f, g;
-  AE_LOOP for (uint i = 0u; i < 16u; ++i) {
-    f.v[i] = ae_shadow_integral(ae_sub_lo(p.l, p.r, i, 1.0f), ae_sub_hi(p.l, p.r, i, 1.0f), s.source.l, s.source.r, s.sigma);
-    g.v[i] = ae_shadow_integral(ae_sub_lo(p.t, p.b, i, 1.0f), ae_sub_hi(p.t, p.b, i, 1.0f), s.source.t, s.source.b, s.sigma);
-  }
-  float sum = ae_over(runs, f, g);
-  AE_LOOP for (uint k = 0u; k < 4u; ++k) {
-    AeNotch c = ae_notch_of(s.source, s.figure, k, s.sigma);
-    if (c.present == 0u || !ae_in_notch_zone(c, p, s.sigma)) continue;
-    AE_LOOP for (uint i = 0u; i < 16u; ++i) {
-      f.v[i] = ae_shadow_integral(ae_sub_lo(p.l, p.r, i, c.fx), ae_sub_hi(p.l, p.r, i, c.fx), c.vx, c.us, s.sigma);
-      g.v[i] = ae_shadow_integral(ae_sub_lo(p.t, p.b, i, c.fy), ae_sub_hi(p.t, p.b, i, c.fy), c.vy, c.vs, s.sigma);
-    }
-    sum -= ae_over(runs, f, g);
-    float x0 = ae_canon_lo(p.l, p.r, c.fx), x1 = ae_canon_hi(p.l, p.r, c.fx);
-    float y0 = ae_canon_lo(p.t, p.b, c.fy), y1 = ae_canon_hi(p.t, p.b, c.fy);
-    float base = c.cy + c.from_v;
-    uint s0 = ae_first_segment(base, c.step_v, c.parts_v, y0, s.sigma), s1 = ae_end_segment(base, c.step_v, c.parts_v, y1, s.sigma);
-    AE_LOOP for (uint sg = s0; sg < s1; ++sg) {
-      float mid = c.from_v + (float(sg) + 0.5f) * c.step_v, half = 0.5f * c.step_v;
-      AE_LOOP for (uint n = 0u; n < 16u; ++n) {
-        float gx = ae_gl_x[n >> 1u];
-        float pp = (n & 1u) != 0u ? mid + half * gx : mid - half * gx;
-        float t = pp / c.ry;
-        float pos = c.cy + pp, edge = c.cx - c.rx * sqrt(max(0.0f, 1.0f - t * t)), w = half * ae_gl_w[n >> 1u];
-        AE_LOOP for (uint i = 0u; i < 16u; ++i) {
-          f.v[i] = ae_shadow_integral(ae_sub_lo(p.l, p.r, i, c.fx), ae_sub_hi(p.l, p.r, i, c.fx), c.vx, edge, s.sigma);
-          g.v[i] = w * ae_bump(ae_sub_lo(p.t, p.b, i, c.fy), ae_sub_hi(p.t, p.b, i, c.fy), pos, s.sigma);
-        }
-        sum -= ae_over(runs, f, g);
-      }
-    }
-    base = c.cx + c.from_h;
-    s0 = ae_first_segment(base, c.step_h, c.parts_h, x0, s.sigma);
-    s1 = ae_end_segment(base, c.step_h, c.parts_h, x1, s.sigma);
-    AE_LOOP for (uint sg = s0; sg < s1; ++sg) {
-      float mid = c.from_h + (float(sg) + 0.5f) * c.step_h, half = 0.5f * c.step_h;
-      AE_LOOP for (uint n = 0u; n < 16u; ++n) {
-        float gx = ae_gl_x[n >> 1u];
-        float pp = (n & 1u) != 0u ? mid + half * gx : mid - half * gx;
-        float t = pp / c.rx;
-        float pos = c.cx + pp, edge = c.cy - c.ry * sqrt(max(0.0f, 1.0f - t * t)), w = half * ae_gl_w[n >> 1u];
-        AE_LOOP for (uint i = 0u; i < 16u; ++i) {
-          f.v[i] = w * ae_bump(ae_sub_lo(p.l, p.r, i, c.fx), ae_sub_hi(p.l, p.r, i, c.fx), pos, s.sigma);
-          g.v[i] = ae_shadow_integral(ae_sub_lo(p.t, p.b, i, c.fy), ae_sub_hi(p.t, p.b, i, c.fy), c.vy, edge, s.sigma);
-        }
-        sum -= ae_over(runs, f, g);
-      }
-    }
-  }
-  return sum;
-}
-
-// Cobertura del píxel con radios (cover de la CPU). col y row son los ejes de
-// la sombra rectangular, con la caja de B como hueco.
-AE_INLINE float ae_round_shadow(AeShadow s, AeRect p, AeAxis col, AeAxis row) {
-  float rect = col.all * row.all - col.part * row.part;
-  bool s_round = ae_any_corner(s.figure), b_round = ae_any_corner(s.hole);
-  if (s.sigma == 0.0f) {
-    if (!((s_round && ae_touches_corner(p, s.source, s.figure)) || (b_round && ae_touches_corner(p, s.excluded, s.hole)))) return rect;
-    uint inside = 0u;
-    float w = (p.r - p.l) / 16.0f, h = (p.b - p.t) / 16.0f;
-    AE_LOOP for (uint sy = 0u; sy < 16u; ++sy) {
-      float py = p.t + (float(sy) + 0.5f) * h;
-      AE_LOOP for (uint sx = 0u; sx < 16u; ++sx) {
-        float px = p.l + (float(sx) + 0.5f) * w;
-        if (ae_shape_in(s.source, s.figure, px, py) && !(b_round && ae_shape_in(s.excluded, s.hole, px, py))) inside += 1u;
-      }
-    }
-    return (p.r - p.l) * (p.b - p.t) * float(inside) / 256.0f;
-  }
-  uint hole = b_round ? ae_hole_of(p, s.excluded, s.hole) : 0u;
-  if (hole == 2u) return ae_sampled_shadow(s, p);
-  // Dentro de B (rectángulo) la sombra rectangular ya da 0 y la muesca también.
-  if (hole == 0u && col.all == col.part && row.all == row.part) return rect;
-  AeRect q = ae_intersect(p, s.excluded);
-  uint with_part = ae_empty(q) ? 0u : 1u;
-  float all = 0.0f, part = 0.0f;
-  AE_LOOP for (uint k = 0u; k < 4u; ++k) {
-    AeNotch c = ae_notch_of(s.source, s.figure, k, s.sigma);
-    if (c.present == 0u || !ae_in_notch_zone(c, p, s.sigma)) continue;
-    AeAxis n = ae_notch_pixel(c, p, q, with_part, s.sigma);
-    all += n.all;
-    part += n.part;
-  }
-  if (hole == 1u) return col.all * row.all - all;
-  if (all == 0.0f && part == 0.0f) return rect;
-  return rect - (all - part);
+#endif
+  return u;
 }
 
 AE_INLINE AePixel ae_shadow_shade(AeShadow s, float x, float y) {
@@ -1093,16 +774,10 @@ AE_INLINE AePixel ae_shadow_shade(AeShadow s, float x, float y) {
     AeAxis col = ae_shadow_axis(max(x, s.rect.l), min(x + 1.0f, s.rect.r), s.source.l, s.source.r, s.excluded.l, s.excluded.r, s.sigma);
     AeAxis row = ae_shadow_axis(max(y, s.rect.t), min(y + 1.0f, s.rect.b), s.source.t, s.source.b, s.excluded.t, s.excluded.b, s.sigma);
     covered = col.all * row.all - col.part * row.part;
-#ifndef AE_CLIPPED_SHADER
-    // Con radios: el codificador no las manda bajo un recorte con radio, así
-    // que el shader de recortes (shape_clip.hlsl) no lleva esta rama.
-    AE_BRANCH if (s.round != 0u) {
-      AeRect p = ae_rect(max(x, s.rect.l), max(y, s.rect.t), min(x + 1.0f, s.rect.r), min(y + 1.0f, s.rect.b));
-      covered = ae_empty(p) ? 0.0f : ae_round_shadow(s, p, col, row);
-    }
-#endif
   }
-  uint sa = ae_mul(s.a, ae_unit_byte(covered));
+  uint u = ae_unit_byte(covered);
+  AE_BRANCH if (s.round != 0u) u = ae_shadow_tile(s.tiles, x, y, u);
+  uint sa = ae_mul(s.a, u);
   AePixel p;
   p.b = ae_mul(s.b, sa);
   p.g = ae_mul(s.g, sa);

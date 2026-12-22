@@ -423,6 +423,37 @@ int main() {
             "lotes y figuras fuera de la ventana omitidas");
   }
 
+  // 6. T6.7, segunda parte: las baldosas de las esquinas de una sombra con
+  // radios se comparten entre sombras con la misma geometría local y, con un
+  // atlas que dura, entre cuadros.
+  {
+    const auto cards = [](float dx) {
+      std::vector<p::Command> c{background};
+      for (int i = 0; i < 3; ++i) {
+        const p::Rect r{14 + 46.0f * float(i) + dx, 30, 30, 40};
+        c.push_back(p::BoxShadow{r, radii(8), {0, 2, 6, 0, {0, 0, 0, .3f}, 0}});
+        c.push_back(p::Fill{r, radii(8), {1, 1, 1, 1}});
+      }
+      return c;
+    };
+    g::GlyphAtlas atlas;
+    g::AtlasImage image;
+    std::size_t first_uploads = 0, second_uploads = 0;
+    bool same_pixels = true;
+    for (const float dx : {0.0f, 7.0f}) {
+      const auto frame = prepare(cards(dx));
+      g::DrawList list;
+      const auto e = g::encode(resolve_or_die(frame), list, g::GlyphInputs{{}, &atlas});
+      require(e.status == g::EncodeStatus::ok, "baldosas de sombra: codifica");
+      (dx == 0 ? first_uploads : second_uploads) = list.atlas_uploads.size();
+      const auto d = compare(g::emulate(list, image), cpu(frame).pixels);
+      same_pixels &= d.max <= 1;
+    }
+    require(first_uploads == 4 && second_uploads == 0 && same_pixels,
+            "baldosas de sombra: 4 para tres tarjetas iguales y ninguna en el cuadro siguiente (" + std::to_string(first_uploads) + ", " +
+                std::to_string(second_uploads) + ")");
+  }
+
   std::printf("gpu-encoder: %zu escenas, %zu de %zu pixeles con alguna diferencia, diferencia maxima %u/255\n", compared_scenes, differing_pixels,
               compared_pixels, worst);
   if (failures) { std::fprintf(stderr, "%d fallos\n", failures); return 1; }

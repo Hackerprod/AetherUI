@@ -1,8 +1,8 @@
 // Generado por gpu/tools/hlslc a partir de shaders/shape_clip.hlsl (ps_border, ps_5_0). No editar a mano:
 // native/scripts/compile_gpu_shaders.sh lo regenera.
-// aether-hlsl-source shape_clip.hlsl 2a867b6665bfafff
-// aether-hlsl-source shape.hlsl 64c6d3addfbceeee
-// aether-hlsl-source coverage.hlsli 6cecbdd23e369387
+// aether-hlsl-source shape_clip.hlsl 7df481248a493154
+// aether-hlsl-source shape.hlsl eda0b51a109de5e4
+// aether-hlsl-source coverage.hlsli 60fe2f98e5239a8f
 // aether-hlsl-compiler wine-d3dcompiler_47
 #pragma once
 #include <cstddef>

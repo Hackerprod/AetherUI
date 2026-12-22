@@ -34,6 +34,7 @@
 #include "../src/rendering/resolved/resolve.h"
 #include <cassert>
 #include <cstring>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -212,6 +213,34 @@ int main(int argc, char** argv) {
     for (std::size_t i = 0; i < sink.pixels.size(); ++i) max_diff = std::max(max_diff, std::abs(int(frame->pixels[i]) - int(sink.pixels[i])));
     CHECK(max_diff <= 1);
     ++checks;
+  }
+
+  // 3b. El panel grande con tarjetas redondeadas: las baldosas de las
+  // esquinas de sus sombras se calculan en el primer cuadro y el siguiente,
+  // distinto (cambia la barra), ya no sube ninguna.
+  {
+    const std::string html = gpu_pages::big_cards_html();
+    const std::string css_b = std::string(gpu_pages::big_cards_css) + ".bar{background-image:none;background-color:#7a2bd6}";
+    gpu_pages::Scene a, b;
+    gpu_pages::build(a, host, html.c_str(), gpu_pages::big_cards_css, 1920, 1080);
+    gpu_pages::build(b, host, html.c_str(), css_b.c_str(), 1920, 1080);
+    r::FrameStore store;
+    CHECK(store.resize({1920, 1080, 1}) == r::FrameStatus::ok);
+    EmulatingSink sink(1920, 1080, 1);
+    sink.paints = true;
+    double ms[2]{};
+    std::size_t uploads[2]{};
+    for (int f = 0; f < 2; ++f) {
+      gen::Report report;
+      const auto t0 = std::chrono::steady_clock::now();
+      const auto outcome = gen::render_display_list(store, (f ? b : a).list, &host->host, 0, 1, report, nullptr, &sink);
+      ms[f] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      CHECK(!outcome.preparation && outcome.render.status == r::software::Status::ok && sink.encoded.status == g::EncodeStatus::ok);
+      uploads[f] = sink.list.atlas_uploads.size();
+    }
+    std::printf("panel grande: %zu subidas al atlas en el primer cuadro y %zu en el segundo (%.1f y %.1f ms con la emulación)\n", uploads[0],
+                uploads[1], ms[0], ms[1]);
+    CHECK(uploads[0] > 0 && uploads[1] == 0);
   }
 
   // 4. Lista creada desde comandos.

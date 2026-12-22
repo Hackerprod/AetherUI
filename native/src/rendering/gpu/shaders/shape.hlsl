@@ -232,7 +232,6 @@ float4 ps_shadow(VsOut s) : SV_Target {
   h.a = s.color.w;
   h.clip = to_clip(s.clip);
   h.round = s.flags.x;
-  h.figure = to_corners(s.radii_x, s.radii_y);
-  h.hole = to_corners(s.inner_radii_x, s.inner_radii_y);
+  h.tiles = s.flags.y;
   return color_of(ae_shadow_shade(h, x, y));
 }
