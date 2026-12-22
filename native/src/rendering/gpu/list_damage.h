@@ -7,7 +7,7 @@
 // pareja. Un elemento es una figura o un evento de capa; su clave son los datos
 // que lee el shader, con los índices a DrawList::data sustituidos por los
 // datos a los que apuntan (un registro que solo cambia de sitio no es daño).
-// La secuencia de operaciones sobre un píxel fuera del daño es la misma en los
+// La secuencia de operaciones que tocan un píxel fuera del daño es la misma en los
 // dos cuadros, así que su valor también, con la mezcla de la GPU o con la que
 // sea: el resultado no es aproximado.
 //

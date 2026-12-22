@@ -27,20 +27,28 @@ PixelBox in_window(const std::int32_t* box, int width, int height) noexcept {
   return dmg::meet({box[0], box[1], box[2], box[3]}, {0, 0, width, height});
 }
 
+// Cuatro carriles independientes: una figura son 24 palabras de 64 bits y hay
+// miles por cuadro. Una colisión no estropea nada, las claves se comparan enteras.
 std::uint64_t hash_words(const std::uint32_t* w, std::size_t n) noexcept {
-  std::uint64_t h = 0x9e3779b97f4a7c15ull ^ n;
+  constexpr std::uint64_t k = 0xff51afd7ed558ccdull;
+  std::uint64_t h[4] = {0x9e3779b97f4a7c15ull ^ n, 0xbf58476d1ce4e5b9ull, 0x94d049bb133111ebull, 0x2545f4914f6cdd1dull};
   std::size_t i = 0;
-  for (; i + 2 <= n; i += 2) {
-    std::uint64_t v;
-    std::memcpy(&v, w + i, 8);
-    h = (h ^ v) * 0xff51afd7ed558ccdull;
-    h ^= h >> 32;
+  for (; i + 8 <= n; i += 8)
+    for (std::size_t j = 0; j < 4; ++j) {
+      std::uint64_t v;
+      std::memcpy(&v, w + i + 2 * j, 8);
+      h[j] = (h[j] ^ v) * k;
+      h[j] ^= h[j] >> 32;
+    }
+  for (; i < n; ++i) {
+    h[0] = (h[0] ^ w[i]) * k;
+    h[0] ^= h[0] >> 32;
   }
-  if (i < n) {
-    h = (h ^ w[i]) * 0xff51afd7ed558ccdull;
-    h ^= h >> 32;
+  for (std::size_t j = 1; j < 4; ++j) {
+    h[0] = (h[0] ^ h[j]) * k;
+    h[0] ^= h[0] >> 32;
   }
-  return h;
+  return h[0];
 }
 
 void to_region(const dmg::Region& r, PaintRegion& out) noexcept {
@@ -168,13 +176,15 @@ void ListDamage::describe(const DrawList& list, Keys& keys) {
     it.count = std::uint32_t(keys.words.size() - it.first);
     it.hash = hash_words(keys.words.data() + it.first, it.count);
   };
-  // Eventos de capa: su clave es la opacidad y la extensión de la capa (la
-  // unión de lo que contiene), que se sabe al cerrarla.
+  // Eventos de capa: su clave es la opacidad. Su caja, la unión de lo que
+  // contiene la capa, se sabe al cerrarla y no entra en la clave: si dos capas
+  // emparejadas no cubren lo mismo es por figuras sin pareja, que ya son daño,
+  // y donde la capa no tiene nada componerla no cambia el píxel.
   const auto close_event = [&](Item& it, CommandKind kind, std::uint32_t opacity, const PixelBox& box) {
     it.box = box;
     it.first = std::uint32_t(keys.words.size());
-    for (const std::uint32_t w : {std::uint32_t(kind), opacity, std::uint32_t(box.l), std::uint32_t(box.t), std::uint32_t(box.r), std::uint32_t(box.b)})
-      keys.words.push_back(w);
+    keys.words.push_back(std::uint32_t(kind));
+    keys.words.push_back(opacity);
     close_item(it);
   };
   open_.clear();
@@ -205,8 +215,9 @@ void ListDamage::describe(const DrawList& list, Keys& keys) {
       it.box = in_window(s.box, width, height);
       if (dmg::empty(it.box)) continue;  // no pinta nada
       it.first = std::uint32_t(keys.words.size());
-      keys.words.resize(it.first + shape_words);
-      std::memcpy(keys.words.data() + it.first, &s, sizeof s);
+      std::uint32_t raw[shape_words];
+      std::memcpy(raw, &s, sizeof s);
+      keys.words.insert(keys.words.end(), raw, raw + shape_words);
       bool renewed = false;
       if (!add_references(s, it.first, renewed)) renewed = true;
       it.renewed = renewed;

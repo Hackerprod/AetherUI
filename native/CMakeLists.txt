@@ -1385,7 +1385,7 @@ if(AETHERUI_BUILD_TESTS)
     # preparado -> resuelto -> lista de dibujo) sobre paginas reales, con la
     # emulacion del shader, contra la CPU.
     add_executable(aether_gpu_general_test tests/test_gpu_general.cpp
-        src/rendering/gpu/encoder.cpp
+        src/rendering/gpu/encoder.cpp src/rendering/gpu/list_damage.cpp
         src/rendering/gpu/emulator.cpp
         $<TARGET_OBJECTS:aether_background_image_test_core>)
     target_include_directories(aether_gpu_general_test PRIVATE include src src/rendering/preparation/include)

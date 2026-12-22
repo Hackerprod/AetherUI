@@ -199,5 +199,26 @@ inline void add_thumb(aether_image_store_t store) {
   GPU_PAGES_OK(aether_image_store_add_pixels(store, thumb_source, w, h, px.data(), std::size_t(w) * 4));
 }
 
+// ---- Repintado parcial (T6.17) --------------------------------------------
+inline std::string replaced(std::string text, const std::string& from, const std::string& to, int times = 1) {
+  std::size_t at = 0;
+  for (int i = 0; i < times && (at = text.find(from, at)) != std::string::npos; ++i, at += to.size()) text.replace(at, from.size(), to);
+  return text;
+}
+
+// Una página y tres versiones de ella: con otra cifra en la primera tarjeta,
+// con otro color en unas cuantas tarjetas y con otro fondo.
+struct Variants {
+  static constexpr int count = 4;
+  Scene scenes[count];
+  Variants(aether_text_host_t host, const std::string& html, const std::string& css, int w, int h, const char* number, const char* other, int cards) {
+    const std::string marked = css + ".x{background-color:#fff4d6}";
+    build(scenes[0], host, html.c_str(), marked.c_str(), w, h);
+    build(scenes[1], host, replaced(html, number, other).c_str(), marked.c_str(), w, h);
+    build(scenes[2], host, replaced(html, "class='card'", "class='card x'", cards).c_str(), marked.c_str(), w, h);
+    build(scenes[3], host, html.c_str(), (marked + "body{background-color:#dfe6ee}").c_str(), w, h);
+  }
+};
+
 }  // namespace gpu_pages
 #endif

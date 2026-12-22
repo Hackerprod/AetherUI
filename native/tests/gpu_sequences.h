@@ -26,7 +26,7 @@ struct Piece {
 
 class Sequence {
  public:
-  explicit Sequence(std::uint32_t seed) : rnd_{seed} {
+  explicit Sequence(std::uint32_t seed) : rnd_{seed}, translucent_(seed % 2 == 0) {
     for (auto& s : scenes(30)) split(s.commands);
     auto text = text_scenes(12);
     masks_ = text.front().masks;  // todas las escenas de texto comparten las suyas
@@ -37,7 +37,7 @@ class Sequence {
   Random& random() { return rnd_; }
 
   std::vector<p::Command> frame(float width, float height) const {
-    std::vector<p::Command> out{p::Fill{{0, 0, width, height}, {}, {.95f, .94f, .9f, 1}}};
+    std::vector<p::Command> out{p::Fill{{0, 0, width, height}, {}, {.95f, .94f, .9f, translucent_ ? .5f : 1.0f}}};
     for (const auto& piece : pieces_) {
       if (piece.opacity < 1) out.push_back(p::BeginOpacity{1, 0, piece.opacity});
       if (piece.dx != 0 || piece.dy != 0) out.push_back(p::PushTransform{{1, 0, 0, 1, piece.dx, piece.dy}});
@@ -132,6 +132,7 @@ class Sequence {
   }
 
   Random rnd_;
+  bool translucent_;  // fondo que deja ver lo que el repintado no borre
   std::vector<Piece> library_, pieces_;
   std::vector<Mask> masks_;
 };
