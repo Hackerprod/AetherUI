@@ -27,11 +27,13 @@
 #include "gpu_pages.h"
 #include "../src/rendering/general/general_render.h"
 #include "../src/rendering/general/text_host_handle.h"
+#include "../src/rendering/general/image_store_handle.h"
 #include "../src/rendering/gpu/emulator.h"
 #include "../src/rendering/gpu/encoder.h"
 #include "../src/rendering/gpu/glyph_atlas.h"
 #include "../src/rendering/native_frame.h"
 #include "../src/rendering/resolved/resolve.h"
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <chrono>
@@ -243,6 +245,49 @@ int main(int argc, char** argv) {
     std::printf("panel grande: %zu subidas al atlas en el primer cuadro y %zu en el segundo (%.1f y %.1f ms con la emulación)\n", uploads[0],
                 uploads[1], ms[0], ms[1]);
     CHECK(uploads[0] > 0 && uploads[1] == 0);
+  }
+
+  // 3c. T6.8: el panel con una miniatura por tarjeta. Las imágenes van por la
+  // GPU (un tramo por miniatura visible, una sola subida al atlas) y el cuadro
+  // es el de la CPU; a escala 1 y 2.
+  {
+    aether_image_store_t images = nullptr;
+    CHECK(aether_image_store_create(&images) == AETHER_OK);
+    gpu_pages::add_thumb(images);
+    const std::string html = gpu_pages::thumb_cards_html(), css = gpu_pages::thumb_cards_css();
+    for (const int quarters : {4, 8}) {
+      gpu_pages::Scene scene;
+      gpu_pages::build(scene, host, html.c_str(), css.c_str(), 1920, 1080, images);
+      const float dpi = float(quarters) / 4.0f;
+      const int w = (1920 * quarters + 2) / 4, h = (1080 * quarters + 2) / 4;
+      r::FrameStore store;
+      CHECK(store.resize({w, h, dpi}) == r::FrameStatus::ok);
+      EmulatingSink sink{std::uint32_t(w), std::uint32_t(h), double(dpi)};
+      gen::Report report;
+      const auto outcome = gen::render_display_list(store, scene.list, &host->host, 0, dpi, report, &images->registry, &sink);
+      CHECK(!outcome.preparation && outcome.render.status == r::software::Status::ok && sink.encoded.status == g::EncodeStatus::ok);
+      std::size_t tiles = 0;
+      for (const auto& sh : sink.list.shapes) tiles += sh.flags[2] == std::uint32_t(g::ShapeKind::image);
+      std::span<const std::uint8_t> view;
+      r::Viewport v;
+      std::uint64_t seq = 0;
+      CHECK(store.confirmed_view(view, v, seq) == r::FrameStatus::ok && view.size() == sink.pixels.size());
+      int worst = 0;
+      std::size_t over1 = 0;
+      for (std::size_t i = 0; i < view.size() && i < sink.pixels.size(); ++i) {
+        const int d = std::abs(int(view[i]) - int(sink.pixels[i]));
+        if (d > 1) ++over1;
+        worst = std::max(worst, d);
+      }
+      std::printf("panel con miniaturas a escala %.0f: %zu tramos de imagen por la GPU, %zu subidas de imagen, como mucho %d/255 de la CPU (%zu bytes a mas de 1/255)\n",
+                  double(dpi), tiles, sink.list.image_uploads.size(), worst, over1);
+      // Las que caben en la ventana (las filas de abajo quedan fuera). Una
+      // muestra bilineal que cae justo en medio de dos bytes puede redondear
+      // al otro lado en float que en double, en la opacidad y en el canal, y
+      // dar 2/255: se admite en muy pocos bytes, como en T6.15.
+      CHECK(tiles >= 20 && worst <= 2 && over1 * 10000 <= view.size());
+    }
+    aether_image_store_destroy(images);
   }
 
   // 4. Lista creada desde comandos.

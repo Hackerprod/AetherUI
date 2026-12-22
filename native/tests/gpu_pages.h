@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 #define GPU_PAGES_OK(x) do { if ((x) != AETHER_OK) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); std::exit(1); } } while (0)
 
@@ -37,7 +38,9 @@ struct Scene {
 
 // El mismo recorrido que cualquier anfitrión: el motor mide con el host de
 // texto y la ruta general pinta con él.
-inline void build(Scene& s, aether_text_host_t host, const char* html, const char* css, int w, int h) {
+// images: almacén de imágenes de la página (background-image), o nulo.
+inline void build(Scene& s, aether_text_host_t host, const char* html, const char* css, int w, int h,
+                  aether_image_store_t images = nullptr) {
   GPU_PAGES_OK(aether_doc_create(&s.doc));
   GPU_PAGES_OK(aether_doc_parse_html(s.doc, html));
   aether_style_runtime_options_t options{};
@@ -57,6 +60,7 @@ inline void build(Scene& s, aether_text_host_t host, const char* html, const cha
   GPU_PAGES_OK(aether_layout_set_font_metrics(s.engine, aether_text_host_font_metrics, host));
   GPU_PAGES_OK(aether_layout_layout(s.engine, s.doc, s.styles, float(w), float(h), nullptr, nullptr, &s.layout));
   GPU_PAGES_OK(aether_display_list_builder_create(aether_text_host_measure, host, &s.builder));
+  if (images) aether_display_list_builder_set_image_dimensions_callback(s.builder, aether_image_store_dimensions, images);
   aether_display_list_builder_set_contextual_text_measurer(s.builder, aether_text_host_measure_contextual, host);
   GPU_PAGES_OK(aether_display_list_build(s.builder, s.layout, nullptr, &s.list));
 }
@@ -162,6 +166,38 @@ inline const char* big_cards_css =
     ".head{height:24px;line-height:24px;padding-left:8px;border-radius:6px;font-weight:700;color:#ffffff;"
     "background-image:linear-gradient(in srgb 90deg, #1d8f6e, #2bb3a3)}"
     ".big{font-size:24px;line-height:32px;font-weight:700}";
+
+// T6.8: el panel grande con una miniatura en cada tarjeta, una imagen de
+// 32x24 px que background-size:cover escala a 48x36 px CSS (a escala 2, 96x72).
+inline const char* thumb_source = "miniatura.png";
+inline std::string thumb_cards_html() {
+  std::string html = "<html><body><div class='app'><div class='bar'>Panel de control</div><div class='grid'>";
+  for (int i = 0; i < 40; ++i)
+    html += "<div class='card'><div class='head'>Indicador " + std::to_string(i + 1) + "</div><p class='big'>" + std::to_string(1000 + 37 * i) +
+            "</p><div class='thumb'></div><p>Variación semanal.</p></div>";
+  return html + "</div></div></body></html>";
+}
+inline std::string thumb_cards_css() {
+  return std::string(big_cards_css) +
+         ".thumb{width:48px;height:36px;margin-top:4px;background-image:url('miniatura.png');background-size:cover;background-repeat:no-repeat}";
+}
+// Añade la miniatura (BGRA8 premultiplicado, color y alfa que cambian por
+// texel) al almacén.
+inline void add_thumb(aether_image_store_t store) {
+  const int w = 32, h = 24;
+  std::vector<uint8_t> px(std::size_t(w) * h * 4);
+  uint32_t seed = 7;
+  for (std::size_t i = 0; i < px.size(); i += 4) {
+    seed = seed * 1664525u + 1013904223u;
+    const unsigned a = (seed >> 8) % 4 == 0 ? 255u : 60u + (seed >> 12) % 196u;
+    for (int c = 0; c < 3; ++c) {
+      seed = seed * 1664525u + 1013904223u;
+      px[i + std::size_t(c)] = uint8_t((seed >> 8) % (a + 1));
+    }
+    px[i + 3] = uint8_t(a);
+  }
+  GPU_PAGES_OK(aether_image_store_add_pixels(store, thumb_source, w, h, px.data(), std::size_t(w) * 4));
+}
 
 }  // namespace gpu_pages
 #endif

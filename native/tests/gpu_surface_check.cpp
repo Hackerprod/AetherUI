@@ -11,7 +11,8 @@
 //  4. CPU_ONLY pinta todo por la CPU; cambiar de tamaño sigue pintando.
 //  5. Tiempo por cuadro (pintar y presentar, medido en la CPU) por la GPU y
 //     por la CPU, con --frames cuadros (60 por defecto): la página de tarjetas
-//     y un panel grande con 40 tarjetas a 1920x1080 y a 4K (3840x2160), con
+//     y un panel grande con 40 tarjetas a 1920x1080 y a 4K (3840x2160), sin
+//     y con una miniatura (background-image) en cada tarjeta, con
 //     un cuadro distinto cada vez ("cambiando") y con el mismo ("sin cambios",
 //     que la GPU no repinta ni presenta).
 // Con --mostrar S, deja S segundos en pantalla la página de tarjetas pintada
@@ -248,11 +249,18 @@ int main(int argc, char** argv) {
   // 4 y 5. CPU_ONLY y tiempos: la página de tarjetas y una grande (1920x1080 px CSS, a escala 1 y 2, que es 4K).
   {
     const std::string big_html = gpu_pages::big_cards_html();
-    struct Timed { const char* name; const char* html; const char* css; int w, h; uint32_t quarters; };
+    // T6.8: el mismo panel con una miniatura (background-image) por tarjeta.
+    const std::string thumb_html = gpu_pages::thumb_cards_html(), thumb_css = gpu_pages::thumb_cards_css();
+    aether_image_store_t thumbs = nullptr;
+    EXPECT(aether_image_store_create(&thumbs) == AETHER_OK);
+    gpu_pages::add_thumb(thumbs);
+    struct Timed { const char* name; const char* html; const char* css; int w, h; uint32_t quarters; aether_image_store_t images; };
     const Timed timed[] = {
-        {gpu_pages::pages[0].name, gpu_pages::pages[0].html, gpu_pages::pages[0].css, gpu_pages::pages[0].w, gpu_pages::pages[0].h, 4},
-        {"panel grande 1920x1080", big_html.c_str(), gpu_pages::big_cards_css, 1920, 1080, 4},
-        {"panel grande 4K (3840x2160)", big_html.c_str(), gpu_pages::big_cards_css, 1920, 1080, 8},
+        {gpu_pages::pages[0].name, gpu_pages::pages[0].html, gpu_pages::pages[0].css, gpu_pages::pages[0].w, gpu_pages::pages[0].h, 4, nullptr},
+        {"panel grande 1920x1080", big_html.c_str(), gpu_pages::big_cards_css, 1920, 1080, 4, nullptr},
+        {"panel grande 4K (3840x2160)", big_html.c_str(), gpu_pages::big_cards_css, 1920, 1080, 8, nullptr},
+        {"panel con miniaturas 1920x1080", thumb_html.c_str(), thumb_css.c_str(), 1920, 1080, 4, thumbs},
+        {"panel con miniaturas 4K (3840x2160)", thumb_html.c_str(), thumb_css.c_str(), 1920, 1080, 8, thumbs},
     };
     for (const auto& page : timed) {
       const int pw = int((page.w * page.quarters + 2) / 4), ph = int((page.h * page.quarters + 2) / 4);
@@ -265,8 +273,8 @@ int main(int argc, char** argv) {
       // tiempo es el de un cuadro que no cambia.
       const std::string css_b = std::string(page.css) + ".bar{background-image:none;background-color:#7a2bd6}";
       gpu_pages::Scene scenes[2];
-      gpu_pages::build(scenes[0], host, page.html, page.css, page.w, page.h);
-      gpu_pages::build(scenes[1], host, page.html, css_b.c_str(), page.w, page.h);
+      gpu_pages::build(scenes[0], host, page.html, page.css, page.w, page.h, page.images);
+      gpu_pages::build(scenes[1], host, page.html, css_b.c_str(), page.w, page.h, page.images);
       for (const bool changing : {true, false})
       for (const uint32_t mode : {0u, uint32_t(AETHER_GPU_SURFACE_CPU_ONLY)}) {
         aether_gpu_surface_t surface = nullptr;
@@ -278,7 +286,7 @@ int main(int argc, char** argv) {
         for (int f = 0; f < frames + 5; ++f) {
           auto rep = report_with(nullptr);
           const auto t0 = std::chrono::steady_clock::now();
-          const auto st = aether_gpu_surface_render(surface, scenes[changing ? f % 2 : 0].list, host, nullptr, 0, &rep);
+          const auto st = aether_gpu_surface_render(surface, scenes[changing ? f % 2 : 0].list, host, page.images, 0, &rep);
           const auto t1 = std::chrono::steady_clock::now();
           if (st != AETHER_OK) {
             EXPECT(st == AETHER_OK);
@@ -302,6 +310,7 @@ int main(int argc, char** argv) {
         EXPECT(aether_gpu_surface_destroy(surface) == AETHER_OK);
       }
     }
+    aether_image_store_destroy(thumbs);
   }
 
   DestroyWindow(hwnd);
