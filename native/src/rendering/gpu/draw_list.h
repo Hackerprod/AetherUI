@@ -17,6 +17,7 @@
 #define AETHER_RENDERING_GPU_DRAW_LIST_H
 
 #include "glyph_atlas.h"
+#include "../filters/backdrop_plan.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -84,7 +85,10 @@ inline constexpr std::size_t clip_curve_texels = 4;
 //  inner[0], inner[1]: texel del atlas de la esquina de la imagen;
 //  inner[2], inner[3]: ancho y alto de la imagen; inner_radii_x[0]: opacidad
 //  (0..1); flags[0]: página del atlas. El resto como un relleno sin radios.
-enum class ShapeKind : std::uint32_t { shape = 0, border = 1, glyph = 2, gradient = 3, shadow = 4, image = 5 };
+// T6.11: la forma de un filtro de fondo (backdrop) es un relleno sin color; la
+//  dibuja su propia orden (CommandKind::backdrop) con sus propios shaders, así
+//  que no aparece en los tramos de figuras ni en shader_variant.
+enum class ShapeKind : std::uint32_t { shape = 0, border = 1, glyph = 2, gradient = 3, shadow = 4, image = 5, backdrop = 6 };
 
 
 // Pixel shader de una figura: 0 relleno o trazo, 1 borde, 2 borde con arco
@@ -110,6 +114,7 @@ enum class CommandKind : std::uint8_t {
   shapes,      // dibuja las figuras [first, first + count)
   begin_layer, // abre una capa transparente; lo siguiente se dibuja en ella
   end_layer,   // compone la capa sobre la de debajo con `opacity` (byte, como la CPU)
+  backdrop,    // T6.11: filtra el fondo ya pintado: figura `first`, filtro DrawList::backdrops[count]
 };
 
 struct Command {
@@ -117,6 +122,15 @@ struct Command {
   std::uint32_t first{}, count{};
   std::uint32_t opacity{255};
   std::uint32_t source{};  // operación del cuadro resuelto que la originó
+};
+
+// T6.11: filtro de fondo de una figura ShapeKind::backdrop. backdrop_passes.h
+// lo convierte en pasadas.
+struct Backdrop {
+  filters::Plan plan;   // como mucho un desenfoque, en el primer grupo
+  filters::Box out;     // píxeles de la figura, dentro de la superficie
+  filters::Box read;    // píxeles de los que depende (para un repintado parcial)
+  bool below_layer{};   // lee lo de debajo de la capa abierta con la capa encima
 };
 
 // Ancho en texels de la textura de datos (DrawList::data).
@@ -131,6 +145,7 @@ struct DrawList {
   // pixel shader los lee por índice (vkd3d no compila Buffer<> ni
   // StructuredBuffer, una Texture2D sí). Siempre un múltiplo de 4 floats.
   std::vector<float> data;
+  std::vector<Backdrop> backdrops;
   std::uint32_t max_layer_depth{};
   // T6.5: rectángulos nuevos del atlas de glifos que el dispositivo tiene que
   // subir antes de dibujar esta lista (en este orden). Con un atlas que dura
@@ -147,6 +162,7 @@ struct DrawList {
     shapes.clear();
     commands.clear();
     data.clear();
+    backdrops.clear();
     atlas_uploads.clear();
     atlas = {};
     image_uploads.clear();
@@ -155,10 +171,11 @@ struct DrawList {
   }
   std::size_t data_texels() const noexcept { return data.size() / 4; }
   // Número de llamadas de dibujo que hará un dispositivo: una por orden de figuras
-  // y una por composición de capa.
+  // y una por composición de capa. Un filtro de fondo cuenta como una más; sus
+  // pasadas intermedias (2 a 12, sobre texturas pequeñas) no se cuentan.
   std::size_t draw_calls() const noexcept {
     std::size_t n = 0;
-    for (const auto& c : commands) n += c.kind == CommandKind::shapes || c.kind == CommandKind::end_layer;
+    for (const auto& c : commands) n += c.kind == CommandKind::shapes || c.kind == CommandKind::end_layer || c.kind == CommandKind::backdrop;
     return n;
   }
 };

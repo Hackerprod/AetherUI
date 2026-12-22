@@ -126,12 +126,18 @@ class Encoder {
     }
 
     std::vector<std::uint32_t> layers;  // opacidad (byte) de cada capa abierta
+    filters::GroupStart group;          // T6.11, como en la CPU
     for (std::size_t i = 0; i < f_.operations.size(); ++i) {
       const auto& o = f_.operations[i];
       if (early.status != EncodeStatus::ok && early.source <= o.source) return finish(early);
       current_ = std::uint32_t(i);
       source_ = o.source;
       Failure failed;
+      if (o.kind == rs::OperationKind::begin_layer) group.begin();
+      else if (o.kind == rs::OperationKind::box_shadow) {
+        const auto& r = f_.shadows[o.payload].rect;
+        group.shadow(r.x, r.y, r.width, r.height);
+      } else if (o.kind != rs::OperationKind::backdrop_filter) group.other();
       switch (o.kind) {
         case rs::OperationKind::begin_layer:
           if (layers.size() >= max_layer_depth) { failed = {EncodeStatus::limit_exceeded, Refusal::none, current_, source_}; break; }
@@ -149,6 +155,11 @@ class Encoder {
         case rs::OperationKind::glyphs: failed = glyphs(o); break;
         case rs::OperationKind::box_shadow: failed = box_shadow(o); break;
         case rs::OperationKind::image: failed = image(o); break;
+        case rs::OperationKind::backdrop_filter: {
+          const auto& r = f_.backdrops[o.payload].rect;
+          failed = backdrop(o, group.filter(r.x, r.y, r.width, r.height));
+          break;
+        }
         default: failed = refuse(Refusal::command); break;
       }
       if (failed.status != EncodeStatus::ok) {
@@ -224,6 +235,50 @@ class Encoder {
     const Box r = intersect(clip, original);
     if (empty(r)) return {};
     return emit(o, v.paint.color, r, original, rounded ? &c : nullptr, {}, {}, nullptr);
+  }
+
+  // T6.11: filtro de fondo, con los rechazos de la CPU (render_kernel.h, rama
+  // BackdropFilter) y dos propios: más de un desenfoque en la cadena, y una
+  // superficie tan grande que las texturas de trabajo no caben.
+  Failure backdrop(const rs::Operation& o, bool below_layer) {
+    if (!caps_.backdrop_filters) return refuse(Refusal::backdrop);
+    const auto& v = f_.backdrops[o.payload];
+    double dx, dy;
+    Box clip;
+    bool displaced;
+    if (!place(o, dx, dy, clip, displaced)) return refuse(Refusal::transform);
+    const Box original = translated(v.rect, dx, dy);
+    if (!bounded(original)) return refuse(Refusal::coordinates);
+    const bool even = uniform(v.radii);
+    const double radius = even ? v.radii.top_left.x : 0;
+    const Corners c = corners_of(v.radii);
+    if (!even ? (!caps_.non_uniform_fills || !caps_.rounded_shapes || !radii_fit(c, v.rect.width, v.rect.height))
+              : (radius > 0 && (!caps_.rounded_shapes || v.rect.width <= 0 || v.rect.height <= 0 ||
+                                2 * radius > std::min(v.rect.width, v.rect.height))))
+      return refuse(Refusal::radii);
+    if (v.step_count > std::uint32_t(filters::max_steps)) return refuse(Refusal::backdrop);
+    filters::Step steps[filters::max_steps];
+    for (std::uint32_t k = 0; k < v.step_count; ++k) {
+      const auto& s = f_.filter_steps[v.first_step + k];
+      steps[k].kind = filters::Kind(s.kind);
+      steps[k].amount = steps[k].kind == filters::Kind::blur ? filters::sigma_of_blur(s.amount) : s.amount;
+    }
+    Backdrop b;
+    if (!filters::make_plan(steps, int(v.step_count), b.plan)) return refuse(Refusal::backdrop);
+    const Box r = intersect(clip, original);
+    if (b.plan.identity() || empty(r)) return {};
+    constexpr std::uint32_t largest = 16384 - 2 * filters::max_radius - 2;
+    if (b.plan.blurs() > 1 || (b.plan.blurs() == 1 && (!b.plan.groups[0].blurred || f_.width > largest || f_.height > largest)))
+      return refuse(Refusal::backdrop);
+    b.below_layer = below_layer;
+    b.out = {int(std::floor(r.l)), int(std::floor(r.t)), int(std::ceil(r.r)), int(std::ceil(r.b))};
+    const auto read = filters::read_box(b.plan, b.out, int(f_.width), int(f_.height));
+    b.read = {std::min(read.l, b.out.l), std::min(read.t, b.out.t), std::max(read.r, b.out.r), std::max(read.b, b.out.b)};
+    out_.backdrops.push_back(b);
+    backdrop_ = true;
+    const Failure f = emit(o, {}, r, original, !even || radius > 0 ? &c : nullptr, {}, {}, nullptr);
+    backdrop_ = false;
+    return f;
   }
 
   // T6.6: relleno con degradado lineal, con las reglas y rechazos de la rama
@@ -906,6 +961,11 @@ class Encoder {
   void push(const rs::Operation& o, const ShapeInstance& s) {
     const auto index = std::uint32_t(out_.shapes.size());
     out_.shapes.push_back(s);
+    if (backdrop_) {
+      out_.shapes.back().flags[2] = std::uint32_t(ShapeKind::backdrop);
+      out_.commands.push_back({CommandKind::backdrop, index, std::uint32_t(out_.backdrops.size() - 1), 255, o.source});
+      return;
+    }
     if (!out_.commands.empty() && out_.commands.back().kind == CommandKind::shapes) ++out_.commands.back().count;
     else out_.commands.push_back({CommandKind::shapes, index, 1, 255, o.source});
   }
@@ -1037,6 +1097,7 @@ class Encoder {
   std::vector<Box> clip_boxes_;
   std::vector<ClipRecord> clip_records_;
   std::uint32_t current_{}, source_{};
+  bool backdrop_{};  // la figura que se emite es la de un filtro de fondo
   const GlyphInputs* glyphs_{};
   GlyphAtlas local_atlas_;
   GlyphAtlas* atlas_{};

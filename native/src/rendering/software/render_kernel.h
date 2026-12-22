@@ -792,6 +792,12 @@ template<class Cmd> constexpr const prep::BackdropFilter* backdrop_command(const
  if constexpr (variant_contains_v<prep::BackdropFilter, std::decay_t<Cmd>>) return std::get_if<prep::BackdropFilter>(&cmd);
  else return nullptr;
 }
+// Ordenes que no pintan ni abren o cierran un grupo.
+template<class Cmd> bool scope_command(const Cmd& cmd) noexcept {
+ return std::visit([](const auto& c){using T=std::decay_t<decltype(c)>;
+  return std::is_same_v<T,prep::PushClip>||std::is_same_v<T,prep::PopClip>||std::is_same_v<T,prep::PushTransform>||std::is_same_v<T,prep::PopTransform>||
+   std::is_same_v<T,prep::PushScroll>||std::is_same_v<T,prep::PopScroll>||std::is_same_v<T,prep::BeginChunk>||std::is_same_v<T,prep::EndChunk>;},cmd);
+}
 template<class Store> struct Guard {
  Store& store; typename Store::Token token; bool active{true};
  ~Guard() {if(active) (void)store.discard(token);}
@@ -1796,10 +1802,14 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
   // no se toca.
   if constexpr(requires{typename Storage::general_text;events.size();})draws.reserve(events.size());
   Rect current{0,0,double(v.width),double(v.height)};
+  filters::GroupStart group_start; // T4.9
   for(const auto& event:events) {
    sync_index(event,index);
    if(cancelled(cancel)) return {Status::cancelled,FrameStatus::ok,index,work};
    const auto& command=event.command;
+   if(std::holds_alternative<prep::BeginOpacity>(command)) group_start.begin();
+   else if(const auto* s=std::get_if<prep::BoxShadow>(&command)) group_start.shadow(s->rect.x,s->rect.y,s->rect.width,s->rect.height);
+   else if(!scope_command(command) && !backdrop_command(command)) group_start.other();
    if(const auto* push=std::get_if<prep::PushTransform>(&command)) {
     const auto& m=push->matrix;
     if(!translation(m)) return refuse(Refusal::transform);
@@ -2347,6 +2357,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
    } else if(const auto* filter=backdrop_command(command)) {
     // T4.9: filtro de fondo. La forma se admite como la de un relleno.
     if(!caps.backdrop_filters) return refuse(Refusal::backdrop);
+    const bool below_group=group_start.filter(filter->rect.x,filter->rect.y,filter->rect.width,filter->rect.height);
     const auto q=corners_of(filter->radii);
     const double w=filter->rect.width,h=filter->rect.height,radius=uniform(filter->radii)?filter->radii.top_left_x:0;
     const bool elliptic=!uniform(filter->radii);
@@ -2364,11 +2375,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      const auto box=damage::pixel_box(r.l,r.t,r.r,r.b,v.width,v.height);
      const auto read=filters::read_box(planned.plan,{box.l,box.t,box.r,box.b},v.width,v.height);
      planned.read=damage::join(box,{read.l,read.t,read.r,read.b});
-     if(layer_depth>0) {
-      planned.below_layer=true;
-      for(std::size_t k=draws.size();k-->0&&draws[k].layer_event!=1;)
-       if(!draws[k].shadow || draws[k].excluded.l!=original.l || draws[k].excluded.t!=original.t || draws[k].excluded.r!=original.r || draws[k].excluded.b!=original.b){planned.below_layer=false;break;}
-     }
+     planned.below_layer=below_group;
      const auto corner_count=elliptic?corners_bound(original,r,q):radius>0?corner_bound(original,r,radius):0;
      if(!charge(work,plan.cost,CostKind::backdrop_pixels,damage::area(planned.read)) || !charge(work,plan.cost,CostKind::corner_samples,corner_count))
       return {Status::limit_exceeded,FrameStatus::ok,index,work};

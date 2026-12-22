@@ -68,9 +68,10 @@ class SwapchainTarget : public Target {
 
 // Tiempo de GPU de un cuadro ya terminado, medido con consultas de tiempo del
 // propio API: total del cuadro y reparto por tipo de pixel shader (los catorce de
-// DrawList en el orden de gpu_timing_kind_name, y la composición de capas y la
-// limpieza en "otros"). Solo para diagnóstico: medir no cambia lo pintado.
-inline constexpr int gpu_timing_kinds = 15;
+// DrawList en el orden de gpu_timing_kind_name, los filtros de fondo con todas sus
+// pasadas, y la composición de capas y la limpieza en "otros"). Solo para diagnóstico: medir no cambia lo pintado.
+inline constexpr int gpu_timing_kinds = 16;
+inline constexpr int gpu_timing_backdrop = 14;
 struct GpuTiming {
   std::uint64_t frame{};  // número del cuadro (cuenta los render() con medida activa)
   double total_ms{};
@@ -80,7 +81,7 @@ inline const char* gpu_timing_kind_name(int k) noexcept {
   static const char* const names[gpu_timing_kinds] = {"relleno",           "borde",            "borde con arco",        "glifo",
                                                       "degradado",         "sombra",           "relleno recortado",     "borde recortado",
                                                       "borde con arco recortado", "glifo recortado", "degradado recortado", "sombra recortada",
-                                                      "imagen",            "imagen recortada", "otros"};
+                                                      "imagen",            "imagen recortada", "filtro de fondo", "otros"};
   return k >= 0 && k < gpu_timing_kinds ? names[k] : "?";
 }
 

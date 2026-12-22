@@ -17,7 +17,15 @@
 #endif
 #include "d3d11_device.h"
 
+#include "../backdrop_passes.h"
 #include "../gpu_capabilities.h"
+#include "../shaders/compiled/backdrop_colors_ps.h"
+#include "../shaders/compiled/backdrop_gauss_h_ps.h"
+#include "../shaders/compiled/backdrop_gauss_v_ps.h"
+#include "../shaders/compiled/backdrop_halve_ps.h"
+#include "../shaders/compiled/backdrop_over_ps.h"
+#include "../shaders/compiled/backdrop_shape_clip_ps.h"
+#include "../shaders/compiled/backdrop_shape_ps.h"
 #include "../shaders/compiled/composite_ps.h"
 #include "../shaders/compiled/composite_vs.h"
 #include "../shaders/compiled/shape_ps.h"
@@ -296,6 +304,14 @@ class D3D11Device final : public Device {
     if (!rtv || list.width != target.width() || list.height != target.height()) return DeviceStatus::invalid;
     for (const auto& c : list.commands)
       if (c.kind == CommandKind::shapes && (c.first > list.shapes.size() || c.count > list.shapes.size() - c.first)) return DeviceStatus::invalid;
+    std::size_t depth = 0;
+    for (const auto& c : list.commands) {
+      if (c.kind == CommandKind::begin_layer) ++depth;
+      else if (c.kind == CommandKind::end_layer) --depth;
+      else if (c.kind == CommandKind::backdrop &&
+               (c.first >= list.shapes.size() || c.count >= list.backdrops.size() || (list.backdrops[c.count].below_layer && depth == 0)))
+        return DeviceStatus::invalid;
+    }
     if (list.data.size() % 4 != 0 || list.data_texels() > std::size_t(D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) * data_width)
       return DeviceStatus::invalid;
     if (const auto s = upload(list); s != DeviceStatus::ok) return s;
@@ -360,6 +376,17 @@ class D3D11Device final : public Device {
           if (timing_detail_) stamp(timing, v);
           k = j;
         }
+      } else if (c.kind == CommandKind::backdrop) {
+        const Backdrop& b = list.backdrops[c.count];
+        if (!((skip_kinds_ >> gpu_timing_backdrop) & 1u)) {
+          const std::size_t top = stack.size() - 1;
+          if (const auto s = draw_backdrop(b, list, c.first, stack[top], b.below_layer ? stack[top - 1] : nullptr,
+                                           top ? layers_[top - 1].srv.get() : nullptr);
+              s != DeviceStatus::ok)
+            return s;
+          shapes_bound = false;
+        }
+        if (timing_detail_) stamp(timing, gpu_timing_backdrop);
       } else if (c.kind == CommandKind::begin_layer) {
         ID3D11RenderTargetView* layer = layers_[stack.size() - 1].rtv.get();
         ctx->ClearRenderTargetView(layer, clear);
@@ -451,6 +478,35 @@ class D3D11Device final : public Device {
       return s;
     if (auto s = check(device_->CreatePixelShader(shaders::composite_ps, sizeof shaders::composite_ps, nullptr, composite_ps_.put())); s != DeviceStatus::ok)
       return s;
+    // T6.11: filtro de fondo.
+    const struct { const void* code; std::size_t size; Com<ID3D11PixelShader>* to; } backdrops[] = {
+        {shaders::backdrop_over_ps, sizeof shaders::backdrop_over_ps, &backdrop_over_ps_},
+        {shaders::backdrop_colors_ps, sizeof shaders::backdrop_colors_ps, &backdrop_pass_ps_[int(BackdropPassKind::colors)]},
+        {shaders::backdrop_halve_ps, sizeof shaders::backdrop_halve_ps, &backdrop_pass_ps_[int(BackdropPassKind::halve)]},
+        {shaders::backdrop_gauss_h_ps, sizeof shaders::backdrop_gauss_h_ps, &backdrop_pass_ps_[int(BackdropPassKind::gauss_h)]},
+        {shaders::backdrop_gauss_v_ps, sizeof shaders::backdrop_gauss_v_ps, &backdrop_pass_ps_[int(BackdropPassKind::gauss_v)]},
+        {shaders::backdrop_shape_ps, sizeof shaders::backdrop_shape_ps, &backdrop_shape_ps_},
+        {shaders::backdrop_shape_clip_ps, sizeof shaders::backdrop_shape_clip_ps, &backdrop_shape_clip_ps_}};
+    for (const auto& p : backdrops)
+      if (auto s = check(device_->CreatePixelShader(p.code, p.size, nullptr, p.to->put())); s != DeviceStatus::ok) return s;
+    {
+      D3D11_BUFFER_DESC d{};
+      d.ByteWidth = sizeof(BackdropConstants);
+      d.Usage = D3D11_USAGE_DEFAULT;
+      d.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+      if (auto s = check(device_->CreateBuffer(&d, nullptr, backdrop_constants_.put())); s != DeviceStatus::ok) return s;
+      // La figura sustituye el destino en la parte que cubre: la salida 1 del
+      // shader es la cobertura.
+      D3D11_BLEND_DESC m{};
+      auto& t = m.RenderTarget[0];
+      t.BlendEnable = TRUE;
+      t.SrcBlend = t.SrcBlendAlpha = D3D11_BLEND_ONE;
+      t.DestBlend = D3D11_BLEND_INV_SRC1_COLOR;
+      t.DestBlendAlpha = D3D11_BLEND_INV_SRC1_ALPHA;
+      t.BlendOp = t.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+      t.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+      if (auto s = check(device_->CreateBlendState(&m, backdrop_blend_.put())); s != DeviceStatus::ok) return s;
+    }
     // Atributos por instancia en el orden y con los desplazamientos de ShapeInstance.
     const auto f4 = DXGI_FORMAT_R32G32B32A32_FLOAT;
     const D3D11_INPUT_ELEMENT_DESC layout[] = {
@@ -502,6 +558,93 @@ class D3D11Device final : public Device {
     if (auto st = check(device_->CreateTexture2D(&d, nullptr, s.texture.put())); st != DeviceStatus::ok) return st;
     if (auto st = check(device_->CreateRenderTargetView(s.texture.get(), nullptr, s.rtv.put())); st != DeviceStatus::ok) return st;
     if (shader_resource) return check(device_->CreateShaderResourceView(s.texture.get(), nullptr, s.srv.put()));
+    return DeviceStatus::ok;
+  }
+
+  // T6.11: textura de trabajo de al menos w x h. Crece y se reutiliza entre
+  // filtros y entre cuadros.
+  struct Work {
+    Surface surface;
+    std::uint32_t width{}, height{};
+  };
+  DeviceStatus ensure_work(Work& t, int w, int h, DXGI_FORMAT format) {
+    if (t.surface.texture && t.width >= std::uint32_t(w) && t.height >= std::uint32_t(h)) return DeviceStatus::ok;
+    constexpr std::uint32_t limit = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+    const auto grown = [limit](std::uint32_t had, int need) { return std::min(limit, (std::max(had, std::uint32_t(need)) + 63u) / 64u * 64u); };
+    const std::uint32_t width = grown(t.width, w), height = grown(t.height, h);
+    t = {};
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = width;
+    d.Height = height;
+    d.MipLevels = d.ArraySize = 1;
+    d.Format = format;
+    d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    if (auto s = check(device_->CreateTexture2D(&d, nullptr, t.surface.texture.put())); s != DeviceStatus::ok) return s;
+    if (auto s = check(device_->CreateRenderTargetView(t.surface.texture.get(), nullptr, t.surface.rtv.put())); s != DeviceStatus::ok) return s;
+    if (auto s = check(device_->CreateShaderResourceView(t.surface.texture.get(), nullptr, t.surface.srv.put())); s != DeviceStatus::ok) return s;
+    t.width = width;
+    t.height = height;
+    return DeviceStatus::ok;
+  }
+
+  // T6.11: filtro de fondo (ver backdrop_passes.h) sobre `target`, leyendo de
+  // él o, si below no es nulo, de `below` con la capa `layer` (target) encima.
+  // Deja las figuras por enlazar.
+  DeviceStatus draw_backdrop(const Backdrop& b, const DrawList& list, std::uint32_t shape, ID3D11RenderTargetView* target,
+                             ID3D11RenderTargetView* below, ID3D11ShaderResourceView* layer) {
+    auto* ctx = context_.get();
+    const BackdropPasses passes = make_passes(b, int(list.width), int(list.height));
+    const auto& r = passes.read;
+    if (auto s = ensure_work(snapshot_, r.r - r.l, r.b - r.t, DXGI_FORMAT_B8G8R8A8_UNORM); s != DeviceStatus::ok) return s;
+    for (std::size_t k = 0; k < std::min<std::size_t>(2, passes.passes.size()); ++k)
+      if (auto s = ensure_work(work_[k], passes.width, passes.height, DXGI_FORMAT_R16G16B16A16_UNORM); s != DeviceStatus::ok) return s;
+    ID3D11RenderTargetView* unbound = nullptr;
+    ID3D11ShaderResourceView* none = nullptr;
+    ctx->OMSetRenderTargets(1, &unbound, nullptr);
+    {
+      Com<ID3D11Resource> from;
+      (below ? below : target)->GetResource(from.put());
+      const D3D11_BOX box{UINT(r.l), UINT(r.t), 0, UINT(r.r), UINT(r.b), 1};
+      ctx->CopySubresourceRegion(snapshot_.surface.texture.get(), 0, 0, 0, 0, from.get(), 0, &box);
+    }
+    ID3D11Buffer* cb = backdrop_constants_.get();
+    ctx->PSSetConstantBuffers(1, 1, &cb);
+    ctx->IASetInputLayout(nullptr);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(composite_vs_.get(), nullptr, 0);
+    const auto run = [&](ID3D11PixelShader* ps, const BackdropConstants& c, ID3D11ShaderResourceView* from, ID3D11RenderTargetView* to, int w, int h) {
+      const D3D11_VIEWPORT viewport{0, 0, float(w), float(h), 0, 1};
+      ctx->PSSetShaderResources(0, 1, &none);
+      ctx->OMSetRenderTargets(1, &to, nullptr);
+      ctx->PSSetShaderResources(0, 1, &from);
+      ctx->RSSetViewports(1, &viewport);
+      ctx->UpdateSubresource(backdrop_constants_.get(), 0, nullptr, &c, 0, 0);
+      ctx->PSSetShader(ps, nullptr, 0);
+      ctx->Draw(3, 0);
+    };
+    if (below) run(backdrop_over_ps_.get(), passes.over, layer, snapshot_.surface.rtv.get(), r.r - r.l, r.b - r.t);
+    ctx->OMSetBlendState(nullptr, nullptr, 0xffffffffu);
+    ID3D11ShaderResourceView* from = snapshot_.surface.srv.get();
+    std::size_t next = 0;
+    for (const auto& p : passes.passes) {
+      run(backdrop_pass_ps_[int(p.kind)].get(), p.constants, from, work_[next].surface.rtv.get(), p.width, p.height);
+      from = work_[next].surface.srv.get();
+      next ^= 1;
+    }
+    ctx->PSSetShaderResources(0, 1, &none);
+    ctx->OMSetRenderTargets(1, &target, nullptr);
+    ctx->PSSetShaderResources(0, 1, &from);
+    const D3D11_VIEWPORT viewport{0, 0, float(list.width), float(list.height), 0, 1};
+    ctx->RSSetViewports(1, &viewport);
+    ctx->UpdateSubresource(backdrop_constants_.get(), 0, nullptr, &passes.last, 0, 0);
+    ctx->OMSetBlendState(backdrop_blend_.get(), nullptr, 0xffffffffu);
+    bind_shapes();
+    ctx->PSSetShader((list.shapes[shape].clip[0] != no_clip ? backdrop_shape_clip_ps_ : backdrop_shape_ps_).get(), nullptr, 0);
+    ctx->DrawInstanced(4, 1, 0, shape);
+    ctx->PSSetShaderResources(0, 1, &none);
+    ctx->OMSetBlendState(blend_.get(), nullptr, 0xffffffffu);
     return DeviceStatus::ok;
   }
 
@@ -757,6 +900,10 @@ class D3D11Device final : public Device {
   Com<ID3D11PixelShader> shape_clip_ps_, border_clip_ps_, border_arc_clip_ps_;
   Com<ID3D11PixelShader> glyph_ps_, glyph_clip_ps_, gradient_ps_, gradient_clip_ps_, shadow_ps_, shadow_clip_ps_;
   Com<ID3D11PixelShader> image_ps_, image_clip_ps_;
+  Com<ID3D11PixelShader> backdrop_over_ps_, backdrop_pass_ps_[4], backdrop_shape_ps_, backdrop_shape_clip_ps_;
+  Com<ID3D11Buffer> backdrop_constants_;
+  Com<ID3D11BlendState> backdrop_blend_;
+  Work snapshot_, work_[2];
   Com<ID3D11Texture2D> atlas_;
   Com<ID3D11ShaderResourceView> atlas_srv_;
   AtlasState atlas_state_{};

@@ -207,6 +207,7 @@ int main() {
                 c.dashed_max_segments == s::capabilities().dashed_max_segments && c.rounded_borders && c.rounded_layered_borders && c.rounded_dashed_borders &&
                 c.rounded_dotted_borders && c.rounded_clips && c.non_uniform_clips && c.nested_rounded_clips && c.borders_in_rounded_clip,
             "capacidades admitidas");
+    require(c.backdrop_filters, "filtro de fondo (T6.11)");
     require(!c.affine_transforms && c.non_uniform_gradients && !c.inset_shadows && c.rounded_shadows && c.shadows_in_rounded_clip && c.shadow_max_blur == 64 && c.shadow_max_extent == 8192 &&
                 !c.blurred_text_shadows,
             "capacidades que la gpu aun no pinta");
@@ -258,6 +259,9 @@ int main() {
       return p::BoxShadow{r, k, {dx, 4, blur, spread, {.1f, .2f, .6f, .8f}, inset}};
     };
     refused("sombra con radios que no caben", {background, sh({40, 40, 60, 50}, {40, 5, 40, 5, 0, 0, 0, 0}, 3, 4, 1, 0)}, R::shadow_shape, 1);
+    // T6.11: dos desenfoques con un color en medio son dos cadenas; la pinta la CPU.
+    not_yet("filtro de fondo con dos desenfoques separados",
+            {gpu_scenes::background(), p::BackdropFilter{{10, 10, 60, 40}, {}, {{0, 6}, {3, 0}, {0, 6}}}}, 1);
     not_yet("sombra con radios bajo un recorte con radio",
             {background, p::PushClip{{10, 10, 100, 90}, radii(12)}, sh({40, 40, 60, 50}, radii(6), 3, 4, 1, 0), p::PopClip{}}, 2);
     refused("sombra interior", {background, sh({40, 40, 60, 50}, {}, 3, 4, 1, 1)}, R::shadow_shape, 1);

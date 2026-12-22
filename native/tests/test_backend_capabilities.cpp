@@ -101,6 +101,7 @@ int main() {
   require(cpu.rounded_shadows, "sombras exteriores con radios (T4.2)");
   require(cpu.nested_rounded_clips && cpu.borders_in_rounded_clip, "recortes redondeados anidados y bordes bajo ellos (T4.7)");
   require(cpu.shadows_in_rounded_clip, "sombras rectangulares bajo recorte redondeado (T4.7)");
+  require(cpu.backdrop_filters, "filtro de fondo (T4.9)");
   require(!cpu.affine_transforms && !cpu.non_uniform_radii &&
           !cpu.inset_shadows &&
           !cpu.blurred_text_shadows && !cpu.spread_text_shadows, "lo que la CPU no pinta no figura");

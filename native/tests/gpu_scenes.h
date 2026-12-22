@@ -759,6 +759,77 @@ inline std::vector<Scene> scenes(int random_count = 60) {
     if (clipped) cmds.push_back(p::PopClip{});
     out.push_back({"imagenes aleatorias " + std::to_string(scene), std::move(cmds), false, 1});
   }
+  // T6.11: filtros de fondo sobre franjas, un degradado y formas con radio.
+  {
+    using Steps = std::vector<p::FilterStep>;
+    constexpr int blur = 0, bright = 1, contrast = 2, saturate = 3;
+    const auto behind = [&] {
+      std::vector<p::Command> c{bg};
+      p::LinearGradientFill g{};
+      g.rect = g.gradient_rect = {0, 0, 90, 60};
+      g.direction_x = .8f; g.direction_y = .6f;
+      g.stops = {{0, {.9f, .1f, .2f, 1}}, {1, {.1f, .3f, .9f, 1}}};
+      c.push_back(g);
+      for (int i = 0; i < 12; ++i) c.push_back(p::Fill{{float(4 + 13 * i), 50, 6, 55}, {}, {i % 2 ? .1f : .9f, .2f, .5f, 1}});
+      c.push_back(p::Fill{{95, 10, 50, 50}, radii(20), {.05f, .6f, .3f, .7f}});
+      return c;
+    };
+    const auto filter = [](p::Rect r, p::Radii q, Steps steps) { return p::BackdropFilter{r, q, std::move(steps)}; };
+    const auto over = [&](std::string name, std::vector<p::Command> extra, float dpi = 1) {
+      auto c = behind();
+      c.insert(c.end(), extra.begin(), extra.end());
+      out.push_back({std::move(name), std::move(c), false, dpi});
+    };
+    const p::Rect panel{30, 20, 90, 70};
+    for (const float size : {1.f, 4.f, 7.5f, 8.f, 12.f, 20.f, 40.f, 90.f})
+      over("filtro de fondo blur " + std::to_string(size), {filter(panel, radii(12), {{blur, size}}), p::Fill{panel, radii(12), {1, 1, 1, .3f}}});
+    over("filtro de fondo brightness", {filter(panel, radii(12), {{bright, .5f}}), filter({5, 95, 40, 20}, {}, {{bright, 1.7f}})});
+    over("filtro de fondo contrast", {filter(panel, radii(12), {{contrast, .4f}}), filter({5, 95, 40, 20}, {}, {{contrast, 2}})});
+    over("filtro de fondo saturate", {filter(panel, radii(12), {{saturate, 0}}), filter({5, 95, 40, 20}, {}, {{saturate, 2.5f}})});
+    over("filtro de fondo con los cuatro", {filter(panel, {14, 6, 0, 0, 20, 12, 8, 8}, {{bright, 1.1f}, {contrast, .9f}, {blur, 14}, {saturate, 1.8f}, {bright, .9f}})});
+    over("filtro de fondo fraccionario y fuera", {filter({-15.5f, -8.25f, 60, 50}, radii(9), {{blur, 10}}), filter({120.25f, 80.5f, 70, 70}, {}, {{blur, 3}})});
+    over("filtro de fondo a sangre", {filter({0, 0, float(width), float(height)}, {}, {{blur, 16}})});
+    over("filtro de fondo bajo recortes", {p::PushClip{{40, 15, 60, 60}, radii(18)}, filter(panel, radii(12), {{blur, 9}}), p::PopClip{},
+                                          p::PushClip{{10.5f, 80.25f, 50, 30}, {}}, filter({0, 70, 90, 45}, {}, {{saturate, 0}, {blur, 5}}), p::PopClip{}});
+    over("filtros de fondo encadenados", {filter(panel, radii(12), {{blur, 8}}), p::Fill{{50, 40, 30, 30}, radii(5), {1, 0, 0, 1}},
+                                         filter({40, 30, 60, 50}, radii(6), {{blur, 6}}), filter({60, 10, 60, 50}, {}, {{contrast, 1.5f}})});
+    p::BoxShadow drop{};
+    drop.rect = panel;
+    drop.radii = radii(12);
+    drop.shadow = {0, 5, 12, 0, {0, 0, 0, .5f}, 0};
+    over("filtro de fondo en su grupo", {p::BeginOpacity{1, 0, .6f}, filter(panel, radii(12), {{blur, 9}}), p::Fill{panel, radii(12), {1, 1, 1, .4f}}, p::EndOpacity{1}});
+    over("filtro de fondo en su grupo, con sombra", {p::BeginOpacity{1, 0, .8f}, drop, filter(panel, radii(12), {{blur, 9}}), p::Fill{panel, radii(12), {1, 1, 1, .4f}}, p::EndOpacity{1}});
+    over("filtro de fondo en el grupo de un antepasado",
+         {p::BeginOpacity{1, 0, .7f}, p::Fill{{20, 15, 80, 60}, {}, {.2f, .4f, .9f, 1}}, filter(panel, radii(12), {{blur, 7}}),
+          p::BeginOpacity{2, 1, .9f}, filter({60, 60, 60, 40}, {}, {{bright, .6f}}), p::EndOpacity{2}, p::EndOpacity{1}});
+  }
+  // Otra semilla: paneles al azar.
+  Random frnd{61109};
+  for (int scene = 0; scene < random_count / 3; ++scene) {
+    std::vector<p::Command> cmds{bg};
+    std::uint64_t group = 0;
+    bool open = false;
+    const int count = 5 + int(frnd.next() % 7);
+    for (int i = 0; i < count; ++i) {
+      const float w = frnd.range(6, 110), h = frnd.range(6, 90), x = frnd.range(-20, 130), y = frnd.range(-20, 95);
+      const float rad = frnd.next() % 2 ? frnd.range(0, std::min(w, h) / 2 - .01f) : 0;
+      const auto kind = frnd.next() % 5;
+      if (kind == 4) {
+        if (open) cmds.push_back(p::EndOpacity{group});
+        else cmds.push_back(p::BeginOpacity{++group, 0, frnd.range(.3f, 1)});
+        open = !open;
+      } else if (kind >= 2 && i > 1) {
+        p::BackdropFilter f{{x, y, w, h}, radii(rad), {}};
+        if (frnd.next() % 4 == 0) f.steps.push_back({1 + int(frnd.next() % 3), frnd.range(.2f, 2)});
+        if (frnd.next() % 5) f.steps.push_back({0, frnd.range(.5f, 45)});
+        if (frnd.next() % 3 == 0) f.steps.push_back({1 + int(frnd.next() % 3), frnd.range(.2f, 2)});
+        if (f.steps.empty()) f.steps.push_back({3, 0});
+        cmds.push_back(std::move(f));
+      } else cmds.push_back(p::Fill{{x, y, w, h}, radii(rad), frnd.color()});
+    }
+    if (open) cmds.push_back(p::EndOpacity{group});
+    out.push_back({"filtros de fondo aleatorios " + std::to_string(scene), std::move(cmds), false, 1});
+  }
   return out;
 }
 

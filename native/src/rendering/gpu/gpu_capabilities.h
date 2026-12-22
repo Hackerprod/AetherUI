@@ -56,6 +56,9 @@ inline constexpr resolved::BackendCapabilities gpu_capabilities = [] {
   c.shadow_max_extent = 8192;
   c.shadow_max_blur = 64;
   c.shadow_min_blur = 0;  // como la CPU (T4.2): desenfoque menor que 1 px en forma cerrada
+  // T6.11: filtro de fondo: colores y un desenfoque de cualquier radio. Una
+  // cadena con dos desenfoques separados por un color la pinta la CPU.
+  c.backdrop_filters = true;
   // T6.8: imágenes (tramos de imagen de fondo) en un atlas BGRA8 que dura entre
   // cuadros; una imagen de más de 2048 px de lado la pinta la CPU.
   return c;

@@ -1,6 +1,7 @@
 // Emulador del backend GPU (T6.1). Ver emulator.h.
 #include "emulator.h"
 
+#include "backdrop_passes.h"
 #include "shaders/hlsl_compat.h"
 
 #include <algorithm>
@@ -28,6 +29,15 @@ inline uint ae_image_texel(uint page, uint x, uint y) {
 #define AE_ARC_MODE 2
 #define AE_CLIP_MODE 1
 #include "shaders/coverage.hlsli"
+// Como backdrop_pass.hlsli: constantes y textura de la pasada que se emula.
+struct AeTexel { float b; float g; float r; float a; };
+inline thread_local const BackdropConstants* backdrop_constants = nullptr;
+inline thread_local const AeTexel* backdrop_texels = nullptr;
+inline thread_local int backdrop_width = 0;
+inline AeTexel ae_bd_load(int x, int y) { return backdrop_texels[std::size_t(y) * std::size_t(backdrop_width) + std::size_t(x)]; }
+inline float ae_bd_weight(int k) { return backdrop_constants->weight[k]; }
+inline float ae_bd_color(int step, int row, int column) { return backdrop_constants->color[step * 3 + row][column]; }
+#include "shaders/backdrop.hlsli"
 }  // namespace hlsl_code
 
 namespace {
@@ -178,6 +188,62 @@ hlsl_code::AeImage load_image(const ShapeInstance& s) {
   return m;
 }
 
+// T6.11: el filtro `b` con la figura `s` sobre `target` (de w x h), leyendo de él
+// o, si below no es nulo, de `below` con `target` encima.
+void draw_backdrop(const Backdrop& b, const ShapeInstance& s, std::vector<std::uint8_t>& target, const std::vector<std::uint8_t>* below, int w, int h) {
+  using namespace hlsl_code;
+  const BackdropPasses passes = make_passes(b, w, h);
+  const auto& r = passes.read;
+  // La instantánea, B8G8R8A8_UNORM.
+  std::vector<AeTexel> from(std::size_t(r.r - r.l) * std::size_t(r.b - r.t)), to;
+  int width = r.r - r.l;
+  for (int y = r.t; y < r.b; ++y)
+    for (int x = r.l; x < r.r; ++x) {
+      const auto i = (std::size_t(y) * std::size_t(w) + std::size_t(x)) * 4;
+      uint v[4];
+      for (std::size_t c = 0; c < 4; ++c) v[c] = below ? ae_over(target[i + c], (*below)[i + c], target[i + 3]) : target[i + c];
+      from[std::size_t(y - r.t) * std::size_t(width) + std::size_t(x - r.l)] = {float(v[0]) / 255.0f, float(v[1]) / 255.0f, float(v[2]) / 255.0f, float(v[3]) / 255.0f};
+    }
+  const auto bind = [&](const BackdropConstants& c) {
+    backdrop_constants = &c;
+    backdrop_texels = from.data();
+    backdrop_width = width;
+    AeSource o;
+    o.x = c.source[0]; o.y = c.source[1]; o.width = c.source[2]; o.height = c.source[3];
+    return o;
+  };
+  // Las texturas de trabajo son R16G16B16A16_UNORM.
+  const auto store = [](float v) { return std::floor(saturate(v) * 65535.0f + 0.5f) / 65535.0f; };
+  for (const auto& p : passes.passes) {
+    const auto& c = p.constants;
+    const AeSource o = bind(c);
+    to.resize(std::size_t(p.width) * std::size_t(p.height));
+    for (int j = 0; j < p.height; ++j)
+      for (int i = 0; i < p.width; ++i) {
+        const int x = i + c.target[0], y = j + c.target[1];
+        const AeTexel t = p.kind == BackdropPassKind::colors  ? ae_bd_colors(ae_bd_cell(o, x, y), c.counts[0])
+                          : p.kind == BackdropPassKind::halve ? ae_bd_halve(o, x, y)
+                          : p.kind == BackdropPassKind::gauss_h ? ae_bd_gauss(o, c.target[2], x, y, 1, 0)
+                                                                : ae_bd_gauss(o, c.target[2], x, y, 0, 1);
+        to[std::size_t(j) * std::size_t(p.width) + std::size_t(i)] = {store(t.b), store(t.g), store(t.r), store(t.a)};
+      }
+    from.swap(to);
+    width = p.width;
+  }
+  const AeSource o = bind(passes.last);
+  const AeShape shape = load(s);
+  for (int y = std::max(0, s.box[1]); y < std::min(h, s.box[3]); ++y)
+    for (int x = std::max(0, s.box[0]); x < std::min(w, s.box[2]); ++x) {
+      const AeTexel t = ae_bd_colors(ae_bd_enlarge(o, passes.last.target[3], x, y), passes.last.counts[0]);
+      const AeReplace p = ae_backdrop_shade(shape, float(x - s.box[0]), float(y - s.box[1]), t);
+      auto* d = target.data() + (std::size_t(y) * std::size_t(w) + std::size_t(x)) * 4;
+      d[0] = std::uint8_t(ae_over(p.b, d[0], p.c));
+      d[1] = std::uint8_t(ae_over(p.g, d[1], p.c));
+      d[2] = std::uint8_t(ae_over(p.r, d[2], p.c));
+      d[3] = std::uint8_t(ae_over(p.a, d[3], p.c));
+    }
+}
+
 }  // namespace
 
 bool AtlasImage::apply(const DrawList& list) {
@@ -230,6 +296,11 @@ std::vector<std::uint8_t> emulate(const DrawList& list, AtlasImage& atlas) {
       continue;
     }
     auto& dst = stack.back();
+    if (c.kind == CommandKind::backdrop) {
+      const auto& b = list.backdrops[c.count];
+      draw_backdrop(b, list.shapes[c.first], dst, b.below_layer ? &stack[stack.size() - 2] : nullptr, int(w), int(h));
+      continue;
+    }
     for (std::uint32_t k = c.first; k < c.first + c.count; ++k) {
       const auto& s = list.shapes[k];
       const bool border = s.flags[2] == std::uint32_t(ShapeKind::border);

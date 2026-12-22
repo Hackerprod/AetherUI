@@ -12,10 +12,8 @@ struct Planned {
  f::Plan plan;
  std::array<f::Step,f::max_steps> steps{};int step_count{}; // la cadena, para comparar dos cuadros
  damage::Box read{};   // pixeles de los que depende (la zona que lee, mas su caja)
- // El filtro es lo primero que pinta su grupo de opacidad, o solo lo preceden
- // sombras de su misma caja: el grupo es el del propio elemento y su fondo es
- // lo que hay debajo del grupo. En otro caso el grupo es el de un antepasado,
- // que en CSS es la raiz del fondo: solo se filtra lo pintado dentro de el.
+ // El grupo de opacidad abierto es el del propio elemento y su fondo es lo que
+ // hay debajo del grupo (filters::GroupStart).
  bool below_layer{};
 };
 inline bool same(const Planned* a,const Planned* b) noexcept {

@@ -166,4 +166,31 @@ inline Box read_box(const Plan& p, Box out, int width, int height) noexcept {
  return {x.a, y.a, x.b, y.b};
 }
 
+// ---- De quien es el grupo de opacidad abierto --------------------------------
+// Un elemento con opacity y backdrop-filter pinta su filtro dentro de su propio
+// grupo, y su fondo es lo que hay debajo del grupo. En el grupo de un antepasado,
+// que en CSS es la raiz del fondo, solo se filtra lo pintado dentro. El motor no
+// lo dice, pero se ve en la lista: el grupo es el del elemento si antes del
+// filtro solo trae sombras de su misma caja. Se le cuentan las ordenes en orden.
+class GroupStart {
+public:
+ void begin() noexcept { own_ = true; shadow_ = false; }  // se abre un grupo
+ void other() noexcept { own_ = false; }                  // cualquier dibujo, o un cierre
+ void shadow(double x, double y, double w, double h) noexcept {
+  if (shadow_ && !same(x, y, w, h)) own_ = false;
+  shadow_ = true;
+  box_[0] = x; box_[1] = y; box_[2] = w; box_[3] = h;
+ }
+ // Para el filtro de esta caja; y el mismo ya es un dibujo.
+ bool filter(double x, double y, double w, double h) noexcept {
+  const bool below = own_ && (!shadow_ || same(x, y, w, h));
+  own_ = false;
+  return below;
+ }
+private:
+ bool same(double x, double y, double w, double h) const noexcept { return box_[0] == x && box_[1] == y && box_[2] == w && box_[3] == h; }
+ bool own_{}, shadow_{};
+ double box_[4]{};
+};
+
 } // namespace aether::rendering::filters

@@ -37,4 +37,11 @@ run shape.hlsl ps_image ps_5_0 image_ps image_ps.h
 run shape_clip.hlsl ps_image ps_5_0 image_clip_ps image_clip_ps.h
 run composite.hlsl vs_main vs_5_0 composite_vs composite_vs.h
 run composite.hlsl ps_main ps_5_0 composite_ps composite_ps.h
+run backdrop.hlsl ps_over ps_5_0 backdrop_over_ps backdrop_over_ps.h
+run backdrop.hlsl ps_colors ps_5_0 backdrop_colors_ps backdrop_colors_ps.h
+run backdrop.hlsl ps_halve ps_5_0 backdrop_halve_ps backdrop_halve_ps.h
+run backdrop.hlsl ps_gauss_h ps_5_0 backdrop_gauss_h_ps backdrop_gauss_h_ps.h
+run backdrop.hlsl ps_gauss_v ps_5_0 backdrop_gauss_v_ps backdrop_gauss_v_ps.h
+run backdrop_shape.hlsl ps_backdrop ps_5_0 backdrop_shape_ps backdrop_shape_ps.h
+run backdrop_shape_clip.hlsl ps_backdrop ps_5_0 backdrop_shape_clip_ps backdrop_shape_clip_ps.h
 echo "shaders regenerados en $out"

@@ -8,7 +8,14 @@
 // Linux antes de que el binario de Windows lleve un shader viejo.
 // Además comprueba que el código es DXBC (cabecera "DXBC") y que están los
 // trece shaders que carga el dispositivo (T6.5: los dos de glifos; T6.6: los
-// dos de degradados).
+// dos de degradados; T6.11: los siete del filtro de fondo).
+#include "../src/rendering/gpu/shaders/compiled/backdrop_over_ps.h"
+#include "../src/rendering/gpu/shaders/compiled/backdrop_colors_ps.h"
+#include "../src/rendering/gpu/shaders/compiled/backdrop_halve_ps.h"
+#include "../src/rendering/gpu/shaders/compiled/backdrop_gauss_h_ps.h"
+#include "../src/rendering/gpu/shaders/compiled/backdrop_gauss_v_ps.h"
+#include "../src/rendering/gpu/shaders/compiled/backdrop_shape_ps.h"
+#include "../src/rendering/gpu/shaders/compiled/backdrop_shape_clip_ps.h"
 #include "../src/rendering/gpu/shaders/compiled/border_arc_clip_ps.h"
 #include "../src/rendering/gpu/shaders/compiled/border_arc_ps.h"
 #include "../src/rendering/gpu/shaders/compiled/border_clip_ps.h"
@@ -116,6 +123,13 @@ int main(int argc, char** argv) {
   check_header(dir, "image_clip_ps.h", "shape_clip.hlsl");
   check_header(dir, "composite_vs.h", "composite.hlsl");
   check_header(dir, "composite_ps.h", "composite.hlsl");
+  check_header(dir, "backdrop_over_ps.h", "backdrop.hlsl");
+  check_header(dir, "backdrop_colors_ps.h", "backdrop.hlsl");
+  check_header(dir, "backdrop_halve_ps.h", "backdrop.hlsl");
+  check_header(dir, "backdrop_gauss_h_ps.h", "backdrop.hlsl");
+  check_header(dir, "backdrop_gauss_v_ps.h", "backdrop.hlsl");
+  check_header(dir, "backdrop_shape_ps.h", "backdrop_shape.hlsl");
+  check_header(dir, "backdrop_shape_clip_ps.h", "backdrop_shape_clip.hlsl");
   namespace sh = aether::rendering::gpu::shaders;
   check_bytecode("shape_vs", sh::shape_vs);
   check_bytecode("shape_ps", sh::shape_ps);
@@ -134,6 +148,13 @@ int main(int argc, char** argv) {
   check_bytecode("image_clip_ps", sh::image_clip_ps);
   check_bytecode("composite_vs", sh::composite_vs);
   check_bytecode("composite_ps", sh::composite_ps);
+  check_bytecode("backdrop_over_ps", sh::backdrop_over_ps);
+  check_bytecode("backdrop_colors_ps", sh::backdrop_colors_ps);
+  check_bytecode("backdrop_halve_ps", sh::backdrop_halve_ps);
+  check_bytecode("backdrop_gauss_h_ps", sh::backdrop_gauss_h_ps);
+  check_bytecode("backdrop_gauss_v_ps", sh::backdrop_gauss_v_ps);
+  check_bytecode("backdrop_shape_ps", sh::backdrop_shape_ps);
+  check_bytecode("backdrop_shape_clip_ps", sh::backdrop_shape_clip_ps);
   if (failures) { std::fprintf(stderr, "%d fallos\n", failures); return 1; }
   std::puts("OK");
   return 0;
