@@ -65,7 +65,11 @@ inline constexpr resolved::BackendCapabilities cpu_capabilities=[]{
   (1u<<AETHER_BORDER_STYLE_DOUBLE)|(1u<<AETHER_BORDER_STYLE_GROOVE)|(1u<<AETHER_BORDER_STYLE_RIDGE)|
   (1u<<AETHER_BORDER_STYLE_INSET)|(1u<<AETHER_BORDER_STYLE_OUTSET);
  c.dashed_min_thickness=1.0/64;c.dashed_max_thickness=8192;c.dashed_max_segments=4096;
- c.shadow_max_extent=8192;c.shadow_max_blur=64;c.shadow_min_blur=0; // T4.2: desenfoque menor que 1 en forma cerrada (shadow_math.h)
+ c.shadow_max_extent=8192;c.shadow_min_blur=0; // T4.2: desenfoque menor que 1 en forma cerrada (shadow_math.h)
+ // T4.3: el desenfoque no tiene mas tope que el de la extension; el soporte
+ // (4 sigma por lado) sigue limitado por el rango de coordenadas, las tablas
+ // de las esquinas por max_doubles y los pixeles por el presupuesto de trabajo.
+ c.shadow_max_blur=8192;
  c.text_shadow_max_offset=8192;
  return c;
 }();

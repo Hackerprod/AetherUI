@@ -3258,20 +3258,20 @@ if(AETHERUI_BUILD_TESTS)
         target_compile_options(aether_rounded_shadow_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
     endif()
     add_test(NAME aether.rounded-shadow COMMAND aether_rounded_shadow_test)
-    # Sombra con desenfoque menor que 1 px (T4.2): integral por eje en forma
-    # cerrada, renderizador y tablas con radios frente a una verdad aparte.
-    add_executable(aether_shadow_small_blur_test tests/test_shadow_small_blur.cpp
+    # Sombra con desenfoque menor que 1 px (T4.2) y mayor que 64 (T4.3): integral
+    # por eje, renderizador y tablas con radios frente a una verdad aparte.
+    add_executable(aether_shadow_blur_range_test tests/test_shadow_blur_range.cpp
         src/rendering/software/software_renderer.cpp
         src/rendering/native_frame.cpp
         src/rendering/preparation/aether_command_source.cpp
         src/rendering/preparation/paint_snapshot.cpp
         src/rendering/preparation/preparation_metrics.cpp)
-    target_include_directories(aether_shadow_small_blur_test PRIVATE src
+    target_include_directories(aether_shadow_blur_range_test PRIVATE src
         "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/include")
-    target_compile_features(aether_shadow_small_blur_test PRIVATE cxx_std_20)
-    set_target_properties(aether_shadow_small_blur_test PROPERTIES CXX_EXTENSIONS OFF)
-    add_test(NAME aether.shadow-small-blur COMMAND aether_shadow_small_blur_test)
+    target_compile_features(aether_shadow_blur_range_test PRIVATE cxx_std_20)
+    set_target_properties(aether_shadow_blur_range_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.shadow-blur-range COMMAND aether_shadow_blur_range_test)
     # Render propio: el rasterizado por tramos tiene que dar los mismos bytes que
     # el oraculo pixel a pixel (roadmap T0.6). La variante larga solo corre con
     # `ctest -C Nightly`.

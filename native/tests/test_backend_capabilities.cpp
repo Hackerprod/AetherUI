@@ -91,8 +91,8 @@ int main() {
                                 (1u << AETHER_BORDER_STYLE_INSET) | (1u << AETHER_BORDER_STYLE_OUTSET)),
           "bordes solido, discontinuo y, desde T4.4, punteado, doble, groove, ridge, inset y outset");
   require(cpu.dashed_min_thickness == 1.0 / 64 && cpu.dashed_max_thickness == 8192 && cpu.dashed_max_segments == 4096, "limites del discontinuo");
-  require(cpu.shadow_max_extent == 8192 && cpu.shadow_max_blur == 64 && cpu.shadow_min_blur == 0,
-          "limites de sombra (desde T4.2, desenfoque menor que 1 en forma cerrada)");
+  require(cpu.shadow_max_extent == 8192 && cpu.shadow_max_blur == 8192 && cpu.shadow_min_blur == 0,
+          "limites de sombra (desde T4.2, desenfoque menor que 1 en forma cerrada; desde T4.3, hasta 8192)");
   require(cpu.text_shadow_max_offset == 8192, "desplazamiento de sombra de texto");
   require(cpu.rounded_borders, "bordes por lado solidos con radios (T4.2)");
   require(cpu.rounded_dashed_borders, "bordes discontinuos con radios (T4.2, octavo paso)");
@@ -277,7 +277,9 @@ int main() {
     auto c = cpu; c.shadows_in_rounded_clip = false;
     refused("sombra bajo recorte redondeado sin la capacidad", clipped, R::nested_rounded_clip, &c, 2);
   }
-  refused("sombra muy desenfocada", {shadow(blur(100))}, R::shadow_blur);
+  // Desde T4.3 el tope del desenfoque es el de la extension (8192).
+  painted("sombra con desenfoque 100", {shadow(blur(100))}, &cpu);
+  refused("sombra muy desenfocada", {shadow(blur(8193))}, R::shadow_blur);
   // Desde T4.2 el desenfoque menor que 1 se pinta (forma cerrada, shadow_math.h);
   // con una tabla que pide un minimo de 1, como la de la GPU, se rechaza.
   painted("sombra con desenfoque menor que 1", {shadow(blur(.5f))}, &cpu);
@@ -344,11 +346,11 @@ int main() {
 
   // 5. Capacidades mas amplias no amplian la CPU.
   {
-    auto c = cpu; c.affine_transforms = true; c.shadow_max_blur = 1000; c.inset_shadows = true;
+    auto c = cpu; c.affine_transforms = true; c.shadow_max_blur = 100000; c.inset_shadows = true;
     c.border_styles = ~0u; c.dpi_mask = 0xff;
     require(resolved::narrow(cpu, c) == cpu, "la interseccion con algo mas amplio es la CPU");
     refused("transformacion con tabla amplia", {p::PushTransform{{2, 0, 0, 2, 0, 0}}, p::PopTransform{}}, R::transform, &c);
-    refused("desenfoque 100 con tabla amplia", {shadow(blur(100))}, R::shadow_blur, &c);
+    refused("desenfoque 9000 con tabla amplia", {shadow(blur(9000))}, R::shadow_blur, &c);
     auto inset = blur(6); inset.inset = true;
     refused("sombra interior con tabla amplia", {shadow(inset)}, R::shadow_shape, &c);
     painted("escena con tabla amplia", scene, &c);

@@ -207,11 +207,12 @@ int main(int argc,char** argv) {
         release(&k);
     }
     /* --- Estricto falla entero y conserva el frame; tolerante aproxima -------- */
-    /* Un desenfoque de 140px pasa del limite de la CPU (64): estricto lo rechaza
-     * con su motivo; el diagnostico lo pinta con 64 y lo cuenta como degradado. */
+    /* Un desenfoque de 9000px pasa del limite de la CPU (8192 desde T4.3; antes
+     * 64): estricto lo rechaza con su motivo; el diagnostico lo pinta con 8192 y
+     * lo cuenta como degradado. */
     {
         Scene k=scene(host,"<body><div class='k'><p>Sombra</p></div></body>",
-            "body{background:#fff;color:#000;font-family:sans-serif;font-size:16px}.k{margin:20px;width:120px;height:30px;background:#eee;border-radius:12px;box-shadow:0 4px 140px rgba(0,0,0,.4)}",240,80);
+            "body{background:#fff;color:#000;font-family:sans-serif;font-size:16px}.k{margin:20px;width:120px;height:30px;background:#eee;border-radius:12px;box-shadow:0 4px 9000px rgba(0,0,0,.4)}",240,80);
         OK(aether_surface_render_with_text(s,a.list,host,0,NULL));
         r=report();CHECK(aether_surface_render_with_text(s,k.list,host,0,&r)==AETHER_ERROR_UNSUPPORTED);CHECK(r.first_issue_tag==AETHER_PAINT_DRAW_BOX_SHADOW);
         CHECK(r.first_issue_reason==AETHER_RENDER_REASON_BOX_SHADOW_RANGE&&r.issue_count==1&&r.degraded==0&&r.dropped==0);

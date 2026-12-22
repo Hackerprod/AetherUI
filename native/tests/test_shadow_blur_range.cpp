@@ -1,21 +1,22 @@
-// Sombra de caja con desenfoque menor que 1 px (T4.2): blur en (0,1), sigma en
-// (0,1/2). Hasta aqui el plan la rechazaba (estricto) o la pintaba sin
-// desenfoque (diagnostico). Ahora shadow_math::integral va en forma cerrada por
-// debajo de sigma 1/2 y las tablas de rounded_shadow.h escalan sus tramos con
+// Sombra de caja fuera del rango que la CPU admitia hasta T4.2: desenfoque
+// menor que 1 px (blur en (0,1), sigma en (0,1/2)) y, desde T4.3, mayor que
+// 64 px. Antes el plan rechazaba las dos (estricto) o las pintaba sin
+// desenfoque o con 64 (diagnostico). Por debajo de sigma 1/2,
+// shadow_math::integral va en forma cerrada; por encima nada cambia en el
+// calculo, solo el tope. Las tablas de rounded_shadow.h escalan sus tramos con
 // sigma.
-//  1. La integral por eje contra una verdad independiente (Simpson en long double,
-//     20000 tramos), con sigma de 0.005 a 0.4999. integral_deep da los
+//  1. La integral por eje contra una verdad independiente (Simpson en long
+//     double, 20000 tramos), con sigma de 0.005 a 0.4999. integral_deep da los
 //     mismos bits. Con sigma >= 1/2 la integral es bit a bit la cuadratura de
 //     antes, asi que las sombras con blur >= 1 no cambian.
-//  2. El renderizador, sombras rectangulares con blur menor que 1, cantos
-//     fraccionarios, extension, desplazamiento y recorte: cobertura frente a la
-//     verdad separable de test_software_shadow (aqui con Simpson) con 256 y
-//     512 tramos.
-//     Umbral fijado antes de correrlo: 1/255.
-//  3. Las tablas de las sombras con radios, sigma de 0.03 a 0.45, contra la
-//     verdad de test_rounded_shadow (el arco integrado por angulo) con un paso
-//     fino y sin los tramos donde la gaussiana ya no llega. Umbral: el mismo
-//     2e-6 de test_rounded_shadow.
+//  2. El renderizador, sombras rectangulares con blur menor que 1 y con blur de
+//     65 a 400, cantos fraccionarios, extension, desplazamiento y recorte:
+//     cobertura frente a la verdad separable de test_software_shadow (aqui con
+//     Simpson) con 256 y 512 tramos. Umbral fijado antes de correrlo: 1/255.
+//  3. Las tablas de las sombras con radios, sigma de 0.03 a 0.45 y de 33 a
+//     150, contra la verdad de test_rounded_shadow (el arco integrado por
+//     angulo) con un paso fino y sin los tramos donde la gaussiana ya no llega.
+//     Umbral: el mismo 2e-6 de test_rounded_shadow.
 #define RS_COUNT
 #include "rendering/software/rounded_shadow.h"
 #include "rendering/software/shadow_math.h"
@@ -138,8 +139,7 @@ double truth_pixel(const Case& c, int x, int y, int n) {
     return double(truth_axis(l, r, sl, sr, sigma, n) * truth_axis(t, b, st, sb, sigma, n) -
                   truth_axis(std::max(l, bl), std::min(r, br), sl, sr, sigma, n) * truth_axis(std::max(t, bt), std::min(b, bb), st, sb, sigma, n));
 }
-void renderer_part() {
-    const Case corpus[] = {
+const Case small_cases[] = {
         {{4, 4, 8, 8}, .5f, 0, 1, 2, {0, 0, 20, 20}},
         {{4.25f, 4.5f, 7, 8}, .25f, .25f, .5f, -.5f, {1.25f, 1.5f, 16, 16}},
         {{3.3f, 2.75f, 9.5f, 6.0625f}, .125f, 1, -1.5f, 2.25f, {0, 0, 20, 20}},
@@ -148,38 +148,51 @@ void renderer_part() {
         {{8, 8, 1, 1}, .99f, -.25f, .25f, .25f, {0, 0, 20, 20}},
         {{6.0625f, 4.3f, 5.5f, 9.25f}, .3f, .5f, -2, 3, {2.3f, 1.7f, 14, 15}},
         {{1, 1, 16, 16}, .01f, 0, .5f, .5f, {0, 0, 20, 20}},
-    };
+};
+// Blur de 65 a 400: soporte de 4 sigma, de 130 a 800 px por lado.
+const Case large_cases[] = {
+    {{120, 100, 40, 30}, 65, 0, 2, 3, {0, 0, 300, 240}},
+    {{110.25f, 90.5f, 60, 50}, 100, 4.5f, -6.5f, 2.25f, {20.25f, 10.5f, 260, 210}},
+    {{140, 115, 12, 8}, 160, -2, 0, 0, {0, 0, 300, 240}},
+    {{60.3f, 40.75f, 180, 150}, 257.5f, 10, 15, -8, {0, 0, 300, 240}},
+    {{149, 119, 2, 2}, 400, 0, 0.5f, 0.5f, {0, 0, 300, 240}},
+};
+struct Corpus { const Case* cases; int count; int w, h, every; const char* label; };
+void renderer_part(const Corpus& corpus_set) {
+    const Case* corpus = corpus_set.cases;
     FrameStore store;
-    if (store.resize({20, 20, 1}) != FrameStatus::ok) { std::fprintf(stderr, "resize fallo\n"); std::exit(1); }
+    if (store.resize({corpus_set.w, corpus_set.h, 1}) != FrameStatus::ok) { std::fprintf(stderr, "resize fallo\n"); std::exit(1); }
     double worst = 0, convergence = 0;
-    int k = 0;
-    for (const Case& c : corpus) {
+    int k = 0, compared = 0;
+    for (int ci = 0; ci < corpus_set.count; ++ci) {
+        const Case& c = corpus[ci];
         const p::BoxShadow sh{c.box, {}, {c.dx, c.dy, c.blur, c.spread, {1, 1, 1, 1}, AETHER_FALSE}};
         const auto r = s::render(store, prep({p::PushClip{c.clip, {}}, sh, p::PopClip{}}));
-        check(r.status == s::Status::ok, "sombra con desenfoque menor que 1 no pintada", k);
+        check(r.status == s::Status::ok, "sombra no pintada", k);
         std::optional<Frame> f;
         check(store.copy_confirmed(f) == FrameStatus::ok && f, "sin frame", k);
         if (!f) { ++k; continue; }
-        for (int y = 0; y < 20; ++y) for (int x = 0; x < 20; ++x) {
+        for (int y = 0; y < corpus_set.h; ++y) for (int x = 0; x < corpus_set.w; ++x) {
+            if ((x * 7 + y * 13) % corpus_set.every != 0) continue;
+            ++compared;
             const double a = truth_pixel(c, x, y, 256), b = truth_pixel(c, x, y, 512);
             convergence = std::max(convergence, std::abs(a - b));
             worst = std::max(worst, std::abs(f->pixels[std::size_t(y) * f->stride + 4 * std::size_t(x) + 3] / 255. - b));
         }
         ++k;
     }
-    std::printf("renderizador: %d sombras rectangulares con blur de 0.01 a 0.99, error max %.3f niveles de 255; "
-                "convergencia de la verdad %.2g\n", k, worst * 255, convergence);
+    std::printf("renderizador: %d sombras rectangulares con %s, %d pixeles, error max %.3f niveles de 255; "
+                "convergencia de la verdad %.2g\n", k, corpus_set.label, compared, worst * 255, convergence);
     check(convergence < .01 / 255, "la verdad no converge", -2);
     check(worst <= 1. / 255, "cobertura a mas de 1/255 de la verdad", -2);
 }
 
 // ---- 3. Tablas de las sombras con radios ----------------------------------
 struct Figure { Box s{}, b{}, r{}; Radii sr{}, br{}; double sigma{}; int x0{}, x1{}, y0{}, y1{}; };
-Figure figure(std::mt19937& rng, int t) {
+Figure figure(std::mt19937& rng, int t, const double* sigmas, int sigma_count) {
     std::uniform_real_distribution<double> U(0, 1);
     Figure f;
-    const double sigmas[] = {.03, .0625, .125, .2, .3, .45};
-    f.sigma = sigmas[t % 6];
+    f.sigma = sigmas[t % sigma_count];
     const double w = 6 + U(rng) * 20, h = 5 + U(rng) * 16;
     const double ox = std::floor(U(rng) * 16) / 16 + 6, oy = U(rng) * 3 + 6;
     f.b = {ox, oy, ox + w, oy + h};
@@ -255,14 +268,15 @@ double truth(const Figure& f, const rs::Corner* cs, rs::Hole hole, Box p, int m)
         want -= shape_rect(f.s, cs, {std::max(p.l, f.b.l), std::max(p.t, f.b.t), std::min(p.r, f.b.r), std::min(p.b, f.b.b)}, f.sigma, m);
     return want;
 }
-void rounded_part() {
-    std::mt19937 rng(20261221);
+struct RoundedSet { std::uint32_t seed; const double* sigmas; int sigma_count; int figures; int m_sampled, m_plain; int every; const char* label; };
+void rounded_part(const RoundedSet& set) {
+    std::mt19937 rng(set.seed);
     double worst[3]{0, 0, 0}, convergence = 0;
     long count[3]{0, 0, 0};
     int figures = 0;
-    for (int t = 0; t < 24; ++t) {
-        const Figure f = figure(rng, t);
-        if (!rs::shape_fits(f.sr, f.sigma)) { check(false, "las tablas no caben con sigma pequena", t); continue; }
+    for (int t = 0; t < set.figures; ++t) {
+        const Figure f = figure(rng, t, set.sigmas, set.sigma_count);
+        if (!rs::shape_fits(f.sr, f.sigma)) { check(false, "las tablas no caben", t); continue; }
         Tables tab({}, {}, {}, {}, {}, {});
         tab.shape(f.s, f.sr, f.b, f.br, f.sigma, f.r, f.x0, f.x1, f.y0, f.y1);
         tab.fill();
@@ -279,9 +293,9 @@ void rounded_part() {
             bool near = hole != rs::Hole::rect;
             for (int k = 0; k < 4; ++k)
                 if (cs[k].present && hi > cs[k].zone.l && lo < cs[k].zone.r && th > cs[k].zone.t && tl < cs[k].zone.b) near = true;
-            if (!near || taken[cl] >= limit[cl] || (x * 7 + y * 13) % 3 != 0) continue;
+            if (!near || taken[cl] >= limit[cl] || (x * 7 + y * 13) % set.every != 0) continue;
             ++taken[cl];
-            const int m = hole == rs::Hole::sampled ? 600 : 2000;
+            const int m = hole == rs::Hole::sampled ? set.m_sampled : set.m_plain;
             const double want = truth(f, cs, hole, p, m);
             if (taken[cl] == 1 && hole != rs::Hole::sampled) convergence = std::max(convergence, std::abs(want - truth(f, cs, hole, p, 2 * m)));
             const double got = (tab.special_row(y) && x >= tab.inside_hole(y).first && x < tab.inside_hole(y).second) ? 0.0 : cover(tab, f, x, y);
@@ -290,9 +304,9 @@ void rounded_part() {
         }
         ++figures;
     }
-    std::printf("sombras con radios: %d figuras con sigma de 0.03 a 0.45; rectangulo de B %ld pixeles, error max %.2g; "
+    std::printf("sombras con radios: %d figuras con %s; rectangulo de B %ld pixeles, error max %.2g; "
                 "muesca sin hueco %ld, %.2g; arco de B %ld, %.2g; convergencia de la verdad %.2g\n",
-                figures, count[0], worst[0], count[1], worst[1], count[2], worst[2], convergence);
+                figures, set.label, count[0], worst[0], count[1], worst[1], count[2], worst[2], convergence);
     check(count[0] > 20 && count[1] > 20 && count[2] > 10, "pocos pixeles comparados con la verdad", -3);
     check(convergence < 2e-7, "la verdad de las muescas no converge", -3);
     for (int c = 0; c < 3; ++c) check(worst[c] < 2e-6, "error frente a la verdad mayor de 2e-6", c);
@@ -301,8 +315,12 @@ void rounded_part() {
 
 int main() {
     axis_part();
-    renderer_part();
-    rounded_part();
+    renderer_part({small_cases, int(sizeof small_cases / sizeof small_cases[0]), 20, 20, 1, "blur de 0.01 a 0.99"});
+    renderer_part({large_cases, int(sizeof large_cases / sizeof large_cases[0]), 300, 240, 29, "blur de 65 a 400"});
+    static const double small_sigmas[] = {.03, .0625, .125, .2, .3, .45};
+    static const double large_sigmas[] = {33, 50, 80, 150};
+    rounded_part({20261221, small_sigmas, 6, 24, 600, 2000, 3, "sigma de 0.03 a 0.45"});
+    rounded_part({20261222, large_sigmas, 4, 16, 200, 400, 7, "sigma de 33 a 150"});
     if (failures) return 1;
     std::puts("ok");
     return 0;

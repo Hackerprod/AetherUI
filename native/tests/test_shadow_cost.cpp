@@ -150,7 +150,7 @@ int main() {
    * píxeles difieren). Blur 64 → 575232 = 120000 + 120000 + 335232
    * ((332+272)·256 + 90304·2; r = intersect(viewport, support) =
    * (0,0,332,272)). Solo prepare/render para los rechazos:
-   * blur 65, offset 8193, spread 8193 e inset → unsupported. */
+   * blur 8193 (desde T4.3 el tope es 8192), offset 8193, spread 8193 e inset → unsupported. */
   {
     auto r = s::render(store, prepare({fill({0, 0, 400, 300}, bg()), shadow(4, 4, 1, 0, black())}));
     require_budget(r, 342720, "K5 blur 1 budget");
@@ -174,8 +174,8 @@ int main() {
     require_budget(q, q.pixel_budget, "K5 spread 1");
     require_budget(r, q.pixel_budget, "K5 blur 0.5 budget");
   }
-  require_unsupported(store, {fill({0, 0, 400, 300}, bg()), shadow(4, 4, 65, 0, black())},
-                      "K5 blur 65");
+  require_unsupported(store, {fill({0, 0, 400, 300}, bg()), shadow(4, 4, 8193, 0, black())},
+                      "K5 blur 8193");
   require_unsupported(store, {fill({0, 0, 400, 300}, bg()), shadow(8193, 4, 0, 0, black())},
                       "K5 offset 8193");
   require_unsupported(store, {fill({0, 0, 400, 300}, bg()), shadow(4, 4, 0, 8193, black())},
