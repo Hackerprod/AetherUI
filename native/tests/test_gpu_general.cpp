@@ -100,6 +100,7 @@ struct Outcome {
   g::EncodeResult encoded{};
   int max_diff{-1};
   std::size_t differing{};
+  std::size_t images{};  // tramos de imagen en la lista de la GPU
 };
 
 static int checks = 0;
@@ -122,6 +123,8 @@ static Outcome run(aether_text_host_t host, const char* html, const char* css, i
   o.encoded = sink.encoded;
   o.accepted = sink.encoded.status == g::EncodeStatus::ok;
   if (!o.accepted) return o;
+  for (const auto& shape : sink.list.shapes)
+    if (shape.flags[2] == std::uint32_t(g::ShapeKind::image)) ++o.images;
   std::span<const std::uint8_t> view;
   r::Viewport v;
   std::uint64_t seq = 0;
@@ -159,6 +162,20 @@ int main(int argc, char** argv) {
                   o.differing, o.max_diff);
       CHECK(o.max_diff <= 1);
     }
+
+  // 1b. Tarjeta girada: la CPU pinta el giro en una capa (T4.1) y la GPU
+  // dibuja la imagen remuestreada.
+  for (const int quarters : {4, 8}) {
+    const auto o = run(host, gpu_pages::rotated_html, gpu_pages::rotated_css, 300, 200, quarters);
+    if (!o.accepted)
+      std::cerr << "tarjeta girada x" << quarters / 4.0 << ": la GPU rechaza el comando " << o.encoded.source << " (motivo "
+                << int(o.encoded.refused) << ", estado " << int(o.encoded.status) << ")\n";
+    CHECK(o.accepted);
+    std::printf("tarjeta girada a escala %.2f: %zu tramos de imagen, %zu bytes distintos de la CPU, como mucho %d/255\n", quarters / 4.0,
+                o.images, o.differing, o.max_diff);
+    CHECK(o.images > 0);
+    CHECK(o.max_diff <= 2);
+  }
 
   // 2. Sombra con radio bajo un recorte con radio: todavía no la pinta la GPU,
   // el cuadro va por la CPU.

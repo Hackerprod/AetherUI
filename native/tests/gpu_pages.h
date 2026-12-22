@@ -137,6 +137,18 @@ inline const char* fallback_css =
     ".box{width:150px;height:50px;border-radius:10px;background-color:#fff;box-shadow:0 4px 12px rgba(0,0,0,0.3)}";
 
 
+// Tarjeta girada (T4.1): la ruta general pinta el ámbito en una capa en la CPU
+// y deja en el cuadro su imagen remuestreada, que dibuja la GPU (T6.8).
+inline const char* rotated_html =
+    "<html><body><div class='card'><div class='title'>Tarjeta girada</div><div class='text'>Texto dentro de un giro</div></div>"
+    "</body></html>";
+inline const char* rotated_css =
+    "html{font-family:sans-serif;font-size:14px;line-height:20px}"
+    "body{background-color:#f4f6fa;padding:30px}"
+    ".card{width:180px;height:80px;padding:12px;border-radius:10px;background-color:#fff;border:1px solid #d0d6e2;"
+    "transform:rotate(8deg)}"
+    ".title{font-weight:700;color:#1a2440}.text{color:#4a5468}";
+
 struct Page { const char* name; const char* html; const char* css; int w, h; };
 inline const Page pages[] = {
     {"tarjetas", cards_html, cards_css, 640, 240},
