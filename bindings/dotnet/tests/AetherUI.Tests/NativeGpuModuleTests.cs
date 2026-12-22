@@ -107,13 +107,13 @@ internal static class NativeGpuModuleTests
                 Expect.True(backend.LastStatus == 0, $"estado del cuadro {backend.LastStatus}");
                 Expect.True(backend.LastFrame.Path == NativeGpuSurfacePath.Gpu, $"el cuadro debía ir por la GPU: {backend.LastFrame}");
                 // Una sombra con radio la pinta la GPU; bajo un recorte con radio
-                // todavía cae a la CPU, y el cuadro se pinta igual.
+                // que la corta cae a la CPU, y el cuadro se pinta igual.
                 var rounded = new DrawBoxShadowCommand(new RectF(20, 20, 80, 40), CornerRadii.Uniform(10),
                     new BoxShadow(0, 2, 6, 0, new ColorRgba(0, 0, 0, .3f), false));
                 backend.Render(new DisplayList([rounded]), new ColorRgba(1, 1, 1));
                 Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Gpu,
                     $"sombra con radio por la GPU: {backend.LastFrame}");
-                backend.Render(new DisplayList([new PushClipCommand(new RectF(10, 10, 120, 70), CornerRadii.Uniform(12)), rounded,
+                backend.Render(new DisplayList([new PushClipCommand(new RectF(24, 24, 120, 70), CornerRadii.Uniform(12)), rounded,
                     new PopClipCommand()]), new ColorRgba(1, 1, 1));
                 Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Cpu &&
                                 backend.LastFrame.Refusal == NativeGpuRefusal.Unsupported, $"vuelta a la CPU: {backend.LastFrame}");

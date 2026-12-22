@@ -11,6 +11,7 @@
 #include "../software/rounded_dash.h"
 #include "../software/rounded_dot.h"
 #include "../software/rounded_shadow.h"
+#include "../software/render_kernel.h"
 #include "../software/shadow_math.h"
 
 #include "../resolved/resolve.h"
@@ -19,6 +20,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <deque>
 #include <map>
 #include <set>
 #include <tuple>
@@ -273,7 +275,8 @@ class Encoder {
   // coordenadas de la caja, desenfoque y coordenadas de la figura y su soporte
   // de 4 sigma. Con radios (segunda parte), la figura sigue la regla de CSS
   // para la extensión (rounded_shadow::spread_radii) y el hueco es la caja
-  // redondeada; bajo un recorte con radio la GPU aún no la pinta.
+  // redondeada; bajo un recorte con radio la pinta cuando el recorte no cambia
+  // ningún píxel (clip_leaves_shadow), y si no la deja a la CPU.
   Failure box_shadow(const rs::Operation& o) {
     const auto& v = f_.shadows[o.payload];
     double dx, dy;
@@ -288,7 +291,8 @@ class Encoder {
       if (corners.x[k] != 0 || corners.y[k] != 0) round_box = true;
     if (v.inset || (round_box && !caps_.rounded_shadows)) return refuse(Refusal::shadow_shape);
     if (round_box && !radii_fit(corners, v.rect.width, v.rect.height)) return refuse(Refusal::shadow_shape);
-    if (curved_clip(o) && (!caps_.shadows_in_rounded_clip || round_box)) return refuse(Refusal::nested_rounded_clip);
+    const bool curved = curved_clip(o);
+    if (curved && !caps_.shadows_in_rounded_clip) return refuse(Refusal::nested_rounded_clip);
     const double extent = caps_.shadow_max_extent;
     if (v.rect.width > extent || v.rect.height > extent || std::abs(v.offset_x) > extent || std::abs(v.offset_y) > extent ||
         std::abs(v.spread) > extent)
@@ -310,7 +314,62 @@ class Encoder {
     const rsh::Radii figure = rsh::spread_radii(hole, spread, source.r - source.l, source.b - source.t);
     if (!rsh::shape_fits(figure, sigma)) return refuse(Refusal::shadow_extent);
     if (!(rsh::any_radius(hole) || rsh::any_radius(figure))) return emit_shadow(o, v.color, r, source, box, sigma);
-    return emit_round_shadow(o, v.color, r, source, box, sigma, figure, hole);
+    // Bajo un recorte con radio, la CPU calcula la sombra en coordenadas
+    // locales, sin el recorte, cuando ningún píxel del dibujo suma subceldas
+    // de él (render_kernel.h, rama BoxShadow): entonces la GPU pinta lo mismo
+    // sin recorte. Si alguno las suma, la sombra se queda en la CPU.
+    if (curved && !clip_leaves_shadow(o, r, source, box, sigma, figure, hole)) return refuse(Refusal::nested_rounded_clip);
+    return emit_round_shadow(o, v.color, r, source, box, sigma, figure, hole, curved);
+  }
+
+  // La decisión "local" de la CPU para una sombra con radios bajo recorte con
+  // radio: todas las filas centrales al recorte, o ningún píxel no central que
+  // sume subceldas (rounded_shadow::Tables::work con el recorte). La cadena de
+  // recortes se construye como en render_kernel.h (PushClip): solo los que
+  // tienen radio, el más interior primero.
+  bool clip_leaves_shadow(const rs::Operation& o, Box r, Box source, Box box, double sigma,
+                          const software::rounded_shadow::Radii& figure, const software::rounded_shadow::Radii& hole) {
+    namespace rk = software::render_kernel;
+    std::vector<std::uint32_t> ids;
+    for (auto i = o.clip; i != rs::none; i = f_.clips[i].parent)
+      if (!zero(f_.clips[i].radii)) ids.push_back(i);
+    if (ids.empty()) return true;
+    std::deque<rk::CurvedClip> chain;
+    const rk::CurvedClip* outer = nullptr;
+    for (auto it = ids.rbegin(); it != ids.rend(); ++it) {
+      const auto& c = f_.clips[*it];
+      const auto& m = f_.transforms[c.transform].device;
+      const Box b = translated(c.rect, m.dx, m.dy);
+      rk::CurvedClip k{};
+      k.original = {b.l, b.t, b.r, b.b};
+      if (uniform(c.radii)) {
+        k.radius = c.radii.top_left.x;
+      } else {
+        const Corners q = corners_of(c.radii);
+        k.elliptic = true;
+        for (int j = 0; j < 4; ++j) {
+          k.corners.x[j] = q.x[j];
+          k.corners.y[j] = q.y[j];
+        }
+      }
+      k.outer = outer;
+      chain.push_back(k);
+      outer = &chain.back();
+    }
+    const rk::CurvedClip& curve = chain.back();
+    const int tx0 = int(std::floor(r.l)), tx1 = int(std::ceil(r.r)), ty0 = int(std::floor(r.t)), ty1 = int(std::ceil(r.b));
+    bool central = true;
+    for (int y = ty0; y < ty1 && central; ++y) {
+      const auto c = rk::shadow_clip_central(curve, y, tx0, tx1);
+      central = c.a == tx0 && c.b == tx1;
+    }
+    if (central) return true;
+    namespace rsh = software::rounded_shadow;
+    rsh::Tables<std::vector<double>, std::vector<int>> tables({}, {}, {}, {}, {}, {});
+    const rk::ShadowClip clip{&curve};
+    tables.shape({source.l, source.t, source.r, source.b}, figure, {box.l, box.t, box.r, box.b}, hole, sigma, {r.l, r.t, r.r, r.b}, tx0,
+                 tx1, ty0, ty1, clip);
+    return tables.work(clip).clipped == 0;
   }
 
   // T6.7, segunda parte: la sombra rectangular más, cerca de cada esquina, una
@@ -323,7 +382,8 @@ class Encoder {
   // sombras con la misma geometría local comparten baldosas, también entre
   // cuadros (las guarda el atlas de glifos).
   Failure emit_round_shadow(const rs::Operation& o, const rs::Color& color, Box rect, Box source, Box excluded, double sigma,
-                            const software::rounded_shadow::Radii& figure, const software::rounded_shadow::Radii& hole) {
+                            const software::rounded_shadow::Radii& figure, const software::rounded_shadow::Radii& hole,
+                            bool unclipped = false) {
     namespace rsh = software::rounded_shadow;
     namespace sm = software::shadow_math;
     if (!atlas_) {
@@ -436,7 +496,7 @@ class Encoder {
       if (!slot || failed) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
       out_.data.insert(out_.data.end(), {float(t.l), float(t.t), float(t.r), float(t.b), float(slot->page), float(slot->x), float(slot->y), 0.0f});
     }
-    return emit_shadow(o, color, rect, source, excluded, sigma, record);
+    return emit_shadow(o, color, rect, source, excluded, sigma, record, unclipped);
   }
 
   // T6.8: un tramo de imagen, como la rama de imágenes de la CPU
@@ -511,7 +571,7 @@ class Encoder {
 
   // tiles: registro de baldosas de una sombra con radios (no_clip si no hay).
   Failure emit_shadow(const rs::Operation& o, const rs::Color& color, Box rect, Box source, Box excluded, double sigma,
-                      std::uint32_t tiles = no_clip) {
+                      std::uint32_t tiles = no_clip, bool unclipped = false) {
     if (out_.shapes.size() >= max_shapes) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
     ShapeInstance s{};
     const double x0 = std::floor(rect.l), y0 = std::floor(rect.t), x1 = std::ceil(rect.r), y1 = std::ceil(rect.b);
@@ -538,7 +598,9 @@ class Encoder {
     s.color[2] = byte(color.r);
     s.color[3] = byte(color.a);
     s.flags[2] = std::uint32_t(ShapeKind::shadow);
-    if (const Failure f = clip_chain(o, s); f.status != EncodeStatus::ok) return f;
+    // unclipped: el recorte con radio no cambia ningún píxel (clip_leaves_shadow).
+    if (unclipped) s.clip[0] = no_clip;
+    else if (const Failure f = clip_chain(o, s); f.status != EncodeStatus::ok) return f;
     push(o, s);
     return {};
   }
