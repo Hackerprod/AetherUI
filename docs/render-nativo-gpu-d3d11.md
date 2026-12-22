@@ -220,6 +220,14 @@ en una línea normal. Se eligió así por la medida de las sombras de caja: el
 desenfoque por píxel en el shader salió mucho más lento que la máscara
 guardada en el atlas.
 
+**Letras grandes.** El rasterizador rechaza un glifo de más de 128 px, y antes
+uno con muchas aristas, porque reserva el peor caso; esas letras no se
+pintaban. Ahora el host de texto las rasteriza en baldosas de 256×256 (solo
+las que se ven y tienen tinta) y cada una entra como un glifo más de la misma
+fuente, con su número en los 16 bits altos del `glyph_id`. Para el codificador
+y para la CPU son máscaras normales, y caben en las páginas del atlas a
+cualquier tamaño.
+
 **Degradados lineales (T6.6).** Un relleno con degradado es una figura más
 (`ShapeKind::gradient`) con la misma caja, radios y recorte que un relleno
 sólido; el codificador aplica los rechazos de la CPU en su orden (coordenadas

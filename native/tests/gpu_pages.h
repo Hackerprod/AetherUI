@@ -154,6 +154,16 @@ inline const char* text_effects_css =
     ".turn{width:220px;margin-top:22px;font-size:20px;line-height:28px;background:linear-gradient(in srgb 90deg, #2b8a3e, #e8590c);background-clip:text;"
     "color:transparent;text-shadow:1px 2px 5px rgba(0,0,0,0.5);transform:rotate(6deg)}";
 
+// Letras de mas de 128 px, por baldosas: lisa, en negrita con sombra difusa y
+// con degradado, cortadas por la ventana.
+inline const char* large_text_html = "<html><body><p class='a'>R&amp;8</p><p class='b'>Sg</p><p class='c'>@Ñ</p></body></html>";
+inline const char* large_text_css =
+    "html{font-family:sans-serif;color:#102040}"
+    "body{background-color:#ffffff}"
+    ".a{font-size:150px;line-height:160px;margin-left:-20px;white-space:nowrap}"
+    ".b{font-size:210px;line-height:170px;font-weight:700;color:#c2255c;text-shadow:4px 8px 18px rgba(20,20,60,0.6)}"
+    ".c{font-size:260px;line-height:220px;white-space:nowrap;background:linear-gradient(in srgb 70deg, #ff3d00, #5b2bd6);background-clip:text;color:transparent}";
+
 struct Page { const char* name; const char* html; const char* css; int w, h; };
 inline const Page pages[] = {
     {"tarjetas", cards_html, cards_css, 640, 240},
@@ -161,6 +171,7 @@ inline const Page pages[] = {
     {"bordes y recortes", borders_html, borders_css, 320, 300},
     {"sombras con radio", rounded_shadow_html, rounded_shadow_css, 260, 180},
     {"efectos de texto", text_effects_html, text_effects_css, 380, 300},
+    {"letras grandes", large_text_html, large_text_css, 420, 500},
 };
 
 // Página grande para medir: un panel de 1920x1080 px CSS con 40 tarjetas como

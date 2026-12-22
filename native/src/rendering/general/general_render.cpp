@@ -566,10 +566,12 @@ struct PlaceScratch {
  struct Pending { TextHost::Face* face{}; std::vector<text::Glyph> glyphs; std::vector<std::int64_t> at; };
  std::vector<Pending> runs; std::size_t used{};
  std::vector<std::int64_t> at;
+ std::vector<std::shared_ptr<const text::GlyphMaskA8>> tiles;
 };
 bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& size_26_6,
            TextHost::LineGeometry& geometry,std::vector<Placed>& out,PointerSet& seen,
            std::vector<std::shared_ptr<const text::GlyphMaskA8>>& masks,Report& report,PlaceScratch& scratch,
+           const text_effects::PixelBox& visible,bool& tiled,
            std::vector<std::shared_ptr<const text::GlyphMaskA8>>* line_masks=nullptr) {
  if(!std::isfinite(in.font_size)||in.font_size<=0||in.font_size>4096)return false;
  size_26_6=std::int32_t(std::clamp<long>(std::lround(double(in.font_size)*64),1,4096L*64));
@@ -621,15 +623,29 @@ bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& 
   auto& pending=runs[r];
   auto font=host.instance(*pending.face,size_26_6);
   std::vector<text::Glyph> kept;kept.reserve(pending.glyphs.size());
-  auto& at=scratch.at;at.clear();
+  auto& at=scratch.at;at.clear();std::uint32_t painted=0;
+  const auto use=[&](std::shared_ptr<const text::GlyphMaskA8> mask) {
+   if(line_masks&&(line_masks->empty()||line_masks->back()!=mask))line_masks->push_back(mask);
+   if(seen.insert(mask.get()))masks.push_back(std::move(mask));
+  };
   for(std::size_t k=0;k<pending.glyphs.size();++k) {
    const auto phase=unsigned(((pending.at[k]%64)+64)%64);
    auto mask=host.mask(*pending.face,font,std::uint16_t(pending.glyphs[k].id),phase);
-   if(!mask){++report.missing_glyphs;continue;}
-   if(line_masks&&(line_masks->empty()||line_masks->back()!=mask))line_masks->push_back(mask);
-   if(seen.insert(mask.get()))masks.push_back(std::move(mask));
+   if(!mask) {
+    // Letra grande: sus baldosas visibles son glifos en el mismo sitio, sin avance.
+    const std::int64_t gx=(pending.at[k]-std::int64_t(phase))/64,gy=baseline_y/64-std::int64_t(pending.glyphs[k].offset_y)/64;
+    const auto edge=[](std::int64_t v){return std::int32_t(std::clamp<std::int64_t>(v,-(1<<28),1<<28));};
+    auto& tiles=scratch.tiles;tiles.clear();
+    if(!host.mask_tiles(*pending.face,font,std::uint16_t(pending.glyphs[k].id),phase,
+        {edge(visible.l-gx),edge(visible.t-gy),edge(visible.r-gx),edge(visible.b-gy)},tiles)){++report.missing_glyphs;continue;}
+    tiled=true;++painted;
+    for(auto& tile:tiles){auto g=pending.glyphs[k];g.id=tile->glyph_id;kept.push_back(g);at.push_back(pending.at[k]);use(std::move(tile));}
+    continue;
+   }
+   ++painted;use(std::move(mask));
    kept.push_back(pending.glyphs[k]);at.push_back(pending.at[k]);
   }
+  report.glyphs+=painted;
   if(kept.empty())continue;
   const std::int64_t first=at.front();
   for(std::size_t k=0;k<kept.size();++k) {
@@ -638,7 +654,6 @@ bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& 
    if(std::abs(offset_x)>65536LL*64||std::abs(offset_y)>65536LL*64||std::abs(advance)>65536LL*64)return false;
    kept[k].offset_x=std::int32_t(offset_x);kept[k].offset_y=std::int32_t(offset_y);kept[k].advance_x=std::int32_t(advance);
   }
-  report.glyphs+=std::uint32_t(kept.size());
   out.push_back({std::make_shared<const text::ShapedRun>(std::move(font),*in.text,std::move(kept),run_metrics),absolute});
  }
  return true;
@@ -753,7 +768,7 @@ bool paint_text_effect(Work& out,const Command& command,const std::vector<Placed
  const auto soften=[&](const text_effects::Ink& what,p::Color color) {
   if(!(color.a>0))return;
   const auto effect=text_effects::shadow(what,double(sh->shadow.blur_radius)/2,size_26_6,surface,out.effects);
-  if(!effect||placed.empty())return;
+  if(!effect)return;
   out.extra_work+=effect->work;
   if(effect->shadow.empty())return;
   const auto extent=what.bounds();
@@ -761,7 +776,8 @@ bool paint_text_effect(Work& out,const Command& command,const std::vector<Placed
   // kernel para esta sombra sin desplazamiento.
   auto copy=*sh;copy.shadow.offset_x=copy.shadow.offset_y=copy.shadow.blur_radius=0;copy.shadow.color=color;copy.decoration={};
   copy.font_size=float(size_26_6)/64.f;copy.wrap=AETHER_FALSE;
-  const auto& metrics=placed.front().run->metrics;const float baseline=copy.rect.y+metrics.baseline;
+  // Sin glifos a la vista (una letra grande) aun puede verse su subrayado.
+  const auto metrics=placed.empty()?aether_text_metrics_t{0,0,0}:placed.front().run->metrics;const float baseline=copy.rect.y+metrics.baseline;
   const std::int64_t kx=std::llround((double(copy.rect.x)+dx)*64),ky=std::llround((double(baseline)+dy)*64);
   std::vector<text::Glyph> tiles;tiles.reserve(effect->shadow.size());
   for(const auto& tile:effect->shadow) {
@@ -835,15 +851,22 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
    // Linea ya colocada en un cuadro anterior con las mismas entradas: se
    // reutilizan sus runs y sus mascaras, que son identicos (T2.3).
    line_key(key,shifted,displacement.x(),displacement.y());
-   if(const auto* kept=host->find_line(key)) {
+   // Lo que se ve de una letra grande: la superficie y, con desenfoque, tambien
+   // la tinta de fuera que llega a ella. Solo cuenta si la linea lleva baldosas.
+   const int margin=sh&&sh->shadow.blur_radius>0?text_effects::blur_reach(std::min(double(sh->shadow.blur_radius),double(max_text_blur))/2)+1:0;
+   if(margin)key.append(reinterpret_cast<const char*>(&margin),sizeof(margin));
+   const auto visible=text_effects::PixelBox{0,0,w.width,w.height}.inflate(margin);
+   const auto* kept=host->find_line(key);
+   if(kept&&kept->tiled&&(kept->visible.left!=visible.l||kept->visible.top!=visible.t||kept->visible.right!=visible.r||kept->visible.bottom!=visible.b))kept=nullptr;
+   if(kept) {
     for(const auto& r:kept->runs)placed.push_back({r.first,r.second});
     for(const auto& m:kept->masks)if(seen.insert(m.get()))masks.push_back(m);
     kept_masks=kept->masks;line_masks.clear();
     size_26_6=kept->size_26_6;geometry=kept->geometry;w.report->glyphs+=kept->glyphs;w.report->missing_glyphs+=kept->missing;ok=true;
    } else {
     const auto glyphs_before=w.report->glyphs,missing_before=w.report->missing_glyphs;
-    line_masks.clear();
-    ok=place(*host,shifted,displacement.x(),displacement.y(),size_26_6,geometry,placed,seen,masks,*w.report,scratch,&line_masks);
+    line_masks.clear();bool tiled=false;
+    ok=place(*host,shifted,displacement.x(),displacement.y(),size_26_6,geometry,placed,seen,masks,*w.report,scratch,visible,tiled,&line_masks);
     if(ok) {
      TextHost::PlacedLine line;
      line.runs.reserve(placed.size());
@@ -852,6 +875,7 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
      line_masks.erase(std::unique(line_masks.begin(),line_masks.end()),line_masks.end());
      line.masks=line_masks;
      line.size_26_6=size_26_6;line.geometry=geometry;line.glyphs=w.report->glyphs-glyphs_before;line.missing=w.report->missing_glyphs-missing_before;
+     line.tiled=tiled;line.visible={visible.l,visible.t,visible.r,visible.b};
      host->keep_line(key,std::move(line));
     }
    }
