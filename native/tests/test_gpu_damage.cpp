@@ -252,6 +252,25 @@ void cases() {
   shifted.data[10] = 4;
   require(show(shifted).changed.pixels == 600, "un registro con otro contenido si");
 
+  // Las baldosas de una sombra con radios: cuatro, u ocho si las corta un recorte.
+  for (const std::uint32_t tiles : {1u, 4u, 8u}) {
+    auto shadow = list_of({box_shape(0, 0, 200, 100, 10), box_shape(20, 20, 60, 50, 0)});
+    auto& s = shadow.shapes[1];
+    s.flags[0] = tiles;
+    s.flags[2] = std::uint32_t(g::ShapeKind::shadow);
+    const std::uint32_t count = tiles == 1 ? 4 : tiles;
+    for (std::uint32_t k = 0; k < count; ++k)
+      shadow.data.insert(shadow.data.end(), {0, 0, 8, 8, 2, float(8 * k), 16, 0});
+    show(shadow);
+    require(show(shadow).changed.nothing(), "la misma sombra no cambia");
+    shadow.atlas_uploads.push_back({2, 8 * (count - 1), 16, 8, 8, {}});
+    require(show(shadow).changed.pixels == 1200, "su ultima baldosa se vuelve a subir");
+    shadow.atlas_uploads.clear();
+    show(shadow);
+    shadow.data[8 * (count - 1) + 5] += 1;
+    require(show(shadow).changed.pixels == 1200, "su ultima baldosa cambia de sitio");
+  }
+
   // Un tipo que la comparación no conoce no se da nunca por igual.
   auto unknown = list_of({box_shape(0, 0, 200, 100, 10), box_shape(5, 5, 10, 10, 5)});
   unknown.shapes[1].flags[2] = 77;

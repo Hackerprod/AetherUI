@@ -161,9 +161,12 @@ void ListDamage::describe(const DrawList& list, Keys& keys) {
       case ShapeKind::shadow: {
         if (s.flags[0] == 0) return true;
         word(flags1_word) = 0;
-        if (!add_data(s.flags[1], 32)) return false;
+        // Baldosas del registro, 8 floats cada una: cuatro (flags[0] = 1) o las
+        // que diga flags[0] (una sombra que corta un recorte con radio lleva más).
+        const std::size_t tiles = s.flags[0] == 1 ? 4 : s.flags[0];
+        if (!add_data(s.flags[1], tiles * 8)) return false;
         const float* tile = list.data.data() + s.flags[1];
-        for (int k = 0; k < 4; ++k, tile += 8)
+        for (std::size_t k = 0; k < tiles; ++k, tile += 8)
           if (tile[0] < tile[2] && tile[1] < tile[3]) renewed = renewed || uploaded(0, std::uint32_t(tile[4]), tile[5], tile[6]);
         return true;
       }

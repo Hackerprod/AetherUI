@@ -146,12 +146,21 @@ static double median(std::vector<double> v) {
   return v[v.size() / 2];
 }
 
+constexpr int gpu_strip_width = 3000;
 static void partial_repaint(HWND hwnd, aether_text_host_t host, uint32_t extra, int frames) {
   const std::string big_html = gpu_pages::big_cards_html();
   gpu_pages::Variants small(host, gpu_pages::cards_html, gpu_pages::cards_css, 640, 240, "12.480", "12.486", 1);
   gpu_pages::Variants big(host, big_html, gpu_pages::big_cards_css, 1920, 1080, ">1000<", ">1006<", 14);
+  // Un cuadro que la GPU no pinta: una imagen más ancha que una página del atlas.
+  aether_image_store_t strip = nullptr;
+  EXPECT(aether_image_store_create(&strip) == AETHER_OK);
+  const std::vector<uint8_t> grey(std::size_t(gpu_strip_width) * 4 * 4, 0xff);
+  GPU_PAGES_OK(aether_image_store_add_pixels(strip, "banda.png", gpu_strip_width, 4, grey.data(), std::size_t(gpu_strip_width) * 4));
   gpu_pages::Scene by_cpu;
-  gpu_pages::build(by_cpu, host, gpu_pages::fallback_html, gpu_pages::fallback_css, 640, 240);
+  gpu_pages::build(by_cpu, host, "<html><body><div class='band'></div><p>Por la CPU</p></body></html>",
+                   "html{font-family:sans-serif;font-size:14px;line-height:20px}body{background-color:#fff}"
+                   ".band{width:3000px;height:4px;background-image:url('banda.png');background-repeat:no-repeat}",
+                   640, 240, strip);
 
   // Verificación.
   {
@@ -172,7 +181,7 @@ static void partial_repaint(HWND hwnd, aether_text_host_t host, uint32_t extra, 
         EXPECT(aether_gpu_surface_resize(surface, width, 240) == AETHER_OK);
       }
       auto rep = report_with(nullptr);
-      const auto st = aether_gpu_surface_render(surface, v == 4 ? by_cpu.list : small.scenes[v == 5 ? 0 : v].list, host, nullptr, 0, &rep);
+      const auto st = aether_gpu_surface_render(surface, v == 4 ? by_cpu.list : small.scenes[v == 5 ? 0 : v].list, host, strip, 0, &rep);
       EXPECT(st == AETHER_OK);
       EXPECT(rep.path == (v == 4 ? AETHER_GPU_SURFACE_PATH_CPU : AETHER_GPU_SURFACE_PATH_GPU));
       painted += rep.path == AETHER_GPU_SURFACE_PATH_GPU;
@@ -230,6 +239,7 @@ static void partial_repaint(HWND hwnd, aether_text_host_t host, uint32_t extra, 
       }
   }
   SetEnvironmentVariableA("AETHER_GPU_FULL_REPAINT", nullptr);
+  aether_image_store_destroy(strip);
 }
 
 int main(int argc, char** argv) {
