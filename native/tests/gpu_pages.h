@@ -137,12 +137,35 @@ inline const char* fallback_css =
     ".box{width:150px;height:50px;border-radius:10px;background-color:#fff;box-shadow:0 4px 12px rgba(0,0,0,0.3)}";
 
 
+// T4.9 y T6.11: filtros de fondo. Una barra y un diálogo de cristal sobre texto y
+// tarjetas, uno de ellos con opacidad (su fondo es lo de debajo de su grupo), y
+// un velo que cubre la página.
+inline const char* glass_html =
+    "<html><body><div class='bar'>Cristal</div><p>Texto que queda detrás de los paneles, con letras y franjas.</p>"
+    "<div class='row'><div class='a'></div><div class='b'></div><div class='c'></div></div>"
+    "<div class='veil'></div><div class='pill'>Barra</div><div class='panel'>Diálogo<br>de cristal</div><div class='faded'>Con opacidad</div></body></html>";
+inline const char* glass_css =
+    "html{font-family:sans-serif;font-size:14px;line-height:20px;color:#111827}"
+    "body{background-color:#f8fafc;padding:12px}"
+    ".bar{height:30px;line-height:30px;padding-left:8px;font-weight:700;color:#fff;background-image:linear-gradient(in srgb 90deg, #3056d3, #d04a6a)}"
+    ".row{display:flex;margin-top:10px}.a{width:110px;height:150px;background-color:#f97316}"
+    ".b{width:110px;height:150px;margin-left:12px;border-radius:20px;background-color:#0ea5e9}"
+    ".c{width:110px;height:150px;margin-left:12px;background-color:#16a34a}"
+    ".veil{position:absolute;left:0;top:200px;width:420px;height:100px;backdrop-filter:blur(3px)}"
+    ".pill{position:absolute;left:40px;top:26px;width:180px;height:40px;line-height:40px;padding-left:16px;border-radius:20px;"
+    "backdrop-filter:blur(12px);background-color:rgba(255,255,255,0.4)}"
+    ".panel{position:absolute;left:70px;top:90px;width:170px;height:110px;padding:14px;border-radius:16px;font-weight:700;"
+    "backdrop-filter:blur(20px);background-color:rgba(255,255,255,0.55);border:1px solid rgba(255,255,255,0.8);box-shadow:0 8px 24px rgba(0,0,0,0.3)}"
+    ".faded{position:absolute;left:260px;top:120px;width:120px;height:60px;padding:10px;border-radius:10px;opacity:0.7;"
+    "backdrop-filter:blur(8px);background-color:rgba(20,30,60,0.35);color:#fff}";
+
 struct Page { const char* name; const char* html; const char* css; int w, h; };
 inline const Page pages[] = {
     {"tarjetas", cards_html, cards_css, 640, 240},
     {"formulario", form_html, form_css, 400, 340},
     {"bordes y recortes", borders_html, borders_css, 320, 300},
     {"sombras con radio", rounded_shadow_html, rounded_shadow_css, 260, 180},
+    {"filtros de fondo", glass_html, glass_css, 420, 300},
 };
 
 // Página grande para medir: un panel de 1920x1080 px CSS con 40 tarjetas como
@@ -166,6 +189,23 @@ inline const char* big_cards_css =
     ".head{height:24px;line-height:24px;padding-left:8px;border-radius:6px;font-weight:700;color:#ffffff;"
     "background-image:linear-gradient(in srgb 90deg, #1d8f6e, #2bb3a3)}"
     ".big{font-size:24px;line-height:32px;font-weight:700}";
+
+// T6.11: el panel grande con una barra de cristal, y con un velo desenfocado que
+// lo cubre entero y un diálogo de cristal encima (lo más caro habitual).
+inline std::string with_overlay(std::string html, const char* overlay) {
+  const std::string end = "</body></html>";
+  return html.substr(0, html.size() - end.size()) + overlay + end;
+}
+inline const char* glass_bar_html = "<div class='glass'>Barra de cristal</div>";
+inline const char* glass_dialog_html = "<div class='scrim'></div><div class='dialog'>Diálogo de cristal</div>";
+inline std::string glass_big_css() {
+  return std::string(big_cards_css) +
+         ".glass{position:absolute;left:0;top:30px;width:1920px;height:56px;line-height:56px;padding-left:20px;font-weight:700;"
+         "backdrop-filter:blur(20px);background-color:rgba(255,255,255,0.6)}"
+         ".scrim{position:absolute;left:0;top:0;width:1920px;height:1080px;backdrop-filter:blur(8px);background-color:rgba(15,23,42,0.35)}"
+         ".dialog{position:absolute;left:680px;top:360px;width:560px;height:320px;padding:24px;border-radius:16px;font-weight:700;"
+         "backdrop-filter:blur(24px);background-color:rgba(255,255,255,0.7)}";
+}
 
 // T6.8: el panel grande con una miniatura en cada tarjeta, una imagen de
 // 32x24 px que background-size:cover escala a 48x36 px CSS (a escala 2, 96x72).

@@ -701,7 +701,10 @@ inline constexpr std::uint64_t cpu_cost_factor(CostKind k) noexcept {
   // unidades como una muestra de borde (medido: unas 100 instrucciones frente
   // a unas 790 de una evaluacion de arc, que vale 32).
   case CostKind::dash_cut_pixels: return 256*4;
-  case CostKind::backdrop_pixels: return 4;
+  // Un pixel filtrado cuesta de 4 a 14 ns, varias unidades. Se cobra 1 porque un
+  // velo sobre la ventana no puede dejar sin presupuesto a la pagina que tapa; lo
+  // que acota los filtros es max_backdrop_windows.
+  case CostKind::backdrop_pixels: return 1;
   case CostKind::count: break;
  }
  return 1;
@@ -792,6 +795,9 @@ template<class Cmd> constexpr const prep::BackdropFilter* backdrop_command(const
  if constexpr (variant_contains_v<prep::BackdropFilter, std::decay_t<Cmd>>) return std::get_if<prep::BackdropFilter>(&cmd);
  else return nullptr;
 }
+// Zona que pueden leer entre todos los filtros de fondo de un cuadro, en ventanas
+// enteras (unos 10 ms de CPU cada una a 1920x1080). Mas da limit_exceeded.
+inline constexpr std::uint64_t max_backdrop_windows=16;
 // Ordenes que no pintan ni abren o cierran un grupo.
 template<class Cmd> bool scope_command(const Cmd& cmd) noexcept {
  return std::visit([](const auto& c){using T=std::decay_t<decltype(c)>;
@@ -1802,7 +1808,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
   // no se toca.
   if constexpr(requires{typename Storage::general_text;events.size();})draws.reserve(events.size());
   Rect current{0,0,double(v.width),double(v.height)};
-  filters::GroupStart group_start; // T4.9
+  filters::GroupStart group_start;std::uint64_t backdrop_area=0; // T4.9
   for(const auto& event:events) {
    sync_index(event,index);
    if(cancelled(cancel)) return {Status::cancelled,FrameStatus::ok,index,work};
@@ -2377,7 +2383,8 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      planned.read=damage::join(box,{read.l,read.t,read.r,read.b});
      planned.below_layer=below_group;
      const auto corner_count=elliptic?corners_bound(original,r,q):radius>0?corner_bound(original,r,radius):0;
-     if(!charge(work,plan.cost,CostKind::backdrop_pixels,damage::area(planned.read)) || !charge(work,plan.cost,CostKind::corner_samples,corner_count))
+     backdrop_area+=damage::area(planned.read);
+     if(backdrop_area>max_backdrop_windows*(surface_bytes/4) || !charge(work,plan.cost,CostKind::backdrop_pixels,damage::area(planned.read)) || !charge(work,plan.cost,CostKind::corner_samples,corner_count))
       return {Status::limit_exceeded,FrameStatus::ok,index,work};
      corner_pixels+=corner_count;
      plan.backdrops.push_back(std::move(planned));
@@ -3149,15 +3156,20 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
   bool scrolled=false;ScrollPlan scroll;
   // T4.9: filtros de fondo guardados que siguen valiendo: los del mismo plan, o
   // los del anterior si las dos listas son iguales hasta el filtro incluido.
-  if(plan_cache&&!plan_cache->kept_backdrops.empty()) {
+  // Solo se guarda uno cuyo fondo ya era igual en el cuadro anterior: en una
+  // animacion por debajo del filtro guardarlo es trabajo perdido.
+  std::size_t steady=0;
+  if(plan_cache&&!(plan.backdrops.empty()&&plan_cache->kept_backdrops.empty())) {
    auto& kc=*plan_cache;
    std::size_t head=0;
-   if(reused_plan&&kc.kept_backdrop_identity==identity)head=draws.size();
-   else if(!reused_plan&&identity&&kc.previous&&kc.kept_backdrop_identity==kc.previous_plan_identity&&kc.previous_width==v.width&&kc.previous_height==v.height&&
+   if(reused_plan)head=draws.size();
+   else if(identity&&kc.previous&&kc.previous_width==v.width&&kc.previous_height==v.height&&
            std::memcmp(&kc.previous_dpi,&v.dpi,sizeof v.dpi)==0&&kc.previous_caps==caps) {
     const auto& before=kc.previous->draws;
     while(head<before.size()&&head<draws.size()&&same_draw(before[head],draws[head]))++head;
    }
+   steady=head;
+   if(kc.kept_backdrop_identity!=(reused_plan?identity:kc.previous_plan_identity))head=0;
    for(std::size_t e=0;e<kc.kept_backdrops.size();) {
     if(kc.kept_backdrops[e].index<head){++e;continue;}
     kc.kept_backdrop_bytes-=kc.kept_backdrops[e].pixels.size();
@@ -3534,7 +3546,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
      const backdrop::Kept* kept=use_kept&&plan_cache?plan_cache->find_backdrop(draw_index):nullptr;
      backdrop::Kept fresh;
      const std::uint64_t kept_size=damage::area(own)*4;
-     const bool keep_it=!kept&&use_kept&&plan_cache&&identity!=0&&!kept_layers_disabled()&&plan_cache->kept_backdrop_bytes+kept_size<=kept_backdrop_budget;
+     const bool keep_it=!kept&&use_kept&&plan_cache&&identity!=0&&draw_index<steady&&!kept_layers_disabled()&&plan_cache->kept_backdrop_bytes+kept_size<=kept_backdrop_budget;
      const bool ok=paint_backdrop(draw,here,below,pixels.data(),v.width,v.height,own,window,span_raster(storage),kept,keep_it?&fresh:nullptr,cancel,sampled_pixels,joint_sampled_pixels);
      if(!ok)return {Status::cancelled,FrameStatus::ok,index,work};
      if(keep_it) {

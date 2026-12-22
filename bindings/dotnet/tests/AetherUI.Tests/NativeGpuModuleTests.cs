@@ -29,14 +29,20 @@ internal static class NativeGpuModuleTests
             new PopClipCommand(),
             new DrawScrollbarChromeCommand(7),
             new DrawTextGradientCommand("Degradado", new RectF(120, 150, 120, 24), "sans-serif", 14, FontWeight.Normal, TextAlign.Left, gradient, 1),
-            new ApplyBackdropFilterCommand(new RectF(0, 0, 10, 10), CornerRadii.Zero, []),
+            new ApplyBackdropFilterCommand(new RectF(20, 20, 60, 30), CornerRadii.Uniform(5), [Blur(8)]),
+            new PushTransformCommand(new TransformMatrix(2, 0, 0, 2, 5, 5)),
+            new ApplyBackdropFilterCommand(new RectF(0, 0, 10, 10), CornerRadii.Zero, [Blur(3)]),
+            new PopTransformCommand(),
+            new PushTransformCommand(new TransformMatrix(.8f, .6f, -.6f, .8f, 0, 0)),
+            new ApplyBackdropFilterCommand(new RectF(0, 0, 10, 10), CornerRadii.Zero, [Blur(3)]), // dentro de un giro: se omite
+            new PopTransformCommand(),
         };
         var chrome = new ScrollbarChrome(false, true, default, default, new RectF(245, 90, 5, 60), new RectF(245, 95, 5, 20), default);
         ScrollVisualState State(long id) => id == 7 ? new ScrollVisualState(new ScrollVisualOffset(0, 12), chrome) : default;
         var list = NativeDisplayListWriter.Create(new DisplayList(commands), new RectF(0, 0, 260, 190), new ColorRgba(1, 1, 1), State, out var report);
         try
         {
-            Expect.True(report is { Commands: 10, ScrollOffsets: 1, ScrollbarChromes: 1, SkippedBackdropFilters: 1, ApproximatedTextGradients: 1 },
+            Expect.True(report is { Commands: 16, ScrollOffsets: 1, ScrollbarChromes: 1, SkippedBackdropFilters: 1, ApproximatedTextGradients: 1 },
                 $"informe de escritura inesperado: {report}");
             var tags = new List<int>();
             var size = (int)NativeMethods.PaintCommandSize();
@@ -56,6 +62,13 @@ internal static class NativeGpuModuleTests
                     if (i == 5)
                         Expect.True(Marshal.PtrToStringUTF8(new IntPtr(BitConverter.ToInt64(bytes, NativePaintCommandLayout.TextPointer))) == "Desplazado" &&
                                         BitConverter.ToInt32(bytes, NativePaintCommandLayout.TextWeight) == 700, "texto y peso");
+                    if (i == 10)
+                    {
+                        var items = new IntPtr(BitConverter.ToInt64(bytes, NativePaintCommandLayout.BackdropFilters));
+                        Expect.True(BitConverter.ToInt32(bytes, NativePaintCommandLayout.BackdropFilterCount) == 1 &&
+                                        BitConverter.ToSingle(bytes, NativePaintCommandLayout.BackdropRadii) == 5 && Marshal.ReadInt32(items) == 0 &&
+                                        BitConverter.Int32BitsToSingle(Marshal.ReadInt32(items, 4)) == 8, "filtro de fondo con su radio y su desenfoque");
+                    }
                     NativeMethods.PaintCommandFree(buffer);
                 }
             }
@@ -63,14 +76,18 @@ internal static class NativeGpuModuleTests
             {
                 Marshal.FreeHGlobal(buffer);
             }
-            // Relleno del clear, relleno, degradado, recorte, traslación, texto, fin, fin, barra, texto con el color medio.
-            Expect.True(string.Join(",", tags) == "0,0,2,6,12,4,13,7,0,4", "orden de comandos: " + string.Join(",", tags));
+            // Relleno del clear, relleno, degradado, recorte, traslación, texto, fin, fin, barra, texto con el color medio,
+            // filtro de fondo, escala con otro dentro y giro sin el suyo.
+            Expect.True(string.Join(",", tags) == "0,0,2,6,12,4,13,7,0,4,11,12,11,13,12,13", "orden de comandos: " + string.Join(",", tags));
         }
         finally
         {
             NativeDisplayListWriter.Destroy(list);
         }
     }
+
+    private static BackdropFilter Blur(float radius) =>
+        new(BackdropFilterKind.Blur, new CssLength(radius, CssUnit.Pixels), 0);
 
     /// <summary>Con la superficie: pinta por la GPU en una ventana. Sin backend en el núcleo cargado, solo lo anuncia.</summary>
     internal static void WindowPaintsThroughGpu()
@@ -106,6 +123,11 @@ internal static class NativeGpuModuleTests
                 backend.Render(list, new ColorRgba(1, 1, 1));
                 Expect.True(backend.LastStatus == 0, $"estado del cuadro {backend.LastStatus}");
                 Expect.True(backend.LastFrame.Path == NativeGpuSurfacePath.Gpu, $"el cuadro debía ir por la GPU: {backend.LastFrame}");
+                // El filtro de fondo, también (T6.11).
+                backend.Render(new DisplayList([.. list.Commands,
+                    new ApplyBackdropFilterCommand(new RectF(60, 20, 120, 60), CornerRadii.Uniform(12), [Blur(8)]),
+                    new FillRoundedRectangleCommand(new RectF(60, 20, 120, 60), CornerRadii.Uniform(12), new ColorRgba(1, 1, 1, .4f))]), new ColorRgba(1, 1, 1));
+                Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Gpu, $"filtro de fondo por la GPU: {backend.LastFrame}");
                 // Una sombra con radio la pinta la GPU; bajo un recorte con radio
                 // todavía cae a la CPU, y el cuadro se pinta igual.
                 var rounded = new DrawBoxShadowCommand(new RectF(20, 20, 80, 40), CornerRadii.Uniform(10),

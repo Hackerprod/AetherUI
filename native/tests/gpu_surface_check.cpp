@@ -254,6 +254,9 @@ int main(int argc, char** argv) {
     aether_image_store_t thumbs = nullptr;
     EXPECT(aether_image_store_create(&thumbs) == AETHER_OK);
     gpu_pages::add_thumb(thumbs);
+    // T6.11: el panel con filtros de fondo encima.
+    const std::string bar_html = gpu_pages::with_overlay(big_html, gpu_pages::glass_bar_html);
+    const std::string dialog_html = gpu_pages::with_overlay(big_html, gpu_pages::glass_dialog_html), glass_css = gpu_pages::glass_big_css();
     struct Timed { const char* name; const char* html; const char* css; int w, h; uint32_t quarters; aether_image_store_t images; };
     const Timed timed[] = {
         {gpu_pages::pages[0].name, gpu_pages::pages[0].html, gpu_pages::pages[0].css, gpu_pages::pages[0].w, gpu_pages::pages[0].h, 4, nullptr},
@@ -261,6 +264,10 @@ int main(int argc, char** argv) {
         {"panel grande 4K (3840x2160)", big_html.c_str(), gpu_pages::big_cards_css, 1920, 1080, 8, nullptr},
         {"panel con miniaturas 1920x1080", thumb_html.c_str(), thumb_css.c_str(), 1920, 1080, 4, thumbs},
         {"panel con miniaturas 4K (3840x2160)", thumb_html.c_str(), thumb_css.c_str(), 1920, 1080, 8, thumbs},
+        {"panel con barra de cristal 1920x1080", bar_html.c_str(), glass_css.c_str(), 1920, 1080, 4, nullptr},
+        {"panel con barra de cristal 4K (3840x2160)", bar_html.c_str(), glass_css.c_str(), 1920, 1080, 8, nullptr},
+        {"panel con velo y dialogo 1920x1080", dialog_html.c_str(), glass_css.c_str(), 1920, 1080, 4, nullptr},
+        {"panel con velo y dialogo 4K (3840x2160)", dialog_html.c_str(), glass_css.c_str(), 1920, 1080, 8, nullptr},
     };
     for (const auto& page : timed) {
       const int pw = int((page.w * page.quarters + 2) / 4), ph = int((page.h * page.quarters + 2) / 4);

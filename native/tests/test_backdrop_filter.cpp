@@ -254,5 +254,12 @@ int main() {
   CHECK(std::holds_alternative<p::Error>(p::prepare(p::Snapshot{{filter({2,2,20,20},0,std::vector<p::FilterStep>(17,{brightness,1}))}})));
   std::cout<<"ok rechazos\n";
  }
+ {
+  // Los filtros tienen su propio tope: 16 ventanas leidas por cuadro.
+  r::FrameStore s;CHECK(s.resize({256,256,1})==r::FrameStatus::ok);
+  Commands many(16,p::Command{filter({0,0,256,256},0,{{brightness,.9f}})});
+  auto f=prepare(many);CHECK(f&&sw::render(s,*f).status==sw::Status::ok);
+  many.push_back(many[0]);f=prepare(many);CHECK(f&&sw::render(s,*f).status==sw::Status::limit_exceeded);
+ }
  std::cout<<"PASS filtro de fondo\n";
 }

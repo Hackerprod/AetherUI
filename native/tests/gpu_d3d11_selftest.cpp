@@ -14,7 +14,8 @@
 //    se reutilizan entre cuadros.
 //
 // Uso: gpu_d3d11_selftest [--warp | --hardware] [--debug] [--dump carpeta]
-//                         [--scenes N] [--no-window]
+//                         [--scenes N] [--no-window] [--filtros]
+// --filtros mide además el filtro de fondo en la GPU y en la CPU (gpu_backdrop_timing.h).
 // Código de salida 0 si todo pasa, 1 si algo falla, 2 si no hay dispositivo.
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -24,6 +25,7 @@
 #include "../src/rendering/gpu/encoder.h"
 #include "../src/rendering/resolved/resolve.h"
 #include "../src/rendering/software/software_renderer.h"
+#include "gpu_backdrop_timing.h"
 #include "gpu_scenes.h"
 
 #include <windows.h>
@@ -210,17 +212,18 @@ void swapchain_test(g::Device& device, bool debug) {
 int main(int argc, char** argv) {
   g::d3d11::Options options;
   int random_scenes = 60;
-  bool window = true;
+  bool window = true, time_filters = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--warp") options.adapter = g::d3d11::Adapter::warp;
     else if (a == "--hardware") options.adapter = g::d3d11::Adapter::hardware;
     else if (a == "--debug") options.debug_layer = true;
     else if (a == "--no-window") window = false;
+    else if (a == "--filtros") time_filters = true;
     else if (a == "--dump" && i + 1 < argc) dump_dir = argv[++i];
     else if (a == "--scenes" && i + 1 < argc) random_scenes = std::atoi(argv[++i]);
     else {
-      std::printf("uso: %s [--warp | --hardware] [--debug] [--dump carpeta] [--scenes N] [--no-window]\n", argv[0]);
+      std::printf("uso: %s [--warp | --hardware] [--debug] [--dump carpeta] [--scenes N] [--no-window] [--filtros]\n", argv[0]);
       return 2;
     }
   }
@@ -384,6 +387,9 @@ int main(int argc, char** argv) {
     }
     if (options.debug_layer) require(drain(*device).empty(), "la capa de depuracion no avisa con 20000 figuras");
   }
+
+  // T6.11: tiempo del filtro de fondo, solo con --filtros (sin GPU de verdad tarda minutos).
+  if (time_filters) require(aether::rendering::gpu_backdrop_timing::run(*device), "medir el filtro de fondo");
 
   // Lista vacía y tamaño equivocado.
   {

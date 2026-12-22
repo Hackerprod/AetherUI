@@ -142,7 +142,7 @@ typedef enum aether_surface_render_reason_e {
     AETHER_RENDER_REASON_GRADIENT_STOPS = 40,
     AETHER_RENDER_REASON_TRANSFORM = 50,         /* rotacion, sesgo o escala distinta por eje */
     AETHER_RENDER_REASON_BACKGROUND_IMAGE = 60,
-    AETHER_RENDER_REASON_BACKDROP_FILTER = 61,
+    AETHER_RENDER_REASON_BACKDROP_FILTER = 61,   /* dentro de un giro, un sesgo o una escala distinta por eje */
     AETHER_RENDER_REASON_SCROLLBAR_CHROME = 62
 } aether_surface_render_reason_t;
 typedef enum aether_surface_render_action_e {
@@ -191,7 +191,8 @@ typedef struct aether_surface_render_report_s {
  * sombra de caja con radio -> rectangular; recorte redondeado no
  * admitido -> rectangular; texto con gradiente -> color medio; decoracion
  * ondulada -> recta. Omisiones: sombra
- * de texto con desenfoque, imagenes de fondo sin pixeles en el almacen, backdrop-filter y barra de scroll. */
+ * de texto con desenfoque, imagenes de fondo sin pixeles en el almacen, backdrop-filter dentro de
+ * un giro o de una escala distinta por eje, y barra de scroll. */
 #define AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE UINT32_C(1)
 
 /* Pinta con el rasterizador de referencia, pixel a pixel, en vez del rapido por
