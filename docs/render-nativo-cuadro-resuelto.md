@@ -164,7 +164,7 @@ Por escena del benchmark, a 1080p (medido antes del paso 3; cada nodo ocupa ahor
 
 Coste medido de resolver y validar en modo sombra: unos 0,26 ms por cuadro en `texto` (5,4 ms frente a 5,7 ms de P50 en dos pasadas alternas) y dentro del ruido en `panel` y `planos`. Es un coste añadido solo en modo sombra; cuando el núcleo consuma el cuadro resuelto, sustituirá trabajo que hoy hace la primera pasada.
 
-Lo que el resolvedor no puede producir todavía, porque la captura actual lo rechaza o lo transforma antes de la preparación: `backdrop_filter`, texto con degradado y el papel de las piezas de la barra de desplazamiento (la preparación las entrega ya como rellenos). Llegan con la captura única de T1.4.
+Lo que el resolvedor no puede producir todavía, porque la captura actual lo rechaza o lo transforma antes de la preparación: texto con degradado y el papel de las piezas de la barra de desplazamiento (la preparación las entrega ya como rellenos). Llegan con la captura única de T1.4.
 
 Lo que el paso siguiente de T1.2 tiene que respetar para no cambiar ni un byte, visto al leer `render_impl`:
 

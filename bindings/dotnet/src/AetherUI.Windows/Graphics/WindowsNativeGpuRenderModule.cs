@@ -58,7 +58,7 @@ public sealed class WindowsNativeGpuRenderOptions
 /// Direct2D. Cada cuadro que la GPU no sabe pintar lo pinta la CPU del render propio y se muestra igual. El texto se
 /// mide y se pinta con el host de texto propio (TrueType con contornos glyf), así que la medida y lo pintado salen de
 /// las mismas fuentes. Diferencias con <see cref="WindowsDirect2DRenderModule"/>: el filtro de fondo (backdrop-filter)
-/// no se pinta, no hay render incremental ni composición del scroll, y las fuentes son las que se registran aquí.
+/// no se pinta dentro de un giro o de una escala distinta por eje, no hay render incremental ni composición del scroll, y las fuentes son las que se registran aquí.
 /// Requiere el núcleo compilado con el backend Direct3D 11 (AETHER_GPU_D3D11). Hilo propietario.
 /// </summary>
 public sealed class WindowsNativeGpuRenderModule(WindowsNativeGpuRenderOptions? options = null) : IRenderModule<WindowsRenderTarget>

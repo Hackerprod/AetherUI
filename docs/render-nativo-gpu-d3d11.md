@@ -15,6 +15,7 @@ native/src/rendering/gpu/
   draw_list.h              lista de dibujo: figuras por instancia y comandos (tramos, capas)
   glyph_atlas.h            atlas de máscaras A8: estantes en páginas de 1024x1024, desalojo por página
   encoder.h/.cpp           cuadro resuelto -> lista de dibujo; mismas reglas y rechazos que la CPU
+  backdrop_passes.h        pasadas de un filtro de fondo (T6.11), para el dispositivo y el emulador
   emulator.h/.cpp          ejecuta en C++ la misma fuente que el pixel shader (solo pruebas)
   rhi/device.h             interfaz de dispositivo, destinos y presentación, sin tipos de D3D
   d3d11/d3d11_device.*     implementación Direct3D 11 (único sitio con tipos de D3D11 y DXGI)
@@ -22,6 +23,7 @@ native/src/rendering/gpu/
   shaders/hlsl_compat.h    lo mínimo de HLSL en C++ para compilar coverage.hlsli
   shaders/shape.hlsl       figuras: VS de tira de 4 vértices por instancia, PS de rellenos, bordes, glifos y degradados
   shaders/border_arc.hlsl  PS de bordes con radios y lados discontinuos o punteados (AE_ARC_MODE 1)
+  shaders/backdrop*.hlsl*  filtro de fondo: pasadas intermedias y la figura que lo aplica
   shaders/composite.hlsl   composición de capas con opacidad
   shaders/compiled/*.h     DXBC embebido (generado, va en el repositorio)
   hlslc/hlslc.cpp          compilador de shaders sobre d3dcompiler_47
@@ -294,6 +296,7 @@ también bajo recortes con radio, en capas y con scroll;
 texto de color sólido con máscaras A8 de la CPU,
 dentro de recortes rectangulares y con radio, en capas y con scroll; sombras
 de texto sin desenfoque; traslaciones y scroll; capas de opacidad;
+filtros de fondo (`blur`, `brightness`, `contrast` y `saturate`, ver abajo);
 densidades 1, 1,25, 1,5 y 2.
 
 Rechaza con el mismo motivo y el mismo índice de comando que la CPU estrechada
@@ -306,6 +309,23 @@ límites (`shadow_blur`). Lo que la CPU pinta y la GPU todavía no (imágenes,
 texto con pintura que no es sólida) sale como rechazo `command` en su índice;
 las sombras con radios salen como `shadow_shape` porque la GPU no declara
 `rounded_shadows`. En ambos casos quien llama puede caer a la CPU.
+
+### Filtro de fondo (T6.11)
+
+Cada filtro es una orden `CommandKind::backdrop` con su figura y su
+`gpu::Backdrop`. El dispositivo copia a una textura la zona del destino que lee
+(`filters::read_box`), la reduce a la mitad tantas veces como diga
+`filters::Blur::shift`, la desenfoca en horizontal y en vertical y dibuja la
+figura, que amplía el resultado, le aplica los colores y sustituye el destino en
+la parte que cubre. Con sigma de 4 px o más, el desenfoque trabaja sobre una
+imagen reducida, así que cuesta menos que uno pequeño. En su propio grupo de
+opacidad, la copia es lo de debajo de la capa con la capa encima
+(`filters::GroupStart`, la misma regla que la CPU).
+
+`Backdrop::read` son los píxeles de los que depende: un repintado parcial que
+toque esa zona tiene que repintarla entera.
+
+Dos desenfoques separados por un color se rechazan (`backdrop`) y los pinta la CPU.
 
 ## Medidas
 

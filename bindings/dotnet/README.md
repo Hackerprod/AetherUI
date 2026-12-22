@@ -41,7 +41,8 @@ own renderer on the CPU and shown the same way; `NativeGpuRenderBackend.LastFram
 which path painted the last frame and why. Text is measured and painted with the own
 text host (TrueType `glyf` fonts, Segoe UI, Arial, Times New Roman and Consolas from the
 Windows fonts folder by default), so measuring and painting use the same fonts.
-Backdrop filters are not painted, text gradients use the mean color of their stops,
+Backdrop filters are painted too, except inside a rotation, skew or uneven scale, where
+they are skipped. Text gradients use the mean color of their stops,
 and there is no incremental rendering or scroll composition yet. It needs a native core
 built with the backend: add `-DAETHER_GPU_D3D11=ON` to the CMake configure step below.
 
