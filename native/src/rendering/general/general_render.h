@@ -49,6 +49,10 @@ struct Outcome {
 // sin volver a prepararlo.
 struct PreparedSink {
  virtual bool paint(const preparation::PreparedFrame& frame,std::span<const std::shared_ptr<const text::GlyphMaskA8>> masks) noexcept = 0;
+ // Con un cuadro igual al anterior (acierto de la cache de preparados): true
+ // si el receptor ya muestra ese cuadro, pintado por el, y no hace falta
+ // volver a pintarlo. Se pregunta antes de paint.
+ virtual bool still_showing() noexcept {return false;}
 protected:
  ~PreparedSink() = default;
 };

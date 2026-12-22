@@ -62,7 +62,10 @@ AETHER_API aether_status_t aether_gpu_surface_destroy(aether_gpu_surface_t surfa
 AETHER_API aether_status_t aether_gpu_surface_resize(aether_gpu_surface_t surface, int32_t css_width, int32_t css_height);
 /* Pinta y presenta. text_host e images pueden ser NULL, como en
  * aether_surface_render_with_images; flags debe ser 0. Un fallo de la ruta
- * general (preparación o CPU) se devuelve como allí y no presenta nada. */
+ * general (preparación o CPU) se devuelve como allí y no presenta nada.
+ * Un cuadro igual al último que pintó la GPU (misma lista, mismo tamaño y
+ * mismas fuentes) no se vuelve a pintar ni a presentar: la ventana ya lo
+ * muestra; cuenta como cuadro de GPU y vuelve enseguida, también con VSYNC. */
 AETHER_API aether_status_t aether_gpu_surface_render(aether_gpu_surface_t surface, aether_display_list_t list,
     aether_text_host_t text_host, aether_image_store_t images, uint32_t flags, aether_gpu_surface_report_t* report);
 

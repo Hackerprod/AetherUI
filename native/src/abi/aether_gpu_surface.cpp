@@ -43,6 +43,9 @@ struct aether_gpu_surface_s {
     g::GlyphAtlas atlas;
     g::DrawList list;
     std::uint32_t chain_width{}, chain_height{};
+    // El último cuadro presentado lo pintó la GPU en esta cadena: uno igual
+    // (acierto de la caché de preparados) no se vuelve a pintar ni presentar.
+    bool showing_gpu_frame{};
 #endif
 };
 
@@ -104,6 +107,12 @@ struct GpuSink final : gen::PreparedSink {
     bool presented{};
     GpuSink(aether_gpu_surface_s& surface, r::Viewport v) : s(surface), viewport(v) {}
 
+    bool still_showing() noexcept override {
+        if (!s.showing_gpu_frame || !s.device || !s.chain) return false;
+        presented = true;
+        return true;
+    }
+
     bool paint(const r::preparation::PreparedFrame& frame,
                std::span<const std::shared_ptr<const r::text::GlyphMaskA8>> masks) noexcept override {
         try {
@@ -135,9 +144,11 @@ struct GpuSink final : gen::PreparedSink {
                 s.chain.reset();
                 s.device.reset();
                 s.atlas = g::GlyphAtlas{};
+                s.showing_gpu_frame = false;
                 return false;
             }
             presented = true;
+            s.showing_gpu_frame = true;
             return true;
         } catch (...) {
             refusal = AETHER_GPU_REFUSAL_DEVICE;
@@ -158,10 +169,12 @@ bool ensure_device(aether_gpu_surface_s& s, uint32_t w, uint32_t h) {
     if (!s.chain) {
         g::DeviceStatus st{};
         s.chain = s.device->create_swapchain(s.window, w, h, st);
+        s.showing_gpu_frame = false;
         if (!s.chain) return false;
         s.chain_width = w;
         s.chain_height = h;
     } else if (s.chain_width != w || s.chain_height != h) {
+        s.showing_gpu_frame = false;
         if (s.chain->resize(w, h) != g::DeviceStatus::ok) {
             s.chain.reset();
             return false;
@@ -279,6 +292,7 @@ AETHER_API aether_status_t aether_gpu_surface_render(aether_gpu_surface_t surfac
             } else {
                 path = AETHER_GPU_SURFACE_PATH_CPU;
                 ++surface->cpu_frames;
+                surface->showing_gpu_frame = false;
                 if (!present_cpu_frame(*surface) &&
                     ensure_device(*surface, uint32_t(viewport.width), uint32_t(viewport.height)))
                     present_cpu_frame(*surface);  // un segundo intento con el dispositivo recreado

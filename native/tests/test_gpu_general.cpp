@@ -16,6 +16,7 @@
 //  3. Un receptor que pinta (devuelve true) deja el FrameStore sin cuadro
 //     nuevo: la CPU no pinta ese cuadro. El mismo cuadro otra vez sale de la
 //     caché de cuadros preparados, también para el receptor.
+//     Si dice que ya lo muestra (still_showing), no se le pide pintarlo.
 //  4. ABI 0.55: aether_display_list_create copia una lista desde comandos
 //     (la entrada del módulo .NET): misma lista comando a comando y mismos
 //     píxeles, y rechaza entradas inválidas sin tocar nada.
@@ -59,6 +60,8 @@ struct EmulatingSink final : gen::PreparedSink {
   std::uint32_t width, height;
   double scale;
   bool paints{};  // true: dice que pintó (la CPU no pinta el cuadro)
+  bool showing{};  // still_showing: ya muestra el cuadro anterior
+  bool asked{};
   bool called{};
   g::EncodeResult encoded{};
   std::optional<r::resolved::ResolveFailure> resolve_failure;
@@ -67,6 +70,10 @@ struct EmulatingSink final : gen::PreparedSink {
   g::AtlasImage image;
   g::DrawList list;
   EmulatingSink(std::uint32_t w, std::uint32_t h, double s) : width(w), height(h), scale(s) {}
+  bool still_showing() noexcept override {
+    asked = true;
+    return showing;
+  }
   bool paint(const r::preparation::PreparedFrame& frame,
              std::span<const std::shared_ptr<const r::text::GlyphMaskA8>> masks) noexcept override {
     called = true;
@@ -184,6 +191,17 @@ int main(int argc, char** argv) {
     CHECK(sink.called && report.reused_preparation && sink.pixels == first);
     CHECK(store.copy_confirmed(frame) == r::FrameStatus::ok);
     CHECK(!frame);
+    // Si el receptor ya muestra ese cuadro, no se le pide que lo pinte y la
+    // CPU tampoco lo pinta.
+    sink.called = false;
+    sink.asked = false;
+    sink.showing = true;
+    const auto shown = gen::render_display_list(store, scene.list, &host->host, 0, 1, report, nullptr, &sink);
+    CHECK(!shown.preparation && shown.render.status == r::software::Status::ok);
+    CHECK(sink.asked && !sink.called && report.reused_preparation);
+    CHECK(store.copy_confirmed(frame) == r::FrameStatus::ok);
+    CHECK(!frame);
+    sink.showing = false;
     // Y el siguiente cuadro, sin receptor, sí lo pinta la CPU (la caché de
     // cuadros preparados no se quedó a medias).
     const auto again = gen::render_display_list(store, scene.list, &host->host, 0, 1, report);

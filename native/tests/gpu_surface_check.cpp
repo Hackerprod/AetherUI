@@ -12,7 +12,8 @@
 //  5. Tiempo por cuadro (pintar y presentar, medido en la CPU) por la GPU y
 //     por la CPU, con --frames cuadros (60 por defecto): la página de tarjetas
 //     y un panel grande con 40 tarjetas a 1920x1080 y a 4K (3840x2160), con
-//     un cuadro distinto cada vez ("cambiando") y con el mismo ("sin cambios").
+//     un cuadro distinto cada vez ("cambiando") y con el mismo ("sin cambios",
+//     que la GPU no repinta ni presenta).
 // Con --mostrar S, deja S segundos en pantalla la página de tarjetas pintada
 // por la GPU y luego la sombra bajo recorte pintada por la CPU, para mirarlas.
 // La igualdad de los píxeles con la CPU la comprueban aether.gpu-general (en
@@ -219,6 +220,11 @@ int main(int argc, char** argv) {
     rep = report_with(nullptr);
     EXPECT(aether_gpu_surface_render(s, plain.list, host, nullptr, 0, &rep) == AETHER_OK);
     EXPECT(rep.path == AETHER_GPU_SURFACE_PATH_GPU && rep.gpu_frames == 1 && rep.cpu_frames >= 1);
+    // El mismo cuadro otra vez: la ventana ya lo muestra, no se repinta ni se
+    // presenta, y cuenta como de GPU. Uno que pintó la CPU sí se repite.
+    rep = report_with(nullptr);
+    EXPECT(aether_gpu_surface_render(s, plain.list, host, nullptr, 0, &rep) == AETHER_OK);
+    EXPECT(rep.path == AETHER_GPU_SURFACE_PATH_GPU && rep.gpu_frames == 2);
     // Argumentos del cuadro.
     EXPECT(aether_gpu_surface_render(s, plain.list, host, nullptr, 1, &rep) == AETHER_ERROR_INVALID_ARGUMENT);
     EXPECT(aether_gpu_surface_render(s, nullptr, host, nullptr, 0, &rep) == AETHER_ERROR_NULL_ARG);

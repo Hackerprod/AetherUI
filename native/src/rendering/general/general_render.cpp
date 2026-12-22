@@ -1586,7 +1586,7 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
    if(keyed&&cache->valid&&cache->next==cache->key) {
     Report captured=std::move(report);
     report=cache->report;report.reused_preparation=true;
-    if(sink&&sink->paint(*cache->prepared,cache->masks)){++cache->hits;report.raster_work=cache->extra_work;return {std::nullopt,software::Result{}};}
+    if(sink&&(sink->still_showing()||sink->paint(*cache->prepared,cache->masks))){++cache->hits;report.raster_work=cache->extra_work;return {std::nullopt,software::Result{}};}
     const auto result=software::render_general(store,*cache->prepared,cache->masks,nullptr,false,cache->identity);
     report.raster_work=result.pixel_budget+cache->extra_work; // capas de los ambitos afines, como al guardarlo
     if(result.status==software::Status::ok){++cache->hits;return {std::nullopt,result};}
