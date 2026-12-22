@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 #define GPU_PAGES_OK(x) do { if ((x) != AETHER_OK) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); std::exit(1); } } while (0)
 
@@ -126,6 +127,27 @@ inline const Page pages[] = {
     {"formulario", form_html, form_css, 400, 340},
     {"bordes y recortes", borders_html, borders_css, 320, 300},
 };
+
+// Página grande para medir: un panel de 1920x1080 px CSS con 40 tarjetas como
+// las de `cards_html` (cabecera en degradado, borde, sombra, texto).
+inline std::string big_cards_html() {
+  std::string html = "<html><body><div class='app'><div class='bar'>Panel de control</div><div class='grid'>";
+  for (int i = 0; i < 40; ++i)
+    html += "<div class='card'><div class='head'>Indicador " + std::to_string(i + 1) +
+            "</div><p class='big'>" + std::to_string(1000 + 37 * i) + "</p><p>Variación semanal y detalle del periodo.</p></div>";
+  return html + "</div></div></body></html>";
+}
+inline const char* big_cards_css =
+    "html{font-family:sans-serif;font-size:14px;line-height:20px;color:#1f2933}"
+    "body{background-color:#eef1f5}"
+    ".bar{height:40px;padding-left:16px;line-height:40px;font-weight:700;color:#ffffff;"
+    "background-image:linear-gradient(in srgb 90deg, #3056d3, #6a3fd0)}"
+    ".grid{display:flex;flex-wrap:wrap;padding:16px}"
+    ".card{width:200px;height:200px;margin-right:16px;margin-bottom:16px;padding:12px;background-color:#ffffff;border:1px solid #d5dbe3;"
+    "box-shadow:0 2px 6px rgba(0,0,0,0.18)}"
+    ".head{height:24px;line-height:24px;padding-left:8px;border-radius:6px;font-weight:700;color:#ffffff;"
+    "background-image:linear-gradient(in srgb 90deg, #1d8f6e, #2bb3a3)}"
+    ".big{font-size:24px;line-height:32px;font-weight:700}";
 
 }  // namespace gpu_pages
 #endif

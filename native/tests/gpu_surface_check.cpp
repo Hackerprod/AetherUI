@@ -9,14 +9,18 @@
 //  3. La sombra con radio cae a la CPU con su motivo y su comando, y el
 //     cuadro siguiente sin ella vuelve a la GPU.
 //  4. CPU_ONLY pinta todo por la CPU; cambiar de tamaño sigue pintando.
-//  5. Tiempo por cuadro (pintar y presentar, medido en la CPU) de la página
-//     de tarjetas por la GPU y por la CPU, con --frames cuadros (60 por
-//     defecto) en modo inmediato.
+//  5. Tiempo por cuadro (pintar y presentar, medido en la CPU) por la GPU y
+//     por la CPU, con --frames cuadros (60 por defecto): la página de tarjetas
+//     y un panel grande con 40 tarjetas a 1920x1080 y a 4K (3840x2160), con
+//     un cuadro distinto cada vez ("cambiando") y con el mismo ("sin cambios").
 // Con --mostrar S, deja S segundos en pantalla la página de tarjetas pintada
 // por la GPU y luego la sombra con radio pintada por la CPU, para mirarlas.
 // La igualdad de los píxeles con la CPU la comprueban aether.gpu-general (en
 // Linux, con la emulación del shader) y gpu_d3d11_selftest (en la GPU).
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <aether/aether.h>
 #include <aether/aether_gpu_surface.h>
@@ -29,6 +33,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <string>
 #include <string>
 #include <vector>
 
@@ -212,38 +217,58 @@ int main(int argc, char** argv) {
     s = nullptr;
   }
 
-  // 4 y 5. CPU_ONLY y tiempos de la página de tarjetas.
+  // 4 y 5. CPU_ONLY y tiempos: la página de tarjetas y una grande (1920x1080 px CSS, a escala 1 y 2, que es 4K).
   {
-    const auto& page = gpu_pages::pages[0];
-    set_client(hwnd, page.w, page.h);
-    gpu_pages::Scene scene;
-    gpu_pages::build(scene, host, page.html, page.css, page.w, page.h);
-    for (const uint32_t mode : {0u, uint32_t(AETHER_GPU_SURFACE_CPU_ONLY)}) {
-      aether_gpu_surface_t surface = nullptr;
-      EXPECT(aether_gpu_surface_create(hwnd, page.w, page.h, 4, extra | mode, &surface) == AETHER_OK);
-      if (!surface) continue;
-      std::vector<double> ms;
-      uint32_t path = 0;
-      for (int f = 0; f < frames + 5; ++f) {
-        auto rep = report_with(nullptr);
-        const auto t0 = std::chrono::steady_clock::now();
-        const auto st = aether_gpu_surface_render(surface, scene.list, host, nullptr, 0, &rep);
-        const auto t1 = std::chrono::steady_clock::now();
-        if (st != AETHER_OK) {
-          EXPECT(st == AETHER_OK);
-          break;
+    const std::string big_html = gpu_pages::big_cards_html();
+    struct Timed { const char* name; const char* html; const char* css; int w, h; uint32_t quarters; };
+    const Timed timed[] = {
+        {gpu_pages::pages[0].name, gpu_pages::pages[0].html, gpu_pages::pages[0].css, gpu_pages::pages[0].w, gpu_pages::pages[0].h, 4},
+        {"panel grande 1920x1080", big_html.c_str(), gpu_pages::big_cards_css, 1920, 1080, 4},
+        {"panel grande 4K (3840x2160)", big_html.c_str(), gpu_pages::big_cards_css, 1920, 1080, 8},
+    };
+    for (const auto& page : timed) {
+      const int pw = int((page.w * page.quarters + 2) / 4), ph = int((page.h * page.quarters + 2) / 4);
+      set_client(hwnd, pw, ph);
+      // Dos versiones de la página que se alternan cuadro a cuadro (la barra de
+      // arriba cambia de color), para que ningún camino se ahorre el cuadro
+      // por ser igual al anterior; con la misma lista siempre, el segundo
+      // tiempo es el de un cuadro que no cambia.
+      const std::string css_b = std::string(page.css) + ".bar{background-image:none;background-color:#7a2bd6}";
+      gpu_pages::Scene scenes[2];
+      gpu_pages::build(scenes[0], host, page.html, page.css, page.w, page.h);
+      gpu_pages::build(scenes[1], host, page.html, css_b.c_str(), page.w, page.h);
+      for (const bool changing : {true, false})
+      for (const uint32_t mode : {0u, uint32_t(AETHER_GPU_SURFACE_CPU_ONLY)}) {
+        aether_gpu_surface_t surface = nullptr;
+        EXPECT(aether_gpu_surface_create(hwnd, page.w, page.h, page.quarters, extra | mode, &surface) == AETHER_OK);
+        if (!surface) continue;
+        std::vector<double> ms;
+        uint32_t path = 0, refusal = 0;
+        int32_t refused = -1;
+        for (int f = 0; f < frames + 5; ++f) {
+          auto rep = report_with(nullptr);
+          const auto t0 = std::chrono::steady_clock::now();
+          const auto st = aether_gpu_surface_render(surface, scenes[changing ? f % 2 : 0].list, host, nullptr, 0, &rep);
+          const auto t1 = std::chrono::steady_clock::now();
+          if (st != AETHER_OK) {
+            EXPECT(st == AETHER_OK);
+            break;
+          }
+          path = rep.path;
+          refusal = rep.gpu_refusal;
+          refused = rep.gpu_refused_index;
+          if (f >= 5) ms.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+          pump();
         }
-        path = rep.path;
-        if (f >= 5) ms.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
-        pump();
+        const bool cpu_only = mode != 0;
+        EXPECT(path == (cpu_only ? AETHER_GPU_SURFACE_PATH_CPU : AETHER_GPU_SURFACE_PATH_GPU));
+        if (!cpu_only && path != AETHER_GPU_SURFACE_PATH_GPU) std::printf("  (rechazo %u en el comando %d)\n", refusal, refused);
+        std::sort(ms.begin(), ms.end());
+        std::printf("%s, %s, %s: pintar y presentar, mediana %.3f ms, p95 %.3f ms (%zu cuadros)\n", page.name,
+                    changing ? "cambiando" : "sin cambios", cpu_only ? "por la CPU" : "por la GPU", median(ms), ms.empty() ? 0.0 : ms[std::min(ms.size() - 1, ms.size() * 95 / 100)],
+                    ms.size());
+        EXPECT(aether_gpu_surface_destroy(surface) == AETHER_OK);
       }
-      const bool cpu_only = mode != 0;
-      EXPECT(path == (cpu_only ? AETHER_GPU_SURFACE_PATH_CPU : AETHER_GPU_SURFACE_PATH_GPU));
-      std::sort(ms.begin(), ms.end());
-      std::printf("%s, %s: pintar y presentar, mediana %.3f ms, p95 %.3f ms (%zu cuadros)\n", page.name,
-                  cpu_only ? "por la CPU" : "por la GPU", median(ms), ms.empty() ? 0.0 : ms[std::min(ms.size() - 1, ms.size() * 95 / 100)],
-                  ms.size());
-      EXPECT(aether_gpu_surface_destroy(surface) == AETHER_OK);
     }
   }
 

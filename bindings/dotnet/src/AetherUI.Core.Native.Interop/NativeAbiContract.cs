@@ -6,12 +6,9 @@ namespace AetherUI.Core.Native;
 /// </summary>
 public static class NativeAbiContract
 {
-    public const uint ExpectedMajor = 0, ExpectedMinor = 54, ExpectedPatch = 0;
+    public const uint ExpectedMajor = 0, ExpectedMinor = 55, ExpectedPatch = 0;
     public const uint ExpectedVersion = (ExpectedMajor << 24) | (ExpectedMinor << 16) | ExpectedPatch;
-    public const string ExpectedVersionText = "0.54.0";
-    public const uint ExpectedMajor = 0, ExpectedMinor = 52, ExpectedPatch = 0;
-    public const uint ExpectedVersion = (ExpectedMajor << 24) | (ExpectedMinor << 16) | ExpectedPatch;
-    public const string ExpectedVersionText = "0.52.0";
+    public const string ExpectedVersionText = "0.55.0";
     public const ulong RequiredCapabilities =
         (1UL << 0) | (1UL << 1) | (1UL << 2) | (1UL << 3) | (1UL << 4) | (1UL << 5) | (1UL << 6);
 

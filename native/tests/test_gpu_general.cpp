@@ -13,7 +13,11 @@
 //  2. Lo que la GPU aún no pinta (sombra con radio) cae a la CPU con su motivo
 //     y el índice de su comando.
 //  3. Un receptor que pinta (devuelve true) deja el FrameStore sin cuadro
-//     nuevo: la CPU no pinta ese cuadro.
+//     nuevo: la CPU no pinta ese cuadro. El mismo cuadro otra vez sale de la
+//     caché de cuadros preparados, también para el receptor.
+//  4. ABI 0.55: aether_display_list_create copia una lista desde comandos
+//     (la entrada del módulo .NET): misma lista comando a comando y mismos
+//     píxeles, y rechaza entradas inválidas sin tocar nada.
 // argv[1] = DejaVuSans.ttf, argv[2] = DejaVuSans-Bold.ttf (fixtures del repo).
 #include <aether/aether.h>
 #include <aether/aether_contextual_layout.h>
@@ -27,6 +31,7 @@
 #include "../src/rendering/native_frame.h"
 #include "../src/rendering/resolved/resolve.h"
 #include <cassert>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -167,6 +172,16 @@ int main(int argc, char** argv) {
     std::optional<r::Frame> frame;
     CHECK(store.copy_confirmed(frame) == r::FrameStatus::ok);
     CHECK(!frame);
+    // El mismo cuadro otra vez: no se vuelve a preparar y el receptor lo pinta
+    // desde la caché, igual.
+    const auto first = sink.pixels;
+    sink.called = false;
+    sink.pixels.clear();
+    const auto cached = gen::render_display_list(store, scene.list, &host->host, 0, 1, report, nullptr, &sink);
+    CHECK(!cached.preparation && cached.render.status == r::software::Status::ok);
+    CHECK(sink.called && report.reused_preparation && sink.pixels == first);
+    CHECK(store.copy_confirmed(frame) == r::FrameStatus::ok);
+    CHECK(!frame);
     // Y el siguiente cuadro, sin receptor, sí lo pinta la CPU (la caché de
     // cuadros preparados no se quedó a medias).
     const auto again = gen::render_display_list(store, scene.list, &host->host, 0, 1, report);
@@ -176,6 +191,89 @@ int main(int argc, char** argv) {
     int max_diff = 0;
     for (std::size_t i = 0; i < sink.pixels.size(); ++i) max_diff = std::max(max_diff, std::abs(int(frame->pixels[i]) - int(sink.pixels[i])));
     CHECK(max_diff <= 1);
+    ++checks;
+  }
+
+  // 4. Lista creada desde comandos.
+  for (const auto& page : gpu_pages::pages) {
+    gpu_pages::Scene scene;
+    gpu_pages::build(scene, host, page.html, page.css, page.w, page.h);
+    const int32_t n = aether_display_list_get_count(scene.list);
+    CHECK(n > 0);
+    std::vector<aether_paint_command_t> commands(static_cast<std::size_t>(n));
+    for (int32_t i = 0; i < n; ++i) CHECK(aether_display_list_get_command(scene.list, i, &commands[std::size_t(i)]) == AETHER_OK);
+    aether_display_list_t copy = nullptr;
+    CHECK(aether_display_list_create(commands.data(), commands.size(), &copy) == AETHER_OK && copy);
+    CHECK(aether_display_list_get_count(copy) == n);
+    const auto same_text = [](const char* a, const char* b) { return a && b && !std::strcmp(a, b); };
+    for (int32_t i = 0; i < n; ++i) {
+      aether_paint_command_t c{};
+      CHECK(aether_display_list_get_command(copy, i, &c) == AETHER_OK);
+      const auto& o = commands[std::size_t(i)];
+      CHECK(c.tag == o.tag);
+      switch (c.tag) {
+        case AETHER_PAINT_DRAW_TEXT:
+          CHECK(same_text(c.data.draw_text.text, o.data.draw_text.text));
+          CHECK(!std::strcmp(c.data.draw_text.font_family, o.data.draw_text.font_family));
+          CHECK(c.data.draw_text.font_size == o.data.draw_text.font_size && c.data.draw_text.font_weight == o.data.draw_text.font_weight);
+          CHECK(!std::memcmp(&c.data.draw_text.rect, &o.data.draw_text.rect, sizeof(aether_rectf)));
+          break;
+        case AETHER_PAINT_FILL_ROUNDED_RECT_GRADIENT: {
+          const auto& a = c.data.fill_rounded_rect_gradient.gradient;
+          const auto& b = o.data.fill_rounded_rect_gradient.gradient;
+          CHECK(a.stop_count == b.stop_count && a.stops != b.stops);
+          CHECK(!std::memcmp(a.stops, b.stops, sizeof(aether_gradient_stop) * std::size_t(a.stop_count)));
+          break;
+        }
+        case AETHER_PAINT_FILL_ROUNDED_RECT:
+          CHECK(!std::memcmp(&c.data.fill_rounded_rect, &o.data.fill_rounded_rect, sizeof(c.data.fill_rounded_rect)));
+          break;
+        case AETHER_PAINT_FILL_BORDER_SIDE:
+          CHECK(!std::memcmp(&c.data.fill_border_side, &o.data.fill_border_side, sizeof(c.data.fill_border_side)));
+          break;
+        case AETHER_PAINT_DRAW_BOX_SHADOW:
+          CHECK(!std::memcmp(&c.data.draw_box_shadow, &o.data.draw_box_shadow, sizeof(c.data.draw_box_shadow)));
+          break;
+        default: break;
+      }
+      aether_paint_command_free(&c);
+    }
+    // Mismos píxeles por la CPU.
+    std::vector<std::uint8_t> pixels[2];
+    for (int k = 0; k < 2; ++k) {
+      r::FrameStore store;
+      CHECK(store.resize({page.w, page.h, 1}) == r::FrameStatus::ok);
+      gen::Report report;
+      const auto out = gen::render_display_list(store, k ? copy : scene.list, &host->host, 0, 1, report);
+      CHECK(!out.preparation && out.render.status == r::software::Status::ok);
+      std::optional<r::Frame> frame;
+      CHECK(store.copy_confirmed(frame) == r::FrameStatus::ok && frame);
+      pixels[k] = frame->pixels;
+    }
+    CHECK(pixels[0] == pixels[1]);
+    aether_display_list_destroy(copy);
+    for (auto& c : commands) aether_paint_command_free(&c);
+    ++checks;
+  }
+  {
+    aether_display_list_t out = reinterpret_cast<aether_display_list_t>(1);
+    CHECK(aether_display_list_create(nullptr, 0, nullptr) == AETHER_ERROR_NULL_ARG);
+    CHECK(aether_display_list_create(nullptr, 1, &out) == AETHER_ERROR_NULL_ARG && !out);
+    CHECK(aether_display_list_create(nullptr, 0, &out) == AETHER_OK && out && aether_display_list_get_count(out) == 0);
+    aether_display_list_destroy(out);
+    aether_paint_command_t bad{};
+    bad.tag = AETHER_PAINT_DRAW_TEXT;  // sin texto
+    CHECK(aether_display_list_create(&bad, 1, &out) == AETHER_ERROR_INVALID_ARGUMENT && !out);
+    bad = {};
+    bad.tag = aether_paint_command_tag_t(99);
+    CHECK(aether_display_list_create(&bad, 1, &out) == AETHER_ERROR_INVALID_ARGUMENT);
+    bad = {};
+    bad.tag = AETHER_PAINT_FILL_ROUNDED_RECT_GRADIENT;
+    bad.data.fill_rounded_rect_gradient.gradient.stop_count = 3;  // sin paradas
+    CHECK(aether_display_list_create(&bad, 1, &out) == AETHER_ERROR_INVALID_ARGUMENT);
+    bad.data.fill_rounded_rect_gradient.gradient.stop_count = -1;
+    CHECK(aether_display_list_create(&bad, 1, &out) == AETHER_ERROR_INVALID_ARGUMENT);
+    CHECK(aether_display_list_create(&bad, std::size_t(AETHER_DISPLAY_LIST_CREATE_MAX_COMMANDS) + 1, &out) == AETHER_ERROR_LIMIT_EXCEEDED);
     ++checks;
   }
 

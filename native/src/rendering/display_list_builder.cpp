@@ -1418,6 +1418,111 @@ static AETHER_PAINT_CONTROL_NOINLINE void paint_control(aether_display_list_buil
    C ABI implementation
    ══════════════════════════════════════════════════════════════════════ */
 
+// Copia profunda de un comando (textos, paradas de degradado, fuente de la
+// imagen y filtros de fondo). Lanza bad_alloc; `out` queda con lo copiado
+// hasta ahí y se libera con aether_paint_command_free.
+static void copy_paint_command(const aether_paint_command_t& src, aether_paint_command_t* out_cmd) {
+    out_cmd->tag = src.tag;
+    switch (src.tag) {
+        case AETHER_PAINT_FILL_ROUNDED_RECT:
+            out_cmd->data.fill_rounded_rect = src.data.fill_rounded_rect;
+            break;
+        case AETHER_PAINT_DRAW_BOX_SHADOW:
+            out_cmd->data.draw_box_shadow = src.data.draw_box_shadow;
+            break;
+        case AETHER_PAINT_FILL_ROUNDED_RECT_GRADIENT:
+            out_cmd->data.fill_rounded_rect_gradient.rect = src.data.fill_rounded_rect_gradient.rect;
+            out_cmd->data.fill_rounded_rect_gradient.radii = src.data.fill_rounded_rect_gradient.radii;
+            out_cmd->data.fill_rounded_rect_gradient.gradient_rect = src.data.fill_rounded_rect_gradient.gradient_rect;
+            out_cmd->data.fill_rounded_rect_gradient.opacity = src.data.fill_rounded_rect_gradient.opacity;
+            out_cmd->data.fill_rounded_rect_gradient.gradient = copy_gradient(src.data.fill_rounded_rect_gradient.gradient);
+            break;
+        case AETHER_PAINT_STROKE_ROUNDED_RECT:
+            out_cmd->data.stroke_rounded_rect = src.data.stroke_rounded_rect;
+            break;
+        case AETHER_PAINT_FILL_BORDER_SIDE:
+            out_cmd->data.fill_border_side = src.data.fill_border_side;
+            break;
+        case AETHER_PAINT_DRAW_TEXT:
+            out_cmd->data.draw_text.text = checked_strdup(src.data.draw_text.text);
+            out_cmd->data.draw_text.rect = src.data.draw_text.rect;
+            strncpy(out_cmd->data.draw_text.font_family, src.data.draw_text.font_family,
+                    sizeof(out_cmd->data.draw_text.font_family) - 1);
+            out_cmd->data.draw_text.font_size = src.data.draw_text.font_size;
+            out_cmd->data.draw_text.font_weight = src.data.draw_text.font_weight;
+            out_cmd->data.draw_text.text_align = src.data.draw_text.text_align;
+            out_cmd->data.draw_text.color = src.data.draw_text.color;
+            out_cmd->data.draw_text.wrap = src.data.draw_text.wrap;
+            out_cmd->data.draw_text.letter_spacing = src.data.draw_text.letter_spacing;
+            out_cmd->data.draw_text.font_style = src.data.draw_text.font_style; // ABI 0.51
+            out_cmd->data.draw_text.decoration = src.data.draw_text.decoration; // ABI 0.51
+            break;
+        case AETHER_PAINT_DRAW_TEXT_GRADIENT:
+            out_cmd->data.draw_text_gradient.text = checked_strdup(src.data.draw_text_gradient.text);
+            out_cmd->data.draw_text_gradient.rect = src.data.draw_text_gradient.rect;
+            strncpy(out_cmd->data.draw_text_gradient.font_family, src.data.draw_text_gradient.font_family,
+                    sizeof(out_cmd->data.draw_text_gradient.font_family) - 1);
+            out_cmd->data.draw_text_gradient.font_size = src.data.draw_text_gradient.font_size;
+            out_cmd->data.draw_text_gradient.font_weight = src.data.draw_text_gradient.font_weight;
+            out_cmd->data.draw_text_gradient.text_align = src.data.draw_text_gradient.text_align;
+            out_cmd->data.draw_text_gradient.gradient = copy_gradient(src.data.draw_text_gradient.gradient);
+            out_cmd->data.draw_text_gradient.opacity = src.data.draw_text_gradient.opacity;
+            out_cmd->data.draw_text_gradient.letter_spacing = src.data.draw_text_gradient.letter_spacing;
+            out_cmd->data.draw_text_gradient.font_style = src.data.draw_text_gradient.font_style; // ABI 0.51
+            out_cmd->data.draw_text_gradient.decoration = src.data.draw_text_gradient.decoration; // ABI 0.51
+            break;
+        case AETHER_PAINT_DRAW_TEXT_SHADOW:
+            out_cmd->data.draw_text_shadow.text = checked_strdup(src.data.draw_text_shadow.text);
+            out_cmd->data.draw_text_shadow.rect = src.data.draw_text_shadow.rect;
+            strncpy(out_cmd->data.draw_text_shadow.font_family, src.data.draw_text_shadow.font_family,
+                    sizeof(out_cmd->data.draw_text_shadow.font_family) - 1);
+            out_cmd->data.draw_text_shadow.font_size = src.data.draw_text_shadow.font_size;
+            out_cmd->data.draw_text_shadow.font_weight = src.data.draw_text_shadow.font_weight;
+            out_cmd->data.draw_text_shadow.text_align = src.data.draw_text_shadow.text_align;
+            out_cmd->data.draw_text_shadow.shadow = src.data.draw_text_shadow.shadow;
+            out_cmd->data.draw_text_shadow.wrap = src.data.draw_text_shadow.wrap;
+            out_cmd->data.draw_text_shadow.letter_spacing = src.data.draw_text_shadow.letter_spacing;
+            out_cmd->data.draw_text_shadow.font_style = src.data.draw_text_shadow.font_style; // ABI 0.51
+            out_cmd->data.draw_text_shadow.decoration = src.data.draw_text_shadow.decoration; // ABI 0.51
+            break;
+        case AETHER_PAINT_PUSH_CLIP:
+            out_cmd->data.push_clip = src.data.push_clip;
+            break;
+        case AETHER_PAINT_DRAW_BACKGROUND_IMAGE:
+            out_cmd->data.draw_background_image = src.data.draw_background_image;
+            out_cmd->data.draw_background_image.source = nullptr;
+            out_cmd->data.draw_background_image.source = checked_strdup(src.data.draw_background_image.source);
+            break;
+        case AETHER_PAINT_APPLY_BACKDROP_FILTER:
+            out_cmd->data.apply_backdrop_filter.rect = src.data.apply_backdrop_filter.rect;
+            out_cmd->data.apply_backdrop_filter.radii = src.data.apply_backdrop_filter.radii;
+            if (aether_backdrop_filter_list_copy(&src.data.apply_backdrop_filter.filters,
+                                                   &out_cmd->data.apply_backdrop_filter.filters) != AETHER_TRUE) throw std::bad_alloc();
+            break;
+        case AETHER_PAINT_PUSH_TRANSFORM:
+            out_cmd->data.push_transform = src.data.push_transform;
+            break;
+        case AETHER_PAINT_PUSH_SCROLL_OFFSET:
+            out_cmd->data.push_scroll_offset = src.data.push_scroll_offset;
+            break;
+        case AETHER_PAINT_DRAW_SCROLLBAR_CHROME:
+            out_cmd->data.draw_scrollbar_chrome = src.data.draw_scrollbar_chrome;
+            break;
+        case AETHER_PAINT_BEGIN_PAINT_CHUNK:
+        case AETHER_PAINT_END_PAINT_CHUNK:
+            out_cmd->data.paint_chunk = src.data.paint_chunk;
+            break;
+        case AETHER_PAINT_BEGIN_OPACITY_GROUP:
+        case AETHER_PAINT_END_OPACITY_GROUP:
+            out_cmd->data.opacity_group = src.data.opacity_group;
+            break;
+        case AETHER_PAINT_POP_CLIP:
+        case AETHER_PAINT_POP_TRANSFORM:
+        case AETHER_PAINT_POP_SCROLL_OFFSET:
+            break;
+    }
+}
+
 extern "C" {
 
 AETHER_API aether_status_t aether_display_list_builder_create(
@@ -1592,111 +1697,65 @@ AETHER_API aether_status_t aether_display_list_get_command(
     paint_command_guard_s guard{prepared};
     out_cmd = &prepared;
     try {
-    auto& src = list->commands[index];
-    out_cmd->tag = src.tag;
-
-    switch (src.tag) {
-        case AETHER_PAINT_FILL_ROUNDED_RECT:
-            out_cmd->data.fill_rounded_rect = src.data.fill_rounded_rect;
-            break;
-        case AETHER_PAINT_DRAW_BOX_SHADOW:
-            out_cmd->data.draw_box_shadow = src.data.draw_box_shadow;
-            break;
-        case AETHER_PAINT_FILL_ROUNDED_RECT_GRADIENT:
-            out_cmd->data.fill_rounded_rect_gradient.rect = src.data.fill_rounded_rect_gradient.rect;
-            out_cmd->data.fill_rounded_rect_gradient.radii = src.data.fill_rounded_rect_gradient.radii;
-            out_cmd->data.fill_rounded_rect_gradient.gradient_rect = src.data.fill_rounded_rect_gradient.gradient_rect;
-            out_cmd->data.fill_rounded_rect_gradient.opacity = src.data.fill_rounded_rect_gradient.opacity;
-            out_cmd->data.fill_rounded_rect_gradient.gradient = copy_gradient(src.data.fill_rounded_rect_gradient.gradient);
-            break;
-        case AETHER_PAINT_STROKE_ROUNDED_RECT:
-            out_cmd->data.stroke_rounded_rect = src.data.stroke_rounded_rect;
-            break;
-        case AETHER_PAINT_FILL_BORDER_SIDE:
-            out_cmd->data.fill_border_side = src.data.fill_border_side;
-            break;
-        case AETHER_PAINT_DRAW_TEXT:
-            out_cmd->data.draw_text.text = checked_strdup(src.data.draw_text.text);
-            out_cmd->data.draw_text.rect = src.data.draw_text.rect;
-            strncpy(out_cmd->data.draw_text.font_family, src.data.draw_text.font_family,
-                    sizeof(out_cmd->data.draw_text.font_family) - 1);
-            out_cmd->data.draw_text.font_size = src.data.draw_text.font_size;
-            out_cmd->data.draw_text.font_weight = src.data.draw_text.font_weight;
-            out_cmd->data.draw_text.text_align = src.data.draw_text.text_align;
-            out_cmd->data.draw_text.color = src.data.draw_text.color;
-            out_cmd->data.draw_text.wrap = src.data.draw_text.wrap;
-            out_cmd->data.draw_text.letter_spacing = src.data.draw_text.letter_spacing;
-            out_cmd->data.draw_text.font_style = src.data.draw_text.font_style; // ABI 0.51
-            out_cmd->data.draw_text.decoration = src.data.draw_text.decoration; // ABI 0.51
-            break;
-        case AETHER_PAINT_DRAW_TEXT_GRADIENT:
-            out_cmd->data.draw_text_gradient.text = checked_strdup(src.data.draw_text_gradient.text);
-            out_cmd->data.draw_text_gradient.rect = src.data.draw_text_gradient.rect;
-            strncpy(out_cmd->data.draw_text_gradient.font_family, src.data.draw_text_gradient.font_family,
-                    sizeof(out_cmd->data.draw_text_gradient.font_family) - 1);
-            out_cmd->data.draw_text_gradient.font_size = src.data.draw_text_gradient.font_size;
-            out_cmd->data.draw_text_gradient.font_weight = src.data.draw_text_gradient.font_weight;
-            out_cmd->data.draw_text_gradient.text_align = src.data.draw_text_gradient.text_align;
-            out_cmd->data.draw_text_gradient.gradient = copy_gradient(src.data.draw_text_gradient.gradient);
-            out_cmd->data.draw_text_gradient.opacity = src.data.draw_text_gradient.opacity;
-            out_cmd->data.draw_text_gradient.letter_spacing = src.data.draw_text_gradient.letter_spacing;
-            out_cmd->data.draw_text_gradient.font_style = src.data.draw_text_gradient.font_style; // ABI 0.51
-            out_cmd->data.draw_text_gradient.decoration = src.data.draw_text_gradient.decoration; // ABI 0.51
-            break;
-        case AETHER_PAINT_DRAW_TEXT_SHADOW:
-            out_cmd->data.draw_text_shadow.text = checked_strdup(src.data.draw_text_shadow.text);
-            out_cmd->data.draw_text_shadow.rect = src.data.draw_text_shadow.rect;
-            strncpy(out_cmd->data.draw_text_shadow.font_family, src.data.draw_text_shadow.font_family,
-                    sizeof(out_cmd->data.draw_text_shadow.font_family) - 1);
-            out_cmd->data.draw_text_shadow.font_size = src.data.draw_text_shadow.font_size;
-            out_cmd->data.draw_text_shadow.font_weight = src.data.draw_text_shadow.font_weight;
-            out_cmd->data.draw_text_shadow.text_align = src.data.draw_text_shadow.text_align;
-            out_cmd->data.draw_text_shadow.shadow = src.data.draw_text_shadow.shadow;
-            out_cmd->data.draw_text_shadow.wrap = src.data.draw_text_shadow.wrap;
-            out_cmd->data.draw_text_shadow.letter_spacing = src.data.draw_text_shadow.letter_spacing;
-            out_cmd->data.draw_text_shadow.font_style = src.data.draw_text_shadow.font_style; // ABI 0.51
-            out_cmd->data.draw_text_shadow.decoration = src.data.draw_text_shadow.decoration; // ABI 0.51
-            break;
-        case AETHER_PAINT_PUSH_CLIP:
-            out_cmd->data.push_clip = src.data.push_clip;
-            break;
-        case AETHER_PAINT_DRAW_BACKGROUND_IMAGE:
-            out_cmd->data.draw_background_image = src.data.draw_background_image;
-            out_cmd->data.draw_background_image.source = nullptr;
-            out_cmd->data.draw_background_image.source = checked_strdup(src.data.draw_background_image.source);
-            break;
-        case AETHER_PAINT_APPLY_BACKDROP_FILTER:
-            out_cmd->data.apply_backdrop_filter.rect = src.data.apply_backdrop_filter.rect;
-            out_cmd->data.apply_backdrop_filter.radii = src.data.apply_backdrop_filter.radii;
-            if (aether_backdrop_filter_list_copy(&src.data.apply_backdrop_filter.filters,
-                                                   &out_cmd->data.apply_backdrop_filter.filters) != AETHER_TRUE) throw std::bad_alloc();
-            break;
-        case AETHER_PAINT_PUSH_TRANSFORM:
-            out_cmd->data.push_transform = src.data.push_transform;
-            break;
-        case AETHER_PAINT_PUSH_SCROLL_OFFSET:
-            out_cmd->data.push_scroll_offset = src.data.push_scroll_offset;
-            break;
-        case AETHER_PAINT_DRAW_SCROLLBAR_CHROME:
-            out_cmd->data.draw_scrollbar_chrome = src.data.draw_scrollbar_chrome;
-            break;
-        case AETHER_PAINT_BEGIN_PAINT_CHUNK:
-        case AETHER_PAINT_END_PAINT_CHUNK:
-            out_cmd->data.paint_chunk = src.data.paint_chunk;
-            break;
-        case AETHER_PAINT_BEGIN_OPACITY_GROUP:
-        case AETHER_PAINT_END_OPACITY_GROUP:
-            out_cmd->data.opacity_group = src.data.opacity_group;
-            break;
-        case AETHER_PAINT_POP_CLIP:
-        case AETHER_PAINT_POP_TRANSFORM:
-        case AETHER_PAINT_POP_SCROLL_OFFSET:
-            break;
-    }
+    const auto& src = list->commands[index];
+    copy_paint_command(src, out_cmd);
     *destination = prepared;
     guard.release();
     return AETHER_OK;
     } catch (const std::bad_alloc&) { return AETHER_ERROR_OUT_OF_MEMORY; }
+}
+
+// ABI 0.55: lista hecha por el anfitrión desde comandos propios (el módulo
+// .NET de la superficie con GPU). Se copian enteros; la entrada no se toca.
+AETHER_API aether_status_t aether_display_list_create(const aether_paint_command_t* commands, size_t count,
+                                                      aether_display_list_t* out_list) {
+    if (!out_list) return AETHER_ERROR_NULL_ARG;
+    *out_list = nullptr;
+    if (count && !commands) return AETHER_ERROR_NULL_ARG;
+    if (count > AETHER_DISPLAY_LIST_CREATE_MAX_COMMANDS) return AETHER_ERROR_LIMIT_EXCEEDED;
+    const auto valid_gradient = [](const aether_linear_gradient& g) {
+        return g.stop_count >= 0 && g.stop_count <= 4096 && (g.stop_count == 0 || g.stops);
+    };
+    for (size_t i = 0; i < count; ++i) {
+        const auto& c = commands[i];
+        // La etiqueta viene del anfitrion: se lee como entero, porque un valor
+        // fuera del enum no se puede cargar como aether_paint_command_tag_t.
+        static_assert(sizeof(aether_paint_command_tag_t) == sizeof(std::int32_t));
+        std::int32_t raw_tag{};
+        std::memcpy(&raw_tag, &c.tag, sizeof raw_tag);
+        if (raw_tag < 0 || raw_tag > AETHER_PAINT_END_OPACITY_GROUP) return AETHER_ERROR_INVALID_ARGUMENT;
+        switch (c.tag) {
+            case AETHER_PAINT_DRAW_TEXT: if (!c.data.draw_text.text) return AETHER_ERROR_INVALID_ARGUMENT; break;
+            case AETHER_PAINT_DRAW_TEXT_SHADOW: if (!c.data.draw_text_shadow.text) return AETHER_ERROR_INVALID_ARGUMENT; break;
+            case AETHER_PAINT_DRAW_TEXT_GRADIENT:
+                if (!c.data.draw_text_gradient.text || !valid_gradient(c.data.draw_text_gradient.gradient)) return AETHER_ERROR_INVALID_ARGUMENT;
+                break;
+            case AETHER_PAINT_FILL_ROUNDED_RECT_GRADIENT:
+                if (!valid_gradient(c.data.fill_rounded_rect_gradient.gradient)) return AETHER_ERROR_INVALID_ARGUMENT;
+                break;
+            case AETHER_PAINT_DRAW_BACKGROUND_IMAGE: if (!c.data.draw_background_image.source) return AETHER_ERROR_INVALID_ARGUMENT; break;
+            case AETHER_PAINT_APPLY_BACKDROP_FILTER: {
+                const auto& f = c.data.apply_backdrop_filter.filters;
+                if (f.count < 0 || f.count > 64 || (f.count && !f.items)) return AETHER_ERROR_INVALID_ARGUMENT;
+                break;
+            }
+            default: break;
+        }
+    }
+    try {
+        auto list = std::make_unique<aether_display_list_s>();
+        list->commands.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            aether_paint_command_t copy{};
+            paint_command_guard_s guard{copy};
+            copy_paint_command(commands[i], &copy);
+            list->commands.push_back(copy);
+            guard.release();
+        }
+        *out_list = list.release();
+        return AETHER_OK;
+    } catch (const std::bad_alloc&) { return AETHER_ERROR_OUT_OF_MEMORY; }
+    catch (...) { return AETHER_ERROR_INTERNAL; }
 }
 
 AETHER_API void aether_paint_command_free(aether_paint_command_t* cmd) {

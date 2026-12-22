@@ -384,6 +384,59 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(Lib, EntryPoint = "aether_paint_command_free")]
     internal static partial void PaintCommandFree(IntPtr command);
 
+    // ── Render propio: lista desde comandos (ABI 0.55), host de texto y superficie con GPU (ABI 0.54) ──
+
+    [LibraryImport(Lib, EntryPoint = "aether_display_list_create")]
+    internal static partial int DisplayListCreate(IntPtr commands, nuint count, out IntPtr list);
+
+    [LibraryImport(Lib, EntryPoint = "aether_text_host_create")]
+    internal static partial int TextHostCreate(out IntPtr host);
+
+    [LibraryImport(Lib, EntryPoint = "aether_text_host_destroy")]
+    internal static partial int TextHostDestroy(IntPtr host);
+
+    [LibraryImport(Lib, EntryPoint = "aether_text_host_add_font", StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int TextHostAddFont(IntPtr host, string family, int weight, byte* bytes, nuint size);
+
+    [LibraryImport(Lib, EntryPoint = "aether_text_host_add_alias", StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int TextHostAddAlias(IntPtr host, string alias, string family);
+
+    [LibraryImport(Lib, EntryPoint = "aether_text_host_measure_contextual", StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial NativeTextMetrics TextHostMeasureContextual(string text, IntPtr style, float usedLineHeight, float maxWidth, IntPtr host);
+
+    [LibraryImport(Lib, EntryPoint = "aether_text_host_measure", StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial NativeTextMetrics TextHostMeasure(string text, IntPtr style, float maxWidth, IntPtr host);
+
+    [LibraryImport(Lib, EntryPoint = "aether_text_host_font_metrics")]
+    internal static partial int TextHostFontMetrics(IntPtr style, ref NativeFontMetrics metrics, IntPtr host);
+
+    [LibraryImport(Lib, EntryPoint = "aether_image_store_create")]
+    internal static partial int ImageStoreCreate(out IntPtr store);
+
+    [LibraryImport(Lib, EntryPoint = "aether_image_store_destroy")]
+    internal static partial int ImageStoreDestroy(IntPtr store);
+
+    [LibraryImport(Lib, EntryPoint = "aether_image_store_add_pixels", StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int ImageStoreAddPixels(IntPtr store, string source, int width, int height, byte* pixels, nuint stride);
+
+    [LibraryImport(Lib, EntryPoint = "aether_image_store_remove", StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int ImageStoreRemove(IntPtr store, string source);
+
+    [LibraryImport(Lib, EntryPoint = "aether_gpu_surface_report_size")]
+    internal static partial nuint GpuSurfaceReportSize();
+
+    [LibraryImport(Lib, EntryPoint = "aether_gpu_surface_create")]
+    internal static partial int GpuSurfaceCreate(IntPtr nativeWindow, int cssWidth, int cssHeight, uint scaleQuarters, uint flags, out IntPtr surface);
+
+    [LibraryImport(Lib, EntryPoint = "aether_gpu_surface_destroy")]
+    internal static partial int GpuSurfaceDestroy(IntPtr surface);
+
+    [LibraryImport(Lib, EntryPoint = "aether_gpu_surface_resize")]
+    internal static partial int GpuSurfaceResize(IntPtr surface, int cssWidth, int cssHeight);
+
+    [LibraryImport(Lib, EntryPoint = "aether_gpu_surface_render")]
+    internal static partial int GpuSurfaceRender(IntPtr surface, IntPtr list, IntPtr textHost, IntPtr images, uint flags, ref NativeGpuSurfaceReportRaw report);
+
     // ── StyleRuntime ───────────────────────────────────────────────
 
     [LibraryImport(Lib, EntryPoint = "aether_style_runtime_create")]

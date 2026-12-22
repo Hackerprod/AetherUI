@@ -213,8 +213,6 @@ internal static class NativeAbiDriftTests
         // Relaxed from == 52 to >= 52 when ABI 0.53 (text host shaping and base direction) moved the minor; TextShapingMirrorsHeader pins 0.53.
         Require(minor.Success && int.Parse(minor.Groups[1].Value) >= 52, "aether.h must define AETHER_ABI_VERSION_MINOR 52u or newer.");
         Require(NativeAbiContract.ExpectedMinor >= 52, "NativeAbiContract must expect ABI 0.52 or newer.");
-        Require(minor.Success && int.Parse(minor.Groups[1].Value) == 52, "aether.h must define AETHER_ABI_VERSION_MINOR 52u.");
-        Require(NativeAbiContract.ExpectedMinor == 52 && NativeAbiContract.ExpectedVersionText == "0.52.0", "NativeAbiContract must expect ABI 0.52.0.");
         Require(NativeAbiContract.KnownCapabilities == 0xFFFF, "ABI 0.52 added capability bit 15 (mask 0xFFFF).");
         Require((NativeAbiContract.RequiredCapabilities & (1UL << 15)) == 0, "RequiredCapabilities must not require the opt-in opacity-group bit.");
         var flat = Regex.Replace(aether, @"/\*.*?\*/", "", RegexOptions.Singleline);
@@ -268,8 +266,9 @@ internal static class NativeAbiDriftTests
     {
         var aether = ReadAetherHeader();
         var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
-        Require(minor.Success && int.Parse(minor.Groups[1].Value) == 54, "aether.h must define AETHER_ABI_VERSION_MINOR 54u.");
-        Require(NativeAbiContract.ExpectedMinor == 54 && NativeAbiContract.ExpectedVersionText == "0.54.0", "NativeAbiContract must expect ABI 0.54.0.");
+        // Relaxed from == 54 to >= 54 when ABI 0.55 (aether_display_list_create) moved the minor; DisplayListCreateMirrorsHeader pins 0.55.
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) >= 54, "aether.h must define AETHER_ABI_VERSION_MINOR 54u or newer.");
+        Require(NativeAbiContract.ExpectedMinor >= 54, "NativeAbiContract must expect ABI 0.54 or newer.");
         Require(NativeAbiContract.KnownCapabilities == 0xFFFF, "ABI 0.54 added no capability bit (mask stays 0xFFFF).");
         var gpu = Regex.Replace(File.ReadAllText(Path.Combine(HeaderDirectory(), "aether_gpu_surface.h")), @"/\*.*?\*/", "", RegexOptions.Singleline);
         foreach (var name in new[] { "aether_gpu_surface_create", "aether_gpu_surface_destroy", "aether_gpu_surface_resize", "aether_gpu_surface_render" })
@@ -278,6 +277,21 @@ internal static class NativeAbiDriftTests
         foreach (var (name, value) in new[] { ("SURFACE_VSYNC", 1), ("SURFACE_CPU_ONLY", 2), ("SURFACE_WARP", 4), ("SURFACE_PATH_NONE", 0), ("SURFACE_PATH_GPU", 1), ("SURFACE_PATH_CPU", 2),
                                               ("REFUSAL_NONE", 0), ("REFUSAL_UNSUPPORTED", 1), ("REFUSAL_DEVICE", 2), ("REFUSAL_LIMIT", 3) })
             Require(Regex.IsMatch(gpu, @"#\s*define\s+AETHER_GPU_" + name + @"\s+" + value + @"u\b"), "AETHER_GPU_" + name + " must be " + value + "u.");
+    }
+
+    /// <summary>Render propio T6.16 (ABI 0.55): aether_display_list_create builds a list from host commands (the input of the
+    /// Windows GPU module); no capability bit, no struct change.</summary>
+    internal static void DisplayListCreateMirrorsHeader()
+    {
+        var aether = ReadAetherHeader();
+        var minor = Regex.Match(aether, @"#\s*define\s+AETHER_ABI_VERSION_MINOR\s+(\d+)u");
+        Require(minor.Success && int.Parse(minor.Groups[1].Value) == 55, "aether.h must define AETHER_ABI_VERSION_MINOR 55u.");
+        Require(NativeAbiContract.ExpectedMinor == 55 && NativeAbiContract.ExpectedVersionText == "0.55.0", "NativeAbiContract must expect ABI 0.55.0.");
+        Require(NativeAbiContract.KnownCapabilities == 0xFFFF, "ABI 0.55 added no capability bit (mask stays 0xFFFF).");
+        var flat = Regex.Replace(aether, @"/\*.*?\*/", "", RegexOptions.Singleline);
+        Require(Regex.IsMatch(flat, @"AETHER_API\s+aether_status_t\s+aether_display_list_create\s*\(\s*const\s+aether_paint_command_t\s*\*\s*commands\s*,\s*size_t\s+count\s*,\s*aether_display_list_t\s*\*\s*out_list\s*\)"),
+            "aether_display_list_create(const aether_paint_command_t*, size_t, aether_display_list_t*) is not declared in aether.h.");
+        Require(Regex.IsMatch(flat, @"#\s*define\s+AETHER_DISPLAY_LIST_CREATE_MAX_COMMANDS\s+1048576u"), "AETHER_DISPLAY_LIST_CREATE_MAX_COMMANDS must be 1048576u.");
     }
 
     internal static void EntryPointsAreExportedAndDeclared()

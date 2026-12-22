@@ -34,6 +34,25 @@ renderer.Render(new DisplayList([
 // presenter.CurrentFrame owns a copy of the complete BGRA8 premultiplied frame.
 ```
 
+`WindowsNativeGpuRenderModule` (experimental, ABI 0.54/0.55) paints with the engine's
+own renderer on the GPU through Direct3D 11 instead of Direct2D. A frame with something
+the GPU does not paint yet (today, a box shadow with rounded corners) is painted by the
+own renderer on the CPU and shown the same way; `NativeGpuRenderBackend.LastFrame` says
+which path painted the last frame and why. Text is measured and painted with the own
+text host (TrueType `glyf` fonts, Segoe UI, Arial, Times New Roman and Consolas from the
+Windows fonts folder by default), so measuring and painting use the same fonts.
+Backdrop filters are not painted, text gradients use the mean color of their stops,
+and there is no incremental rendering or scroll composition yet. It needs a native core
+built with the backend: add `-DAETHER_GPU_D3D11=ON` to the CMake configure step below.
+
+```csharp
+using AetherUI.Windows.Graphics;
+using AetherUI.Windows.Hosting;
+
+return WindowsUiApplication.Run(() => new MainView(), options: null,
+    new WindowsNativeGpuRenderModule(new WindowsNativeGpuRenderOptions { VSync = true }));
+```
+
 See [drawing module contracts and conformance](docs/render-modules.md) for lifetime,
 DIP/pixel units, dependencies, presentation failures, and platform-specific limits.
 
@@ -243,12 +262,9 @@ regression suite is not evidence that .NET integration or rendering tests ran.
 
 `AetherUI.Core.Native.Interop` validates `aether_abi_version()` and the capability bits the managed
 pipeline requires (including input-hit-test bit 5 and layout-transition-context bit 6, required mask `0x7F`, known mask `0x7FF`) before any native handle is created — a mismatch fails at startup, not partway
-through a render. The binding expects exactly ABI 0.54.0 (`NativeAbiContract.ExpectedMajor/Minor/Patch`)
-and required mask `0x7F` (the full known mask is `0xFFFF`, see `NativeAbiContract.KnownCapabilities`); the 0.35-0.54 additions (surface, html-ltr, interaction, b0 source
-APIs, @font-face face table / `font_used_family`, capability bits 7/8/10; 0.45 appends enum values only: `JustifyContent.SpaceAround/SpaceEvenly`, `AlignItems/AlignSelf.Baseline`, no capability bit; 0.46 appends `float letter_spacing` to the computed style (1416 -> 1424 bytes) and to the three text payloads (command offsets 128/140/148, command size unchanged), no capability bit: the engine adds `letter_spacing x grapheme clusters` to every measured width, so a host measurer must NOT add it again and only applies it when painting; bit 9 text-measure options is opt-in at runtime: the Windows host registers it only when its measurer implements `ITextMeasurerLineHeight`; 0.51 appends `int32_t font_style` and the 28-byte `aether_text_decoration` to the three text payloads (offsets 132/136, 144/148, 152/156, command size unchanged), no capability bit; the engine leaves them zero today and the managed decoder does not read them yet; 0.52 appends the tags `AETHER_PAINT_BEGIN/END_OPACITY_GROUP` (19/20) with a 20-byte `opacity_group` payload (command size unchanged) and capability bit 15, all opt-in through `aether_display_list_builder_set_opacity_groups`, which this binding does not call: the managed decoder rejects those tags; 0.53 adds `aether_text_host_set_shaping` and `aether_text_host_set_base_direction` to the experimental native text host (`AETHER_TEXT_DIRECTION_LTR/RTL/AUTO` = 0/1/2), no struct change and no capability bit; 0.54 adds the experimental GPU surface in `aether_gpu_surface.h` (`aether_gpu_surface_create/resize/render/destroy`: a general-path list painted in a window through Direct3D 11 on Windows, falling back to the CPU per frame), no struct change in `aether.h` and no capability bit) are additive and not bound by .NET. An older runtime reporting
-through a render. The binding expects exactly ABI 0.52.0 (`NativeAbiContract.ExpectedMajor/Minor/Patch`)
-and required mask `0x7F` (the full known mask is `0xFFFF`, see `NativeAbiContract.KnownCapabilities`); the 0.35-0.52 additions (surface, html-ltr, interaction, b0 source
-APIs, @font-face face table / `font_used_family`, capability bits 7/8/10; 0.45 appends enum values only: `JustifyContent.SpaceAround/SpaceEvenly`, `AlignItems/AlignSelf.Baseline`, no capability bit; 0.46 appends `float letter_spacing` to the computed style (1416 -> 1424 bytes) and to the three text payloads (command offsets 128/140/148, command size unchanged), no capability bit: the engine adds `letter_spacing x grapheme clusters` to every measured width, so a host measurer must NOT add it again and only applies it when painting; bit 9 text-measure options is opt-in at runtime: the Windows host registers it only when its measurer implements `ITextMeasurerLineHeight`; 0.51 appends `int32_t font_style` and the 28-byte `aether_text_decoration` to the three text payloads (offsets 132/136, 144/148, 152/156, command size unchanged), no capability bit; the engine leaves them zero today and the managed decoder does not read them yet; 0.52 appends the tags `AETHER_PAINT_BEGIN/END_OPACITY_GROUP` (19/20) with a 20-byte `opacity_group` payload (command size unchanged) and capability bit 15, all opt-in through `aether_display_list_builder_set_opacity_groups`, which this binding does not call: the managed decoder rejects those tags) are additive and not bound by .NET. An older runtime reporting
+through a render. The binding expects exactly ABI 0.55.0 (`NativeAbiContract.ExpectedMajor/Minor/Patch`)
+and required mask `0x7F` (the full known mask is `0xFFFF`, see `NativeAbiContract.KnownCapabilities`); the 0.35-0.55 additions (surface, html-ltr, interaction, b0 source
+APIs, @font-face face table / `font_used_family`, capability bits 7/8/10; 0.45 appends enum values only: `JustifyContent.SpaceAround/SpaceEvenly`, `AlignItems/AlignSelf.Baseline`, no capability bit; 0.46 appends `float letter_spacing` to the computed style (1416 -> 1424 bytes) and to the three text payloads (command offsets 128/140/148, command size unchanged), no capability bit: the engine adds `letter_spacing x grapheme clusters` to every measured width, so a host measurer must NOT add it again and only applies it when painting; bit 9 text-measure options is opt-in at runtime: the Windows host registers it only when its measurer implements `ITextMeasurerLineHeight`; 0.51 appends `int32_t font_style` and the 28-byte `aether_text_decoration` to the three text payloads (offsets 132/136, 144/148, 152/156, command size unchanged), no capability bit; the engine leaves them zero today and the managed decoder does not read them yet; 0.52 appends the tags `AETHER_PAINT_BEGIN/END_OPACITY_GROUP` (19/20) with a 20-byte `opacity_group` payload (command size unchanged) and capability bit 15, all opt-in through `aether_display_list_builder_set_opacity_groups`, which this binding does not call: the managed decoder rejects those tags; 0.53 adds `aether_text_host_set_shaping` and `aether_text_host_set_base_direction` to the experimental native text host (`AETHER_TEXT_DIRECTION_LTR/RTL/AUTO` = 0/1/2), no struct change and no capability bit; 0.54 adds the experimental GPU surface in `aether_gpu_surface.h` (`aether_gpu_surface_create/resize/render/destroy`: a general-path list painted in a window through Direct3D 11 on Windows, falling back to the CPU per frame), no struct change in `aether.h` and no capability bit; 0.55 adds `aether_display_list_create`, a list deep-copied from host commands, no capability bit; both are bound only by the experimental `WindowsNativeGpuRenderModule` described below) are additive and otherwise not bound by .NET. An older runtime reporting
 `0x1F` fails the version/capability check before the new symbol is called.
 
 Native ABI bump checklist: bump the native header, run `AetherUI.Tests` (the
