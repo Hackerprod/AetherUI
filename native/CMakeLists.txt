@@ -1416,6 +1416,17 @@ if(AETHERUI_BUILD_TESTS)
     add_test(NAME aether.text-decoration COMMAND aether_general_text_decoration_test
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf)
+    # Render propio, T4.8 y T4.5: sombra de texto con desenfoque y texto con
+    # degradado, contra la gaussiana y el degradado exactos.
+    add_executable(aether_general_text_effects_test tests/test_general_text_effects.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_general_text_effects_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_general_text_effects_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_general_text_effects_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_general_text_effects_test PRIVATE Threads::Threads)
+    add_test(NAME aether.text-effects COMMAND aether_general_text_effects_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf)
     # Render propio, T2.5: repintado parcial por filas, contra el cuadro nuevo y el oraculo.
     add_executable(aether_general_partial_damage_test tests/test_general_partial_damage.cpp
         $<TARGET_OBJECTS:aether_background_image_test_core>)
