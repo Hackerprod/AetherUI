@@ -612,6 +612,16 @@ inline std::vector<Scene> scenes(int random_count = 60) {
           p::PushScroll{3, 0, 12.5f}, rshadow({90, 60, 50, 40}, radii(14), -4, 4, 20, 0, ink), p::PopScroll{}, p::PopClip{}},
          false);
   }
+  // T4.2: desenfoque menor que 1 px (la CPU, en forma cerrada), rectas y con radios.
+  {
+    const p::Color ink{0, 0, 0, .6f}, blue{.1f, .2f, .7f, .9f}, white{1, 1, 1, 1};
+    same("sombras con desenfoque menor que un pixel",
+         {bg, p::BoxShadow{{20, 20, 60, 40}, {}, {2, 3, .5f, 0, ink, 0}}, p::Fill{{20, 20, 60, 40}, {}, white},
+          p::BoxShadow{{100.5f, 15.25f, 45.5f, 30.75f}, {}, {-1.5f, 2.25f, .1f, 1.5f, blue, 0}},
+          p::BoxShadow{{30.25f, 75.5f, 70, 24}, radii(10), {1, 2, .75f, 0, ink, 0}}, p::Fill{{30.25f, 75.5f, 70, 24}, radii(10), white},
+          p::BoxShadow{{120, 70, 30, 30}, {12, 4, 0, 9, 6, 12, 0, 3}, {3, 3, .25f, 2, blue, 0}}},
+         false);
+  }
   Random shrnd{2718};
   for (int scene = 0; scene < random_count / 3; ++scene) {
     std::vector<p::Command> cmds{bg};

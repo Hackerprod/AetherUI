@@ -263,7 +263,7 @@ int main() {
     refused("sombra demasiado extensa", {background, p::Fill{{0, 0, 5, 5}, {}, {0, 0, 0, 1}}, sh({40, 40, 9000, 50}, {}, 3, 4, 1, 0)}, R::shadow_extent, 2);
     refused("sombra demasiado desplazada", {background, sh({40, 40, 60, 50}, {}, 9000, 4, 1, 0)}, R::shadow_extent, 1);
     refused("sombra demasiado desenfocada", {background, sh({40, 40, 60, 50}, {}, 3, 70, 1, 0)}, R::shadow_blur, 1);
-    refused("sombra con desenfoque menor que un píxel", {background, sh({40, 40, 60, 50}, {}, 3, .5f, 1, 0)}, R::shadow_blur, 1);
+
     refused("sombra con su caja fuera de rango", {background, sh({65530, 40, 60, 50}, {}, 3, 4, 1, 0)}, R::coordinates, 1);
     refused("sombra cuyo soporte sale de rango", {background, sh({65400, 40, 60, 50}, {}, 3, 40, 1, 0)}, R::coordinates, 1);
     // T6.6: los rechazos de los degradados, en el mismo orden que la CPU.
