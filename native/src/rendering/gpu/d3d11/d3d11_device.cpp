@@ -32,6 +32,8 @@
 #include "../shaders/compiled/gradient_clip_ps.h"
 #include "../shaders/compiled/shadow_ps.h"
 #include "../shaders/compiled/shadow_clip_ps.h"
+#include "../shaders/compiled/image_ps.h"
+#include "../shaders/compiled/image_clip_ps.h"
 #include "../shaders/compiled/shape_vs.h"
 
 #include <d3d11.h>
@@ -299,6 +301,7 @@ class D3D11Device final : public Device {
     if (const auto s = upload(list); s != DeviceStatus::ok) return s;
     if (const auto s = upload_data(list); s != DeviceStatus::ok) return s;
     if (const auto s = upload_atlas(list); s != DeviceStatus::ok) return s;
+    if (const auto s = upload_images(list); s != DeviceStatus::ok) return s;
     if (const auto s = ensure_layers(list.width, list.height, list.max_layer_depth); s != DeviceStatus::ok) return s;
 
     auto* ctx = context_.get();
@@ -334,9 +337,10 @@ class D3D11Device final : public Device {
         // dentro de un recorte con radios (T6.9) usan la variante _clip de cada
         // uno; las demás no pagan el recorte.
         const auto variant = [&](std::uint32_t i) { return shader_variant(list.shapes[i]); };
-        ID3D11PixelShader* const pixel[12] = {shape_ps_.get(),      border_ps_.get(),        border_arc_ps_.get(),  glyph_ps_.get(),
-                                              gradient_ps_.get(),   shadow_ps_.get(),        shape_clip_ps_.get(),  border_clip_ps_.get(),
-                                              border_arc_clip_ps_.get(), glyph_clip_ps_.get(), gradient_clip_ps_.get(), shadow_clip_ps_.get()};
+        ID3D11PixelShader* const pixel[shader_variants] = {
+            shape_ps_.get(),          border_ps_.get(),      border_arc_ps_.get(),     glyph_ps_.get(),         gradient_ps_.get(),
+            shadow_ps_.get(),         shape_clip_ps_.get(),  border_clip_ps_.get(),    border_arc_clip_ps_.get(), glyph_clip_ps_.get(),
+            gradient_clip_ps_.get(),  shadow_clip_ps_.get(), image_ps_.get(),          image_clip_ps_.get()};
         std::uint32_t k = c.first;
         const std::uint32_t end = c.first + c.count;
         while (k < end) {
@@ -433,6 +437,11 @@ class D3D11Device final : public Device {
     if (auto s = check(device_->CreatePixelShader(shaders::shadow_ps, sizeof shaders::shadow_ps, nullptr, shadow_ps_.put())); s != DeviceStatus::ok)
       return s;
     if (auto s = check(device_->CreatePixelShader(shaders::shadow_clip_ps, sizeof shaders::shadow_clip_ps, nullptr, shadow_clip_ps_.put()));
+        s != DeviceStatus::ok)
+      return s;
+    if (auto s = check(device_->CreatePixelShader(shaders::image_ps, sizeof shaders::image_ps, nullptr, image_ps_.put())); s != DeviceStatus::ok)
+      return s;
+    if (auto s = check(device_->CreatePixelShader(shaders::image_clip_ps, sizeof shaders::image_clip_ps, nullptr, image_clip_ps_.put()));
         s != DeviceStatus::ok)
       return s;
     if (auto s = check(device_->CreatePixelShader(shaders::border_arc_clip_ps, sizeof shaders::border_arc_clip_ps, nullptr, border_arc_clip_ps_.put()));
@@ -609,6 +618,40 @@ class D3D11Device final : public Device {
     return DeviceStatus::ok;
   }
 
+  // T6.8: textura del atlas de imágenes, R8G8B8A8_UNORM con los bytes B, G,
+  // R, A de cada imagen tal cual (el shader los lee en ese orden), de
+  // image_page_size² por página e image_max_pages capas. Se crea con la
+  // primera lista que usa imágenes y dura entre cuadros como el ImageAtlas.
+  DeviceStatus upload_images(const DrawList& list) {
+    if (!list.images.follows(images_state_)) return DeviceStatus::invalid;
+    for (const auto& u : list.image_uploads)
+      if (u.page >= image_max_pages || u.width == 0 || u.height == 0 || u.width > image_page_size || u.height > image_page_size ||
+          u.x > image_page_size - u.width || u.y > image_page_size - u.height || u.bytes.size() != std::size_t(u.width) * u.height * 4)
+        return DeviceStatus::invalid;
+    if (!images_ && (list.images.id != 0 || !list.image_uploads.empty())) {
+      D3D11_TEXTURE2D_DESC d{};
+      d.Width = image_page_size;
+      d.Height = image_page_size;
+      d.MipLevels = 1;
+      d.ArraySize = image_max_pages;
+      d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+      d.SampleDesc.Count = 1;
+      d.Usage = D3D11_USAGE_DEFAULT;
+      d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+      if (auto s = check(device_->CreateTexture2D(&d, nullptr, images_.put())); s != DeviceStatus::ok) return s;
+      if (auto s = check(device_->CreateShaderResourceView(images_.get(), nullptr, images_srv_.put())); s != DeviceStatus::ok) {
+        images_.reset();
+        return s;
+      }
+    }
+    if (list.images.id != 0) images_state_ = list.images;
+    for (const auto& u : list.image_uploads) {
+      const D3D11_BOX box{u.x, u.y, 0, u.x + u.width, u.y + u.height, 1};
+      context_->UpdateSubresource(images_.get(), D3D11CalcSubresource(0, u.page, 1), &box, u.bytes.data(), u.width * 4, 0);
+    }
+    return DeviceStatus::ok;
+  }
+
   void bind_shapes() {
     auto* ctx = context_.get();
     ctx->IASetInputLayout(input_layout_.get());
@@ -618,8 +661,8 @@ class D3D11Device final : public Device {
     ctx->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
     ctx->VSSetShader(shape_vs_.get(), nullptr, 0);
     ctx->PSSetShader(shape_ps_.get(), nullptr, 0);
-    ID3D11ShaderResourceView* views[2] = {data_srv_.get(), atlas_srv_.get()};
-    ctx->PSSetShaderResources(1, 2, views);
+    ID3D11ShaderResourceView* views[3] = {data_srv_.get(), atlas_srv_.get(), images_srv_.get()};
+    ctx->PSSetShaderResources(1, 3, views);
   }
 
   Com<ID3D11Device> device_;
@@ -713,9 +756,13 @@ class D3D11Device final : public Device {
   Com<ID3D11PixelShader> shape_ps_, border_ps_, border_arc_ps_, composite_ps_;
   Com<ID3D11PixelShader> shape_clip_ps_, border_clip_ps_, border_arc_clip_ps_;
   Com<ID3D11PixelShader> glyph_ps_, glyph_clip_ps_, gradient_ps_, gradient_clip_ps_, shadow_ps_, shadow_clip_ps_;
+  Com<ID3D11PixelShader> image_ps_, image_clip_ps_;
   Com<ID3D11Texture2D> atlas_;
   Com<ID3D11ShaderResourceView> atlas_srv_;
   AtlasState atlas_state_{};
+  Com<ID3D11Texture2D> images_;
+  Com<ID3D11ShaderResourceView> images_srv_;
+  AtlasState images_state_{};
   Com<ID3D11InputLayout> input_layout_;
   Com<ID3D11Buffer> constants_, instances_;
   Com<ID3D11Texture2D> data_;

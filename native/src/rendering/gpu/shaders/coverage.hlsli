@@ -786,6 +786,57 @@ AE_INLINE AePixel ae_shadow_shade(AeShadow s, float x, float y) {
   return p;
 }
 
+// ---- Imágenes (T6.8) ---------------------------------------------------------
+//
+// La rama draw.image de la CPU (render_kernel.h): la cobertura del tramo es
+// la de un relleno sin radios (con el recorte), y el color, la muestra
+// bilineal en el centro del píxel sobre los texels premultiplicados, con los
+// índices acotados a la imagen (no se funde con el tramo siguiente). Luego
+// sA = byte(a/255 * opacidad * cobertura) y cada canal min(sA, byte(c/255 *
+// opacidad * cobertura)), sin cuantizar antes la cobertura. Quien incluye este
+// archivo define AE_IMAGES y ae_image_texel(página, x, y): los cuatro bytes
+// B, G, R, A del texel, del menos significativo al más.
+#ifdef AE_IMAGES
+struct AeImage {
+  AeShape shape;
+  float sx; float sy; float sw; float sh;  // origen en la imagen, en texels
+  uint ax; uint ay; uint iw; uint ih; uint page;
+  float opacity;
+};
+
+AE_INLINE float ae_channel(uint t, uint c) { return float((t >> (8u * c)) & 255u); }
+AE_INLINE uint ae_byte_of(float v) { return uint(floor(v * 255.0f + 0.5f)); }
+
+AE_INLINE AePixel ae_image_shade(AeImage m, float x, float y) {
+  AePixel p;
+  p.b = 0u; p.g = 0u; p.r = 0u; p.a = 0u;
+  float cov = clamp(ae_shape_coverage(m.shape, x, y), 0.0f, 1.0f);
+  if (!(cov > 0.0f)) return p;
+  AeRect d = m.shape.original;
+  float u = m.sx + (x + 0.5f - d.l) * m.sw / (d.r - d.l);
+  float v = m.sy + (y + 0.5f - d.t) * m.sh / (d.b - d.t);
+  float fx = u - 0.5f, fy = v - 0.5f;
+  float i0 = floor(fx), j0 = floor(fy);
+  float t = fx - i0, s = fy - j0;
+  float wmax = float(m.iw) - 1.0f, hmax = float(m.ih) - 1.0f;
+  uint x0 = uint(clamp(i0, 0.0f, wmax)), x1 = uint(clamp(i0 + 1.0f, 0.0f, wmax));
+  uint y0 = uint(clamp(j0, 0.0f, hmax)), y1 = uint(clamp(j0 + 1.0f, 0.0f, hmax));
+  uint p00 = ae_image_texel(m.page, m.ax + x0, m.ay + y0), p10 = ae_image_texel(m.page, m.ax + x1, m.ay + y0);
+  uint p01 = ae_image_texel(m.page, m.ax + x0, m.ay + y1), p11 = ae_image_texel(m.page, m.ax + x1, m.ay + y1);
+  float w00 = (1.0f - t) * (1.0f - s), w10 = t * (1.0f - s), w01 = (1.0f - t) * s, w11 = t * s;
+  float k = m.opacity * cov / 255.0f;
+  float sa = w00 * ae_channel(p00, 3u) + w10 * ae_channel(p10, 3u) + w01 * ae_channel(p01, 3u) + w11 * ae_channel(p11, 3u);
+  float sb = w00 * ae_channel(p00, 0u) + w10 * ae_channel(p10, 0u) + w01 * ae_channel(p01, 0u) + w11 * ae_channel(p11, 0u);
+  float sg = w00 * ae_channel(p00, 1u) + w10 * ae_channel(p10, 1u) + w01 * ae_channel(p01, 1u) + w11 * ae_channel(p11, 1u);
+  float sr = w00 * ae_channel(p00, 2u) + w10 * ae_channel(p10, 2u) + w01 * ae_channel(p01, 2u) + w11 * ae_channel(p11, 2u);
+  p.a = ae_byte_of(sa * k);
+  p.b = min(p.a, ae_byte_of(sb * k));
+  p.g = min(p.a, ae_byte_of(sg * k));
+  p.r = min(p.a, ae_byte_of(sr * k));
+  return p;
+}
+#endif
+
 // Composición de una capa con opacidad op (byte), canal a canal, como la CPU:
 // lo que la capa suma y el alfa que tapa el destino.
 AE_INLINE AePixel ae_layer(uint b, uint g, uint r, uint a, uint op) {

@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -90,6 +91,22 @@ struct Random {
     return {r, g, b, a};
   }
 };
+
+// T6.8: una imagen de prueba BGRA8 premultiplicada de w x h, con color y
+// alfa que cambian de texel a texel (canales nunca mayores que el alfa).
+inline std::shared_ptr<const p::DecodedImage> test_image(int w, int h, std::uint32_t seed) {
+  auto img = std::make_shared<p::DecodedImage>();
+  img->width = w;
+  img->height = h;
+  img->pixels.resize(std::size_t(w) * std::size_t(h) * 4);
+  Random rnd{seed};
+  for (std::size_t i = 0; i < img->pixels.size(); i += 4) {
+    const unsigned a = rnd.next() % 4 == 0 ? 255u : 40u + rnd.next() % 216u;
+    for (int c = 0; c < 3; ++c) img->pixels[i + std::size_t(c)] = std::uint8_t(rnd.next() % (a + 1));
+    img->pixels[i + 3] = std::uint8_t(a);
+  }
+  return img;
+}
 
 inline std::vector<Scene> scenes(int random_count = 60) {
   const auto bg = background();
@@ -692,6 +709,55 @@ inline std::vector<Scene> scenes(int random_count = 60) {
     }
     for (auto it = closing.rbegin(); it != closing.rend(); ++it) cmds.push_back(*it);
     out.push_back({"recortes con radio aleatorios " + std::to_string(scene), std::move(cmds), false, 1});
+  }
+  // T6.8: imágenes (tramos de DRAW_BACKGROUND_IMAGE ya resueltos), escaladas,
+  // recortadas, con opacidad, en mosaico, dentro de recortes con y sin radio
+  // y en capas. Otra semilla.
+  {
+    const auto pic = test_image(7, 5, 1), photo = test_image(32, 24, 2), dot = test_image(1, 1, 3);
+    const auto img = [](std::shared_ptr<const p::DecodedImage> i, p::Rect d, p::Rect src, float op) { return p::Image{d, src, op, std::move(i)}; };
+    same("imagenes escaladas",
+         {bg, img(pic, {10, 10, 70, 50}, {0, 0, 7, 5}, 1), img(pic, {90.25f, 12.5f, 33.5f, 21.75f}, {1, 1, 5, 3}, 1),
+          img(photo, {20, 70, 16, 12}, {0, 0, 32, 24}, .6f), img(photo, {50, 68.5f, 64, 48}, {4, 2, 20, 14}, 1),
+          img(dot, {125, 70, 20, 20}, {0, 0, 1, 1}, .8f)},
+         false);
+    std::vector<p::Command> tiles{bg};
+    for (int j = 0; j < 4; ++j)
+      for (int i = 0; i < 6; ++i) tiles.push_back(img(pic, {5.5f + 21 * float(i), 4.25f + 15 * float(j), 21, 15}, {0, 0, 7, 5}, 1));
+    same("imagenes en mosaico", std::move(tiles), false);
+    same("imagenes recortadas",
+         {bg, p::PushClip{{20.5f, 15.25f, 80, 50}, {}}, img(photo, {10, 10, 100, 70}, {0, 0, 32, 24}, 1), p::PopClip{},
+          p::PushClip{{100, 20, 50, 60}, radii(14)}, img(pic, {95, 15, 60, 70}, {0, 0, 7, 5}, .9f), p::PopClip{},
+          p::PushClip{{30, 72, 60, 24}, {10, 3, 0, 8, 6, 10, 0, 4}}, img(photo, {25, 70, 70, 30}, {2, 2, 28, 12}, 1), p::PopClip{}},
+         false);
+    same("imagenes en una capa, trasladadas",
+         {bg, p::BeginOpacity{1, 0, .7f}, p::PushTransform{{1, 0, 0, 1, 6.5f, -2.25f}}, img(photo, {20, 20, 64, 48}, {0, 0, 32, 24}, 1),
+          p::PopTransform{}, p::EndOpacity{1}, p::PushScroll{3, 0, 7.5f}, img(pic, {100, 40, 35, 25}, {0, 0, 7, 5}, .5f), p::PopScroll{}},
+         false);
+  }
+  Random irnd{31415};
+  for (int scene = 0; scene < random_count / 3; ++scene) {
+    std::vector<p::Command> cmds{bg};
+    const auto picture = test_image(1 + int(irnd.next() % 40), 1 + int(irnd.next() % 30), 10 + std::uint32_t(scene));
+    const float iw = float(picture->width), ih = float(picture->height);
+    bool clipped = false;
+    const int count = 2 + int(irnd.next() % 5);
+    for (int i = 0; i < count; ++i) {
+      const float x = irnd.range(-20, 140), y = irnd.range(-20, 100), w = irnd.range(2, 90), h = irnd.range(2, 70);
+      const auto kind = irnd.next() % 5;
+      if (kind == 0) { cmds.push_back(p::Fill{{x, y, w, h}, {}, irnd.color()}); continue; }
+      if (kind == 1 && !clipped) {
+        cmds.push_back(p::PushClip{{x, y, w + 30, h + 30}, radii(irnd.range(0, std::min(w + 30, h + 30) / 2))});
+        clipped = true;
+        continue;
+      }
+      const float sx = irnd.range(0, iw - 1), sy = irnd.range(0, ih - 1);
+      const float sw = irnd.range(.5f, iw - sx), sh = irnd.range(.5f, ih - sy);
+      const float op = irnd.next() % 3 == 0 ? irnd.range(.2f, 1) : 1;
+      cmds.push_back(p::Image{{x, y, w, h}, {sx, sy, sw, sh}, op, picture});
+    }
+    if (clipped) cmds.push_back(p::PopClip{});
+    out.push_back({"imagenes aleatorias " + std::to_string(scene), std::move(cmds), false, 1});
   }
   return out;
 }

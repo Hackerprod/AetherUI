@@ -56,7 +56,8 @@ inline constexpr resolved::BackendCapabilities gpu_capabilities = [] {
   c.shadow_max_extent = 8192;
   c.shadow_max_blur = 64;
   c.shadow_min_blur = 0;  // como la CPU (T4.2): desenfoque menor que 1 px en forma cerrada
-  // Pendiente: imágenes (T6.8). Hasta entonces esos cuadros se rechazan.
+  // T6.8: imágenes (tramos de imagen de fondo) en un atlas BGRA8 que dura entre
+  // cuadros; una imagen de más de 2048 px de lado la pinta la CPU.
   return c;
 }();
 

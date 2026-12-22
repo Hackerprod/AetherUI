@@ -68,6 +68,7 @@ struct EmulatingSink final : gen::PreparedSink {
   std::optional<r::resolved::ResolveFailure> resolve_failure;
   std::vector<std::uint8_t> pixels;
   g::GlyphAtlas atlas;
+  g::ImageAtlas image_atlas;
   g::AtlasImage image;
   g::DrawList list;
   EmulatingSink(std::uint32_t w, std::uint32_t h, double s) : width(w), height(h), scale(s) {}
@@ -78,13 +79,14 @@ struct EmulatingSink final : gen::PreparedSink {
   bool paint(const r::preparation::PreparedFrame& frame,
              std::span<const std::shared_ptr<const r::text::GlyphMaskA8>> masks) noexcept override {
     called = true;
-    auto resolved = r::resolved::resolve(frame, width, height, scale);
+    r::resolved::Bindings bindings;
+    auto resolved = r::resolved::resolve(frame, width, height, scale, &bindings);
     if (auto* f = std::get_if<r::resolved::ResolveFailure>(&resolved)) {
       resolve_failure = *f;
       return false;
     }
     atlas.begin_frame();
-    encoded = g::encode(std::get<r::resolved::Frame>(resolved), list, g::GlyphInputs{masks, &atlas});
+    encoded = g::encode(std::get<r::resolved::Frame>(resolved), list, g::GlyphInputs{masks, &atlas, bindings.images, &image_atlas});
     if (encoded.status != g::EncodeStatus::ok) return false;
     pixels = g::emulate(list, image);
     return paints;

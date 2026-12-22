@@ -37,7 +37,7 @@ using GlyphKey = std::tuple<std::uint64_t, std::uint64_t, std::uint32_t, std::in
 
 struct AtlasUpload {
   std::uint32_t page{}, x{}, y{}, width{}, height{};
-  std::vector<std::uint8_t> bytes;  // width * height, sin relleno de fila
+  std::vector<std::uint8_t> bytes;  // width * height texels de su atlas, sin relleno de fila
 };
 
 struct AtlasSlot { std::uint32_t page{}, x{}, y{}; };
@@ -56,14 +56,18 @@ struct AtlasState {
   }
 };
 
-class GlyphAtlas {
+// T6.8: la misma mecánica sirve a las imágenes (ImageAtlas, BGRA8): páginas
+// de PageSize texels de lado, MaxPages como mucho y Bytes por texel.
+template <std::uint32_t PageSize, std::uint32_t MaxPages, std::uint32_t Bytes>
+class BasicAtlas {
 public:
+  static constexpr std::uint32_t page_size = PageSize, max_pages = MaxPages, bytes_per_texel = Bytes;
   // Empieza un cuadro: nada de lo que se use desde aquí se puede desalojar
   // hasta el siguiente begin_frame.
   void begin_frame() noexcept { ++frame_; }
 
   // Sitio de una máscara de width x height. `fill` copia sus bytes cuando
-  // hay que subirla: fill(std::uint8_t* out) con width*height bytes.
+  // hay que subirla: fill(std::uint8_t* out) con width*height*Bytes bytes.
   // nullopt si no cabe sin desalojar algo que usa el cuadro en curso.
   template <class Fill>
   std::optional<AtlasSlot> place(const GlyphKey& key, std::uint32_t width, std::uint32_t height, Fill&& fill,
@@ -73,10 +77,10 @@ public:
       pages_[it->second.slot.page].frame = frame_;
       return it->second.slot;
     }
-    if (width == 0 || height == 0 || width > atlas_page_size || height > atlas_page_size) return std::nullopt;
+    if (width == 0 || height == 0 || width > PageSize || height > PageSize) return std::nullopt;
     std::optional<AtlasSlot> slot;
     for (std::uint32_t p = 0; p < pages_.size() && !slot; ++p) slot = pack(p, width, height);
-    if (!slot && pages_.size() < atlas_max_pages) {
+    if (!slot && pages_.size() < MaxPages) {
       pages_.emplace_back();
       slot = pack(std::uint32_t(pages_.size() - 1), width, height);
     }
@@ -92,11 +96,11 @@ public:
     }
     pages_[slot->page].frame = frame_;
     AtlasUpload u{slot->page, slot->x, slot->y, width, height, {}};
-    u.bytes.resize(std::size_t(width) * height);
+    u.bytes.resize(std::size_t(width) * height * Bytes);
     fill(u.bytes.data());
     uploads.push_back(std::move(u));
     entries_.emplace(key, Entry{*slot, width, height, frame_, frame_});
-    uploaded_bytes_ += std::uint64_t(width) * height;
+    uploaded_bytes_ += std::uint64_t(width) * height * Bytes;
     return slot;
   }
 
@@ -104,7 +108,7 @@ public:
   std::size_t glyphs() const noexcept { return entries_.size(); }
   std::uint64_t evictions() const noexcept { return evictions_; }
   std::uint64_t uploaded_bytes() const noexcept { return uploaded_bytes_; }  // desde que existe
-  void clear() noexcept { *this = GlyphAtlas{}; }
+  void clear() noexcept { *this = BasicAtlas{}; }
   // El cuadro en curso se codificó entero: su estado para la lista.
   AtlasState commit() noexcept { return {id_, ++sequence_}; }
   // El cuadro en curso no llega al dispositivo (el codificador falló y su
@@ -127,12 +131,12 @@ private:
     Page& page = pages_[p];
     Shelf* best = nullptr;
     for (auto& s : page.shelves)
-      if (s.height >= h && atlas_page_size - s.x >= w && (!best || s.height < best->height)) best = &s;
+      if (s.height >= h && PageSize - s.x >= w && (!best || s.height < best->height)) best = &s;
     // Un estante mucho más alto que el glifo desperdicia la página: se abre otro
     // si hay sitio y el glifo ocupa menos de la mitad.
-    if (best && best->height > 2 * h && atlas_page_size - page.top >= h) best = nullptr;
+    if (best && best->height > 2 * h && PageSize - page.top >= h) best = nullptr;
     if (!best) {
-      if (atlas_page_size - page.top < h) return std::nullopt;
+      if (PageSize - page.top < h) return std::nullopt;
       page.shelves.push_back({page.top, h, 0});
       page.top += h;
       best = &page.shelves.back();
@@ -159,6 +163,13 @@ private:
   std::uint64_t frame_{0}, evictions_{0}, uploaded_bytes_{0};
   std::uint64_t id_{next_id()}, sequence_{0};
 };
+
+using GlyphAtlas = BasicAtlas<atlas_page_size, atlas_max_pages, 1>;
+// T6.8: imágenes BGRA8 premultiplicadas, como las decodifica el motor. Una
+// imagen más grande que una página la pinta la CPU.
+inline constexpr std::uint32_t image_page_size = 2048;
+inline constexpr std::uint32_t image_max_pages = 4;  // 64 MB de BGRA8 como mucho
+using ImageAtlas = BasicAtlas<image_page_size, image_max_pages, 4>;
 
 }  // namespace aether::rendering::gpu
 #endif

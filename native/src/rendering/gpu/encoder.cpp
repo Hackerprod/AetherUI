@@ -148,6 +148,7 @@ class Encoder {
         case rs::OperationKind::borders: failed = borders(o); break;
         case rs::OperationKind::glyphs: failed = glyphs(o); break;
         case rs::OperationKind::box_shadow: failed = box_shadow(o); break;
+        case rs::OperationKind::image: failed = image(o); break;
         default: failed = refuse(Refusal::command); break;
       }
       if (failed.status != EncodeStatus::ok) {
@@ -157,6 +158,7 @@ class Encoder {
     }
     if (early.status != EncodeStatus::ok) return finish(early);
     if (atlas_) out_.atlas = atlas_->commit();
+    if (image_atlas_) out_.images = image_atlas_->commit();
     return {};
   }
 
@@ -177,6 +179,7 @@ class Encoder {
   EncodeResult fail_now(EncodeStatus s, Refusal why, std::uint32_t op, std::uint32_t source) {
     // Las máscaras subidas en este cuadro no llegan al dispositivo.
     if (atlas_ && !out_.atlas_uploads.empty()) atlas_->forget_frame();
+    if (image_atlas_ && !out_.image_uploads.empty()) image_atlas_->forget_frame();
     out_.clear();
     return {s, why, op, source};
   }
@@ -434,6 +437,70 @@ class Encoder {
       out_.data.insert(out_.data.end(), {float(t.l), float(t.t), float(t.r), float(t.b), float(slot->page), float(slot->x), float(slot->y), 0.0f});
     }
     return emit_shadow(o, color, rect, source, excluded, sigma, record);
+  }
+
+  // T6.8: un tramo de imagen, como la rama de imágenes de la CPU
+  // (render_kernel.h): se recorta a la cadena de recortes y se muestrea desde
+  // el tramo entero. Los píxeles viven en el atlas de imágenes, que solo sube
+  // lo nuevo; una imagen más grande que una página va por la CPU.
+  Failure image(const rs::Operation& o) {
+    const auto& v = f_.image_draws[o.payload];
+    if (!glyphs_ || v.image >= glyphs_->images.size() || !glyphs_->images[v.image]) return refuse(Refusal::resource);
+    const auto& decoded = *glyphs_->images[v.image];
+    const auto& resource = f_.images[v.image];
+    if (decoded.width <= 0 || decoded.height <= 0 || std::uint32_t(decoded.width) != resource.width ||
+        std::uint32_t(decoded.height) != resource.height || decoded.pixels.size() != std::size_t(decoded.width) * std::size_t(decoded.height) * 4)
+      return refuse(Refusal::resource);
+    double dx, dy;
+    Box clip;
+    bool displaced;
+    if (!place(o, dx, dy, clip, displaced)) return refuse(Refusal::transform);
+    (void)displaced;
+    const Box original = translated(v.destination, dx, dy);
+    // El muestreo se mide contra el tramo entero: en el rango del float.
+    if (!bounded(original)) return refuse(Refusal::coordinates);
+    const Box r = intersect(clip, original);
+    if (empty(r)) return {};
+    const auto w = std::uint32_t(decoded.width), h = std::uint32_t(decoded.height);
+    if (w > image_page_size || h > image_page_size) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    if (!image_atlas_) {
+      image_atlas_ = glyphs_->image_atlas ? glyphs_->image_atlas : &local_image_atlas_;
+      image_atlas_->begin_frame();
+    }
+    const GlyphKey key{resource.id.high, resource.id.low, 0, 0, w, h, 0, 0};
+    const auto slot = image_atlas_->place(key, w, h,
+                                          [&decoded](std::uint8_t* to) { std::memcpy(to, decoded.pixels.data(), decoded.pixels.size()); },
+                                          out_.image_uploads);
+    if (!slot) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    if (out_.shapes.size() >= max_shapes) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    ShapeInstance s{};
+    const double x0 = std::floor(r.l), y0 = std::floor(r.t), x1 = std::ceil(r.r), y1 = std::ceil(r.b);
+    s.box[0] = std::int32_t(x0);
+    s.box[1] = std::int32_t(y0);
+    s.box[2] = std::int32_t(x1);
+    s.box[3] = std::int32_t(y1);
+    const auto local = [&](Box b, float* to) {
+      to[0] = float(b.l - x0);
+      to[1] = float(b.t - y0);
+      to[2] = float(b.r - x0);
+      to[3] = float(b.b - y0);
+    };
+    local(r, s.rect);
+    local(original, s.original);
+    s.inner_original[0] = float(v.source.x);
+    s.inner_original[1] = float(v.source.y);
+    s.inner_original[2] = float(v.source.width);
+    s.inner_original[3] = float(v.source.height);
+    s.inner[0] = float(slot->x);
+    s.inner[1] = float(slot->y);
+    s.inner[2] = float(w);
+    s.inner[3] = float(h);
+    s.inner_radii_x[0] = float(o.opacity);
+    s.flags[0] = slot->page;
+    s.flags[2] = std::uint32_t(ShapeKind::image);
+    if (const Failure f = clip_chain(o, s); f.status != EncodeStatus::ok) return f;
+    push(o, s);
+    return {};
   }
 
   bool curved_clip(const rs::Operation& o) const {
@@ -973,6 +1040,8 @@ class Encoder {
   const GlyphInputs* glyphs_{};
   GlyphAtlas local_atlas_;
   GlyphAtlas* atlas_{};
+  ImageAtlas local_image_atlas_;
+  ImageAtlas* image_atlas_{};
   std::map<GlyphKey, const text::GlyphMaskA8*> masks_;
   std::size_t glyph_uses_{};
 };

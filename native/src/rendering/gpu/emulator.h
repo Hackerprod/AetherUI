@@ -21,6 +21,9 @@ namespace aether::rendering::gpu {
 struct AtlasImage {
   std::vector<std::uint8_t> texels = std::vector<std::uint8_t>(std::size_t(atlas_page_size) * atlas_page_size * atlas_max_pages);
   AtlasState last{};
+  // T6.8: páginas del atlas de imágenes (BGRA8), reservadas al primer uso.
+  std::vector<std::uint8_t> image_texels;
+  AtlasState last_images{};
   // Sube las máscaras nuevas de la lista; false si la lista supone un
   // estado del atlas que esta copia no tiene (ver AtlasState).
   bool apply(const DrawList& list);

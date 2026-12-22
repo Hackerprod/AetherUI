@@ -76,14 +76,25 @@ inline constexpr std::size_t clip_curve_texels = 4;
 //  Registro: los offsets de las paradas, rellenos hasta múltiplo de 4, y
 //  después el color de cada parada premultiplicado (b*a, g*a, r*a, a) en
 //  float, como lo interpola la CPU.
-enum class ShapeKind : std::uint32_t { shape = 0, border = 1, glyph = 2, gradient = 3, shadow = 4 };
+// T6.8: una imagen (image) es un tramo de una imagen del atlas de imágenes
+//  (BGRA8 premultiplicado), muestreado como la CPU (bilineal en el centro del
+//  píxel, sin fundir con el tramo siguiente): rect: píxeles del tramo dentro
+//  del recorte rectangular; original: el tramo entero (destino); inner_original:
+//  su origen en la imagen (x, y, ancho, alto, en texels de la imagen);
+//  inner[0], inner[1]: texel del atlas de la esquina de la imagen;
+//  inner[2], inner[3]: ancho y alto de la imagen; inner_radii_x[0]: opacidad
+//  (0..1); flags[0]: página del atlas. El resto como un relleno sin radios.
+enum class ShapeKind : std::uint32_t { shape = 0, border = 1, glyph = 2, gradient = 3, shadow = 4, image = 5 };
 
 
 // Pixel shader de una figura: 0 relleno o trazo, 1 borde, 2 borde con arco
 // (discontinuo o punteado con radios), 3 glifo, 4 degradado, 5 sombra; más 6
-// si va dentro de un recorte con radio. El dispositivo agrupa por este índice.
+// si va dentro de un recorte con radio; 12 imagen y 13 imagen dentro de un
+// recorte con radio. El dispositivo agrupa por este índice.
+inline constexpr int shader_variants = 14;
 inline int shader_variant(const ShapeInstance& s) noexcept {
   const auto& f = s.flags;
+  if (f[2] == std::uint32_t(ShapeKind::image)) return 12 + (s.clip[0] != no_clip ? 1 : 0);  // T6.8
   const int kind = f[2] == std::uint32_t(ShapeKind::shadow)     ? 5
                    : f[2] == std::uint32_t(ShapeKind::gradient) ? 4
                    : f[2] == std::uint32_t(ShapeKind::glyph)    ? 3
@@ -128,6 +139,9 @@ struct DrawList {
   // quien llama vacía el atlas (GlyphAtlas::clear).
   std::vector<AtlasUpload> atlas_uploads;
   AtlasState atlas{};  // ver AtlasState: estado del atlas que supone la lista
+  // T6.8: lo mismo para el atlas de imágenes (BGRA8, 4 bytes por texel).
+  std::vector<AtlasUpload> image_uploads;
+  AtlasState images{};
   void clear() noexcept {
     width = height = 0;
     shapes.clear();
@@ -135,6 +149,8 @@ struct DrawList {
     data.clear();
     atlas_uploads.clear();
     atlas = {};
+    image_uploads.clear();
+    images = {};
     max_layer_depth = 0;
   }
   std::size_t data_texels() const noexcept { return data.size() / 4; }

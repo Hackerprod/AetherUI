@@ -100,6 +100,10 @@ std::vector<p::Command> scene(float t, float w, float h) {
     c.push_back(p::PopClip{});
     c.push_back(p::Stroke{{x + .5f, y + .5f, 167, 117}, radii(10), 1, {1, 1, 1, .12f}});
     c.push_back(p::Fill{{x + 12, y + 84, 100 + 40 * hue, 10}, radii(5), {.8f, .8f, .85f, .6f}});
+    // T6.8: una miniatura por tarjeta, la misma imagen escalada (un solo
+    // envío al atlas de imágenes para las 60).
+    static const auto thumb = gpu_scenes::test_image(32, 24, 7);
+    c.push_back(p::Image{{x + 124, y + 80, 36, 27}, {0, 0, 32, 24}, 1, thumb});
   }
   c.push_back(p::PopScroll{});
   c.push_back(p::PopClip{});
@@ -194,7 +198,7 @@ int main(int argc, char** argv) {
   device->set_gpu_timing(detail ? g::GpuTimingMode::per_batch : g::GpuTimingMode::frame);
   // --perfil: fases de 150 cuadros, cada una sin un tipo de shader presente.
   constexpr long phase_frames = 150, phase_settle = 20;
-  std::size_t variant_count[12]{};
+  std::size_t variant_count[g::shader_variants]{};
   std::vector<int> phases;  // tipos que se quitan, en orden
   std::size_t phase = 0;
   long phase_start = 0;
@@ -204,6 +208,7 @@ int main(int argc, char** argv) {
   std::uint64_t last_gpu_frame = 0;
   bool any_gpu = false;
   g::DrawList list;
+  g::ImageAtlas image_atlas;
   long frame = 0;
   auto last = clock::now();
   bool phases_built = false;
@@ -211,7 +216,7 @@ int main(int argc, char** argv) {
     if (profile && frame >= frames_limit) {
       if (!phases_built) {
         phases_built = true;
-        for (int v = 0; v < 12; ++v)
+        for (int v = 0; v < g::shader_variants; ++v)
           if (variant_count[v]) phases.push_back(v);
         if (phases.empty()) break;
         phase_start = frame;
@@ -248,13 +253,14 @@ int main(int argc, char** argv) {
       std::printf("la preparacion rechaza la escena\n");
       break;
     }
-    auto resolved = resolved::resolve(std::get<p::PreparedFrame>(prepared), client_w, client_h, 1.0);
+    resolved::Bindings bindings;
+    auto resolved = resolved::resolve(std::get<p::PreparedFrame>(prepared), client_w, client_h, 1.0, &bindings);
     const auto t1 = clock::now();
     if (!std::holds_alternative<resolved::Frame>(resolved)) {
       std::printf("el resolvedor rechaza la escena\n");
       break;
     }
-    const auto e = g::encode(std::get<resolved::Frame>(resolved), list);
+    const auto e = g::encode(std::get<resolved::Frame>(resolved), list, g::GlyphInputs{{}, nullptr, bindings.images, &image_atlas});
     const auto t2 = clock::now();
     if (e.status != g::EncodeStatus::ok) {
       std::printf("la gpu rechaza la escena: %s en el comando %zu\n", resolved::refusal_name(e.refused), std::size_t(e.source));

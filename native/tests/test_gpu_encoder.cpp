@@ -66,9 +66,10 @@ Cpu cpu(const p::PreparedFrame& frame, const resolved::BackendCapabilities* caps
 struct Gpu { g::EncodeResult result; g::DrawList list; std::vector<std::uint8_t> pixels; };
 Gpu run_gpu(const p::PreparedFrame& frame, double dpi = 1) {
   Gpu out;
-  auto resolved = resolved::resolve(frame, W, H, dpi);
+  resolved::Bindings bindings;
+  auto resolved = resolved::resolve(frame, W, H, dpi, &bindings);
   if (!std::holds_alternative<resolved::Frame>(resolved)) { std::fprintf(stderr, "FAIL: resolve\n"); std::exit(1); }
-  out.result = g::encode(std::get<resolved::Frame>(resolved), out.list);
+  out.result = g::encode(std::get<resolved::Frame>(resolved), out.list, g::GlyphInputs{{}, nullptr, bindings.images});
   if (out.result.status == g::EncodeStatus::ok) out.pixels = g::emulate(out.list);
   return out;
 }

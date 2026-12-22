@@ -17,6 +17,13 @@ inline uint ae_atlas(uint page, uint x, uint y) {
   return atlas_texels[(std::size_t(page) * atlas_page_size + y) * atlas_page_size + x];
 }
 #define AE_ATLAS 1
+// Como ae_image_texel de shape.hlsl, sobre AtlasImage::image_texels.
+inline thread_local const std::uint8_t* image_texels = nullptr;
+inline uint ae_image_texel(uint page, uint x, uint y) {
+  const std::uint8_t* t = image_texels + ((std::size_t(page) * image_page_size + y) * image_page_size + x) * 4;
+  return uint(t[0]) | (uint(t[1]) << 8) | (uint(t[2]) << 16) | (uint(t[3]) << 24);
+}
+#define AE_IMAGES 1
 // Discontinuo con radios según el grupo (en la GPU, un pixel shader para cada caso).
 #define AE_ARC_MODE 2
 #define AE_CLIP_MODE 1
@@ -144,15 +151,49 @@ hlsl_code::AeShadow load_shadow(const ShapeInstance& s) {
   return h;
 }
 
+// Como ps_image de shape.hlsl.
+hlsl_code::AeImage load_image(const ShapeInstance& s) {
+  using namespace hlsl_code;
+  AeImage m;
+  m.shape = AeShape{};
+  m.shape.rect = ae_rect(s.rect[0], s.rect[1], s.rect[2], s.rect[3]);
+  m.shape.original = ae_rect(s.original[0], s.original[1], s.original[2], s.original[3]);
+  m.shape.outer = AeCorners{};
+  m.shape.outer_rounded = 0u;
+  m.shape.inner = ae_rect(0.0f, 0.0f, 0.0f, 0.0f);
+  m.shape.inner_original = ae_rect(0.0f, 0.0f, 0.0f, 0.0f);
+  m.shape.hole = AeCorners{};
+  m.shape.inner_rounded = 0u;
+  m.shape.clip = load_clip(s);
+  m.sx = s.inner_original[0];
+  m.sy = s.inner_original[1];
+  m.sw = s.inner_original[2];
+  m.sh = s.inner_original[3];
+  m.ax = uint(s.inner[0]);
+  m.ay = uint(s.inner[1]);
+  m.iw = uint(s.inner[2]);
+  m.ih = uint(s.inner[3]);
+  m.page = s.flags[0];
+  m.opacity = s.inner_radii_x[0];
+  return m;
+}
+
 }  // namespace
 
 bool AtlasImage::apply(const DrawList& list) {
-  if (!list.atlas.follows(last)) return false;
+  if (!list.atlas.follows(last) || !list.images.follows(last_images)) return false;
   if (list.atlas.id != 0) last = list.atlas;
+  if (list.images.id != 0) last_images = list.images;
   for (const auto& u : list.atlas_uploads)
     for (std::uint32_t row = 0; row < u.height; ++row)
       std::copy_n(u.bytes.data() + std::size_t(row) * u.width, u.width,
                   texels.data() + (std::size_t(u.page) * atlas_page_size + u.y + row) * atlas_page_size + u.x);
+  if (!list.image_uploads.empty() && image_texels.empty())
+    image_texels.resize(std::size_t(image_page_size) * image_page_size * image_max_pages * 4);
+  for (const auto& u : list.image_uploads)
+    for (std::uint32_t row = 0; row < u.height; ++row)
+      std::copy_n(u.bytes.data() + std::size_t(row) * u.width * 4, std::size_t(u.width) * 4,
+                  image_texels.data() + ((std::size_t(u.page) * image_page_size + u.y + row) * image_page_size + u.x) * 4);
   return true;
 }
 
@@ -165,6 +206,7 @@ std::vector<std::uint8_t> emulate(const DrawList& list, AtlasImage& atlas) {
   using namespace hlsl_code;
   if (!atlas.apply(list)) return {};
   atlas_texels = atlas.texels.data();
+  image_texels = atlas.image_texels.data();
   data_floats = list.data.data();
   const std::size_t w = list.width, h = list.height, size = w * h * 4;
   std::vector<std::vector<std::uint8_t>> stack;
@@ -194,7 +236,9 @@ std::vector<std::uint8_t> emulate(const DrawList& list, AtlasImage& atlas) {
       const bool glyph = s.flags[2] == std::uint32_t(ShapeKind::glyph);
       const bool gradient = s.flags[2] == std::uint32_t(ShapeKind::gradient);
       const bool shadow = s.flags[2] == std::uint32_t(ShapeKind::shadow);
-      const AeShape shape = border || glyph || gradient || shadow ? AeShape{} : load(s);
+      const bool image = s.flags[2] == std::uint32_t(ShapeKind::image);
+      const AeShape shape = border || glyph || gradient || shadow || image ? AeShape{} : load(s);
+      const AeImage picture = image ? load_image(s) : AeImage{};
       const AeShadow blur = shadow ? load_shadow(s) : AeShadow{};
       const AeGradient fill = gradient ? load_gradient(s) : AeGradient{};
       const AeGlyph mask = glyph ? load_glyph(s) : AeGlyph{};
@@ -209,6 +253,7 @@ std::vector<std::uint8_t> emulate(const DrawList& list, AtlasImage& atlas) {
                             : glyph    ? ae_glyph_shade(mask, lx, ly)
                             : gradient ? ae_gradient_shade(fill, lx, ly)
                             : shadow   ? ae_shadow_shade(blur, lx, ly)
+                            : image    ? ae_image_shade(picture, lx, ly)
                                        : ae_shade(shape, lx, ly);
           auto* d = dst.data() + (std::size_t(y) * w + std::size_t(x)) * 4;
           d[0] = std::uint8_t(ae_over(p.b, d[0], p.a));

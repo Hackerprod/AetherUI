@@ -41,6 +41,7 @@ struct aether_gpu_surface_s {
     std::unique_ptr<g::Device> device;
     std::unique_ptr<g::SwapchainTarget> chain;
     g::GlyphAtlas atlas;
+    g::ImageAtlas images;
     g::DrawList list;
     std::uint32_t chain_width{}, chain_height{};
     // El último cuadro presentado lo pintó la GPU en esta cadena: uno igual
@@ -121,14 +122,15 @@ struct GpuSink final : gen::PreparedSink {
                 return false;
             }
             const auto w = uint32_t(viewport.width), h = uint32_t(viewport.height);
-            auto resolved = r::resolved::resolve(frame, w, h, double(viewport.dpi));
+            r::resolved::Bindings bindings;
+            auto resolved = r::resolved::resolve(frame, w, h, double(viewport.dpi), &bindings);
             if (auto* failure = std::get_if<r::resolved::ResolveFailure>(&resolved)) {
                 refusal = AETHER_GPU_REFUSAL_UNSUPPORTED;
                 refused_index = int32_t(failure->source);
                 return false;
             }
             s.atlas.begin_frame();
-            const auto e = g::encode(std::get<r::resolved::Frame>(resolved), s.list, g::GlyphInputs{masks, &s.atlas});
+            const auto e = g::encode(std::get<r::resolved::Frame>(resolved), s.list, g::GlyphInputs{masks, &s.atlas, bindings.images, &s.images});
             if (e.status != g::EncodeStatus::ok) {
                 refusal = e.status == g::EncodeStatus::limit_exceeded ? AETHER_GPU_REFUSAL_LIMIT : AETHER_GPU_REFUSAL_UNSUPPORTED;
                 refused_index = int32_t(e.source);
@@ -144,6 +146,7 @@ struct GpuSink final : gen::PreparedSink {
                 s.chain.reset();
                 s.device.reset();
                 s.atlas = g::GlyphAtlas{};
+                s.images = g::ImageAtlas{};
                 s.showing_gpu_frame = false;
                 return false;
             }
@@ -165,6 +168,7 @@ bool ensure_device(aether_gpu_surface_s& s, uint32_t w, uint32_t h) {
         s.device = g::d3d11::create_device(options, st);
         if (!s.device) return false;
         s.atlas = g::GlyphAtlas{};
+        s.images = g::ImageAtlas{};
     }
     if (!s.chain) {
         g::DeviceStatus st{};
