@@ -1568,7 +1568,9 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
   if(auto error=capture(list,work))return {error}; // capture ya anoto el comando y su motivo
   if(!(device_scale>=0.25f&&device_scale<=16))return {p::Error{ErrorCode::NUMERIC_RANGE}};
   // El oraculo nunca usa la cache: sigue siendo el camino completo.
-  PreparedListCache* cache=(flags&reference_flag)||sink?nullptr:prepared_cache(store);
+  // T6.16: con receptor (la GPU) la cache tambien sirve: un cuadro igual al
+  // anterior no se vuelve a preparar, lo pinta el receptor desde la cache.
+  PreparedListCache* cache=(flags&reference_flag)?nullptr:prepared_cache(store);
   bool keyed=false;
   if(cache) {
    try {write_key(cache->next,work,report,host,flags,device_scale);keyed=cache->next.size()<=PreparedListCache::key_budget;}
@@ -1576,6 +1578,7 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
    if(keyed&&cache->valid&&cache->next==cache->key) {
     Report captured=std::move(report);
     report=cache->report;report.reused_preparation=true;
+    if(sink&&sink->paint(*cache->prepared,cache->masks)){++cache->hits;report.raster_work=cache->extra_work;return {std::nullopt,software::Result{}};}
     const auto result=software::render_general(store,*cache->prepared,cache->masks,nullptr,false,cache->identity);
     report.raster_work=result.pixel_budget+cache->extra_work; // capas de los ambitos afines, como al guardarlo
     if(result.status==software::Status::ok){++cache->hits;return {std::nullopt,result};}
@@ -1621,7 +1624,25 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
    }
    const bool first_try=report.retries==0;
    // T6.16: el receptor (la GPU) pinta el cuadro si puede; si no, la CPU.
-   if(sink&&sink->paint(std::get<p::PreparedFrame>(prepared),masks))return {std::nullopt,software::Result{}};
+   if(sink&&sink->paint(std::get<p::PreparedFrame>(prepared),masks)) {
+    // Se guarda sin identidad: la CPU no pinto este cuadro, asi que su plan no
+    // puede servir de base al repintado parcial de un cuadro siguiente.
+    report.raster_work=work.extra_work;
+    if(cache) {
+     cache->drop();
+     if(keyed&&report.retries==0) {
+      try {
+       cache->report=report;
+       cache->prepared.emplace(std::move(std::get<p::PreparedFrame>(prepared)));
+       cache->masks=std::move(masks);
+       cache->sources=std::move(sources);
+       cache->key.swap(cache->next);
+       cache->valid=true;++cache->stores;cache->identity=0;cache->extra_work=work.extra_work;
+      } catch(...) {cache->drop();}
+     }
+    }
+    return {std::nullopt,software::Result{}};
+   }
    const auto result=software::render_general(store,std::get<p::PreparedFrame>(prepared),masks,nullptr,(flags&reference_flag)!=0,
     first_try?fresh_identity:0,first_try?previous_identity:0);
    report.raster_work=result.pixel_budget+work.extra_work;

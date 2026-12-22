@@ -66,10 +66,13 @@ internal sealed class NativeWindow : IDisposable
     private Win32UiDispatcherWindow? _dispatcherWindow;
     private CursorKind _cursor = CursorKind.Default;
 
-    public NativeWindow(UiHostOptions options)
+    public NativeWindow(UiHostOptions options, IRenderModule<WindowsRenderTarget>? renderModule = null)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
+        _renderModule = renderModule;
     }
+
+    private readonly IRenderModule<WindowsRenderTarget>? _renderModule;
 
     /// <summary>
     /// Creates (once) the dispatcher of this window's UI thread and the message-only window that wakes it. Idempotent. Called by
@@ -187,9 +190,10 @@ internal sealed class NativeWindow : IDisposable
                 DisarmRenderTimer();
                 _renderPending = false;
             }
-            renderer = new WindowsDirect2DRenderModule(enableFramePacing: _framePacingEnabled,
+            // Un módulo elegido por la aplicación (por ejemplo WindowsNativeGpuRenderModule) sustituye a Direct2D.
+            renderer = (_renderModule ?? new WindowsDirect2DRenderModule(enableFramePacing: _framePacingEnabled,
                 forceWarp: string.Equals(pacingDriver, "warp", StringComparison.Ordinal),
-                forceHardware: string.Equals(pacingDriver, "hardware", StringComparison.Ordinal)).Create(
+                forceHardware: string.Equals(pacingDriver, "hardware", StringComparison.Ordinal))).Create(
                 new WindowsRenderTarget(_windowHandle),
                 new RenderViewport(Math.Max(1, client.Width), Math.Max(1, client.Height), _dpiScale));
             _framePacingBackend = renderer as IFramePresentGate;

@@ -44,8 +44,9 @@ struct Outcome {
 };
 // T6.16: un backend que puede pintar el cuadro ya preparado antes que el
 // rasterizador de la CPU (la superficie con GPU). paint devuelve true si lo
-// pintó; con false sigue la CPU sobre el FrameStore, como sin él. Con un
-// receptor no se usa la caché de cuadros preparados.
+// pintó; con false sigue la CPU sobre el FrameStore, como sin él. La caché de
+// cuadros preparados también le sirve: un cuadro igual al anterior se le pasa
+// sin volver a prepararlo.
 struct PreparedSink {
  virtual bool paint(const preparation::PreparedFrame& frame,std::span<const std::shared_ptr<const text::GlyphMaskA8>> masks) noexcept = 0;
 protected:

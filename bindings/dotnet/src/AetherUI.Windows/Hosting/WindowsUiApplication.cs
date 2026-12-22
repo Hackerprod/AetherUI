@@ -1,4 +1,6 @@
+using AetherUI.Rendering;
 using AetherUI.Runtime;
+using AetherUI.Windows.Graphics;
 
 namespace AetherUI.Windows.Hosting;
 
@@ -9,7 +11,14 @@ public static class WindowsUiApplication
         where TComponent : UiComponent, new() =>
         Run(static () => new TComponent(), options);
 
-    public static int Run(Func<UiComponent> componentFactory, UiHostOptions? options = null)
+    public static int Run(Func<UiComponent> componentFactory, UiHostOptions? options = null) =>
+        Run(componentFactory, options, renderModule: null);
+
+    /// <summary>
+    /// Como <see cref="Run(Func{UiComponent}, UiHostOptions?)"/>, con el módulo de pintado elegido, por ejemplo
+    /// <see cref="WindowsNativeGpuRenderModule"/>. Null: <see cref="WindowsDirect2DRenderModule"/>.
+    /// </summary>
+    public static int Run(Func<UiComponent> componentFactory, UiHostOptions? options, IRenderModule<WindowsRenderTarget>? renderModule)
     {
         ArgumentNullException.ThrowIfNull(componentFactory);
         if (!OperatingSystem.IsWindows())
@@ -17,7 +26,7 @@ public static class WindowsUiApplication
             throw new PlatformNotSupportedException("AetherUI.Windows requiere Windows 10 o posterior.");
         }
 
-        using var window = new NativeWindow(options ?? new UiHostOptions());
+        using var window = new NativeWindow(options ?? new UiHostOptions(), renderModule);
         // The dispatcher (and its wake window) must exist BEFORE the factory runs so `await` started in the component constructor
         // already captures the UI context.
         using var contextScope = DispatcherContextScope.Install(window.EnsureDispatcher());

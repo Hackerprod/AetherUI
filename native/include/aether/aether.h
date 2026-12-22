@@ -27,7 +27,7 @@ extern "C" {
  * ABI 1.0, a major-version change denotes an incompatible ABI.
  */
 #define AETHER_ABI_VERSION_MAJOR 0u
-#define AETHER_ABI_VERSION_MINOR 54u
+#define AETHER_ABI_VERSION_MINOR 55u
 #define AETHER_ABI_VERSION_PATCH 0u
 
 #define AETHER_ABI_VERSION_MAKE(major, minor, patch) \
@@ -1197,6 +1197,17 @@ AETHER_API aether_status_t aether_display_list_build_node_with_styles(
     aether_display_list_t* out_list);
 
 AETHER_API void aether_display_list_destroy(aether_display_list_t list);
+/* ABI 0.55: a list made by the host from its own commands (same layout and tags
+   as aether_display_list_get_command returns), for a renderer that takes a list,
+   such as aether_gpu_surface_render. Everything is deep-copied (texts, gradient
+   stops, image sources, backdrop filters); the caller keeps ownership of its
+   commands. Text commands need a text, background images a source; gradients
+   take 0-4096 stops and backdrop filter lists 0-64 items. At most
+   AETHER_DISPLAY_LIST_CREATE_MAX_COMMANDS commands. Destroy with
+   aether_display_list_destroy. */
+#define AETHER_DISPLAY_LIST_CREATE_MAX_COMMANDS 1048576u
+AETHER_API aether_status_t aether_display_list_create(const aether_paint_command_t* commands, size_t count,
+    aether_display_list_t* out_list);
 AETHER_API int32_t aether_display_list_get_count(aether_display_list_t list);
 AETHER_API aether_status_t aether_display_list_get_command(aether_display_list_t list, int32_t index, aether_paint_command_t* out_cmd);
 
