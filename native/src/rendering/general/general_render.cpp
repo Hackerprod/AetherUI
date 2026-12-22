@@ -317,7 +317,28 @@ std::optional<p::Error> capture(aether_display_list_t list,Work& w) {
    made=p::Image{dst,src,d.opacity,std::move(image)};
    break;
   }
-  case AETHER_PAINT_APPLY_BACKDROP_FILTER:
+  case AETHER_PAINT_APPLY_BACKDROP_FILTER: {
+   // T4.9: el motor ya resolvio las longitudes a px. Una cadena vacia (none) no
+   // pinta nada; una longitud sin resolver, o mas pasos de los admitidos, no se
+   // puede pintar.
+   const auto& d=c.data.apply_backdrop_filter;
+   if(d.filters.count==0)continue;
+   bool valid=d.filters.count>0&&d.filters.items;
+   p::BackdropFilter filter{d.rect,d.radii,{}};
+   if(valid&&d.filters.count<=std::int32_t(p::max_filter_steps))for(std::int32_t k=0;k<d.filters.count;++k) {
+    const auto& s=d.filters.items[k];const auto& l=s.length_amount;
+    if(s.kind==AETHER_BACKDROP_FILTER_BLUR) {
+     valid=valid&&(l.unit==AETHER_CSS_UNIT_PX||l.unit==AETHER_CSS_UNIT_LINEAR)&&l.linear_percent==0&&l.linear_em==0&&l.linear_rem==0&&l.linear_vw==0&&l.linear_vh==0;
+     filter.steps.push_back({s.kind,l.value});
+    } else filter.steps.push_back({s.kind,s.scalar_amount});
+   }
+   if(!valid||d.filters.count>std::int32_t(p::max_filter_steps)) {
+    const auto code=valid?ErrorCode::LIMIT_EXCEEDED:ErrorCode::INVALID_PAYLOAD;
+    if(!w.diagnostic)return fail(code,i);
+    w.dropped(index,tag,from_code(code));continue;
+   }
+   made=std::move(filter);break;
+  }
   case AETHER_PAINT_DRAW_SCROLLBAR_CHROME:
    if(!w.diagnostic)return fail(ErrorCode::UNSUPPORTED_TAG,i,from_tag(tag));
    w.dropped(index,tag,from_tag(tag));continue;
@@ -446,6 +467,10 @@ void flatten(Work& w,Similarity initial) {
   else if(auto* text=std::get_if<p::Text>(&command)){text->rect=scaled(text->rect,k);text->font_size=float(text->font_size*k.s);text->decoration.thickness=float(text->decoration.thickness*k.s);w.spacing[i]=float(w.spacing[i]*k.s);}
   else if(auto* text_shadow=std::get_if<p::TextShadow>(&command)){text_shadow->rect=scaled(text_shadow->rect,k);text_shadow->font_size=float(text_shadow->font_size*k.s);text_shadow->decoration.thickness=float(text_shadow->decoration.thickness*k.s);scale_shadow(text_shadow->shadow,k);w.spacing[i]=float(w.spacing[i]*k.s);}
   else if(auto* image=std::get_if<p::Image>(&command)){image->destination=scaled(image->destination,k);}
+  else if(auto* filter=std::get_if<p::BackdropFilter>(&command)){
+   filter->rect=scaled(filter->rect,k);filter->radii=scaled(filter->radii,k);
+   for(auto& s:filter->steps)if(s.kind==AETHER_BACKDROP_FILTER_BLUR)s.amount=float(s.amount*k.s);
+  }
  }
 }
 
@@ -471,6 +496,7 @@ void normalize(Work& w) {
    else if(auto* gradient=std::get_if<p::LinearGradientFill>(&command);gradient&&far(gradient->rect)&&!far(gradient->gradient_rect)){gradient->rect=near(gradient->rect);if(min_radius(gradient->radii)!=0||!uniform(gradient->radii)){gradient->radii=all(0);w.degraded(i,Reason::geometry_range);}}
   }
   if(auto* fill=std::get_if<p::Fill>(&command)) {if(fit_radii(fill->radii,fill->rect,w.diagnostic,software::capabilities().non_uniform_fills))w.degraded(i,Reason::nonuniform_radii);}
+  else if(auto* filter=std::get_if<p::BackdropFilter>(&command)) {if(fit_radii(filter->radii,filter->rect,w.diagnostic,software::capabilities().non_uniform_fills))w.degraded(i,Reason::nonuniform_radii);}
   else if(auto* gradient=std::get_if<p::LinearGradientFill>(&command)) {if(fit_radii(gradient->radii,gradient->rect,w.diagnostic,software::capabilities().non_uniform_gradients))w.degraded(i,Reason::nonuniform_radii);}
   else if(auto* stroke=std::get_if<p::Stroke>(&command)) {
    if(w.diagnostic&&stroke->stroke_width>0&&(stroke->rect.width==0||stroke->rect.height==0)) {
@@ -768,6 +794,7 @@ Reason explain(const Command& c) noexcept {
  if(const auto* f=std::get_if<p::Fill>(&c))return uniform(f->radii)?Reason::none:Reason::nonuniform_radii;
  if(const auto* f=std::get_if<p::Stroke>(&c))return uniform(f->radii)?Reason::none:Reason::nonuniform_radii;
  if(const auto* f=std::get_if<p::LinearGradientFill>(&c))return uniform(f->radii)?Reason::none:Reason::nonuniform_radii;
+ if(std::holds_alternative<p::BackdropFilter>(c))return Reason::backdrop_filter;
  if(const auto* k=std::get_if<p::PushClip>(&c))return !uniform(k->radii)?Reason::nonuniform_radii:rounded(k->radii)?Reason::rounded_clip:Reason::none;
  if(const auto* m=std::get_if<p::PushTransform>(&c))return translation(m->matrix)?Reason::none:Reason::transform;
  if(const auto* b=std::get_if<p::BoxShadow>(&c)) {
@@ -838,7 +865,7 @@ bool degrade(Work& w,std::size_t i,Reason why) {
  const bool draw=std::holds_alternative<p::Fill>(command)||std::holds_alternative<p::Stroke>(command)||
   std::holds_alternative<p::Text>(command)||std::holds_alternative<p::TextShadow>(command)||
   std::holds_alternative<p::BoxShadow>(command)||std::holds_alternative<p::LinearGradientFill>(command)||
-  std::holds_alternative<p::Image>(command);
+  std::holds_alternative<p::Image>(command)||std::holds_alternative<p::BackdropFilter>(command);
  if(!draw)return false;
  // Primero la forma barata (sin radios); si aun asi no entra, se omite.
  const auto square=[&](p::Radii& radii){if(min_radius(radii)==0&&uniform(radii))return false;radii=all(0);w.degraded(i,why);return true;};
@@ -989,6 +1016,7 @@ Box draw_bounds(const Command& c,float spacing) noexcept {
  if(const auto* g=std::get_if<p::LinearGradientFill>(&c))return box(g->rect);
  if(const auto* b=std::get_if<p::BorderGroup>(&c))return box(b->outer);
  if(const auto* i=std::get_if<p::Image>(&c))return box(i->destination);
+ if(const auto* f=std::get_if<p::BackdropFilter>(&c))return box(f->rect);
  if(const auto* s=std::get_if<p::BoxShadow>(&c)) {
   const auto& sh=s->shadow;
   if(sh.inset)return box(s->rect);
@@ -1338,6 +1366,16 @@ std::optional<Outcome> paint_affine(Work& w,TextHost* host,std::uint32_t flags,i
    if(!w.diagnostic){w.rejected(origin,tag,Reason::transform);return Outcome{p::Error{ErrorCode::LIMIT_EXCEEDED,std::size_t(origin),int(tag)}};}
    w.dropped(origin,tag,Reason::transform);replace_range(w,i,*end+1,Work{});--i;continue;
   }
+  // T4.9: el fondo de un filtro dentro de un ambito afin es la superficie, que la
+  // capa local no ve. Todavia no se pinta: se rechaza, o se omite en diagnostico.
+  {
+   bool dropped=false;
+   for(std::size_t k=i+1;k<*end;++k)if(std::holds_alternative<p::BackdropFilter>(w.commands[k])) {
+    if(!w.diagnostic){w.rejected(w.origin[k],w.tag[k],Reason::backdrop_filter);return Outcome{p::Error{ErrorCode::UNSUPPORTED_TAG,std::size_t(w.origin[k]),int(w.tag[k])}};}
+    w.dropped(w.origin[k],w.tag[k],Reason::backdrop_filter);w.erase(k);dropped=true;break;
+   }
+   if(dropped){--i;continue;}
+  }
   if(hoist_nested(w,i,*end)){--i;continue;}
   Affine device=affine(push->matrix);device.e+=acc_x;device.f+=acc_y;
   double exact_scale=0;
@@ -1503,6 +1541,7 @@ struct KeyWriter {
     pod(v.rect);pod(v.gradient_rect);pod(v.radii);pod(v.direction_x);pod(v.direction_y);pod(v.opacity);
     pod(std::uint64_t(v.stops.size()));for(const auto& stop:v.stops){pod(stop.offset);pod(stop.color);}
    }
+   else if constexpr(std::is_same_v<T,p::BackdropFilter>){pod(v.rect);pod(v.radii);pod(std::uint64_t(v.steps.size()));for(const auto& s:v.steps){pod(s.kind);pod(s.amount);}}
    else if constexpr(std::is_same_v<T,p::Image>){pod(v.destination);pod(v.source);pod(v.opacity);pod(reinterpret_cast<std::uintptr_t>(v.image.get()));}
    else {static_assert(std::is_empty_v<T>,"comando nuevo: anadir sus campos a la clave");}
   },c);

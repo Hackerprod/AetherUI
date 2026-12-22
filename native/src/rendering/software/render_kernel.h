@@ -7,6 +7,7 @@
 #include "rounded_dash.h"
 #include "rounded_dot.h"
 #include "damage.h"
+#include "backdrop_draw.h"
 #ifdef AETHER_RESOLVED_SHADOW
 #include "resolved_shadow.h"
 #endif
@@ -67,6 +68,7 @@ inline constexpr resolved::BackendCapabilities cpu_capabilities=[]{
  c.dashed_min_thickness=1.0/64;c.dashed_max_thickness=8192;c.dashed_max_segments=4096;
  c.shadow_max_extent=8192;c.shadow_max_blur=64;c.shadow_min_blur=0; // T4.2: desenfoque menor que 1 en forma cerrada (shadow_math.h)
  c.text_shadow_max_offset=8192;
+ c.backdrop_filters=true;           // T4.9
  return c;
 }();
 // Lo que la CPU no pinta no puede aparecer como capacidad: si alguien lo
@@ -89,7 +91,7 @@ struct Corners { double x[4]{},y[4]{}; };
 // que no mueve sus elementos mientras viva el plan.
 struct CurvedClip { Rect original{}; double radius{}; bool elliptic{}; Corners corners{}; const CurvedClip* outer{}; };
 struct ClipState { Rect bounds; CurvedClip curve; };
-template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; prep::Radii inner_corners{}; bool inner_elliptic{}; bool round_shadow{}; rounded_shadow::Radii shadow_radii{}; rounded_shadow::Radii hole_radii{}; const rounded_dash::Geometry* dash{}; const rounded_dot::Dots* dot_geo{}; bool dotted{}; int plain_box{}; int shadow_ox{},shadow_oy{},shadow_slot{-1}; bool shadow_local{},shadow_last{}; int layer_box[4]{}; };
+template<class Mask,class Gradient> struct DrawData { Rect rect; Rect inner; prep::Color color; std::size_t index; Rect original{}; double radius{}; Rect inner_original{}; double inner_radius{}; CurvedClip clip{}; bool shadow{}; Rect source{}; Rect excluded{}; double sigma{}; const prep::BorderGroup* border{}; int layer_event{}; float layer_opacity{1}; double displacement_x{},displacement_y{}; std::shared_ptr<const Mask> mask{}; const Gradient* gradient{}; Rect gradient_rect{}; const prep::Image* image{}; Rect image_src{}; prep::Radii corners{}; bool elliptic{}; prep::Radii inner_corners{}; bool inner_elliptic{}; bool round_shadow{}; rounded_shadow::Radii shadow_radii{}; rounded_shadow::Radii hole_radii{}; const rounded_dash::Geometry* dash{}; const rounded_dot::Dots* dot_geo{}; bool dotted{}; int plain_box{}; int shadow_ox{},shadow_oy{},shadow_slot{-1}; bool shadow_local{},shadow_last{}; int layer_box[4]{}; const backdrop::Planned* backdrop{}; };
 inline Rect intersect(Rect a, Rect b) noexcept {
  return {std::max(a.l,b.l),std::max(a.t,b.t),std::min(a.r,b.r),std::min(a.b,b.b)};
 }
@@ -699,6 +701,7 @@ inline constexpr std::uint64_t cpu_cost_factor(CostKind k) noexcept {
   // unidades como una muestra de borde (medido: unas 100 instrucciones frente
   // a unas 790 de una evaluacion de arc, que vale 32).
   case CostKind::dash_cut_pixels: return 256*4;
+  case CostKind::backdrop_pixels: return 4;
   case CostKind::count: break;
  }
  return 1;
@@ -782,6 +785,11 @@ template<class Cmd> constexpr const prep::Image* image_command(const Cmd& cmd) {
 // InteractionCommand aunque nunca se ejecutara).
 template<class Cmd> constexpr const prep::TextShadow* text_shadow_command(const Cmd& cmd) {
  if constexpr (variant_contains_v<prep::TextShadow, std::decay_t<Cmd>>) return std::get_if<prep::TextShadow>(&cmd);
+ else return nullptr;
+}
+// Como image_command: el filtro de fondo (T4.9) solo existe en prep::Command.
+template<class Cmd> constexpr const prep::BackdropFilter* backdrop_command(const Cmd& cmd) {
+ if constexpr (variant_contains_v<prep::BackdropFilter, std::decay_t<Cmd>>) return std::get_if<prep::BackdropFilter>(&cmd);
  else return nullptr;
 }
 template<class Store> struct Guard {
@@ -1691,6 +1699,8 @@ template<class Storage> struct FramePlan {
  // T4.4, cuarto paso: centros de los puntos de cada grupo redondeado con lados
  // punteados; DrawData::dot_geo apunta aqui.
  std::deque<rounded_dot::Dots> dots;
+ // T4.9: filtros de fondo; DrawData::backdrop apunta aqui.
+ std::deque<backdrop::Planned> backdrops;
  FrameCost cost{};
  explicit FramePlan(Storage& storage):lookup(storage.template vector<std::pair<Key,std::shared_ptr<const Mask>>>()),draws(storage.template vector<Draw>()){}
 };
@@ -1809,7 +1819,7 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
    const auto translated=[&](prep::Rect r){auto v=rect(r);return Rect{v.l+displacement_x,v.t+displacement_y,v.r+displacement_x,v.b+displacement_y};};
    const auto bounded=[](Rect r){return std::isfinite(r.l)&&std::isfinite(r.t)&&std::isfinite(r.r)&&std::isfinite(r.b)&&std::abs(r.l)<=65536&&std::abs(r.t)<=65536&&std::abs(r.r)<=65536&&std::abs(r.b)<=65536;};
    const bool translated_ok=std::visit([&](const auto& c){using T=std::decay_t<decltype(c)>;
-    if constexpr(std::is_same_v<T,prep::Fill>||std::is_same_v<T,prep::Stroke>||std::is_same_v<T,prep::BoxShadow>||std::is_same_v<T,prep::PushClip>)return bounded(translated(c.rect));
+    if constexpr(std::is_same_v<T,prep::Fill>||std::is_same_v<T,prep::Stroke>||std::is_same_v<T,prep::BoxShadow>||std::is_same_v<T,prep::PushClip>||std::is_same_v<T,prep::BackdropFilter>)return bounded(translated(c.rect));
     else if constexpr(std::is_same_v<T,prep::Image>)return bounded(translated(c.destination));
     else if constexpr(std::is_same_v<T,Gradient>)return bounded(translated(c.rect))&&bounded(translated(c.gradient_rect));
     else if constexpr(std::is_same_v<T,prep::BorderGroup>)return bounded(translated(c.outer))&&bounded(translated(c.inner));
@@ -2334,6 +2344,40 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
      if(!charge(work,plan.cost,CostKind::image_pixels,pixel_count(r)))return {Status::limit_exceeded,FrameStatus::ok,index,work};
      Draw d{};d.rect=r;d.index=index;d.original=original;d.radius=0;d.clip=curve;d.image=img;draws.push_back(d);
     }
+   } else if(const auto* filter=backdrop_command(command)) {
+    // T4.9: filtro de fondo. La forma se admite como la de un relleno.
+    if(!caps.backdrop_filters) return refuse(Refusal::backdrop);
+    const auto q=corners_of(filter->radii);
+    const double w=filter->rect.width,h=filter->rect.height,radius=uniform(filter->radii)?filter->radii.top_left_x:0;
+    const bool elliptic=!uniform(filter->radii);
+    if(elliptic?(!caps.non_uniform_fills || !caps.rounded_shapes || !radii_fit(q,w,h)):
+       (radius>0 && (!caps.rounded_shapes || w<=0 || h<=0 || 2*radius>std::min(w,h)))) return refuse(Refusal::radii);
+    backdrop::Planned planned;
+    if(filter->steps.size()>filters::max_steps) return refuse(Refusal::backdrop);
+    for(const auto& s:filter->steps) {
+     auto& to=planned.steps[std::size_t(planned.step_count++)];to.kind=filters::Kind(s.kind);
+     to.amount=to.kind==filters::Kind::blur?filters::sigma_of_blur(double(s.amount)):double(s.amount);
+    }
+    if(!filters::make_plan(planned.steps.data(),planned.step_count,planned.plan)) return refuse(Refusal::backdrop);
+    const Rect original=translated(filter->rect),r=intersect(current,original);
+    if(!planned.plan.identity() && !empty(r)) {
+     const auto box=damage::pixel_box(r.l,r.t,r.r,r.b,v.width,v.height);
+     const auto read=filters::read_box(planned.plan,{box.l,box.t,box.r,box.b},v.width,v.height);
+     planned.read=damage::join(box,{read.l,read.t,read.r,read.b});
+     if(layer_depth>0) {
+      planned.below_layer=true;
+      for(std::size_t k=draws.size();k-->0&&draws[k].layer_event!=1;)
+       if(!draws[k].shadow || draws[k].excluded.l!=original.l || draws[k].excluded.t!=original.t || draws[k].excluded.r!=original.r || draws[k].excluded.b!=original.b){planned.below_layer=false;break;}
+     }
+     const auto corner_count=elliptic?corners_bound(original,r,q):radius>0?corner_bound(original,r,radius):0;
+     if(!charge(work,plan.cost,CostKind::backdrop_pixels,damage::area(planned.read)) || !charge(work,plan.cost,CostKind::corner_samples,corner_count))
+      return {Status::limit_exceeded,FrameStatus::ok,index,work};
+     corner_pixels+=corner_count;
+     plan.backdrops.push_back(std::move(planned));
+     Draw d{};d.rect=r;d.index=index;d.original=original;d.radius=radius;d.clip=curve;d.backdrop=&plan.backdrops.back();
+     if(elliptic){d.elliptic=true;d.corners=filter->radii;}
+     draws.push_back(d);
+    }
    } else if(const auto* clip=std::get_if<prep::PushClip>(&command)) {
     // T4.2, segundo paso: recorte con radios por esquina o elipticos.
     const bool even=uniform(clip->radii);
@@ -2535,7 +2579,7 @@ public:
  // da, para cada posicion de comienzo, su capa (-1 en el resto); kept es la
  // capa guardada que le corresponde (-1 si ninguna) y span, al reves.
  struct KeptLayer { std::size_t begin{},end{}; damage::Box box{}; std::vector<std::uint8_t> pixels; std::uint64_t used{}; int span{-1}; };
- struct LayerSpan { std::size_t begin{},end{}; double l{},t{},r{},b{}; damage::Box box{}; std::size_t content{}; int kept{-1}; };
+ struct LayerSpan { std::size_t begin{},end{}; double l{},t{},r{},b{}; damage::Box box{}; std::size_t content{}; int kept{-1}; bool reads_below{}; };
  std::vector<KeptLayer> kept_layers;std::vector<LayerSpan> layer_spans;std::vector<int> span_of;std::vector<std::size_t> span_stack;
  // Capas cuyo contenido cambia cuadro tras cuadro (un registro que se desplaza
  // dentro de una capa quieta): al soltar una guardada sin usarla, su caja no se
@@ -2555,6 +2599,13 @@ public:
  std::uint64_t kept_bytes{},kept_frame{},kept_identity{},previous_plan_identity{};
  std::uint64_t kept_hits{},kept_stores{},kept_evictions{};
  void drop_kept() noexcept {kept_layers.clear();kept_bytes=0;kept_identity=0;}
+ // T4.9: resultados de filtros de fondo guardados, del plan kept_backdrop_identity.
+ std::vector<backdrop::Kept> kept_backdrops;std::uint64_t kept_backdrop_identity{},kept_backdrop_bytes{};
+ void drop_backdrops() noexcept {kept_backdrops.clear();kept_backdrop_bytes=0;kept_backdrop_identity=0;}
+ const backdrop::Kept* find_backdrop(std::size_t index) const noexcept {
+  for(const auto& k:kept_backdrops)if(k.index==index)return &k;
+  return nullptr;
+ }
  damage::Scratch damage_scratch;
  void keep_previous() noexcept {
   try {
@@ -2626,7 +2677,7 @@ template<class Mask,class Gradient> bool same_draw(const DrawData<Mask,Gradient>
   a.elliptic==b.elliptic&&(!a.elliptic||same_radii(a.corners,b.corners))&&
   a.inner_elliptic==b.inner_elliptic&&(!a.inner_elliptic||same_radii(a.inner_corners,b.inner_corners))&&
   a.round_shadow==b.round_shadow&&(!a.round_shadow||(same_shadow_radii(a.shadow_radii,b.shadow_radii)&&same_shadow_radii(a.hole_radii,b.hole_radii)))&&
-  (a.dash==nullptr)==(b.dash==nullptr)&&(a.dot_geo==nullptr)==(b.dot_geo==nullptr);
+  (a.dash==nullptr)==(b.dash==nullptr)&&(a.dot_geo==nullptr)==(b.dot_geo==nullptr)&&backdrop::same(a.backdrop,b.backdrop);
 }
 // Dano por rectangulos (T2.5 tercer paso, T5.2): claves de cada elemento de
 // una lista de dibujo para damage::compare. La caja de un dibujo es la de
@@ -2642,7 +2693,7 @@ template<class Mask,class Gradient> std::uint64_t draw_hash(const DrawData<Mask,
  h=mix(h,std::uint64_t(reinterpret_cast<std::uintptr_t>(d.mask.get())));
  h=mix(h,std::uint64_t(reinterpret_cast<std::uintptr_t>(d.image)));
  h=mix(h,(d.shadow?1u:0u)|(d.gradient?2u:0u)|(d.border?4u:0u)|(d.elliptic?8u:0u));
- return h;
+ return backdrop::hash(d.backdrop,h);
 }
 template<class Draws> void damage_keys(const Draws& draws,int width,int height,DamageKeys& k) {
  const std::size_t n=draws.size();
@@ -2730,7 +2781,8 @@ template<class Mask,class Gradient> bool same_draw_shifted(const DrawData<Mask,G
  if(a.layer_event||b.layer_event)return a.layer_event==b.layer_event&&a.layer_opacity==b.layer_opacity;
  // Fuera: imagenes y bordes discontinuos o punteados (su geometria se calcula
  // en coordenadas absolutas), y sombras con radio sin tablas locales.
- if(a.image||b.image||a.dash||b.dash||a.dot_geo||b.dot_geo||a.dotted||b.dotted)return false;
+ // Y los filtros de fondo, que dependen de lo que tienen alrededor (T4.9).
+ if(a.image||b.image||a.dash||b.dash||a.dot_geo||b.dot_geo||a.dotted||b.dotted||a.backdrop||b.backdrop)return false;
  if(a.round_shadow!=b.round_shadow||(a.round_shadow&&!(a.shadow_local&&b.shadow_local)))return false;
  return same_color(a.color,b.color)&&a.radius==b.radius&&a.inner_radius==b.inner_radius&&a.shadow==b.shadow&&a.sigma==b.sigma&&
   same_border(a.border,b.border)&&a.layer_opacity==b.layer_opacity&&a.mask==b.mask&&same_gradient(a.gradient,b.gradient)&&
@@ -2748,7 +2800,7 @@ template<class Mask,class Gradient> bool same_draw_shifted(const DrawData<Mask,G
 // Relleno liso sin radios ni recorte curvo: en los pixeles enteros dentro de su
 // rectangulo escribe el mismo color con cobertura entera, sea cual sea el pixel.
 template<class D> bool flat_fill(const D& d) noexcept {
- return d.layer_event==0&&!d.gradient&&!d.mask&&!d.border&&!d.shadow&&!d.image&&d.radius==0&&!d.elliptic&&!rounded(d.clip)&&
+ return d.layer_event==0&&!d.gradient&&!d.mask&&!d.border&&!d.shadow&&!d.image&&!d.backdrop&&d.radius==0&&!d.elliptic&&!rounded(d.clip)&&
   !(d.inner.r>d.inner.l&&d.inner.b>d.inner.t);
 }
 struct ScrollPlan { int dx{},dy{}; damage::Box copy{}; damage::Region region; };
@@ -2929,6 +2981,56 @@ template<class ClipPolicy,class Storage> AETHER_KERNEL_NOINLINE Result repeat_co
  r.damage_boxes=0;r.damage_pixels=0;r.damage_verified=false;r.damage_mismatch=false;r.damage_aged=false;
  return r;
 }
+// T4.9: memoria de los filtros de fondo guardados entre cuadros.
+inline std::uint64_t kept_backdrop_budget=std::uint64_t(64)<<20;
+inline unsigned long long kept_backdrop_hits=0; // para pruebas
+// Pinta un filtro de fondo en la parte de su caja que cae en la ventana: lee de
+// `here` (y de `below` si es el del propio elemento) o de lo guardado, y
+// sustituye el destino segun la cobertura de su forma y sus recortes, que es la
+// de un relleno (sin tramos, pixel a pixel, en el oraculo). Con `store`, deja en el los pixeles filtrados. Falso si se cancelo.
+template<class Draw> AETHER_KERNEL_NOINLINE bool paint_backdrop(const Draw& draw,const backdrop::View& here,const backdrop::View& below,std::uint8_t* target,
+ int width,int height,const damage::Box& own,const damage::Box& window,bool spans,const backdrop::Kept* kept,backdrop::Kept* store,prep::Cancellation* cancel,
+ std::uint64_t& sampled,std::uint64_t& joint) {
+ const Rect r=draw.rect;
+ const damage::Box box=damage::meet(own,window);
+ const auto covered=[&](int x,int y) {
+  const auto b=intersect(r,{double(x),double(y),double(x)+1,double(y)+1});
+  const double a=rounded(draw.clip)&&!central(b,draw.clip)?joint_area(draw,b,joint):
+   draw.elliptic?corners_area(r,draw.original,corners_of(draw.corners),x,y,sampled):
+   draw.radius>0?rounded_area(r,draw.original,draw.radius,x,y,sampled):area(r,x,y);
+  return byte(std::clamp(a,0.0,1.0));
+ };
+ // Fila y del resultado: `row` tiene los pixeles de las columnas de `own`.
+ const auto blend=[&](int y,const std::uint8_t* row) {
+  if(y<box.t||y>=box.b)return;
+  auto* to=target+std::size_t(y-here.box.t)*here.stride;
+  const auto put=[&](int x){const unsigned c=covered(x,y);if(c)backdrop::replace(to+std::size_t(x-here.box.l)*4,row+std::size_t(x-own.l)*4,c);};
+  Span f=spans?full_pixels(r,y,{box.l,box.r}):Span{};
+  if(some(f)&&rounded(draw.clip))f=clip_central_pixels(draw.clip,y,f);
+  if(some(f)&&draw.radius>0)f=central_pixels(draw.original,draw.radius,y,f);
+  if(some(f)&&draw.elliptic)f=corners_central(draw.original,corners_of(draw.corners),y,f);
+  if(!some(f))f={box.r,box.r};
+  for(int x=box.l;x<f.a;++x)put(x);
+  if(some(f))std::memcpy(to+std::size_t(f.a-here.box.l)*4,row+std::size_t(f.a-own.l)*4,std::size_t(f.b-f.a)*4);
+  for(int x=f.b;x<box.r;++x)put(x);
+ };
+ const std::size_t row_bytes=std::size_t(own.r-own.l)*4;
+ if(kept) {
+  for(int y=box.t;y<box.b;++y){if(cancelled(cancel))return false;blend(y,kept->pixels.data()+std::size_t(y-own.t)*row_bytes);}
+  return true;
+ }
+ if(store)store->pixels.resize(row_bytes*std::size_t(own.b-own.t));
+ std::vector<std::uint8_t> scratch;
+ const auto read=[&](int y,int a,int b,std::uint8_t* to) {
+  if(draw.backdrop->below_layer)backdrop::read_over(here,below,y,a,b,to,scratch);
+  else backdrop::read_row(here,y,a,b,to);
+ };
+ return backdrop::run(draw.backdrop->plan,width,height,{own.l,own.t,own.r,own.b},read,[&](int y,const std::uint8_t* row) {
+  if(cancelled(cancel))return false;
+  if(store)std::memcpy(store->pixels.data()+std::size_t(y-own.t)*row_bytes,row,row_bytes);
+  blend(y,row);return true;
+ });
+}
 template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typename Storage::Store& store,const typename Storage::PreparedFrame& frame,
  const std::span<const std::shared_ptr<const typename Storage::Mask>>* masks, prep::Cancellation* cancel,
  const resolved::BackendCapabilities* requested) noexcept {
@@ -3038,6 +3140,29 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
   std::span<const std::uint8_t> confirmed_pixels;std::uint64_t confirmed_sequence=0;
   damage::Region region;
   bool scrolled=false;ScrollPlan scroll;
+  // T4.9: filtros de fondo guardados que siguen valiendo: los del mismo plan, o
+  // los del anterior si las dos listas son iguales hasta el filtro incluido.
+  if(plan_cache&&!plan_cache->kept_backdrops.empty()) {
+   auto& kc=*plan_cache;
+   std::size_t head=0;
+   if(reused_plan&&kc.kept_backdrop_identity==identity)head=draws.size();
+   else if(!reused_plan&&identity&&kc.previous&&kc.kept_backdrop_identity==kc.previous_plan_identity&&kc.previous_width==v.width&&kc.previous_height==v.height&&
+           std::memcmp(&kc.previous_dpi,&v.dpi,sizeof v.dpi)==0&&kc.previous_caps==caps) {
+    const auto& before=kc.previous->draws;
+    while(head<before.size()&&head<draws.size()&&same_draw(before[head],draws[head]))++head;
+   }
+   for(std::size_t e=0;e<kc.kept_backdrops.size();) {
+    if(kc.kept_backdrops[e].index<head){++e;continue;}
+    kc.kept_backdrop_bytes-=kc.kept_backdrops[e].pixels.size();
+    if(e+1!=kc.kept_backdrops.size())kc.kept_backdrops[e]=std::move(kc.kept_backdrops.back());
+    kc.kept_backdrops.pop_back();
+   }
+  }
+  if(plan_cache)plan_cache->kept_backdrop_identity=identity;
+  const auto ready=[&](std::size_t i){return plan_cache&&plan_cache->find_backdrop(i)!=nullptr;};
+  const auto extend=[&](damage::Region& to,const damage::Box* copied){if(!plan.backdrops.empty())backdrop::extend_damage(draws,ready,copied,plan_cache->damage_scratch,to,v.width,v.height);};
+  // El scroll por composicion no compensa si los filtros piden el cuadro entero.
+  const auto scroll_fits=[&]{extend(scroll.region,&scroll.copy);return !scroll.region.full;};
   if constexpr(requires(std::span<const std::uint8_t> view,Viewport cv,std::uint64_t seq){store.confirmed_view(view,cv,seq);}) {
    if(spans&&!reused_plan&&plan_cache&&plan_cache->previous&&plan_cache->previous_width==v.width&&plan_cache->previous_height==v.height&&
       std::memcmp(&plan_cache->previous_dpi,&v.dpi,sizeof v.dpi)==0&&plan_cache->previous_caps==caps) {
@@ -3057,13 +3182,14 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
      bool tried=false;
      if(may_scroll&&plan_cache->scroll_hint&&!damage_force_scroll) {
       tried=true;
-      if(scroll_between(before,draws,v.width,v.height,ka,kb,scratch,scroll)&&scroll.region.pixels*16<frame_pixels){region=scroll.region;scrolled=true;}
+      if(scroll_between(before,draws,v.width,v.height,ka,kb,scratch,scroll)&&scroll_fits()&&scroll.region.pixels*16<frame_pixels){region=scroll.region;scrolled=true;}
      }
      if(!scrolled) {
       damage_compare(before,draws,v.width,v.height,ka,kb,scratch,region);
+      extend(region,nullptr);
       // Si no, solo merece la pena si el dano normal es grande (1/16 del cuadro o mas).
       if(may_scroll&&!tried&&(region.full||region.pixels*16>=frame_pixels||(damage_force_scroll&&region.pixels>0))&&
-         scroll_between(before,draws,v.width,v.height,ka,kb,scratch,scroll)) {
+         scroll_between(before,draws,v.width,v.height,ka,kb,scratch,scroll)&&scroll_fits()) {
        const std::uint64_t normal=region.full?frame_pixels:region.pixels;
        if(damage_force_scroll||scroll.region.pixels+damage::area(scroll.copy)/8<normal){region=scroll.region;scrolled=true;}
       }
@@ -3104,6 +3230,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
      if(kc.span_stack.empty())continue;
      auto& p=ls[kc.span_stack.back()];
      p.l=std::min(p.l,d.rect.l);p.t=std::min(p.t,d.rect.t);p.r=std::max(p.r,d.rect.r);p.b=std::max(p.b,d.rect.b);++p.content;
+     if(d.backdrop&&d.backdrop->below_layer)p.reads_below=true; // T4.9: su contenido depende de lo de debajo
     }
     // Capa sin cierre: no se guarda ni se usa.
     for(const auto open:kc.span_stack)kc.span_of[ls[open].begin]=-1;
@@ -3146,7 +3273,10 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
         const double dx=double(span.box.l-entry.box.l),dy=double(span.box.t-entry.box.t);
         if(dx==0&&dy==0)continue;
         bool same=true;
-        for(std::size_t k=1;k<length&&same;++k)same=same_draw_shifted(before[entry.begin+k],draws[span.begin+k],dx,dy);
+        // Tambien la parte visible: un contenedor con borde fraccionario puede cortar
+        // el dibujo en su sitio nuevo sin que la caja en pixeles cambie de tamano.
+        for(std::size_t k=1;k<length&&same;++k){const auto& a=before[entry.begin+k];const auto& b=draws[span.begin+k];
+         same=same_draw_shifted(a,b,dx,dy)&&(a.layer_event!=0||shifted_rect(a.rect,b.rect,dx,dy));}
         if(same){found=int(s);entry.box=span.box;++kept_layer_moved;}
        }
       if(found>=0){entry.begin=ls[std::size_t(found)].begin;entry.end=ls[std::size_t(found)].end;entry.span=found;ls[std::size_t(found)].kept=int(e);++e;}
@@ -3196,6 +3326,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     for(const auto& d:draws) {
      if(d.layer_event==1){++depth;continue;}
      if(d.layer_event==-1){--depth;continue;}
+     if(d.backdrop)break; // T4.9: lee lo de debajo, que tiene que estar borrado
      if(depth!=0||d.gradient||d.mask||d.border||d.shadow||d.image||d.radius>0||d.elliptic||rounded(d.clip)||byte(d.color.a)!=255)continue;
      if(d.inner.r>d.inner.l&&d.inner.b>d.inner.t)continue;
      const Rect r=d.rect;
@@ -3218,6 +3349,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
      for(int k=0;k<region.count;++k)damage::add_box(pending,region.boxes[k]);
      for(int k=0;k<last->count;++k)damage::add_box(pending,last->boxes[k]);
      damage::Region both;damage::finish(pending,both,v.width,v.height);
+     extend(both,nullptr);
      window_count=0;
      if(both.full)windows[window_count++]={0,0,v.width,v.height};
      else for(int k=0;k<both.count;++k)windows[window_count++]=both.boxes[k];
@@ -3243,7 +3375,7 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     auto& kc=*plan_cache;const int s=kc.span_of[begin];
     if(s<0)return;
     auto& span=kc.layer_spans[std::size_t(s)];
-    if(span.kept>=0||span.content<min_kept_content)return;
+    if(span.kept>=0||span.content<min_kept_content||span.reads_below)return;
     if(box[0]!=span.box.l||box[1]!=span.box.t||box[2]!=span.box.r||box[3]!=span.box.b)return;
     const std::uint64_t area=damage::area(span.box);
     if(area<min_kept_area||kc.churning(span.box))return;
@@ -3381,6 +3513,30 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
     const int y0=int(std::floor(r.t)),y1=int(std::ceil(r.b));
     // Dibujo fuera de la ventana: no toca ningun pixel de esta pasada.
     if(x1<=window_left||x0>=window_right||y1<=window_top||y0>=window_bottom||x1<=x0||y1<=y0)continue;
+    if(draw.backdrop) {
+     // T4.9: filtro de fondo. La ventana contiene su zona de lectura (extend_damage)
+     // o su resultado esta guardado.
+     const std::size_t depth=alphas.size();
+     const auto view_of=[&](std::size_t d)->backdrop::View {
+      if(d==0)return {root_pixels.data(),{0,0,v.width,v.height},stride};
+      const int* b=draws[layer_begin[d-1]].layer_box;
+      return {layers[d-1].data(),{b[0],b[1],b[2],b[3]},std::size_t(b[2]-b[0])*4};
+     };
+     const backdrop::View here=view_of(depth),below=draw.backdrop->below_layer?view_of(depth-1):backdrop::View{};
+     const damage::Box own{x0,y0,x1,y1};
+     const backdrop::Kept* kept=use_kept&&plan_cache?plan_cache->find_backdrop(draw_index):nullptr;
+     backdrop::Kept fresh;
+     const std::uint64_t kept_size=damage::area(own)*4;
+     const bool keep_it=!kept&&use_kept&&plan_cache&&identity!=0&&!kept_layers_disabled()&&plan_cache->kept_backdrop_bytes+kept_size<=kept_backdrop_budget;
+     const bool ok=paint_backdrop(draw,here,below,pixels.data(),v.width,v.height,own,window,span_raster(storage),kept,keep_it?&fresh:nullptr,cancel,sampled_pixels,joint_sampled_pixels);
+     if(!ok)return {Status::cancelled,FrameStatus::ok,index,work};
+     if(keep_it) {
+      fresh.index=draw_index;fresh.box=own;
+      try {plan_cache->kept_backdrops.push_back(std::move(fresh));plan_cache->kept_backdrop_bytes+=kept_size;} catch(...) {}
+     }
+     if(kept){kept_used=true;++kept_backdrop_hits;}
+     continue;
+    }
     // Columnas de la pasada; las tablas por columna siguen relativas a x0.
     const int cx0=std::max(x0,window_left),cx1=std::min(x1,window_right);
     // One reusable-per-draw scratch allocation: <=2*(8192+8192)*8 =256KiB.

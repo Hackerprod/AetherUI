@@ -42,6 +42,7 @@ enum class Refusal : std::uint8_t {
  text_position,        // texto fuera de la rejilla de 1/64 o del rango
  text_clip,            // texto bajo un recorte que este rasterizador no aplica a glifos
  resource,             // falta el recurso (máscaras, corrida de glifos, imagen)
+ backdrop,             // filtro de fondo que el backend no pinta (T4.9)
  command,              // comando que el backend no conoce
  count
 };
@@ -65,6 +66,7 @@ inline constexpr const char* refusal_name(Refusal r) noexcept {
   case Refusal::text_position:return "text_position";
   case Refusal::text_clip:return "text_clip";
   case Refusal::resource:return "resource";
+  case Refusal::backdrop:return "backdrop";
   case Refusal::command:return "command";
   case Refusal::count:break;
  }
@@ -101,6 +103,7 @@ struct BackendCapabilities {
  bool blurred_text_shadows{};
  bool spread_text_shadows{};
  double text_shadow_max_offset{};
+ bool backdrop_filters{};           // filtro de lo ya pintado, con radios como un relleno (T4.9)
 
  static constexpr std::uint8_t dpi_bit(double dpi) noexcept {
   return dpi==1?1:dpi==1.25?2:dpi==1.5?4:dpi==2?8:0;
@@ -141,6 +144,7 @@ inline constexpr BackendCapabilities narrow(const BackendCapabilities& a,const B
  r.blurred_text_shadows=a.blurred_text_shadows&&b.blurred_text_shadows;
  r.spread_text_shadows=a.spread_text_shadows&&b.spread_text_shadows;
  r.text_shadow_max_offset=std::min(a.text_shadow_max_offset,b.text_shadow_max_offset);
+ r.backdrop_filters=a.backdrop_filters&&b.backdrop_filters;
  return r;
 }
 
@@ -154,7 +158,7 @@ inline constexpr bool operator==(const BackendCapabilities& a,const BackendCapab
   a.shadows_in_rounded_clip==b.shadows_in_rounded_clip && a.shadow_max_extent==b.shadow_max_extent &&
   a.shadow_max_blur==b.shadow_max_blur && a.shadow_min_blur==b.shadow_min_blur &&
   a.blurred_text_shadows==b.blurred_text_shadows && a.spread_text_shadows==b.spread_text_shadows &&
-  a.text_shadow_max_offset==b.text_shadow_max_offset;
+  a.text_shadow_max_offset==b.text_shadow_max_offset && a.backdrop_filters==b.backdrop_filters;
 }
 
 } // namespace aether::rendering::resolved

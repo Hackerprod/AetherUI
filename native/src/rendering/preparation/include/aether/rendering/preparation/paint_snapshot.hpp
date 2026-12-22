@@ -66,6 +66,12 @@ struct Image {
  float opacity{1};   // opacidad de capa 0..1 (ya plegada por el builder)
  std::shared_ptr<const DecodedImage> image; // nulo solo si no asignado: la validación lo rechaza
 };
+// T4.9: filtro de lo ya pintado bajo `rect` redondeado. kind es
+// aether_backdrop_filter_kind_t; amount, el radio de blur() en unidades locales
+// (sigma = radio / 2, como las sombras) o el factor de los demas.
+struct FilterStep { std::int32_t kind{}; float amount{}; };
+inline constexpr std::size_t max_filter_steps = 16;
+struct BackdropFilter { Rect rect{}; Radii radii{}; std::vector<FilterStep> steps; };
 struct PushClip { Rect rect{}; Radii radii{}; };
 struct PopClip {};
 struct PushTransform { Matrix matrix{identity}; };
@@ -78,7 +84,7 @@ struct PushScroll { std::int64_t id{}; double x{},y{}; };
 struct PopScroll {};
 struct ScrollChrome { aether_scrollbar_geometry_t geometry{}; };
 using Command = std::variant<Fill, Stroke, Text, PushClip, PopClip, PushTransform,
- PopTransform, BeginChunk, EndChunk, BoxShadow, BorderGroup, BeginOpacity, EndOpacity, PushScroll, PopScroll, ScrollChrome, LinearGradientFill, Image, TextShadow>;
+ PopTransform, BeginChunk, EndChunk, BoxShadow, BorderGroup, BeginOpacity, EndOpacity, PushScroll, PopScroll, ScrollChrome, LinearGradientFill, Image, TextShadow, BackdropFilter>;
 struct Snapshot { std::vector<Command> commands; bool native_text_required{}; };
 int command_tag(const Command&) noexcept;
 // Shared field validation; updates string budget only on success. Does not check scopes.

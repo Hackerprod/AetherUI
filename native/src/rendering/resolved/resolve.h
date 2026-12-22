@@ -210,6 +210,13 @@ inline ResolveResult resolve(const preparation::PreparedFrame& prepared,std::uin
    }
    f.image_draws.push_back({to_rect(c->destination),to_rect(c->source),found->second});
    emit(OperationKind::image,Index(f.image_draws.size()-1),c->opacity);
+  } else if(const auto* c=std::get_if<prep::BackdropFilter>(&command)) {
+   if(c->steps.empty()) return fail(ResolveError::invalid);
+   if(c->steps.size()>limits::max_filter_steps) return fail(ResolveError::limit);
+   const Index first=Index(f.filter_steps.size());
+   for(const auto& s:c->steps) f.filter_steps.push_back({FilterKind(s.kind),double(s.amount)});
+   f.backdrops.push_back({to_rect(c->rect),to_radii(c->radii),first,std::uint32_t(c->steps.size())});
+   emit(OperationKind::backdrop_filter,Index(f.backdrops.size()-1));
   } else if(const auto* c=std::get_if<prep::Text>(&command)) {
    if(!c->native||!c->native->run) return fail(ResolveError::text_not_resolved);
    if(const auto e=glyph_run(*c->native,c->rect.x,c->native->baseline,solid(c->color),0)) return fail(*e);

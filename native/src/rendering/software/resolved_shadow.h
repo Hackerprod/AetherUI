@@ -109,6 +109,12 @@ inline bool same_command(const prep::Command& a,const prep::Command& b) noexcept
  if(const auto* x=std::get_if<prep::PushTransform>(&a)) return same_floats(x->matrix,std::get<prep::PushTransform>(b).matrix);
  if(const auto* x=std::get_if<prep::BeginOpacity>(&a)) return same_floats(x->opacity,std::get<prep::BeginOpacity>(b).opacity);
  if(const auto* x=std::get_if<prep::PushScroll>(&a)) { const auto& y=std::get<prep::PushScroll>(b); return std::memcmp(&x->x,&y.x,sizeof(double))==0&&std::memcmp(&x->y,&y.y,sizeof(double))==0; }
+ if(const auto* x=std::get_if<prep::BackdropFilter>(&a)) {
+  const auto& y=std::get<prep::BackdropFilter>(b);
+  if(!same_floats(x->rect,y.rect)||!same_floats(x->radii,y.radii)||x->steps.size()!=y.steps.size()) return false;
+  for(std::size_t i=0;i<x->steps.size();++i) if(x->steps[i].kind!=y.steps[i].kind||!same_floats(x->steps[i].amount,y.steps[i].amount)) return false;
+  return true;
+ }
  if(std::holds_alternative<prep::EndOpacity>(a)) return true;
  return false; // el texto solo vale por identidad
 }

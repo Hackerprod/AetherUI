@@ -104,6 +104,8 @@ struct FontResource { ResourceId id{}; std::uint32_t face_index{}; };
 struct Glyph { std::uint32_t id{}; double x{}, y{}; };
 
 enum class FilterKind : std::uint8_t { blur, brightness, contrast, saturate };
+// `amount`: en blur, el radio de desenfoque en el espacio local (sigma =
+// radio/2, como BoxShadow); en los demas, el factor de CSS.
 struct FilterStep { FilterKind kind{}; double amount{}; };
 
 // Trozo de pintado: rango de operaciones con el identificador que le dio el

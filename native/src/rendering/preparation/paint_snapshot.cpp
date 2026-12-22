@@ -42,10 +42,10 @@ bool cancelled(Cancellation* c) noexcept { return c && c->cancelled(); }
 
 }
 int command_tag(const Command& command) noexcept {
- static_assert(std::variant_size_v<Command> == 19, "command_tag must cover every Command alternative");
- constexpr std::array<int,19> tags{AETHER_PAINT_FILL_ROUNDED_RECT,AETHER_PAINT_STROKE_ROUNDED_RECT,
+ static_assert(std::variant_size_v<Command> == 20, "command_tag must cover every Command alternative");
+ constexpr std::array<int,20> tags{AETHER_PAINT_FILL_ROUNDED_RECT,AETHER_PAINT_STROKE_ROUNDED_RECT,
  AETHER_PAINT_DRAW_TEXT,AETHER_PAINT_PUSH_CLIP,AETHER_PAINT_POP_CLIP,AETHER_PAINT_PUSH_TRANSFORM,
- AETHER_PAINT_POP_TRANSFORM,AETHER_PAINT_BEGIN_PAINT_CHUNK,AETHER_PAINT_END_PAINT_CHUNK,AETHER_PAINT_DRAW_BOX_SHADOW,AETHER_PAINT_FILL_BORDER_SIDE,-100,-101,AETHER_PAINT_PUSH_SCROLL_OFFSET,AETHER_PAINT_POP_SCROLL_OFFSET,AETHER_PAINT_DRAW_SCROLLBAR_CHROME,AETHER_PAINT_FILL_ROUNDED_RECT_GRADIENT,AETHER_PAINT_DRAW_BACKGROUND_IMAGE,AETHER_PAINT_DRAW_TEXT_SHADOW};
+ AETHER_PAINT_POP_TRANSFORM,AETHER_PAINT_BEGIN_PAINT_CHUNK,AETHER_PAINT_END_PAINT_CHUNK,AETHER_PAINT_DRAW_BOX_SHADOW,AETHER_PAINT_FILL_BORDER_SIDE,-100,-101,AETHER_PAINT_PUSH_SCROLL_OFFSET,AETHER_PAINT_POP_SCROLL_OFFSET,AETHER_PAINT_DRAW_SCROLLBAR_CHROME,AETHER_PAINT_FILL_ROUNDED_RECT_GRADIENT,AETHER_PAINT_DRAW_BACKGROUND_IMAGE,AETHER_PAINT_DRAW_TEXT_SHADOW,AETHER_PAINT_APPLY_BACKDROP_FILTER};
  return command.valueless_by_exception() ? -1 : tags[command.index()];
 }
 std::optional<ErrorCode> validate_text_fields(TextFieldsView value, std::size_t& bytes,NativeTextCheck check,const void* native) noexcept {
@@ -136,6 +136,11 @@ std::optional<ErrorCode> validate_command(const Command& command, std::size_t& b
    if (!finite_rect(value.destination) || !finite_rect(value.source) ||
        !std::isfinite(value.opacity) || value.opacity < 0 || value.opacity > 1)
     return ErrorCode::INVALID_PAYLOAD;
+  } else if constexpr (std::is_same_v<T,BackdropFilter>) {
+   if (value.steps.size() > max_filter_steps) return ErrorCode::LIMIT_EXCEEDED;
+   if (!valid(value.rect) || !valid(value.radii) || value.steps.empty()) return ErrorCode::INVALID_PAYLOAD;
+   for (const auto& s : value.steps)
+    if (s.kind < AETHER_BACKDROP_FILTER_BLUR || s.kind > AETHER_BACKDROP_FILTER_SATURATE || !nonnegative(s.amount)) return ErrorCode::INVALID_PAYLOAD;
   } else if constexpr (std::is_same_v<T,PushClip>) {
    if (!valid(value.rect) || !valid(value.radii)) return ErrorCode::INVALID_PAYLOAD;
   } else if constexpr (std::is_same_v<T,PushTransform>) {

@@ -197,7 +197,16 @@ inline bool lower(const preparation::PreparedFrame& prepared,Lowered& out) {
      break;
     }
     case r::OperationKind::end_layer: own(prep::Command{prep::EndOpacity{}},os);break;
-    default: return false; // filtros de fondo: este backend todavia no los lee
+    case r::OperationKind::backdrop_filter: {
+     if(op.payload>=f.backdrops.size()) return false;
+     const auto& v=f.backdrops[op.payload];
+     if(v.first_step>f.filter_steps.size()||v.step_count>f.filter_steps.size()-v.first_step) return false;
+     prep::BackdropFilter p;p.rect=rect(v.rect);p.radii=radii(v.radii);
+     for(std::uint32_t k=0;k<v.step_count;++k) p.steps.push_back({std::int32_t(f.filter_steps[v.first_step+k].kind),float(f.filter_steps[v.first_step+k].amount)});
+     own(prep::Command{std::move(p)},os);
+     break;
+    }
+    default: return false;
    }
    ++o;
   }

@@ -23,6 +23,7 @@ enum class CostKind : unsigned {
  dot_centers, // T4.4: centro de un punto colocado en una esquina redondeada (biseccion sobre el arco) o esquina media tabulada
  dash_cut_evaluations, // T4.2: evaluaciones del arco al preparar los cortes de trazo de un discontinuo con radios
  dash_cut_pixels, // T4.2: pixeles de esquina de un discontinuo con radios resueltos con los cortes de trazo (256 busquedas)
+ backdrop_pixels, // T4.9: pixeles que lee un filtro de fondo
  count
 };
 struct FrameCost {

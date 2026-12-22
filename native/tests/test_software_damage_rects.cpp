@@ -326,6 +326,18 @@ int main() {
   std::cout<<"ok capa guardada: "<<(k::kept_layer_hits-hits_before)<<" usos, "<<(k::kept_layer_stores-stores_before)<<" guardadas\n";
  }
  {
+  // Una capa guardada que el scroll lleva bajo el borde fraccionario de su
+  // contenedor: la caja en pixeles mide lo mismo, pero ahora esta cortada.
+  const auto content=k::min_kept_content;const auto area=k::min_kept_area;k::min_kept_content=1;k::min_kept_area=1;
+  Scene s;s.scroll=true;s.cx=2;s.cy=3;s.cw=27.5f;s.ch=23.5f;s.sy=6;s.first=1;s.count=1;
+  s.elements={{0,0,0,55,47,{.9f,.9f,.95f,1}},{0,10.5f,20,4,12,{.8f,.7f,.2f,.5f},0,1}};
+  r::FrameStore used;CHECK(used.resize({55,47,1})==r::FrameStatus::ok);
+  const auto a=prepare(s);s.sy=5;const auto b=prepare(s);CHECK(a&&b);Painted out;
+  CHECK(frame(used,55,47,*a,1,0,false,out));CHECK(frame(used,55,47,*b,2,1,false,out));
+  k::min_kept_content=content;k::min_kept_area=area;
+  CHECK(out.used==out.fresh&&!out.result.damage_mismatch);
+ }
+ {
   // Al azar, con umbrales al minimo para que se guarden capas pequenas, y con
   // un presupuesto pequeno para que se suelten. Cambios de opacidad frecuentes.
   const auto saved_content=k::min_kept_content;const auto saved_area=k::min_kept_area;const auto saved_budget=k::kept_layer_budget;

@@ -1332,6 +1332,15 @@ if(AETHERUI_BUILD_TESTS)
     target_compile_options(aether_software_damage_rects_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
     target_link_libraries(aether_software_damage_rects_test PRIVATE Threads::Threads)
     add_test(NAME aether.b2-damage-rects COMMAND aether_software_damage_rects_test)
+    # T4.9: filtro de fondo en la CPU, contra una gaussiana en doble precision, y
+    # su dano parcial, con la verificacion encendida.
+    add_executable(aether_backdrop_filter_test tests/test_backdrop_filter.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_backdrop_filter_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_backdrop_filter_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_backdrop_filter_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_backdrop_filter_test PRIVATE Threads::Threads)
+    add_test(NAME aether.b2-backdrop-filter COMMAND aether_backdrop_filter_test)
     # T5.3 segundo paso (ABI 0.52): grupos de opacidad en la lista publica, pintados
     # como capas por la ruta general y guardados entre cuadros.
     add_executable(aether_public_opacity_groups_test tests/test_public_opacity_groups.cpp
@@ -1404,6 +1413,15 @@ if(AETHERUI_BUILD_TESTS)
     target_compile_options(aether_general_background_image_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
     target_link_libraries(aether_general_background_image_test PRIVATE Threads::Threads)
     add_test(NAME aether.native-surface-background-general COMMAND aether_general_background_image_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf)
+    # T4.9: filtro de fondo desde HTML por la ruta general.
+    add_executable(aether_general_backdrop_filter_test tests/test_general_backdrop_filter.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_general_backdrop_filter_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_general_backdrop_filter_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_general_backdrop_filter_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_general_backdrop_filter_test PRIVATE Threads::Threads)
+    add_test(NAME aether.native-surface-backdrop-general COMMAND aether_general_backdrop_filter_test
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf)
     # Render propio, T3.5 y T3.6 (ABI 0.51): decoraciones de texto y font-style
     # en la ruta general, contra el texto sin decorar y el oraculo.

@@ -234,7 +234,7 @@ int main(int argc,char** argv) {
              * grueso cuyas esquinas interiores no caben en el hueco, no: su figura no es la de CSS. */
             {"borde grueso con radios por esquina que no caben dentro",".q{margin:20px;width:20px;height:10px;border:20px solid #c00;border-radius:60px 2px 60px 2px/30px 2px 30px 2px}",AETHER_PAINT_STROKE_ROUNDED_RECT,AETHER_RENDER_REASON_NONUNIFORM_RADII},
             {"sombra de texto con desenfoque",".q{margin:20px;width:120px;text-shadow:1px 1px 3px rgba(0,0,0,.6)}",AETHER_PAINT_DRAW_TEXT_SHADOW,AETHER_RENDER_REASON_TEXT_SHADOW_BLUR},
-            {"backdrop-filter",".q{margin:20px;width:80px;height:30px;background:rgba(255,255,255,.4);backdrop-filter:blur(4px)}",AETHER_PAINT_APPLY_BACKDROP_FILTER,AETHER_RENDER_REASON_BACKDROP_FILTER},
+            {"backdrop-filter dentro de un giro",".q{margin:20px;width:80px;height:30px;background:rgba(255,255,255,.4);backdrop-filter:blur(4px);transform:rotate(5deg)}",AETHER_PAINT_APPLY_BACKDROP_FILTER,AETHER_RENDER_REASON_BACKDROP_FILTER},
             /* T4.4: los estilos de borde se pintan exactos, rectos (hoja 6 de abajo) y con radios (hojas 7 y 8), punteado incluido. */
         };
         OK(aether_surface_render_with_text(s,a.list,host,0,NULL));
