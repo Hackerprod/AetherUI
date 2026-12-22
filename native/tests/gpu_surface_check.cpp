@@ -232,6 +232,27 @@ int main(int argc, char** argv) {
     auto bad = report_with(nullptr);
     bad.size = 8;
     EXPECT(aether_gpu_surface_render(s, plain.list, host, nullptr, 0, &bad) == AETHER_ERROR_INVALID_ARGUMENT);
+    // Sombra de 80 px de desenfoque (el tope es 64): en estricto el cuadro se
+    // rechaza entero; con AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE se
+    // aproxima, queda en el informe y la GPU pinta el resto.
+    {
+      gpu_pages::Scene blur;
+      gpu_pages::build(blur, host, gpu_pages::wide_blur_html, gpu_pages::wide_blur_css, 260, 140);
+      aether_surface_render_report_t render{};
+      render.size = sizeof render;
+      auto strict = report_with(&render);
+      EXPECT(aether_gpu_surface_render(s, blur.list, host, nullptr, 0, &strict) != AETHER_OK);
+      EXPECT(aether_gpu_surface_render(s, blur.list, host, nullptr, AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE, nullptr) ==
+             AETHER_ERROR_INVALID_ARGUMENT);
+      render = {};
+      render.size = sizeof render;
+      auto loose = report_with(&render);
+      EXPECT(aether_gpu_surface_render(s, blur.list, host, nullptr, AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE, &loose) == AETHER_OK);
+      std::printf("sombra de 80 px aproximada: camino %s, %u aproximados, %u omitidos, motivo %u\n", path_name(loose.path), render.degraded,
+                  render.dropped, render.first_issue_reason);
+      EXPECT(loose.path == AETHER_GPU_SURFACE_PATH_GPU && render.degraded + render.dropped >= 1 &&
+             render.first_issue_reason == AETHER_RENDER_REASON_BOX_SHADOW_RANGE);
+    }
     // 4. Cambio de tamaño, y tamaño cero (suspendida).
     set_client(hwnd, 400, 340);
     EXPECT(aether_gpu_surface_resize(s, 400, 340) == AETHER_OK);

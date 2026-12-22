@@ -137,6 +137,16 @@ inline const char* fallback_css =
     ".box{width:150px;height:50px;border-radius:10px;background-color:#fff;box-shadow:0 4px 12px rgba(0,0,0,0.3)}";
 
 
+// Sombra con más desenfoque del que pinta nadie (80 px, tope 64), como la del
+// reproductor de música de los ejemplos: en estricto rechaza el cuadro; con
+// AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE se omite y el resto se pinta.
+inline const char* wide_blur_html =
+    "<html><body><div class='card'>Sombra muy difusa</div><p>El resto del cuadro</p></body></html>";
+inline const char* wide_blur_css =
+    "html{font-family:sans-serif;font-size:14px;line-height:20px}"
+    "body{background-color:#f4f6fa;padding:20px}"
+    ".card{width:160px;height:60px;border-radius:12px;background-color:#fff;box-shadow:0 25px 80px -12px rgba(0,0,0,0.25)}";
+
 struct Page { const char* name; const char* html; const char* css; int w, h; };
 inline const Page pages[] = {
     {"tarjetas", cards_html, cards_css, 640, 240},

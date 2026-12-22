@@ -113,6 +113,19 @@ internal static class NativeGpuModuleTests
                 backend.Render(new DisplayList([rounded]), new ColorRgba(1, 1, 1));
                 Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Gpu,
                     $"sombra con radio por la GPU: {backend.LastFrame}");
+                // Una sombra con más desenfoque del que se pinta (80 px, tope 64), como la
+                // del reproductor de música: se aproxima, el resto del cuadro se pinta y
+                // el informe dice cuál y por qué.
+                var blurred = new DisplayList(
+                [
+                    new FillRoundedRectangleCommand(new RectF(10, 10, 120, 40), CornerRadii.Uniform(8), new ColorRgba(.2f, .4f, .9f)),
+                    new DrawBoxShadowCommand(new RectF(20, 20, 80, 40), CornerRadii.Uniform(12),
+                        new BoxShadow(0, 25, 80, -12, new ColorRgba(0, 0, 0, .25f), false)),
+                ]);
+                backend.Render(blurred, new ColorRgba(1, 1, 1));
+                Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Gpu &&
+                                backend.LastFrame.Approximated + backend.LastFrame.Omitted >= 1 && backend.LastFrame.FirstIssueCommand >= 0 &&
+                                backend.LastFrame.FirstIssueReason == 32, $"sombra de 80 px aproximada: {backend.LastFrame}");
                 backend.Render(new DisplayList([new PushClipCommand(new RectF(10, 10, 120, 70), CornerRadii.Uniform(12)), rounded,
                     new PopClipCommand()]), new ColorRgba(1, 1, 1));
                 Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Cpu &&

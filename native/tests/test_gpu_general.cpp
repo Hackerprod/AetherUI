@@ -104,7 +104,8 @@ struct Outcome {
 
 static int checks = 0;
 
-static Outcome run(aether_text_host_t host, const char* html, const char* css, int css_w, int css_h, int quarters) {
+static Outcome run(aether_text_host_t host, const char* html, const char* css, int css_w, int css_h, int quarters,
+                   aether_image_store_t images = nullptr, std::uint32_t flags = 0, gen::Report* out_report = nullptr) {
   gpu_pages::Scene scene;
   gpu_pages::build(scene, host, html, css, css_w, css_h);
   const float dpi = float(quarters) / 4.0f;
@@ -113,7 +114,8 @@ static Outcome run(aether_text_host_t host, const char* html, const char* css, i
   CHECK(store.resize({w, h, dpi}) == r::FrameStatus::ok);
   EmulatingSink sink{std::uint32_t(w), std::uint32_t(h), double(dpi)};
   gen::Report report;
-  const auto outcome = gen::render_display_list(store, scene.list, &host->host, 0, dpi, report, nullptr, &sink);
+  const auto outcome = gen::render_display_list(store, scene.list, &host->host, flags, dpi, report, images ? &images->registry : nullptr, &sink);
+  if (out_report) *out_report = report;
   CHECK(!outcome.preparation);
   CHECK(outcome.render.status == r::software::Status::ok);
   CHECK(sink.called);
@@ -169,6 +171,20 @@ int main(int argc, char** argv) {
     std::printf("sombra bajo recorte con radio: la GPU rechaza el comando %u (motivo %d), la pinta la CPU\n", o.encoded.source,
                 int(o.encoded.refused));
     ++checks;
+  }
+
+  // 2b. Una sombra con desenfoque de 80 px (el tope es 64): con
+  // diagnostic_flag (AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE) se omite,
+  // queda en el informe y la GPU pinta el resto del cuadro.
+  {
+    gen::Report rep;
+    const auto o = run(host, gpu_pages::wide_blur_html, gpu_pages::wide_blur_css, 260, 140, 6, nullptr, gen::diagnostic_flag, &rep);
+    CHECK(o.accepted);
+    CHECK(rep.dropped + rep.degraded >= 1 && rep.issue_count >= 1);
+    CHECK(rep.first_issue_reason == gen::Reason::box_shadow_range);
+    std::printf("sombra de 80 px en modo aproximado: %u omitidos, %u aproximados, motivo %u, la GPU pinta el resto (%d/255 de la CPU)\n",
+                rep.dropped, rep.degraded, unsigned(rep.first_issue_reason), o.max_diff);
+    CHECK(o.max_diff <= 1);
   }
 
   // 3. Un receptor que pinta deja el cuadro de la CPU sin hacer.
