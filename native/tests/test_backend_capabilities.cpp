@@ -91,7 +91,8 @@ int main() {
                                 (1u << AETHER_BORDER_STYLE_INSET) | (1u << AETHER_BORDER_STYLE_OUTSET)),
           "bordes solido, discontinuo y, desde T4.4, punteado, doble, groove, ridge, inset y outset");
   require(cpu.dashed_min_thickness == 1.0 / 64 && cpu.dashed_max_thickness == 8192 && cpu.dashed_max_segments == 4096, "limites del discontinuo");
-  require(cpu.shadow_max_extent == 8192 && cpu.shadow_max_blur == 64 && cpu.shadow_min_blur == 1, "limites de sombra");
+  require(cpu.shadow_max_extent == 8192 && cpu.shadow_max_blur == 64 && cpu.shadow_min_blur == 0,
+          "limites de sombra (desde T4.2, desenfoque menor que 1 en forma cerrada)");
   require(cpu.text_shadow_max_offset == 8192, "desplazamiento de sombra de texto");
   require(cpu.rounded_borders, "bordes por lado solidos con radios (T4.2)");
   require(cpu.rounded_dashed_borders, "bordes discontinuos con radios (T4.2, octavo paso)");
@@ -277,7 +278,14 @@ int main() {
     refused("sombra bajo recorte redondeado sin la capacidad", clipped, R::nested_rounded_clip, &c, 2);
   }
   refused("sombra muy desenfocada", {shadow(blur(100))}, R::shadow_blur);
-  refused("sombra con desenfoque menor que 1", {shadow(blur(.5f))}, R::shadow_blur);
+  // Desde T4.2 el desenfoque menor que 1 se pinta (forma cerrada, shadow_math.h);
+  // con una tabla que pide un minimo de 1, como la de la GPU, se rechaza.
+  painted("sombra con desenfoque menor que 1", {shadow(blur(.5f))}, &cpu);
+  painted("sombra con desenfoque de un dieciseisavo", {shadow(blur(.0625f))}, &cpu);
+  {
+    auto c = cpu; c.shadow_min_blur = 1;
+    refused("sombra con desenfoque menor que el minimo de la tabla", {shadow(blur(.5f))}, R::shadow_blur, &c);
+  }
   {
     auto sh = blur(6); sh.offset_x = 9000;
     refused("sombra muy desplazada", {shadow(sh)}, R::shadow_extent);

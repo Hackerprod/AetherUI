@@ -493,7 +493,7 @@ void normalize(Work& w) {
    }
    Reason changed=Reason::none;
    if(s.blur_radius>64){s.blur_radius=64;changed=Reason::box_shadow_range;}
-   if(s.blur_radius>0&&s.blur_radius<1){s.blur_radius=0;changed=Reason::box_shadow_range;}
+   if(s.blur_radius>0&&s.blur_radius<software::capabilities().shadow_min_blur){s.blur_radius=0;changed=Reason::box_shadow_range;}
    // T4.2: el kernel pinta la sombra exterior con radios si caben en la caja;
    // si no caben, o sin la capacidad, el diagnostico la deja rectangular.
    if((min_radius(shadow->radii)!=0||!uniform(shadow->radii))&&!exact_uneven(shadow->radii,shadow->rect,software::capabilities().rounded_shadows)){shadow->radii=all(0);changed=Reason::box_shadow_rounded;}
@@ -774,7 +774,7 @@ Reason explain(const Command& c) noexcept {
   const auto& s=b->shadow;
   if(s.inset)return Reason::box_shadow_inset;
   if(rounded(b->radii)&&!exact_uneven(b->radii,b->rect,software::capabilities().rounded_shadows))return Reason::box_shadow_rounded;
-  if(s.blur_radius>64||(s.blur_radius>0&&s.blur_radius<1)||std::abs(s.spread_radius)>8192||std::abs(s.offset_x)>8192||
+  if(s.blur_radius>64||(s.blur_radius>0&&s.blur_radius<software::capabilities().shadow_min_blur)||std::abs(s.spread_radius)>8192||std::abs(s.offset_x)>8192||
      std::abs(s.offset_y)>8192||b->rect.width>8192||b->rect.height>8192)return Reason::box_shadow_range;
   return Reason::none;
  }
@@ -792,6 +792,14 @@ Reason from_status(software::Status status) noexcept {
  case software::Status::missing_mask: return Reason::text_not_resolved;
  default: return Reason::other;
  }
+}
+// T4.2: una sombra con radios que el kernel rechaza por el tope de sus tablas
+// (shadow_extent: muy poco desenfoque para el tamano de sus esquinas) o por su
+// desenfoque se informa como sombra fuera de rango, no como estado generico.
+Reason from_result(const software::Result& result) noexcept {
+ if(result.status==software::Status::unsupported&&
+    (result.refused==resolved::Refusal::shadow_extent||result.refused==resolved::Refusal::shadow_blur))return Reason::box_shadow_range;
+ return from_status(result.status);
 }
 Reason why_rejected(const Work& w,std::size_t i,Reason fallback) noexcept {
  if(i>=w.commands.size())return fallback;
@@ -1190,7 +1198,7 @@ std::variant<Layer,Outcome,std::monostate> render_layer(Work& w,std::size_t from
    return Layer{std::vector<std::uint8_t>(pixels.begin(),pixels.end()),W,H};
   }
   const auto index=result.command_index;
-  const auto why=why_rejected(sub,index,from_status(result.status));
+  const auto why=why_rejected(sub,index,from_result(result));
   const bool fixable=result.status==software::Status::unsupported||result.status==software::Status::numeric_error||
                      result.status==software::Status::missing_mask||result.status==software::Status::limit_exceeded;
   if(sub.diagnostic&&fixable&&w.report->retries<max_retries&&degrade(sub,index,why)){++w.report->retries;continue;}
@@ -1663,7 +1671,7 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
     return {std::nullopt,result};
    }
    const auto index=result.command_index;
-   const auto why=why_rejected(work,index,from_status(result.status));
+   const auto why=why_rejected(work,index,from_result(result));
    // limit_exceeded: el presupuesto de trabajo del kernel es acumulado; en modo
    // diagnostico se abarata o se omite el comando que lo agota y se sigue.
    const bool fixable=result.status==software::Status::unsupported||result.status==software::Status::numeric_error||

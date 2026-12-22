@@ -149,7 +149,7 @@ int main() {
    * coincidencia: ambos expanden el support 2 px por lado, pero los
    * píxeles difieren). Blur 64 → 575232 = 120000 + 120000 + 335232
    * ((332+272)·256 + 90304·2; r = intersect(viewport, support) =
-   * (0,0,332,272)). Solo prepare/render para los rechazos: blur 0.5,
+   * (0,0,332,272)). Solo prepare/render para los rechazos:
    * blur 65, offset 8193, spread 8193 e inset → unsupported. */
   {
     auto r = s::render(store, prepare({fill({0, 0, 400, 300}, bg()), shadow(4, 4, 1, 0, black())}));
@@ -164,8 +164,16 @@ int main() {
     require_pixel(store, 200, 100, {131, 129, 128, 255}, "K5 blur 64 (200,100)");
     require_pixel(store, 0, 0, {248, 244, 242, 255}, "K5 blur 64 (0,0)");
   }
-  require_unsupported(store, {fill({0, 0, 400, 300}, bg()), shadow(4, 4, 0.5f, 0, black())},
-                      "K5 blur 0.5");
+  /* Desde T4.2 el blur entre 0 y 1 se pinta (forma cerrada, shadow_math.h):
+   * blur 0.5 extiende el support 1 px por lado (4 sigma), el cargo es el de
+   * spread 1 sin desenfoque. La exactitud de sus pixeles la mira
+   * test_shadow_small_blur. */
+  {
+    auto r = s::render(store, prepare({fill({0, 0, 400, 300}, bg()), shadow(4, 4, 0.5f, 0, black())}));
+    auto q = s::render(store, prepare({fill({0, 0, 400, 300}, bg()), shadow(4, 4, 0, 1, black())}));
+    require_budget(q, q.pixel_budget, "K5 spread 1");
+    require_budget(r, q.pixel_budget, "K5 blur 0.5 budget");
+  }
   require_unsupported(store, {fill({0, 0, 400, 300}, bg()), shadow(4, 4, 65, 0, black())},
                       "K5 blur 65");
   require_unsupported(store, {fill({0, 0, 400, 300}, bg()), shadow(8193, 4, 0, 0, black())},
