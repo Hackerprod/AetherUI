@@ -48,9 +48,11 @@ inline constexpr resolved::BackendCapabilities gpu_capabilities = [] {
   // T6.6: degradados lineales, también con radios por esquina o elípticos.
   c.non_uniform_gradients = true;
   // T6.7: sombras exteriores rectangulares, con desenfoque y expansión, también
-  // bajo recortes con radio, con los mismos límites que la CPU. Las sombras
-  // con radios (rounded_shadows) y las interiores, todavía no.
+  // bajo recortes con radio, con los mismos límites que la CPU. Segunda parte:
+  // también con radios (rounded_shadows), salvo bajo un recorte con radio, que
+  // el codificador rechaza. Las interiores, todavía no.
   c.shadows_in_rounded_clip = true;
+  c.rounded_shadows = true;
   c.shadow_max_extent = 8192;
   c.shadow_max_blur = 64;
   c.shadow_min_blur = 1;

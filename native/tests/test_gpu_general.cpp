@@ -7,10 +7,11 @@
 // sobre páginas reales del motor (documento, estilos, layout, lista pública y
 // host de texto propio), y lo compara con lo que pinta la CPU del mismo cuadro:
 //  1. Páginas de aplicación (tarjetas, formulario, lista con bordes de estilos,
-//     recortes con radio, degradados, sombras rectangulares, texto normal y
+//     recortes con radio, degradados, sombras (también con radio), texto normal y
 //     negrita) a escala 1, 1,25, 1,5 y 2: la GPU las acepta todas y queda,
 //     como mucho, a 1/255 por canal de la CPU.
-//  2. Lo que la GPU aún no pinta (sombra con radio) cae a la CPU con su motivo
+//  2. Lo que la GPU aún no pinta (sombra con radio bajo un recorte con radio)
+//     cae a la CPU con su motivo
 //     y el índice de su comando.
 //  3. Un receptor que pinta (devuelve true) deja el FrameStore sin cuadro
 //     nuevo: la CPU no pinta ese cuadro. El mismo cuadro otra vez sale de la
@@ -147,12 +148,13 @@ int main(int argc, char** argv) {
       CHECK(o.max_diff <= 1);
     }
 
-  // 2. Sombra con radio: todavía no la pinta la GPU, el cuadro va por la CPU.
+  // 2. Sombra con radio bajo un recorte con radio: todavía no la pinta la GPU,
+  // el cuadro va por la CPU.
   {
-    const auto o = run(host, gpu_pages::rounded_shadow_html, gpu_pages::rounded_shadow_css, 260, 140, 4);
+    const auto o = run(host, gpu_pages::fallback_html, gpu_pages::fallback_css, 260, 140, 4);
     CHECK(!o.accepted);
     CHECK(o.encoded.status == g::EncodeStatus::unsupported);
-    std::printf("sombra con radio: la GPU rechaza el comando %u (motivo %d), la pinta la CPU\n", o.encoded.source,
+    std::printf("sombra bajo recorte con radio: la GPU rechaza el comando %u (motivo %d), la pinta la CPU\n", o.encoded.source,
                 int(o.encoded.refused));
     ++checks;
   }

@@ -139,6 +139,9 @@ hlsl_code::AeShadow load_shadow(const ShapeInstance& s) {
   h.r = s.color[2];
   h.a = s.color[3];
   h.clip = load_clip(s);
+  h.round = s.flags[0];
+  h.figure = load_corners(s.radii_x, s.radii_y);
+  h.hole = load_corners(s.inner_radii_x, s.inner_radii_y);
   return h;
 }
 

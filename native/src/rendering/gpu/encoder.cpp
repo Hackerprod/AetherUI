@@ -10,6 +10,7 @@
 
 #include "../software/rounded_dash.h"
 #include "../software/rounded_dot.h"
+#include "../software/rounded_shadow.h"
 
 #include "../resolved/resolve.h"
 
@@ -263,7 +264,9 @@ class Encoder {
   // T6.7: sombra exterior rectangular, con los rechazos de la CPU en su orden
   // (render_kernel.h, rama BoxShadow): forma, recorte con radio, extensión,
   // coordenadas de la caja, desenfoque y coordenadas de la figura y su soporte
-  // de 4 sigma. Las sombras con radios esperan a rounded_shadows.
+  // de 4 sigma. Con radios (segunda parte), la figura sigue la regla de CSS
+  // para la extensión (rounded_shadow::spread_radii) y el hueco es la caja
+  // redondeada; bajo un recorte con radio la GPU aún no la pinta.
   Failure box_shadow(const rs::Operation& o) {
     const auto& v = f_.shadows[o.payload];
     double dx, dy;
@@ -278,7 +281,7 @@ class Encoder {
       if (corners.x[k] != 0 || corners.y[k] != 0) round_box = true;
     if (v.inset || (round_box && !caps_.rounded_shadows)) return refuse(Refusal::shadow_shape);
     if (round_box && !radii_fit(corners, v.rect.width, v.rect.height)) return refuse(Refusal::shadow_shape);
-    if (curved_clip(o) && !caps_.shadows_in_rounded_clip) return refuse(Refusal::nested_rounded_clip);
+    if (curved_clip(o) && (!caps_.shadows_in_rounded_clip || round_box)) return refuse(Refusal::nested_rounded_clip);
     const double extent = caps_.shadow_max_extent;
     if (v.rect.width > extent || v.rect.height > extent || std::abs(v.offset_x) > extent || std::abs(v.offset_y) > extent ||
         std::abs(v.spread) > extent)
@@ -292,7 +295,15 @@ class Encoder {
     if (empty(source)) return {};
     const Box r = intersect(clip, support);
     if (empty(r)) return {};
-    return emit_shadow(o, v.color, r, source, box, sigma);
+    if (!round_box) return emit_shadow(o, v.color, r, source, box, sigma);
+    namespace rsh = software::rounded_shadow;
+    rsh::Radii hole{};
+    for (int k = 0; k < 4; ++k)
+      if (corners.x[k] > 0 && corners.y[k] > 0) { hole.x[k] = corners.x[k]; hole.y[k] = corners.y[k]; }
+    const rsh::Radii figure = rsh::spread_radii(hole, spread, source.r - source.l, source.b - source.t);
+    if (!rsh::shape_fits(figure, sigma)) return refuse(Refusal::shadow_extent);
+    const bool round = rsh::any_radius(hole) || rsh::any_radius(figure);
+    return emit_shadow(o, v.color, r, source, box, sigma, round ? &figure : nullptr, round ? &hole : nullptr);
   }
 
   bool curved_clip(const rs::Operation& o) const {
@@ -301,7 +312,8 @@ class Encoder {
     return false;
   }
 
-  Failure emit_shadow(const rs::Operation& o, const rs::Color& color, Box rect, Box source, Box excluded, double sigma) {
+  Failure emit_shadow(const rs::Operation& o, const rs::Color& color, Box rect, Box source, Box excluded, double sigma,
+                      const software::rounded_shadow::Radii* figure = nullptr, const software::rounded_shadow::Radii* hole = nullptr) {
     if (out_.shapes.size() >= max_shapes) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
     ShapeInstance s{};
     const double x0 = std::floor(rect.l), y0 = std::floor(rect.t), x1 = std::ceil(rect.r), y1 = std::ceil(rect.b);
@@ -319,6 +331,15 @@ class Encoder {
     local(source, s.original);
     local(excluded, s.inner_original);
     s.inner[0] = float(sigma);
+    if (figure && hole) {
+      for (int k = 0; k < 4; ++k) {
+        s.radii_x[k] = float(figure->x[k]);
+        s.radii_y[k] = float(figure->y[k]);
+        s.inner_radii_x[k] = float(hole->x[k]);
+        s.inner_radii_y[k] = float(hole->y[k]);
+      }
+      s.flags[0] = 1;
+    }
     s.color[0] = byte(color.b);
     s.color[1] = byte(color.g);
     s.color[2] = byte(color.r);

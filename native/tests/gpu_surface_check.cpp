@@ -6,15 +6,15 @@
 //  1. ABI 0.54, tamaño del informe y argumentos inválidos.
 //  2. Las páginas de tests/gpu_pages.h, a escala 1, 1,25, 1,5 y 2, las pinta
 //     la GPU (camino GPU, sin rechazo).
-//  3. La sombra con radio cae a la CPU con su motivo y su comando, y el
-//     cuadro siguiente sin ella vuelve a la GPU.
+//  3. Una sombra con radio bajo un recorte con radio cae a la CPU con su
+//     motivo y su comando, y el cuadro siguiente sin ella vuelve a la GPU.
 //  4. CPU_ONLY pinta todo por la CPU; cambiar de tamaño sigue pintando.
 //  5. Tiempo por cuadro (pintar y presentar, medido en la CPU) por la GPU y
 //     por la CPU, con --frames cuadros (60 por defecto): la página de tarjetas
 //     y un panel grande con 40 tarjetas a 1920x1080 y a 4K (3840x2160), con
 //     un cuadro distinto cada vez ("cambiando") y con el mismo ("sin cambios").
 // Con --mostrar S, deja S segundos en pantalla la página de tarjetas pintada
-// por la GPU y luego la sombra con radio pintada por la CPU, para mirarlas.
+// por la GPU y luego la sombra bajo recorte pintada por la CPU, para mirarlas.
 // La igualdad de los píxeles con la CPU la comprueban aether.gpu-general (en
 // Linux, con la emulación del shader) y gpu_d3d11_selftest (en la GPU).
 #define WIN32_LEAN_AND_MEAN
@@ -201,18 +201,19 @@ int main(int argc, char** argv) {
       EXPECT(aether_gpu_surface_destroy(surface) == AETHER_OK);
     }
 
-  // 3. Sombra con radio: por la CPU; el siguiente cuadro vuelve a la GPU.
+  // 3. Sombra con radio bajo recorte con radio: por la CPU; el siguiente cuadro
+  // vuelve a la GPU.
   {
     set_client(hwnd, 260, 140);
     EXPECT(aether_gpu_surface_create(hwnd, 260, 140, 4, extra, &s) == AETHER_OK);
     gpu_pages::Scene rounded;
-    gpu_pages::build(rounded, host, gpu_pages::rounded_shadow_html, gpu_pages::rounded_shadow_css, 260, 140);
+    gpu_pages::build(rounded, host, gpu_pages::fallback_html, gpu_pages::fallback_css, 260, 140);
     auto rep = report_with(nullptr);
     EXPECT(aether_gpu_surface_render(s, rounded.list, host, nullptr, 0, &rep) == AETHER_OK);
-    std::printf("sombra con radio: camino %s, rechazo %u en el comando %d\n", path_name(rep.path), rep.gpu_refusal, rep.gpu_refused_index);
+    std::printf("sombra bajo recorte con radio: camino %s, rechazo %u en el comando %d\n", path_name(rep.path), rep.gpu_refusal, rep.gpu_refused_index);
     EXPECT(rep.path == AETHER_GPU_SURFACE_PATH_CPU && rep.gpu_refusal == AETHER_GPU_REFUSAL_UNSUPPORTED && rep.gpu_refused_index >= 0);
     EXPECT(rep.cpu_frames == 1 && rep.gpu_frames == 0);
-    hold(hold_seconds, "sombra con radio por la CPU", s, rounded.list, host);
+    hold(hold_seconds, "sombra bajo recorte con radio por la CPU", s, rounded.list, host);
     gpu_pages::Scene plain;
     gpu_pages::build(plain, host, gpu_pages::form_html, gpu_pages::form_css, 260, 140);
     rep = report_with(nullptr);

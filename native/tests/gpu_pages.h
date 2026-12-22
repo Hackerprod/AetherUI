@@ -74,7 +74,6 @@ inline const char* cards_css =
     ".bar{height:40px;padding-left:16px;line-height:40px;font-weight:700;color:#ffffff;"
     "background-image:linear-gradient(in srgb 90deg, #3056d3, #6a3fd0)}"
     ".grid{display:flex;padding:16px}"
-    // Sombra rectangular: la sombra con radio todavía no la pinta la GPU (ver 2).
     ".card{width:180px;margin-right:12px;padding:12px;background-color:#ffffff;border:1px solid #d5dbe3;"
     "box-shadow:0 2px 6px rgba(0,0,0,0.18)}"
     ".head{height:24px;line-height:24px;padding-left:8px;border-radius:6px;font-weight:700;color:#ffffff;"
@@ -114,11 +113,24 @@ inline const char* borders_css =
     ".inner{width:400px;height:90px;padding:10px;color:#fff;"
     "background-image:linear-gradient(in srgb 37deg, #ff6a3d, #5b2bd6)}";
 
-inline const char* rounded_shadow_html = "<html><body><div class='box'>Sombra con radio</div></body></html>";
+inline const char* rounded_shadow_html =
+    "<html><body><div class='box'>Sombra con radio</div><div class='pill'>Otra</div></body></html>";
 inline const char* rounded_shadow_css =
     "html{font-family:sans-serif;font-size:14px;line-height:20px}"
     "body{background-color:#fff;padding:30px}"
-    ".box{width:160px;height:60px;border-radius:12px;background-color:#fff;box-shadow:0 4px 12px rgba(0,0,0,0.3)}";
+    ".box{width:160px;height:60px;border-radius:12px;background-color:#fff;box-shadow:0 4px 12px rgba(0,0,0,0.3)}"
+    ".pill{width:90px;height:24px;margin-top:16px;border-radius:12px 4px;background-color:#e8eefc;"
+    "box-shadow:2px 3px 0 1px rgba(40,60,160,0.5)}";
+
+// Lo que la GPU aún no pinta y la CPU sí: una sombra con radio dentro de un
+// recorte con radio (overflow:hidden con border-radius). Ese cuadro va por la CPU.
+inline const char* fallback_html =
+    "<html><body><div class='clip'><div class='box'>Sombra bajo recorte</div></div></body></html>";
+inline const char* fallback_css =
+    "html{font-family:sans-serif;font-size:14px;line-height:20px}"
+    "body{background-color:#fff;padding:20px}"
+    ".clip{width:200px;height:90px;padding:14px;overflow:hidden;border-radius:16px;background-color:#f1f4f9}"
+    ".box{width:150px;height:50px;border-radius:10px;background-color:#fff;box-shadow:0 4px 12px rgba(0,0,0,0.3)}";
 
 
 struct Page { const char* name; const char* html; const char* css; int w, h; };
@@ -126,10 +138,12 @@ inline const Page pages[] = {
     {"tarjetas", cards_html, cards_css, 640, 240},
     {"formulario", form_html, form_css, 400, 340},
     {"bordes y recortes", borders_html, borders_css, 320, 300},
+    {"sombras con radio", rounded_shadow_html, rounded_shadow_css, 260, 180},
 };
 
 // Página grande para medir: un panel de 1920x1080 px CSS con 40 tarjetas como
-// las de `cards_html` (cabecera en degradado, borde, sombra, texto).
+// las de `cards_html` (cabecera en degradado, borde, sombra, texto), con
+// esquinas de 8 px y su sombra con radio.
 inline std::string big_cards_html() {
   std::string html = "<html><body><div class='app'><div class='bar'>Panel de control</div><div class='grid'>";
   for (int i = 0; i < 40; ++i)
@@ -144,7 +158,7 @@ inline const char* big_cards_css =
     "background-image:linear-gradient(in srgb 90deg, #3056d3, #6a3fd0)}"
     ".grid{display:flex;flex-wrap:wrap;padding:16px}"
     ".card{width:200px;height:200px;margin-right:16px;margin-bottom:16px;padding:12px;background-color:#ffffff;border:1px solid #d5dbe3;"
-    "box-shadow:0 2px 6px rgba(0,0,0,0.18)}"
+    "border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,0.18)}"
     ".head{height:24px;line-height:24px;padding-left:8px;border-radius:6px;font-weight:700;color:#ffffff;"
     "background-image:linear-gradient(in srgb 90deg, #1d8f6e, #2bb3a3)}"
     ".big{font-size:24px;line-height:32px;font-weight:700}";
