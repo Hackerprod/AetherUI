@@ -63,6 +63,33 @@ public sealed class NativeTextHost : IDisposable
             Throw(NativeMethods.TextHostAddFont(Handle, family, weight, data, (nuint)bytes.Length), "aether_text_host_add_font");
     }
 
+    /// <summary>
+    /// Familias de reserva, en orden, para los caracteres que la fuente pedida no tiene (después de las de la lista
+    /// CSS y antes de cualquier otra cara registrada). Para un emoji se prefiere una cara con capas en color. Vacío:
+    /// sin reserva explícita.
+    /// </summary>
+    public unsafe void SetFallbackFamilies(IReadOnlyList<string> families)
+    {
+        ArgumentNullException.ThrowIfNull(families);
+        var names = new IntPtr[families.Count];
+        try
+        {
+            for (var i = 0; i < names.Length; i++)
+            {
+                ArgumentException.ThrowIfNullOrEmpty(families[i]);
+                names[i] = Marshal.StringToCoTaskMemUTF8(families[i]);
+            }
+            fixed (IntPtr* data = names)
+                Throw(NativeMethods.TextHostSetFallbackFamilies(Handle, names.Length > 0 ? data : null, (nuint)names.Length),
+                    "aether_text_host_set_fallback_families");
+        }
+        finally
+        {
+            foreach (var name in names)
+                if (name != IntPtr.Zero) Marshal.FreeCoTaskMem(name);
+        }
+    }
+
     /// <summary>Hace que <paramref name="alias"/> (por ejemplo "sans-serif") resuelva a una familia ya registrada.</summary>
     public void AddAlias(string alias, string family) =>
         Throw(NativeMethods.TextHostAddAlias(Handle, alias, family), "aether_text_host_add_alias");

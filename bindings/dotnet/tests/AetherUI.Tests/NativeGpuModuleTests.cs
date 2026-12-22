@@ -73,6 +73,43 @@ internal static class NativeGpuModuleTests
     }
 
     /// <summary>Con la superficie: pinta por la GPU en una ventana. Sin backend en el núcleo cargado, solo lo anuncia.</summary>
+    /// <summary>
+    /// La reserva de símbolos y emoji (NativeTextHost.SetFallbackFamilies) con las fuentes sintéticas del repo:
+    /// AetherComplex no tiene ▶ ni 😀; con la reserva, ▶ mide con AetherSymbol (600 unidades) y 😀 con la cara en
+    /// color AetherColor (1000), aunque AetherSymbol también lo tenga en monocromo.
+    /// </summary>
+    internal static void FallbackFamiliesReachSymbolsAndEmoji()
+    {
+        var fonts = Path.Combine(FindRepositoryRoot(), "native", "tests", "fixtures", "fonts");
+        using var host = new NativeTextHost();
+        host.AddFont("AetherComplex", 400, File.ReadAllBytes(Path.Combine(fonts, "aethercomplex-400.ttf")));
+        host.AddFont("AetherSymbol", 400, File.ReadAllBytes(Path.Combine(fonts, "aethersymbol-400.ttf")));
+        host.AddFont("AetherColor", 400, File.ReadAllBytes(Path.Combine(fonts, "aethercolor-400.ttf")));
+        var style = new NativeTextStyle("AetherComplex", "AetherComplex", 20, 400, 0, 0);
+        host.SetFallbackFamilies(["AetherSymbol", "AetherColor"]);
+        var play = host.Measure("\u25B6", style, -1, 0).Width;
+        var emoji = host.Measure("\U0001F600", style, -1, 0).Width;
+        var technologist = host.Measure("\U0001F9D1\u200D\U0001F4BB", style, -1, 0).Width;
+        Expect.True(Math.Abs(play - 12) < .01f, $"▶ con AetherSymbol: {play}");
+        Expect.True(Math.Abs(emoji - 20) < .01f, $"😀 con AetherColor: {emoji}");
+        Expect.True(Math.Abs(technologist - 20) < .01f, $"persona + ZWJ + portátil en un glifo: {technologist}");
+        host.SetFallbackFamilies(["AetherSymbol"]);
+        var text = host.Measure("\U0001F600\uFE0E", style, -1, 0).Width;
+        Expect.True(Math.Abs(text - 12) < .01f, $"😀 con presentación de texto, de AetherSymbol: {text}");
+        host.SetFallbackFamilies([]);
+        var threw = false;
+        try { host.SetFallbackFamilies([""]); } catch (ArgumentException) { threw = true; }
+        Expect.True(threw, "una familia vacía se rechaza");
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "native", "include", "aether", "aether.h")))
+                return dir.FullName;
+        throw new InvalidOperationException("Raíz del repositorio (native/include/aether/aether.h) no encontrada sobre " + AppContext.BaseDirectory);
+    }
+
     internal static void WindowPaintsThroughGpu()
     {
         var window = CreateWindowExW(0, "STATIC", "AetherUI GPU", 0x10CF0000u, 0, 0, 320, 200, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);

@@ -2,6 +2,7 @@
 #include "text_host.h"
 #include "../text/shaping/ot_shaper.h"
 #include "../text/bidi/unicode_bidi.h"
+#include "../text/emoji_props.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -42,6 +43,28 @@ std::uint32_t decode_utf8(std::string_view s,std::size_t& i) noexcept {
  i+=std::size_t(n)+1;
  if(cp>0x10FFFF||(cp>=0xD800&&cp<=0xDFFF))return 0xFFFD;
  return cp;
+}
+namespace {
+// Presentacion pedida para un caracter (UTS #51): 1 emoji (se prefiere una cara
+// en color), -1 texto (una sin color), 0 sin preferencia. Manda el selector
+// que le sigue; sin selector, Emoji_Presentation.
+int emoji_preference(std::uint32_t cp,std::uint32_t next) noexcept {
+ if(next==0xFE0E)return -1;
+ if(next==0xFE0F)return 1;
+ return text::emoji::presentation(cp)?1:0;
+}
+// Secuencias de emoji que solo una fuente en color sabe juntar con GSUB: con
+// ZWJ, banderas, tonos de piel, teclas (U+20E3) y etiquetas. Una palabra con
+// alguna de ellas pasa por el modelado aunque este apagado.
+bool has_emoji_sequence(std::string_view s) noexcept {
+ for(std::size_t i=0;i<s.size();) {
+  const auto c=static_cast<unsigned char>(s[i]);
+  if(c<0x80){++i;continue;}
+  const auto cp=decode_utf8(s,i);
+  if(cp==0x200D||cp==0x20E3||text::emoji::regional_indicator(cp)||text::emoji::skin_tone(cp)||text::emoji::tag_character(cp))return true;
+ }
+ return false;
+}
 }
 std::uint64_t TextHost::next_generation() noexcept {
  static std::atomic<std::uint64_t> counter{0};
@@ -163,6 +186,7 @@ TextHost::Face* TextHost::synthetic_of(Face& base,bool oblique,bool bold) noexce
   twin->source=base.source;twin->face=base.face;twin->map=base.map;twin->vertical=base.vertical;
   twin->x_height_units=base.x_height_units;twin->tables=base.tables;twin->has_tables=base.has_tables;
   twin->kerning=base.kerning;twin->kerning_read=base.kerning_read;twin->variations=base.variations;
+  twin->color=base.color;twin->color_read=base.color_read;
   cached_.reserve(cached_.size()+1);
   synthetic_.push_back(std::move(twin));
   cached_.push_back(synthetic_.back().get());
@@ -244,6 +268,13 @@ const tt::Kerning* TextHost::kerning_of(Face& f) noexcept {
  if(!f.kerning_read){f.kerning_read=true;f.kerning=tt::Kerning::read(f.source->byte_view());}
  return f.kerning&&!f.kerning->empty()?f.kerning.get():nullptr;
 }
+const tt::ColorGlyphs* TextHost::color_of(Face& f) noexcept {
+ if(!f.color_read) {
+  f.color_read=true;
+  try{f.color=tt::ColorGlyphs::read(f.source->byte_view());}catch(...){f.color=nullptr;}
+ }
+ return f.color.get();
+}
 void TextHost::set_shaping(bool on) noexcept {
  if(shaping_==on)return;
  shaping_=on;
@@ -287,8 +318,18 @@ TextHost::Line TextHost::shape_opentype(std::string_view utf8,Face& primary,doub
   std::uint32_t cp=decode_utf8(utf8,i);
   if((cp<0x20&&cp!='\t'&&cp!='\n'&&cp!='\r')||cp==0x7F)continue;
   if(cp=='\t'||cp=='\n'||cp=='\r')cp=' ';
+  // Un grupo es un caracter base y lo que se le une: marcas, selectores, ZWJ,
+  // tonos de piel y etiquetas, y tambien el pictograma que sigue a un ZWJ y el
+  // segundo indicador regional de una bandera (UAX #29, GB11 y GB12), para que
+  // toda la secuencia de emoji salga de la misma cara.
+  const bool after_zwj=!items.empty()&&items.back().cp==0x200D&&text::emoji::pictographic(cp);
+  bool pairs_flag=false;
+  if(text::emoji::regional_indicator(cp)){
+   std::size_t run=0;for(auto k=items.size();k>0&&text::emoji::regional_indicator(items[k-1].cp);--k)++run;
+   pairs_flag=run%2==1;
+  }
   const bool attaches=sh::is_mark_category(sh::general_category(cp))||tt::VariationMap::selector(cp)||
-   cp==0x200C||cp==0x200D||(cp>=0x1F3FB&&cp<=0x1F3FF)||(cp>=0xE0020&&cp<=0xE007F);
+   cp==0x200C||cp==0x200D||(cp>=0x1F3FB&&cp<=0x1F3FF)||(cp>=0xE0020&&cp<=0xE007F)||after_zwj||pairs_flag;
   const bool invisible=tt::VariationMap::selector(cp)||sh::is_default_ignorable(cp);
   items.push_back({char32_t(cp),cluster,nullptr,sh::script_of(cp),attaches,invisible});
  }
@@ -305,8 +346,20 @@ TextHost::Line TextHost::shape_opentype(std::string_view utf8,Face& primary,doub
   while(end<items.size()&&items[end].attaches)++end;
   Face* whole=nullptr;
   if(!items[begin].attaches) {
-   if(covers(primary,begin,end))whole=&primary;
-   else for(Face* candidate:fallback())if(covers(*candidate,begin,end)){whole=candidate;break;}
+   // Presentacion pedida por el grupo (emoji: caras en color primero).
+   int pref=emoji_preference(items[begin].cp,begin+1<end?items[begin+1].cp:0);
+   for(std::size_t k=begin+1;k<end&&!pref;++k)if(items[k].cp==0x200D||items[k].cp==0x20E3||text::emoji::skin_tone(items[k].cp))pref=1;
+   if(!pref&&text::emoji::regional_indicator(items[begin].cp))pref=1;
+   const bool primary_covers=covers(primary,begin,end);
+   if(primary_covers&&!(pref>0&&!color_of(primary)))whole=&primary;
+   else {
+    for(int pass=pref?0:1;pass<2&&!whole;++pass)
+     for(Face* candidate:fallback()) {
+      if(pass==0&&(color_of(*candidate)!=nullptr)!=(pref>0))continue;
+      if(covers(*candidate,begin,end)){whole=candidate;break;}
+     }
+    if(!whole&&primary_covers)whole=&primary;
+   }
   }
   for(std::size_t k=begin;k<end;++k) {
    const auto cp=items[k].cp;
@@ -420,7 +473,7 @@ TextHost::Line TextHost::shape_opentype(std::string_view utf8,Face& primary,doub
  return line;
 }
 TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_px,std::string_view family_list,int style) {
- if(shaping_) {
+ if(shaping_||has_emoji_sequence(utf8)) {
   if(shaped_generation_!=generation_){shaped_.clear();shaped_generation_=generation_;}
   auto& key=shaped_key_;key.clear();
   const auto raw=[&](const auto& v){key.append(reinterpret_cast<const char*>(&v),sizeof(v));};
@@ -476,8 +529,25 @@ TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_p
   if(zero_width(cp))continue;
   if(cp=='\t'||cp=='\n'||cp=='\r')cp=' ';
   Face* face=&primary;std::uint32_t id=lookup(primary,cp);
-  if(!id) for(Face* candidate:fallback())
-   if(const auto other=lookup(*candidate,cp)){face=candidate;id=other;break;}
+  std::uint32_t next=0;
+  if(i<utf8.size()){std::size_t j=i;next=decode_utf8(utf8,j);}
+  const int pref=emoji_preference(cp,next);
+  if(id&&pref>0&&!color_of(primary)) {
+   // Un emoji que la primaria solo tiene en monocromo sale de una cara en
+   // color de la reserva si la hay (como Chrome); si no, el de la primaria.
+   for(Face* candidate:fallback())
+    if(candidate!=&primary&&color_of(*candidate))
+     if(const auto other=lookup(*candidate,cp)){face=candidate;id=other;break;}
+  }
+  if(!id) {
+   // Reserva: para un emoji, primero las caras en color (y para U+FE0E las
+   // que no lo son), en el orden de la reserva; despues cualquiera.
+   for(int pass=pref?0:1;pass<2&&!id;++pass)
+    for(Face* candidate:fallback()) {
+     if(pass==0&&(color_of(*candidate)!=nullptr)!=(pref>0))continue;
+     if(const auto other=lookup(*candidate,cp)){face=candidate;id=other;break;}
+    }
+  }
   if(!id&&cp==0x00A0){id=lookup(primary,' ');}
   bool missing=false;
   if(!id){missing=true;id=1;} // .notdef de la cara primaria

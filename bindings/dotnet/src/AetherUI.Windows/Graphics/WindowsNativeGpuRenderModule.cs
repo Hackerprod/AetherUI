@@ -18,6 +18,13 @@ public sealed class WindowsNativeGpuRenderOptions
     /// </summary>
     public IReadOnlyList<NativeGpuFontFace> Faces { get; init; } = [];
 
+    /// <summary>
+    /// Familias de reserva, en orden, para los caracteres que la fuente pedida no tiene (símbolos y emoji), como hace
+    /// DirectWrite. Para un emoji se prefiere la que lo tiene en color. Vacío: las de <see cref="DefaultFallbackFamilies"/>
+    /// que se hayan registrado. Después de ellas, cualquier cara registrada.
+    /// </summary>
+    public IReadOnlyList<string> FallbackFamilies { get; init; } = [];
+
     /// <summary>Alias CSS (por ejemplo "sans-serif") hacia una familia registrada. Vacío: los de <see cref="DefaultAliases"/>.</summary>
     public IReadOnlyDictionary<string, string> Aliases { get; init; } = new Dictionary<string, string>();
 
@@ -41,7 +48,12 @@ public sealed class WindowsNativeGpuRenderOptions
         new("Times New Roman", 700, Path.Combine(fontsDirectory, "timesbd.ttf")),
         new("Consolas", 400, Path.Combine(fontsDirectory, "consola.ttf")),
         new("Consolas", 700, Path.Combine(fontsDirectory, "consolab.ttf")),
+        new("Segoe UI Symbol", 400, Path.Combine(fontsDirectory, "seguisym.ttf")),
+        new("Segoe UI Emoji", 400, Path.Combine(fontsDirectory, "seguiemj.ttf")),
     ];
+
+    /// <summary>Reserva para símbolos (▶ ⏮) y emoji en color (🎵 🧑‍💻), como la de DirectWrite.</summary>
+    public static IReadOnlyList<string> DefaultFallbackFamilies { get; } = ["Segoe UI Symbol", "Segoe UI Emoji"];
 
     public static IReadOnlyDictionary<string, string> DefaultAliases { get; } = new Dictionary<string, string>
     {
@@ -208,5 +220,9 @@ public sealed class NativeGpuRenderBackend : IRenderBackendWithText, ITextMeasur
         var aliases = options.Aliases.Count > 0 ? options.Aliases : WindowsNativeGpuRenderOptions.DefaultAliases;
         foreach (var (alias, family) in aliases)
             if (registered.Contains(family) && !registered.Contains(alias)) host.AddAlias(alias, family);
+        // La reserva solo con familias registradas: una que falta (o que el decodificador no lee) no cuenta.
+        var fallback = options.FallbackFamilies.Count > 0 ? options.FallbackFamilies : WindowsNativeGpuRenderOptions.DefaultFallbackFamilies;
+        var usable = fallback.Where(registered.Contains).ToArray();
+        if (usable.Length > 0) host.SetFallbackFamilies(usable);
     }
 }
