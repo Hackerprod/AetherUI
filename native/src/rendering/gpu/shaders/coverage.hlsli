@@ -747,13 +747,14 @@ AE_INLINE float ae_clipped_shadow(AeShadow s, float x, float y) {
 // ellas el codificador calcula la cobertura en la CPU, con las tablas de
 // rounded_shadow.h (los mismos números que el render de CPU), y la guarda en
 // el atlas como bytes: una baldosa por esquina, que dura entre cuadros y se
-// comparte entre sombras con la misma geometría local. El registro (8 texels,
-// 8 floats por esquina): caja local [l, r) x [t, b) en píxeles de la figura,
+// comparte entre sombras con la misma geometría local. El registro (8 floats
+// por baldosa, round baldosas: 4 por esquina, u 8 si un recorte con radio
+// corta la sombra): caja local [l, r) x [t, b) en píxeles de la figura,
 // página y esquina de la baldosa en el atlas; caja vacía si no hay baldosa.
 // Sin atlas (la composición, que no pinta sombras) se queda la rectangular.
-AE_INLINE uint ae_shadow_tile(uint record, float x, float y, uint u) {
+AE_INLINE uint ae_shadow_tile(uint record, uint count, float x, float y, uint u) {
 #ifdef AE_ATLAS
-  AE_LOOP for (uint k = 0u; k < 4u; ++k) {
+  AE_LOOP for (uint k = 0u; k < count; ++k) {
     uint i = record + 8u * k;
     float l = ae_data(i), t = ae_data(i + 1u), r = ae_data(i + 2u), b = ae_data(i + 3u);
     if (x >= l && x < r && y >= t && y < b)
@@ -776,7 +777,7 @@ AE_INLINE AePixel ae_shadow_shade(AeShadow s, float x, float y) {
     covered = col.all * row.all - col.part * row.part;
   }
   uint u = ae_unit_byte(covered);
-  AE_BRANCH if (s.round != 0u) u = ae_shadow_tile(s.tiles, x, y, u);
+  AE_BRANCH if (s.round != 0u) u = ae_shadow_tile(s.tiles, s.round, x, y, u);
   uint sa = ae_mul(s.a, u);
   AePixel p;
   p.b = ae_mul(s.b, sa);

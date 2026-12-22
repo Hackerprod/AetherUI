@@ -317,8 +317,9 @@ class Encoder {
     // Bajo un recorte con radio, la CPU calcula la sombra en coordenadas
     // locales, sin el recorte, cuando ningún píxel del dibujo suma subceldas
     // de él (render_kernel.h, rama BoxShadow): entonces la GPU pinta lo mismo
-    // sin recorte. Si alguno las suma, la sombra se queda en la CPU.
-    if (curved && !clip_leaves_shadow(o, r, source, box, sigma, figure, hole)) return refuse(Refusal::nested_rounded_clip);
+    // sin recorte. Si alguno las suma, emit_clipped_round_shadow.
+    if (curved && !clip_leaves_shadow(o, r, source, box, sigma, figure, hole))
+      return emit_clipped_round_shadow(o, v.color, r, source, box, sigma, figure, hole);
     return emit_round_shadow(o, v.color, r, source, box, sigma, figure, hole, curved);
   }
 
@@ -327,14 +328,13 @@ class Encoder {
   // sume subceldas (rounded_shadow::Tables::work con el recorte). La cadena de
   // recortes se construye como en render_kernel.h (PushClip): solo los que
   // tienen radio, el más interior primero.
-  bool clip_leaves_shadow(const rs::Operation& o, Box r, Box source, Box box, double sigma,
-                          const software::rounded_shadow::Radii& figure, const software::rounded_shadow::Radii& hole) {
+  // La cadena de recortes con radio de o como la de la CPU (CurvedClip), en
+  // chain; devuelve el más interior o nullptr si no hay ninguno.
+  const software::render_kernel::CurvedClip* curve_chain(const rs::Operation& o, std::deque<software::render_kernel::CurvedClip>& chain) const {
     namespace rk = software::render_kernel;
     std::vector<std::uint32_t> ids;
     for (auto i = o.clip; i != rs::none; i = f_.clips[i].parent)
       if (!zero(f_.clips[i].radii)) ids.push_back(i);
-    if (ids.empty()) return true;
-    std::deque<rk::CurvedClip> chain;
     const rk::CurvedClip* outer = nullptr;
     for (auto it = ids.rbegin(); it != ids.rend(); ++it) {
       const auto& c = f_.clips[*it];
@@ -356,6 +356,14 @@ class Encoder {
       chain.push_back(k);
       outer = &chain.back();
     }
+    return outer;
+  }
+
+  bool clip_leaves_shadow(const rs::Operation& o, Box r, Box source, Box box, double sigma,
+                          const software::rounded_shadow::Radii& figure, const software::rounded_shadow::Radii& hole) {
+    namespace rk = software::render_kernel;
+    std::deque<rk::CurvedClip> chain;
+    if (!curve_chain(o, chain)) return true;
     const rk::CurvedClip& curve = chain.back();
     const int tx0 = int(std::floor(r.l)), tx1 = int(std::ceil(r.r)), ty0 = int(std::floor(r.t)), ty1 = int(std::ceil(r.b));
     bool central = true;
@@ -499,6 +507,156 @@ class Encoder {
     return emit_shadow(o, color, rect, source, excluded, sigma, record, unclipped);
   }
 
+  // Sombra con radios que un recorte con radio corta: la CPU no la calcula en
+  // coordenadas locales sino en las del dispositivo, con el recorte
+  // (render_kernel.h, rama BoxShadow y el pintado del oráculo). El codificador
+  // hace la misma cuenta, con las mismas tablas y ejes, para los píxeles que la
+  // necesitan: las zonas de esquina de la sombra y, por cada cuarto del dibujo,
+  // la caja de los píxeles no centrales al recorte. Se guardan como baldosas
+  // (hasta 8); fuera de ellas los píxeles son centrales al recorte y la GPU da
+  // la sombra rectangular, como la CPU.
+  Failure emit_clipped_round_shadow(const rs::Operation& o, const rs::Color& color, Box rect, Box source, Box excluded, double sigma,
+                                    const software::rounded_shadow::Radii& figure, const software::rounded_shadow::Radii& hole) {
+    namespace rk = software::render_kernel;
+    namespace rsh = software::rounded_shadow;
+    namespace sm = software::shadow_math;
+    std::deque<rk::CurvedClip> chain;
+    const rk::CurvedClip* curve = curve_chain(o, chain);
+    if (!curve) return refuse(Refusal::nested_rounded_clip);
+    if (!atlas_) {
+      atlas_ = &local_atlas_;
+      atlas_->begin_frame();
+    }
+    const int x0 = int(std::floor(rect.l)), y0 = int(std::floor(rect.t)), x1 = int(std::ceil(rect.r)), y1 = int(std::ceil(rect.b));
+    const int nx = x1 - x0, ny = y1 - y0;
+    const rsh::Box as{source.l, source.t, source.r, source.b}, ab{excluded.l, excluded.t, excluded.r, excluded.b},
+        ar{rect.l, rect.t, rect.r, rect.b};
+    struct Tile { int l{}, t{}, r{}, b{}; };
+    const auto grow = [](Tile& t, int l, int tp, int r, int b) {
+      if (l >= r || tp >= b) return;
+      if (t.l >= t.r) t = {l, tp, r, b};
+      else t = {std::min(t.l, l), std::min(t.t, tp), std::max(t.r, r), std::max(t.b, b)};
+    };
+    const auto grow_box = [&](Tile& t, double l, double tp, double r, double b) {
+      grow(t, int(std::floor(l)), int(std::floor(tp)), int(std::ceil(r)), int(std::ceil(b)));
+    };
+    std::vector<Tile> tiles(8);
+    for (int k = 0; k < 4; ++k) {
+      const bool fig = figure.x[k] > 0 && figure.y[k] > 0, hol = hole.x[k] > 0 && hole.y[k] > 0;
+      if (fig) {
+        if (sigma > 0) {
+          const rsh::Corner c = rsh::corner_of(as, figure, k, sigma);
+          grow_box(tiles[k], c.zone.l, c.zone.t, c.zone.r, c.zone.b);
+        } else {
+          const rsh::Box q = rsh::corner_box(as, figure, k);
+          grow_box(tiles[k], q.l, q.t, q.r, q.b);
+        }
+      }
+      if (hol) {
+        const rsh::Box q = rsh::corner_box(ab, hole, k);
+        grow_box(tiles[k], q.l, q.t, q.r, q.b);
+      }
+    }
+    // Píxeles no centrales al recorte, por cuartos del dibujo.
+    const int mid = y0 + ny / 2;
+    for (int y = y0; y < y1; ++y) {
+      const auto c = rk::shadow_clip_central(*curve, y, x0, x1);
+      const int half = y < mid ? 0 : 2;
+      grow(tiles[4 + half], x0, y, std::min(c.a, x1), y + 1);
+      grow(tiles[5 + half], std::max(c.b, x0), y, x1, y + 1);
+    }
+    for (auto& t : tiles) {
+      t = {std::max(t.l, x0) - x0, std::max(t.t, y0) - y0, std::min(t.r, x1) - x0, std::min(t.b, y1) - y0};
+      if (t.l >= t.r || t.t >= t.b) t = {};
+      if (std::uint32_t(t.r - t.l) > atlas_page_size || std::uint32_t(t.b - t.t) > atlas_page_size)
+        return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    }
+    // Identidad: la geometría en el dispositivo y la cadena de recortes.
+    std::uint64_t h1 = 0x6a09e667f3bcc909ull, h2 = 0xbb67ae8584caa73bull;
+    const auto mix = [&](double v) {
+      std::uint64_t bits;
+      std::memcpy(&bits, &v, sizeof bits);
+      for (int b = 0; b < 8; ++b) {
+        const auto byte = std::uint64_t((bits >> (8 * b)) & 0xffu);
+        h1 = (h1 ^ byte) * 0x100000001b3ull;
+        h2 = (h2 ^ (byte + 0x5bu)) * 0x100000001b3ull;
+      }
+    };
+    for (double v : {as.l, as.t, as.r, as.b, ab.l, ab.t, ab.r, ab.b, ar.l, ar.t, ar.r, ar.b, sigma, double(x0), double(y0), double(nx), double(ny)})
+      mix(v);
+    for (int k = 0; k < 4; ++k) {
+      mix(figure.x[k]);
+      mix(figure.y[k]);
+      mix(hole.x[k]);
+      mix(hole.y[k]);
+    }
+    for (const rk::CurvedClip* k = curve; k; k = k->outer) {
+      for (double v : {k->original.l, k->original.t, k->original.r, k->original.b, k->radius, k->elliptic ? 1.0 : 0.0}) mix(v);
+      for (int j = 0; j < 4; ++j) {
+        mix(k->corners.x[j]);
+        mix(k->corners.y[j]);
+      }
+    }
+    // Tablas y ejes de la CPU, solo si alguna baldosa es nueva.
+    std::optional<rsh::Tables<std::vector<double>, std::vector<int>>> tables;
+    std::vector<double> axes;
+    const rk::ShadowClip clip{curve};
+    bool failed = false;
+    const auto prepare = [&] {
+      if (tables) return;
+      tables.emplace(std::vector<double>{}, std::vector<double>{}, std::vector<double>{}, std::vector<double>{},
+                     std::vector<double>{}, std::vector<int>{});
+      tables->shape(as, figure, ab, hole, sigma, ar, x0, x1, y0, y1, clip);
+      tables->fill();
+      axes.resize(2 * std::size_t(nx + ny));
+      int skip[2]{};
+      if (rk::shadow_axes({rect.l, rect.t, rect.r, rect.b}, {source.l, source.t, source.r, source.b},
+                          {excluded.l, excluded.t, excluded.r, excluded.b}, sigma, x0, x1, y0, y1, true, nullptr, nullptr, axes.data(),
+                          skip) != software::Status::ok)
+        failed = true;
+    };
+    if (out_.data_texels() + 16 > max_data_texels) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    const auto record = std::uint32_t(out_.data.size());
+    for (std::uint32_t k = 0; k < 8; ++k) {
+      const Tile t = tiles[k];
+      if (t.l >= t.r) {
+        out_.data.insert(out_.data.end(), {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f});
+        continue;
+      }
+      const auto w = std::uint32_t(t.r - t.l), h = std::uint32_t(t.b - t.t);
+      const GlyphKey key{shadow_tile_tag, h1, 8 + k, std::int32_t(t.l), std::uint32_t(t.t), w, h, std::uint32_t(h2)};
+      const auto slot = atlas_->place(key, w, h,
+                                      [&](std::uint8_t* to) {
+                                        prepare();
+                                        if (failed) return;
+                                        const double* cols = axes.data();
+                                        const double* rows = axes.data() + 2 * nx;
+                                        for (int ly = t.t; ly < t.b; ++ly) {
+                                          const int y = y0 + ly;
+                                          const auto central = rk::shadow_clip_central(*curve, y, x0, x1);
+                                          const bool special = tables->special_row(y);
+                                          const auto inside = special ? tables->inside_hole(y) : std::pair<int, int>{x1, x1};
+                                          for (int lx = t.l; lx < t.r; ++lx) {
+                                            const int x = x0 + lx;
+                                            double covered = sm::cover(cols[lx], rows[ly], cols[nx + lx], rows[ny + ly]);
+                                            bool off = x < central.a || x >= central.b;
+                                            if (off && !tables->needs_cells(x, y, clip)) off = false;
+                                            if (off) covered = tables->clipped_cover(x, y, clip);
+                                            else if (special)
+                                              covered = x >= inside.first && x < inside.second ? 0.0 : tables->cover(x, y, covered, cols[lx], rows[ly]);
+                                            if (!sm::bounded(covered, 1)) failed = true;
+                                            covered = std::clamp(covered, 0.0, 1.0);
+                                            *to++ = std::uint8_t(covered > 0 ? unsigned(covered * 255 + 0.5) : 0u);
+                                          }
+                                        }
+                                      },
+                                      out_.atlas_uploads);
+      if (!slot || failed) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+      out_.data.insert(out_.data.end(), {float(t.l), float(t.t), float(t.r), float(t.b), float(slot->page), float(slot->x), float(slot->y), 0.0f});
+    }
+    return emit_shadow(o, color, rect, source, excluded, sigma, record, false, 8);
+  }
+
   // T6.8: un tramo de imagen, como la rama de imágenes de la CPU
   // (render_kernel.h): se recorta a la cadena de recortes y se muestrea desde
   // el tramo entero. Los píxeles viven en el atlas de imágenes, que solo sube
@@ -571,7 +729,7 @@ class Encoder {
 
   // tiles: registro de baldosas de una sombra con radios (no_clip si no hay).
   Failure emit_shadow(const rs::Operation& o, const rs::Color& color, Box rect, Box source, Box excluded, double sigma,
-                      std::uint32_t tiles = no_clip, bool unclipped = false) {
+                      std::uint32_t tiles = no_clip, bool unclipped = false, std::uint32_t tile_count = 4) {
     if (out_.shapes.size() >= max_shapes) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
     ShapeInstance s{};
     const double x0 = std::floor(rect.l), y0 = std::floor(rect.t), x1 = std::ceil(rect.r), y1 = std::ceil(rect.b);
@@ -590,7 +748,7 @@ class Encoder {
     local(excluded, s.inner_original);
     s.inner[0] = float(sigma);
     if (tiles != no_clip) {
-      s.flags[0] = 1;
+      s.flags[0] = tile_count;  // baldosas del registro (ae_shadow_tile)
       s.flags[1] = tiles;
     }
     s.color[0] = byte(color.b);

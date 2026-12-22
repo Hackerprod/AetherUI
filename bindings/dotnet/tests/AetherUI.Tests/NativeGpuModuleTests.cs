@@ -106,8 +106,8 @@ internal static class NativeGpuModuleTests
                 backend.Render(list, new ColorRgba(1, 1, 1));
                 Expect.True(backend.LastStatus == 0, $"estado del cuadro {backend.LastStatus}");
                 Expect.True(backend.LastFrame.Path == NativeGpuSurfacePath.Gpu, $"el cuadro debía ir por la GPU: {backend.LastFrame}");
-                // Una sombra con radio la pinta la GPU; bajo un recorte con radio
-                // que la corta cae a la CPU, y el cuadro se pinta igual.
+                // Una sombra con radio la pinta la GPU, también bajo un recorte con
+                // radio que la corta.
                 var rounded = new DrawBoxShadowCommand(new RectF(20, 20, 80, 40), CornerRadii.Uniform(10),
                     new BoxShadow(0, 2, 6, 0, new ColorRgba(0, 0, 0, .3f), false));
                 backend.Render(new DisplayList([rounded]), new ColorRgba(1, 1, 1));
@@ -115,8 +115,18 @@ internal static class NativeGpuModuleTests
                     $"sombra con radio por la GPU: {backend.LastFrame}");
                 backend.Render(new DisplayList([new PushClipCommand(new RectF(24, 24, 120, 70), CornerRadii.Uniform(12)), rounded,
                     new PopClipCommand()]), new ColorRgba(1, 1, 1));
+                Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Gpu,
+                    $"sombra con radio bajo recorte con radio por la GPU: {backend.LastFrame}");
+                // Una imagen más ancha que una página del atlas (4096 px) cae a la
+                // CPU, y el cuadro se pinta igual.
+                var wide = new byte[4096 * 4 * 4];
+                for (var i = 3; i < wide.Length; i += 4) wide[i] = 255;
+                var strip = new RectF(0, 10, 4096, 4);
+                backend.Render(new DisplayList([new DrawBackgroundImageCommand("franja", strip, default, default, BackgroundImageSizeKind.Auto,
+                    default, default, BackgroundRepeat.NoRepeat, BackgroundRepeat.NoRepeat, 1, new RectF(0, 0, 4096, 4), strip, true,
+                    new(new(4096, 4), wide))]), new ColorRgba(1, 1, 1));
                 Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Cpu &&
-                                backend.LastFrame.Refusal == NativeGpuRefusal.Unsupported, $"vuelta a la CPU: {backend.LastFrame}");
+                                backend.LastFrame.Refusal == NativeGpuRefusal.Limit, $"vuelta a la CPU: {backend.LastFrame}");
                 backend.Resize(200, 120, 1);
                 backend.Render(list, new ColorRgba(1, 1, 1));
                 Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Gpu, "tras cambiar de tamaño");

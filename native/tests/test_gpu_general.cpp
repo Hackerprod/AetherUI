@@ -10,7 +10,7 @@
 //     recortes con radio, degradados, sombras (también con radio), texto normal y
 //     negrita) a escala 1, 1,25, 1,5 y 2: la GPU las acepta todas y queda,
 //     como mucho, a 1/255 por canal de la CPU.
-//  2. Lo que la GPU aún no pinta (sombra con radio bajo un recorte con radio)
+//  2. Lo que la GPU aún no pinta (una imagen más ancha que una página del atlas)
 //     cae a la CPU con su motivo
 //     y el índice de su comando.
 //  3. Un receptor que pinta (devuelve true) deja el FrameStore sin cuadro
@@ -105,16 +105,17 @@ struct Outcome {
 
 static int checks = 0;
 
-static Outcome run(aether_text_host_t host, const char* html, const char* css, int css_w, int css_h, int quarters) {
+static Outcome run(aether_text_host_t host, const char* html, const char* css, int css_w, int css_h, int quarters,
+                   aether_image_store_t images = nullptr) {
   gpu_pages::Scene scene;
-  gpu_pages::build(scene, host, html, css, css_w, css_h);
+  gpu_pages::build(scene, host, html, css, css_w, css_h, images);
   const float dpi = float(quarters) / 4.0f;
   const int w = (css_w * quarters + 2) / 4, h = (css_h * quarters + 2) / 4;
   r::FrameStore store;
   CHECK(store.resize({w, h, dpi}) == r::FrameStatus::ok);
   EmulatingSink sink{std::uint32_t(w), std::uint32_t(h), double(dpi)};
   gen::Report report;
-  const auto outcome = gen::render_display_list(store, scene.list, &host->host, 0, dpi, report, nullptr, &sink);
+  const auto outcome = gen::render_display_list(store, scene.list, &host->host, 0, dpi, report, images ? &images->registry : nullptr, &sink);
   CHECK(!outcome.preparation);
   CHECK(outcome.render.status == r::software::Status::ok);
   CHECK(sink.called);
@@ -177,14 +178,18 @@ int main(int argc, char** argv) {
     CHECK(o.max_diff <= 2);
   }
 
-  // 2. Sombra con radio bajo un recorte con radio: todavía no la pinta la GPU,
-  // el cuadro va por la CPU.
+  // 2. Una imagen más ancha que una página del atlas (4096 px): no la pinta
+  // la GPU, el cuadro va por la CPU.
   {
-    const auto o = run(host, gpu_pages::fallback_html, gpu_pages::fallback_css, 260, 140, 4);
+    aether_image_store_t wide = nullptr;
+    CHECK(aether_image_store_create(&wide) == AETHER_OK);
+    gpu_pages::add_wide(wide);
+    const auto o = run(host, gpu_pages::fallback_html, gpu_pages::fallback_css, 260, 140, 4, wide);
     CHECK(!o.accepted);
-    CHECK(o.encoded.status == g::EncodeStatus::unsupported);
-    std::printf("sombra bajo recorte con radio: la GPU rechaza el comando %u (motivo %d), la pinta la CPU\n", o.encoded.source,
-                int(o.encoded.refused));
+    CHECK(o.encoded.status != g::EncodeStatus::ok);
+    std::printf("imagen de %d px: la GPU rechaza el comando %u (estado %d), la pinta la CPU\n", gpu_pages::wide_width, o.encoded.source,
+                int(o.encoded.status));
+    aether_image_store_destroy(wide);
     ++checks;
   }
 

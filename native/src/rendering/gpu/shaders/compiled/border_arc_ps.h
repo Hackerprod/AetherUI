@@ -2,7 +2,7 @@
 // native/scripts/compile_gpu_shaders.sh lo regenera.
 // aether-hlsl-source border_arc.hlsl e9bc0ac2869e20a0
 // aether-hlsl-source shape.hlsl bdcaae4ce486e4b9
-// aether-hlsl-source coverage.hlsli 56ea076c6e9c7d2f
+// aether-hlsl-source coverage.hlsli 93ac91c5873de92f
 // aether-hlsl-compiler wine-d3dcompiler_47
 #pragma once
 #include <cstddef>
