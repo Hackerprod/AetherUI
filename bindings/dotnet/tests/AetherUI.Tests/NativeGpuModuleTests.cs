@@ -117,6 +117,19 @@ internal static class NativeGpuModuleTests
                     new PopClipCommand()]), new ColorRgba(1, 1, 1));
                 Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Gpu,
                     $"sombra con radio bajo recorte con radio por la GPU: {backend.LastFrame}");
+                // Una sombra con más desenfoque del que se pinta (80 px, tope 64), como la
+                // del reproductor de música: se aproxima, el resto del cuadro se pinta y
+                // el informe dice cuál y por qué.
+                var blurred = new DisplayList(
+                [
+                    new FillRoundedRectangleCommand(new RectF(10, 10, 120, 40), CornerRadii.Uniform(8), new ColorRgba(.2f, .4f, .9f)),
+                    new DrawBoxShadowCommand(new RectF(20, 20, 80, 40), CornerRadii.Uniform(12),
+                        new BoxShadow(0, 25, 80, -12, new ColorRgba(0, 0, 0, .25f), false)),
+                ]);
+                backend.Render(blurred, new ColorRgba(1, 1, 1));
+                Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Gpu &&
+                                backend.LastFrame.Approximated + backend.LastFrame.Omitted >= 1 && backend.LastFrame.FirstIssueCommand >= 0 &&
+                                backend.LastFrame.FirstIssueReason == 32, $"sombra de 80 px aproximada: {backend.LastFrame}");
                 // Una imagen más ancha que una página del atlas (4096 px) cae a la
                 // CPU, y el cuadro se pinta igual.
                 var wide = new byte[4096 * 4 * 4];

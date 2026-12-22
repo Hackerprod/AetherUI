@@ -271,11 +271,15 @@ AETHER_API aether_status_t aether_gpu_surface_render(aether_gpu_surface_t surfac
         auto status = frame_status(surface->store.current_viewport(viewport));
         if (status != AETHER_OK) return status;
         if (!list) return AETHER_ERROR_NULL_ARG;
-        if (flags != 0) return AETHER_ERROR_INVALID_ARGUMENT;
+        if (flags & ~uint32_t(AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE)) return AETHER_ERROR_INVALID_ARGUMENT;
         if (report && report->size != sizeof(*report)) return AETHER_ERROR_INVALID_ARGUMENT;
+        // Como aether_surface_render: aproximar exige el informe de la ruta general.
+        if ((flags & AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE) && !(report && report->render)) return AETHER_ERROR_INVALID_ARGUMENT;
         if (report && report->render && report->render->size != sizeof(*report->render)) return AETHER_ERROR_INVALID_ARGUMENT;
         if (report && report->render && report->render->issue_capacity && !report->render->issues) return AETHER_ERROR_INVALID_ARGUMENT;
         if (!viewport.width || !viewport.height) return AETHER_ERROR_SUSPENDED;
+        static_assert(AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE == gen::diagnostic_flag);
+        const std::uint32_t render_flags = flags & AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE;
         gen::Report inner;
         uint32_t path = AETHER_GPU_SURFACE_PATH_NONE, refusal = AETHER_GPU_REFUSAL_NONE;
         int32_t refused_index = -1;
@@ -285,7 +289,7 @@ AETHER_API aether_status_t aether_gpu_surface_render(aether_gpu_surface_t surfac
                          ensure_device(*surface, uint32_t(viewport.width), uint32_t(viewport.height));
         GpuSink sink(*surface, viewport);
         if (!gpu && !(surface->flags & AETHER_GPU_SURFACE_CPU_ONLY)) sink.refusal = AETHER_GPU_REFUSAL_DEVICE;
-        outcome = gen::render_display_list(surface->store, list, text_host ? &text_host->host : nullptr, 0, viewport.dpi, inner,
+        outcome = gen::render_display_list(surface->store, list, text_host ? &text_host->host : nullptr, render_flags, viewport.dpi, inner,
                                            images ? &images->registry : nullptr, gpu ? &sink : nullptr);
         refusal = sink.refusal;
         refused_index = sink.refused_index;
@@ -303,7 +307,7 @@ AETHER_API aether_status_t aether_gpu_surface_render(aether_gpu_surface_t surfac
             }
         }
 #else
-        outcome = gen::render_display_list(surface->store, list, text_host ? &text_host->host : nullptr, 0, viewport.dpi, inner,
+        outcome = gen::render_display_list(surface->store, list, text_host ? &text_host->host : nullptr, render_flags, viewport.dpi, inner,
                                            images ? &images->registry : nullptr);
         if (!outcome.preparation && outcome.render.status == r::software::Status::ok) {
             path = AETHER_GPU_SURFACE_PATH_CPU;

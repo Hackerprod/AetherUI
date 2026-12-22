@@ -22,15 +22,41 @@ internal struct NativeGpuSurfaceReportRaw
     public IntPtr Render;
 }
 
+/// <summary>aether_surface_render_report_t (aether_text_host.h), sin la lista de incidencias.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeSurfaceRenderReportRaw
+{
+    public uint Size;
+    public uint Commands;
+    public uint TextCommands;
+    public uint Glyphs;
+    public uint MissingGlyphs;
+    public uint Degraded;
+    public uint Dropped;
+    public uint Retries;
+    public int FirstIssueIndex;
+    public int FirstIssueTag;
+    public uint FirstIssueReason;
+    public uint IssueCount;
+    public uint IssueCapacity;
+    public IntPtr Issues;
+    public ulong RasterWork;
+}
+
 /// <summary>Camino que pintó un cuadro de <see cref="NativeGpuSurface"/>.</summary>
 public enum NativeGpuSurfacePath : uint { None = 0, Gpu = 1, Cpu = 2 }
 
 /// <summary>Por qué un cuadro cayó a la CPU.</summary>
 public enum NativeGpuRefusal : uint { None = 0, Unsupported = 1, Device = 2, Limit = 3 }
 
-/// <summary>Informe del último cuadro: el camino, el motivo si fue la CPU y el comando que la GPU no sabe pintar.</summary>
+/// <summary>
+/// Informe del último cuadro: el camino, el motivo si fue la CPU y el comando que la GPU no sabe pintar. En modo
+/// aproximado, también los comandos aproximados y omitidos, y el primero de ellos con su motivo
+/// (aether_surface_render_reason_t; -1 y 0 si no hubo ninguno).
+/// </summary>
 public readonly record struct NativeGpuSurfaceReport(
-    NativeGpuSurfacePath Path, NativeGpuRefusal Refusal, int RefusedCommand, ulong GpuFrames, ulong CpuFrames);
+    NativeGpuSurfacePath Path, NativeGpuRefusal Refusal, int RefusedCommand, ulong GpuFrames, ulong CpuFrames,
+    uint Approximated = 0, uint Omitted = 0, int FirstIssueCommand = -1, uint FirstIssueReason = 0);
 
 /// <summary>Opciones de creación de <see cref="NativeGpuSurface"/> (bits de AETHER_GPU_SURFACE_*).</summary>
 [Flags]
@@ -205,11 +231,23 @@ public sealed class NativeGpuSurface : IDisposable
     /// Pinta y presenta <paramref name="list"/> (un aether_display_list_t). Devuelve el estado de la ABI
     /// (0 si pintó) y el informe del cuadro.
     /// </summary>
-    public int Render(IntPtr list, NativeTextHost? textHost, NativeImageStore? images, out NativeGpuSurfaceReport report)
+    public int Render(IntPtr list, NativeTextHost? textHost, NativeImageStore? images, out NativeGpuSurfaceReport report) =>
+        Render(list, textHost, images, approximate: false, out report);
+
+    /// <summary>
+    /// Como <see cref="Render(IntPtr, NativeTextHost?, NativeImageStore?, out NativeGpuSurfaceReport)"/>. Con
+    /// <paramref name="approximate"/> (AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE), un comando que no se puede
+    /// pintar se aproxima o se omite y el resto del cuadro se pinta; el informe dice cuántos y el primero con su motivo.
+    /// Sin él, ese comando rechaza el cuadro entero.
+    /// </summary>
+    public unsafe int Render(IntPtr list, NativeTextHost? textHost, NativeImageStore? images, bool approximate, out NativeGpuSurfaceReport report)
     {
-        var raw = new NativeGpuSurfaceReportRaw { Size = (uint)Marshal.SizeOf<NativeGpuSurfaceReportRaw>(), GpuRefusedIndex = -1 };
-        var status = NativeMethods.GpuSurfaceRender(Handle, list, textHost?.Handle ?? IntPtr.Zero, images?.Handle ?? IntPtr.Zero, 0, ref raw);
-        report = new NativeGpuSurfaceReport((NativeGpuSurfacePath)raw.Path, (NativeGpuRefusal)raw.GpuRefusal, raw.GpuRefusedIndex, raw.GpuFrames, raw.CpuFrames);
+        var inner = new NativeSurfaceRenderReportRaw { Size = (uint)Marshal.SizeOf<NativeSurfaceRenderReportRaw>(), FirstIssueIndex = -1, FirstIssueTag = -1 };
+        var raw = new NativeGpuSurfaceReportRaw { Size = (uint)Marshal.SizeOf<NativeGpuSurfaceReportRaw>(), GpuRefusedIndex = -1, Render = (IntPtr)(&inner) };
+        var status = NativeMethods.GpuSurfaceRender(Handle, list, textHost?.Handle ?? IntPtr.Zero, images?.Handle ?? IntPtr.Zero,
+            approximate ? 1u : 0u, ref raw);
+        report = new NativeGpuSurfaceReport((NativeGpuSurfacePath)raw.Path, (NativeGpuRefusal)raw.GpuRefusal, raw.GpuRefusedIndex, raw.GpuFrames,
+            raw.CpuFrames, inner.Degraded, inner.Dropped, inner.FirstIssueIndex, inner.FirstIssueReason);
         return status;
     }
 
