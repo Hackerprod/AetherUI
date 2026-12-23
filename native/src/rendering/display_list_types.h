@@ -3,6 +3,7 @@
 #include "../animations/transition_runtime.h"
 #include "../layout/layout_types.h"
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 #include <unordered_set>
@@ -23,6 +24,14 @@ struct text_edit_paint_view_s {
     void* font_metrics_user_data = nullptr;
 };
 
+/* The nearest gradient clipped to the text (background-clip: text) that covers a
+   box: whose it is, its style and its background positioning area. */
+struct text_clip_s {
+    const aether_node_s* element = nullptr;
+    std::optional<aether::style::ComputedStyleReadView> style;
+    aether_rectf area{};
+};
+
 /* One per-element paint context flowing through the builder. The struct is the
    single source of truth for "what opacity does this box paint at", including
    live transition overrides and the accumulated ancestor opacity. */
@@ -33,6 +42,7 @@ struct paint_context_s {
     aether_transform_matrix transform_override{};  /* resolved override or matrix */
     bool has_transform = false;                    /* whether a transform bracket must be pushed */
     const aether_layout_box_s* element_box = nullptr; /* the element box being painted (the parent, for a text fragment) */
+    text_clip_s text_clip;                         /* the text gradient that its text shows (background-clip: text) */
 };
 
 struct aether_display_list_builder_s {

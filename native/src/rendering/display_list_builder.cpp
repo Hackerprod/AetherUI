@@ -101,19 +101,19 @@ static bool resolve_gradient_for_paint(const aether_display_list_builder_s* buil
 }
 
 /* ── background-clip: text ─────────────────────────────────────────── */
-// The background positioning area of the text gradient that `text` (a fragment)
-// carries: the padding box of its element (background-origin: padding-box). An
-// inline element has no box of its own; its area is its fragments' lines laid
-// end to end (box-decoration-break: slice), seen from this fragment's line.
-static aether_rectf text_gradient_area(const aether_layout_box_s* text, const aether_layout_box_s* parent) {
-    if (parent && parent->element == text->element && parent->padding_box.width > 0.f && parent->padding_box.height > 0.f)
-        return parent->padding_box;
-    aether_rectf area = text->content_box;
+// The background positioning area of the text gradient of `owner`, an inline
+// element of `parent` that `item` (a fragment or an atomic box) is in. An inline
+// element has no box of its own; its area is its fragments' lines laid end to
+// end (box-decoration-break: slice), seen from this item's line.
+static aether_rectf inline_text_gradient_area(const aether_layout_box_s* item, const aether_node_s* owner,
+                                              const aether_layout_box_s* parent) {
+    const auto extent = [](const aether_layout_box_s* box) { return box->kind == LAYOUT_BOX_TEXT ? box->content_box : box->margin_box; };
+    aether_rectf area = extent(item);
     if (!parent) return area;
     const auto inside = [&](const aether_layout_box_s* box) {
         if (box->ellipsis_hidden) return false;
         for (const auto* node = box->element; node && node != parent->element; node = node->parent)
-            if (node == text->element) return true;
+            if (node == owner) return true;
         return false;
     };
     float before = 0.f, total = 0.f, line_left = 0.f, line_right = 0.f, own_left = area.x;
@@ -125,15 +125,40 @@ static aether_rectf text_gradient_area(const aether_layout_box_s* text, const ae
     };
     for (const auto* box : parent->children) {
         if (!inside(box)) continue;
-        const auto& rect = box->kind == LAYOUT_BOX_TEXT ? box->content_box : box->margin_box;
+        const auto rect = extent(box);
         if (open && rect.x < line_right - .5f) close();
         if (!open) { line_left = rect.x; line_right = rect.x; open = true; }
         line_right = std::max(line_right, rect.x + rect.width);
-        if (box == text) own_line = true;
+        if (box == item) own_line = true;
     }
     close();
     if (total > 0.f) { area.x = own_left - before; area.width = total; }
     return area;
+}
+
+// The text gradient that the text of `box` shows: its own, that of an inline
+// element between it and `parent` (its layout parent), or the one `parent` hands
+// down. The background is clipped to the text of the element and of its in-flow
+// and floated descendants, so an absolute or fixed box starts without one.
+static text_clip_s text_clip_for(const aether_display_list_builder_s* builder, const aether_layout_box_s* box,
+                                 ComputedStyleReadView view, const aether_layout_box_s* parent, const text_clip_s& inherited) {
+    const bool text = box->kind == LAYOUT_BOX_TEXT;
+    if (!text) {
+        // padding box: background-origin: padding-box
+        if (view.scalars().has_text_gradient) return {box->element, view, box->padding_box};
+        if (view.scalars().position == AETHER_POSITION_ABSOLUTE || view.scalars().position == AETHER_POSITION_FIXED) return {};
+    }
+    if (!parent) return inherited;
+    const auto* node = box->element;
+    if (text && node && node != parent->element && view.scalars().has_text_gradient)
+        return {node, view, inline_text_gradient_area(box, node, parent)};
+    if (node && node != parent->element) node = node->parent;
+    for (; node && node != parent->element; node = node->parent) {
+        const auto style = builder->style_pin->lookup().lookup_node(node);
+        if (!style || style->scalars().display != AETHER_DISPLAY_INLINE) break;
+        if (style->scalars().has_text_gradient) return {node, style, inline_text_gradient_area(box, node, parent)};
+    }
+    return inherited;
 }
 
 // A text command has one rect, for its glyphs and for its gradient line. Rewrites
@@ -557,6 +582,22 @@ static void paint_children(aether_display_list_builder_s* builder,
     }
 }
 
+// What the ancestors of an isolated subtree hand down to it: only the text
+// gradient, which its text needs to be seen at all.
+static paint_context_s isolated_context(const aether_display_list_builder_s* builder, const aether_layout_box_s* box) {
+    std::vector<const aether_layout_box_s*> chain;
+    for (auto* node = box->element ? box->element->parent : nullptr; node; node = node->parent) {
+        const auto* owner = builder->layout->find_primary_box(node);
+        if (owner && owner->kind == LAYOUT_BOX_ELEMENT) chain.push_back(owner);
+    }
+    paint_context_s ctx;
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+        ctx.text_clip = text_clip_for(builder, *it, style_for_box(builder, *it), ctx.element_box, ctx.text_clip);
+        ctx.element_box = *it;
+    }
+    return ctx;
+}
+
 /* ── paint_box (core recursive) ───────────────────────────────────── */
 
 static void paint_box(aether_display_list_builder_s* builder,
@@ -640,6 +681,7 @@ static void paint_box(aether_display_list_builder_s* builder,
     ctx.effective_opacity = native||public_group ? 1.f : own_opacity * parent_ctx.inherited_opacity;
     ctx.inherited_opacity = ctx.effective_opacity;
     ctx.element_box = box;
+    ctx.text_clip = text_clip_for(builder, box, view, parent_ctx.element_box, parent_ctx.text_clip);
 
     // CSS transforms are post-layout and scope over the element's own paint
     // plus every descendant. Keeping this as Display List structure avoids
@@ -680,12 +722,16 @@ static void paint_box(aether_display_list_builder_s* builder,
 
             emit_text_shadows(cmds, view, box->text.c_str(), box->content_box,
                               AETHER_TEXT_ALIGN_START, false, ctx.effective_opacity);
-            if (style.has_text_gradient) {
+            // The text of a descendant goes over the gradient in its own colour:
+            // usually it inherited `transparent`, and an opaque one hides it.
+            const auto& clip = ctx.text_clip;
+            const bool own_gradient = clip.style && clip.element == box->element;
+            if (clip.style && (own_gradient || style.color.a < 1.f)) {
                 aether_linear_gradient gradient{};
                 paint_gradient_guard_s gradient_guard{gradient};
-                const auto area = text_gradient_area(box, parent_ctx.element_box);
-                if (resolve_gradient_for_paint(builder, view.text_gradient(), area,
-                                               style.font_size, &gradient)) {
+                const auto area = clip.area.width > 0.f && clip.area.height > 0.f ? clip.area : box->content_box;
+                if (resolve_gradient_for_paint(builder, clip.style->text_gradient(), area,
+                                               clip.style->scalars().font_size, &gradient)) {
                     rebase_gradient(gradient, area, box->content_box);
                     emit_draw_text_gradient(cmds, box->text.c_str(), box->content_box,
                                             style.text_family(), style.font_size, style.font_weight,
@@ -693,7 +739,8 @@ static void paint_box(aether_display_list_builder_s* builder,
                                             style.letter_spacing);
                     /* resolved gradient owned by its scope */
                 }
-            } else {
+            }
+            if (!own_gradient && (!clip.style || style.color.a > 0.f)) {
                 emit_draw_text(cmds, box->text.c_str(), box->content_box,
                                style.text_family(), style.font_size, style.font_weight,
                                AETHER_TEXT_ALIGN_START,
@@ -1755,7 +1802,7 @@ AETHER_API aether_status_t aether_display_list_build_node_with_styles(
     builder->native_gradient_output = builder->opacity_events ? list : nullptr;
     if (!builder->opacity_events) { builder->opacity_parents.clear(); builder->opacity_serial = 0; }
     if (auto* box = layout->find_primary_box(element)) {
-        paint_box(builder, box, focused_element, paint_context_s{}, list->commands);
+        paint_box(builder, box, focused_element, isolated_context(builder, box), list->commands);
     }
 
     builder->style_pin = nullptr;

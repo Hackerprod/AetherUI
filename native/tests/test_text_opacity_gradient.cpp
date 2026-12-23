@@ -11,6 +11,9 @@
 //     rectangulo: se comprueba el color en varios puntos de cada palabra contra
 //     el degradado de la caja entera, con paradas duras, translucidas, en px,
 //     en diagonal y en varias lineas.
+//  3. El degradado llega al texto de los descendientes (en linea, bloques, flex,
+//     tablas), que heredan `transparent`; no al de los posicionados con absolute
+//     o fixed. Con color propio, encima. Igual al rehacer solo un nodo.
 // argv[1] = DejaVuSans.ttf (fixture del repo).
 #include <aether/aether.h>
 #include <aether/aether_text_host.h>
@@ -30,7 +33,7 @@ using Color=std::array<double,4>;                       // premultiplicado
 struct Stop { double at; Color color; };
 struct Item { int tag{}; std::string text; double alpha{}; aether_rectf rect{}; double dx{},dy{}; std::vector<Stop> stops; };
 static aether_text_host_t host;
-static std::vector<Item> list_of(const std::string& html,const std::string& css,bool groups=false) {
+static std::vector<Item> list_of(const std::string& html,const std::string& css,bool groups=false,const char* node=nullptr) {
  aether_doc_t doc{};aether_style_runtime_t runtime{};aether_style_map_t styles{};aether_layout_engine_t engine{};aether_layout_result_t layout{};
  aether_display_list_builder_t builder{};aether_display_list_t list{};
  OK(aether_doc_create(&doc));OK(aether_doc_parse_html(doc,html.c_str()));
@@ -43,7 +46,8 @@ static std::vector<Item> list_of(const std::string& html,const std::string& css,
  OK(aether_layout_layout(engine,doc,styles,400,300,nullptr,nullptr,&layout));
  OK(aether_display_list_builder_create(aether_text_host_measure,host,&builder));
  if(groups)OK(aether_display_list_builder_set_opacity_groups(builder,AETHER_TRUE));
- OK(aether_display_list_build(builder,layout,nullptr,&list));
+ if(node)OK(aether_display_list_build_node_with_styles(builder,layout,styles,aether_doc_get_element_by_id(doc,node),nullptr,&list));
+ else OK(aether_display_list_build(builder,layout,nullptr,&list));
  std::vector<Item> out;
  for(int i=0;i<aether_display_list_get_count(list);++i) {
   aether_paint_command_t c{};OK(aether_display_list_get_command(list,i,&c));Item item;item.tag=int(c.tag);
@@ -146,9 +150,50 @@ static void gradient() {
  }
  CHECK(lines>=2&&near(previous,0,1e-3));
 }
+static void descendants() {
+ const std::vector<Stop> stops{{0,{1,0,0,1}},{1,{0,0,1,1}}};
+ const std::string clip="background:linear-gradient(90deg,#f00,#00f);background-clip:text;color:transparent;",wide="{width:200px;"+clip;
+ const auto plain=[](const std::vector<Item>& l,const char* t){return std::any_of(l.begin(),l.end(),[&](const Item& i){return i.tag==AETHER_PAINT_DRAW_TEXT&&i.text==t;});};
+ const auto painted=[](const std::vector<Item>& l,const char* t){return std::any_of(l.begin(),l.end(),[&](const Item& i){return i.tag==AETHER_PAINT_DRAW_TEXT_GRADIENT&&i.text==t;});};
+ struct Case{const char* html;std::string css;int words;};
+ for(const auto& c:std::vector<Case>{
+  {"<p>uno <b>dos</b> tres</p>","p"+wide+"}",5},
+  {"<p>uno <span>dos <b>tres</b></span></p>","p"+wide+"}",5},
+  {"<div><p>uno</p><p>dos <b>tres</b></p></div>","div"+wide+"}",4},
+  {"<p>uno <b>dos</b></p>","p"+wide+"}b{display:inline-block}",3},
+  {"<p>uno <b>dos</b></p>","p"+wide+"}b{position:relative}",3},
+  {"<div>uno<p>dos</p></div>","div"+wide+"display:flex}",2},
+  {"<table><tr><td>uno</td><td>dos</td></tr></table>","table"+wide+"display:table}tr{display:table-row}td{display:table-cell}",2}}) {
+  const auto l=list_of(std::string("<body>")+c.html+"</body>",c.css);
+  same_ramp(l,{0,0,200,20},stops,c.words);CHECK(!plain(l,"uno")&&!plain(l,"dos")&&!plain(l,"tres"));
+ }
+ // El degradado es de un elemento en linea: el nieto y el inline-block siguen su linea.
+ for(const char* extra:{"","b{display:inline-block}"}) {
+  const auto l=list_of("<body><p>uno <span>dos <b>tres</b></span></p></body>","span{"+clip+"}"+extra);
+  double left=1e9,right=0;for(const auto& i:l)if(i.tag==AETHER_PAINT_DRAW_TEXT_GRADIENT){left=std::min(left,double(i.rect.x));right=std::max(right,double(i.rect.x)+i.rect.width);}
+  CHECK(left>20&&plain(l,"uno"));same_ramp(l,{float(left),0,float(right-left),20},stops,3);
+ }
+ // Color propio: opaco lo tapa; translucido va encima.
+ auto l=list_of("<body><p>uno <b>dos</b></p></body>","p"+wide+"}b{color:#0f0}");CHECK(near(alpha_of(l,"dos"),1)&&!painted(l,"dos")&&painted(l,"uno"));
+ l=list_of("<body><p>uno <b>dos</b></p></body>","p"+wide+"}b{color:rgba(0,255,0,.5)}");CHECK(near(alpha_of(l,"dos"),.5)&&painted(l,"dos")&&l[l.size()-3].tag==AETHER_PAINT_DRAW_TEXT);
+ // Fuera del flujo no llega; su propio degradado gana al de fuera.
+ for(const char* position:{"absolute","fixed"}){l=list_of("<body><p>uno <b>dos</b></p></body>","p"+wide+"}b{position:"+position+"}");CHECK(painted(l,"uno")&&!painted(l,"dos"));}
+ l=list_of("<body><p>uno <b>dos</b></p></body>","p"+wide+"}b{background:linear-gradient(90deg,#0f0,#0f0);background-clip:text}");
+ for(const auto& i:l)if(i.text=="dos")CHECK(i.tag==AETHER_PAINT_DRAW_TEXT_GRADIENT&&near(i.stops[0].color[1],1)&&near(i.stops[0].color[0],0));
+ // Opacidad: la del padre y la del hijo, una vez cada una.
+ l=list_of("<body><div><p>uno</p></div></body>","div"+wide+"opacity:.5}p{opacity:.5}");CHECK(near(alpha_of(l,"uno",AETHER_PAINT_DRAW_TEXT_GRADIENT),.25));
+ // Un nodo suelto (los trozos que rehace un :hover) sale como en la lista entera.
+ for(const char* css:{"","#b{position:relative}"}) {
+  const std::string html="<body><div><p>uno</p><p id='b'>dos <b>tres</b></p></div></body>",sheet="div"+wide+"padding-left:30px}"+css;
+  const auto all=list_of(html,sheet),one=list_of(html,sheet,false,"b");
+  same_ramp(one,{0,0,230,20},stops,3);
+  for(const auto& i:one)if(i.tag==AETHER_PAINT_DRAW_TEXT_GRADIENT)CHECK(std::any_of(all.begin(),all.end(),[&](const Item& a){return a.text==i.text&&a.rect.x==i.rect.x&&a.stops.size()==i.stops.size()&&a.stops[0].color==i.stops[0].color;}));
+ }
+ l=list_of("<body><div><p id='b'>dos</p></div></body>","div"+wide+"}#b{position:absolute}",false,"b");CHECK(!painted(l,"dos"));
+}
 int main(int argc,char** argv) {
  CHECK(argc>=2);std::ifstream f(argv[1],std::ios::binary);const std::vector<unsigned char> font{std::istreambuf_iterator<char>(f),{}};CHECK(!font.empty());
  OK(aether_text_host_create(&host));OK(aether_text_host_add_font(host,"DejaVu Sans",400,font.data(),font.size()));OK(aether_text_host_add_alias(host,"sans-serif","DejaVu Sans"));
- opacity();gradient();aether_text_host_destroy(host);
+ opacity();gradient();descendants();aether_text_host_destroy(host);
  std::puts("aether.text-opacity-gradient: OK");
 }
