@@ -175,6 +175,15 @@ hlsl_code::AeImage load_image(const ShapeInstance& s) {
   m.ih = uint(s.inner[3]);
   m.page = s.flags[0];
   m.opacity = s.inner_radii_x[0];
+  m.affine = s.flags[1];
+  m.mxx = s.radii_x[0];
+  m.myx = s.radii_x[1];
+  m.mxy = s.radii_x[2];
+  m.myy = s.radii_x[3];
+  m.qx = s.radii_y[0];
+  m.qy = s.radii_y[1];
+  m.gx = uint(s.radii_y[2]);
+  m.gy = uint(s.radii_y[3]);
   return m;
 }
 

@@ -276,5 +276,14 @@ float4 ps_image(VsOut s) : SV_Target {
   m.ih = uint(s.inner.w);
   m.page = s.flags.x;
   m.opacity = s.inner_radii_x.x;
+  m.affine = s.flags.y;
+  m.mxx = s.radii_x.x;
+  m.myx = s.radii_x.y;
+  m.mxy = s.radii_x.z;
+  m.myy = s.radii_x.w;
+  m.qx = s.radii_y.x;
+  m.qy = s.radii_y.y;
+  m.gx = uint(s.radii_y.z);
+  m.gy = uint(s.radii_y.w);
   return color_of(ae_image_shade(m, x, y));
 }

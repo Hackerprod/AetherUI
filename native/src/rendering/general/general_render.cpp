@@ -38,6 +38,10 @@ struct Work {
  std::uint64_t extra_work{};
  // Resultados de ambitos afines del cuadro anterior en la misma superficie (T4.1).
  struct AffineCache* affine_cache{};
+ // T6.10: lado maximo de una capa afin que remuestrea el receptor (0: la CPU),
+ // y si alguna se dejo sin remuestrear en este cuadro.
+ int sink_affine{};
+ bool used_sink_affine{};
  // Reserva las cuatro columnas a la vez: crecer origin/tag/spacing de uno en
  // uno costaba unas 60 reservas por cuadro en `interfaz` (T2.3).
  void reserve(std::size_t n) {commands.reserve(n);origin.reserve(n);tag.reserve(n);spacing.reserve(n);}
@@ -930,7 +934,7 @@ void reduce_images(Work& w) {
  std::vector<std::pair<ReducedKey,std::shared_ptr<const p::DecodedImage>>> made;
  for(auto& command:w.commands) {
   auto* image=std::get_if<p::Image>(&command);
-  if(!image||!image->image)continue;
+  if(!image||!image->image||image->affine)continue; // T6.10: la capa afin se remuestrea entera
   const double rx=double(image->source.width)/image->destination.width,ry=double(image->source.height)/image->destination.height;
   if(!(rx>threshold||ry>threshold))continue;
   const auto target=[](double dest,double src,double ratio){
@@ -1379,8 +1383,10 @@ std::optional<Outcome> paint_affine(Work& w,TextHost* host,std::uint32_t flags,i
    key_pod(cache_key,device);key_pod(cache_key,acc_x);key_pod(cache_key,acc_y);key_pod(cache_key,clips.back());
    key_pod(cache_key,width);key_pod(cache_key,height);key_pod(cache_key,flags);key_pod(cache_key,w.diagnostic);
    key_pod(cache_key,reinterpret_cast<std::uintptr_t>(host));key_pod(cache_key,host?host->generation():std::uint64_t(0));
+   key_pod(cache_key,w.sink_affine);
    if(auto* hit=w.affine_cache->find(cache_key)) {
     copy_range(replacement,hit->replacement,0,hit->replacement.commands.size());
+    for(const auto& c:replacement.commands)if(const auto* im=std::get_if<p::Image>(&c))if(im->affine)w.used_sink_affine=true;
     w.extra_work+=hit->extra;
     const auto inserted=replacement.commands.size();
     replace_range(w,i,*end+1,std::move(replacement));
@@ -1448,7 +1454,20 @@ std::optional<Outcome> paint_affine(Work& w,TextHost* host,std::uint32_t flags,i
   }
   const int L=int(shown.l),Tt=int(shown.t),Wd=int(shown.r-shown.l),Hd=int(shown.b-shown.t);
   bool painted=false;
-  for(int ty=0;ty<Hd;ty+=image_tile)for(int tx=0;tx<Wd;tx+=image_tile) {
+  // T6.10: el receptor remuestrea la capa (la misma cuenta que Resample::row y,
+  // con exact, que pixel): una sola imagen con la capa y el muestreo.
+  const bool to_sink=depth==0&&w.sink_affine>0&&W<=w.sink_affine&&H<=w.sink_affine;
+  if(to_sink) {
+   auto image=std::make_shared<p::DecodedImage>();
+   image->width=W;image->height=H;image->pixels=layer.pixels;
+   auto sample=std::make_shared<p::AffineSampling>();
+   sample->a=inv.a;sample->b=inv.b;sample->c=inv.c;sample->d=inv.d;sample->e=inv.e;sample->f=inv.f;
+   sample->scale=scale;sample->ox=ox;sample->oy=oy;sample->gx=sampler.gx;sample->gy=sampler.gy;sample->exact=use_exact;
+   p::Image draw;draw.destination={float(L),float(Tt),float(Wd),float(Hd)};draw.source={0,0,float(W),float(H)};
+   draw.opacity=1;draw.image=std::move(image);draw.affine=std::move(sample);
+   replacement.push(std::move(draw),origin,tag);painted=true;w.used_sink_affine=true;
+  }
+  for(int ty=0;!to_sink&&ty<Hd;ty+=image_tile)for(int tx=0;tx<Wd;tx+=image_tile) {
    const int tw=std::min(image_tile,Wd-tx),th=std::min(image_tile,Hd-ty);
    auto image=std::make_shared<p::DecodedImage>();
    image->width=tw;image->height=th;image->pixels.resize(std::size_t(tw)*std::size_t(th)*4);
@@ -1596,6 +1615,7 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
  try {
   if(!list)return {p::Error{ErrorCode::INVALID_LIST}};
   Work work;work.report=&report;work.diagnostic=(flags&diagnostic_flag)!=0;work.images=images;
+  work.sink_affine=sink&&!(flags&cpu_affine_flag)&&!(flags&reference_flag)?std::max(0,sink->affine_layer_limit()):0;
   if(auto error=capture(list,work))return {error}; // capture ya anoto el comando y su motivo
   if(!(device_scale>=0.25f&&device_scale<=16))return {p::Error{ErrorCode::NUMERIC_RANGE}};
   // El oraculo nunca usa la cache: sigue siendo el camino completo.
@@ -1673,6 +1693,12 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
      }
     }
     return {std::nullopt,software::Result{}};
+   }
+   // T6.10: el receptor no pinto el cuadro y lleva capas afines sin
+   // remuestrear, que la CPU no pinta: se repite con el remuestreo de la CPU.
+   if(work.used_sink_affine) {
+    if(cache)cache->drop();
+    return render_display_list(store,list,host,flags|cpu_affine_flag,device_scale,report,images,sink);
    }
    const auto result=software::render_general(store,std::get<p::PreparedFrame>(prepared),masks,nullptr,(flags&reference_flag)!=0,
     first_try?fresh_identity:0,first_try?previous_identity:0);

@@ -108,6 +108,59 @@ inline std::shared_ptr<const p::DecodedImage> test_image(int w, int h, std::uint
   return img;
 }
 
+// T6.10: capas afines sin remuestrear (preparation::Image::affine), que solo
+// pinta la GPU: la CPU las rechaza y la ruta general la remuestrea ella misma
+// (aether.gpu-general compara las dos). Aquí sirven para comparar el shader
+// con su emulación. Capa de lw x lh texeles para un rectángulo local de
+// (lw - 2) / scale x (lh - 2) / scale, girado angle grados alrededor de su
+// centro, que cae en (cx, cy) del dispositivo.
+inline p::Image affine_layer(int lw, int lh, std::uint32_t seed, double angle, double skew, double scale, double cx, double cy, int g, bool exact) {
+  const double t = angle * 3.14159265358979323846 / 180, co = std::cos(t), si = std::sin(t);
+  // Matriz al dispositivo: rotación por sesgo horizontal; centro local (w/2, h/2).
+  const double w = (lw - 2) / scale, h = (lh - 2) / scale;
+  const double m11 = co, m12 = si, m21 = -si + co * skew, m22 = co + si * skew;  // (x, y) -> (m11 x + m21 y, m12 x + m22 y)
+  const double det = m11 * m22 - m12 * m21;
+  const double tx = cx - (m11 * w / 2 + m21 * h / 2), ty = cy - (m12 * w / 2 + m22 * h / 2);
+  auto a = std::make_shared<p::AffineSampling>();
+  a->a = m22 / det;
+  a->b = -m12 / det;
+  a->c = -m21 / det;
+  a->d = m11 / det;
+  a->e = -(a->a * tx + a->c * ty);
+  a->f = -(a->b * tx + a->d * ty);
+  a->scale = scale;
+  a->ox = a->oy = -1 / scale;
+  a->gx = a->gy = g;
+  a->exact = exact;
+  // Caja del dispositivo: las cuatro esquinas, en enteros.
+  double l = 1e9, tp = 1e9, r = -1e9, b = -1e9;
+  for (const auto& [x, y] : {std::pair{0.0, 0.0}, std::pair{w, 0.0}, std::pair{0.0, h}, std::pair{w, h}}) {
+    const double X = m11 * x + m21 * y + tx, Y = m12 * x + m22 * y + ty;
+    l = std::min(l, X), tp = std::min(tp, Y), r = std::max(r, X), b = std::max(b, Y);
+  }
+  l = std::floor(l) - 1, tp = std::floor(tp) - 1, r = std::ceil(r) + 1, b = std::ceil(b) + 1;
+  p::Image im;
+  im.destination = {float(l), float(tp), float(r - l), float(b - tp)};
+  im.source = {0, 0, float(lw), float(lh)};
+  im.opacity = 1;
+  im.image = test_image(lw, lh, seed);
+  im.affine = std::move(a);
+  return im;
+}
+
+inline std::vector<Scene> affine_scenes() {
+  std::vector<Scene> out;
+  const p::Fill bg = background();
+  out.push_back({"capa girada 8 grados", {bg, affine_layer(122, 82, 11, 8, 0, 2, 80, 60, 2, false)}, false, 1});
+  out.push_back({"capa girada 90 grados exacta", {bg, affine_layer(62, 42, 12, 90, 0, 1, 80, 60, 1, true)}, false, 1});
+  out.push_back({"capa con sesgo y 3x3 muestras", {bg, affine_layer(140, 90, 13, -12, .25, 3, 70, 55, 3, false)}, false, 1});
+  out.push_back({"capa girada bajo recorte con radio y opacidad",
+                 {bg, p::PushClip{{20, 15, 120, 90}, radii(24)}, p::BeginOpacity{1, 0, .6f}, affine_layer(160, 120, 14, 33, 0, 2, 80, 60, 2, false),
+                  p::EndOpacity{1}, p::PopClip{}},
+                 false, 1});
+  return out;
+}
+
 inline std::vector<Scene> scenes(int random_count = 60) {
   const auto bg = background();
   std::vector<Scene> out;
