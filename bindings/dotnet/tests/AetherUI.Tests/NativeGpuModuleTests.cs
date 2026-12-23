@@ -109,6 +109,20 @@ internal static class NativeGpuModuleTests
         Expect.True(WindowsNativeGpuRenderOptions.DefaultFallbackFamilies[0] == "Segoe UI Emoji", "Segoe UI Emoji va primero en la reserva");
         Expect.True(WindowsNativeGpuRenderOptions.DefaultFaces("F").Any(f => f.Family == "Segoe UI" && f.Weight == 900),
             "Segoe UI Black (900) está entre las caras por defecto");
+        Expect.True(WindowsNativeGpuRenderOptions.DefaultFaces("F").Any(f => f.Family == "Segoe UI" && f.Weight == 500 && f.Path.EndsWith("seguisb.ttf")),
+            "500 usa Segoe UI Semibold, como DirectWrite");
+        // Segoe UI Emoji entra con la cobertura de DirectWrite: ▶ sale de la de símbolos (600 unidades) aunque la de
+        // emoji vaya antes y lo tenga, y ⏮ de la de emoji (1000).
+        using (var windows = new NativeTextHost())
+        {
+            windows.AddFont("AetherComplex", 400, File.ReadAllBytes(Path.Combine(fonts, "aethercomplex-400.ttf")));
+            windows.AddFont("Segoe UI Emoji", 400, File.ReadAllBytes(Path.Combine(fonts, "aethercolor-400.ttf")));
+            windows.AddFont("Segoe UI Symbol", 400, File.ReadAllBytes(Path.Combine(fonts, "aethersymbol-400.ttf")));
+            windows.SetFallbackFamilies(WindowsNativeGpuRenderOptions.DefaultFallbackFamilies);
+            var play2 = windows.Measure("\u25B6", style, -1, 0).Width;
+            var previous2 = windows.Measure("\u23EE", style, -1, 0).Width;
+            Expect.True(Math.Abs(play2 - 12) < .01f && Math.Abs(previous2 - 20) < .01f, $"▶ {play2} y ⏮ {previous2} como DirectWrite");
+        }
         host.SetFallbackFamilies([]);
         var threw = false;
         try { host.SetFallbackFamilies([""]); } catch (ArgumentException) { threw = true; }

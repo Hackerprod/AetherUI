@@ -3,6 +3,7 @@
 #include "../text/shaping/ot_shaper.h"
 #include "../text/bidi/unicode_bidi.h"
 #include "../text/emoji_props.h"
+#include "../text/windows_fallback.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -99,6 +100,13 @@ TextHost::AddStatus TextHost::add_font(std::string_view family,int weight,std::v
  cached_.reserve(faces_.size()+synthetic_.size()+1);
  faces_.push_back(std::move(entry));
  cached_.push_back(faces_.back().get());
+ // Segoe UI Emoji entra con la cobertura de la reserva de DirectWrite, si no
+ // se le dio otra: asi el modulo de Windows elige Emoji o Symbol como Direct2D.
+ if(faces_.back()->family==text::windows_fallback::emoji_family&&!coverage_.count(faces_.back()->family)) {
+  std::vector<CodeRange> ranges;
+  for(const auto& r:text::windows_fallback::emoji_ranges)ranges.push_back({r.first,r.last});
+  coverage_[faces_.back()->family]=std::move(ranges);
+ }
  lines_.clear(); // otra cara puede cambiar la seleccion y el respaldo
  generation_=next_generation();
  return AddStatus::ok;
@@ -193,6 +201,22 @@ TextHost::Face* TextHost::synthetic_of(Face& base,bool oblique,bool bold) noexce
   base.twins[slot]=synthetic_.back().get();
   return base.twins[slot];
  } catch(...) {return &base;} // sin memoria: la cara registrada, nunca nada
+}
+void TextHost::set_family_coverage(std::string_view family,std::vector<CodeRange> ranges) {
+ const auto key=lower(trim(family));
+ if(key.empty())return;
+ std::sort(ranges.begin(),ranges.end(),[](const CodeRange& a,const CodeRange& b){return a.first<b.first;});
+ if(ranges.empty())coverage_.erase(key);else coverage_[key]=std::move(ranges);
+ lines_.clear();
+ generation_=next_generation();
+}
+bool TextHost::serves(const Face& f,std::uint32_t cp)const noexcept {
+ const auto it=coverage_.find(f.family);
+ if(it==coverage_.end())return true;
+ const auto& r=it->second;
+ auto lo=std::size_t(0),hi=r.size();
+ while(lo<hi){const auto mid=(lo+hi)/2;if(r[mid].last<cp)lo=mid+1;else hi=mid;}
+ return lo<r.size()&&r[lo].first<=cp;
 }
 void TextHost::set_fallback_families(std::vector<std::string> families) {
  std::vector<std::string> clean;
@@ -369,8 +393,10 @@ TextHost::Line TextHost::shape_opentype(std::string_view utf8,Face& primary,doub
    const bool primary_covers=covers(primary,begin,end);
    if(primary_covers&&!(pref>0&&!colored(primary)))whole=&primary;
    else {
-    for(int pass=pref?0:1;pass<2&&!whole;++pass)
+    // La pasada 2 olvida la cobertura de cada familia (set_family_coverage).
+    for(int pass=pref?0:1;pass<3&&!whole;++pass)
      for(Face* candidate:fallback()) {
+      if(pass<2&&!serves(*candidate,items[begin].cp))continue;
       if(pass==0&&colored(*candidate)!=(pref>0))continue;
       if(covers(*candidate,begin,end)){whole=candidate;break;}
      }
@@ -385,7 +411,8 @@ TextHost::Line TextHost::shape_opentype(std::string_view utf8,Face& primary,doub
     if(items[k].invisible||lookup(*previous,cp))face=previous;
    }
    if(!face&&lookup(primary,cp))face=&primary;
-   if(!face)for(Face* candidate:fallback())if(lookup(*candidate,cp)){face=candidate;break;}
+   for(int pass=0;pass<2&&!face;++pass)
+    for(Face* candidate:fallback())if((pass||serves(*candidate,cp))&&lookup(*candidate,cp)){face=candidate;break;}
    if(!face) {
     // Sin glifo en ninguna cara: los invisibles se quedan con su vecino; el
     // resto sale como .notdef de la primaria y cuenta como ausente (salvo los
@@ -531,7 +558,7 @@ TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_p
     else if(here.kind==tt::VariationMap::Kind::none)
      for(std::size_t c=0;c<=fallback().size();++c) {
       Face* other=c==0?&primary:fallback()[c-1];
-      if(other==g.face||!other->variations)continue;
+      if(other==g.face||!other->variations||(c>0&&!serves(*other,base)))continue;
       const auto r=other->variations->find(base,cp);
       if(r.kind==tt::VariationMap::Kind::none)continue;
       std::uint16_t id=r.glyph;
@@ -552,15 +579,17 @@ TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_p
    // Un emoji que la primaria solo tiene en monocromo sale de una cara de la
    // reserva que lo tenga en color, si la hay (como Chrome); si no, el de la primaria.
    for(Face* candidate:fallback())
-    if(candidate!=&primary&&color_glyph(*candidate,cp,next)){face=candidate;id=lookup(*candidate,cp);break;}
+    if(candidate!=&primary&&serves(*candidate,cp)&&color_glyph(*candidate,cp,next)){face=candidate;id=lookup(*candidate,cp);break;}
   }
   if(!id) {
    // Reserva: para un emoji, primero las caras que lo tienen en color (y para
    // U+FE0E las que lo tienen sin color), en el orden de la reserva; despues
    // cualquiera. Sin preferencia, el orden de la reserva decide, y el glifo de
    // esa cara sale en color si lo tiene (como DirectWrite).
-   for(int pass=pref?0:1;pass<2&&!id;++pass)
+   // La pasada 2 olvida la cobertura de cada familia (set_family_coverage).
+   for(int pass=pref?0:1;pass<3&&!id;++pass)
     for(Face* candidate:fallback()) {
+     if(pass<2&&!serves(*candidate,cp))continue;
      if(pass==0&&color_glyph(*candidate,cp,next)!=(pref>0))continue;
      if(const auto other=lookup(*candidate,cp)){face=candidate;id=other;break;}
     }

@@ -725,6 +725,53 @@ int main(int argc,char** argv) {
   }
  }
 
+ // Cobertura de la reserva: Segoe UI Emoji entra con la de DirectWrite
+ // (windows_fallback.h), asi que ▶ sale de Segoe UI Symbol aunque la de emoji lo
+ // tenga en color, y ⏮ y 😀 de la de emoji, con o sin selector, como Direct2D.
+ {
+  const auto symbol=slurp(dir+"/aethersymbol-400.ttf"),color=slurp(dir+"/aethercolor-400.ttf"),complex=slurp(dir+"/aethercomplex-400.ttf");
+  TextHost h;
+  CHECK(h.add_font("AetherComplex",400,complex)==TextHost::AddStatus::ok);
+  CHECK(h.add_font("Segoe UI Emoji",400,color)==TextHost::AddStatus::ok);
+  CHECK(h.add_font("Segoe UI Symbol",400,symbol)==TextHost::AddStatus::ok);
+  h.set_fallback_families({"Segoe UI Emoji","Segoe UI Symbol"});
+  auto* base=h.select("AetherComplex",400);auto* emj=h.select("Segoe UI Emoji",400);auto* sym=h.select("Segoe UI Symbol",400);
+  CHECK(base&&emj&&sym);
+  if(base&&emj&&sym) {
+   CHECK(!h.serves(*emj,0x25B6)&&h.serves(*emj,0x23EE)&&h.serves(*emj,0x1F600)&&h.serves(*sym,0x25B6));
+   const auto first=[&](const char* text){const auto l=h.shape(text,*base,20);return l.glyphs.empty()?nullptr:l.glyphs[0].face;};
+   for(const bool shaping:{false,true}) {
+    h.set_shaping(shaping);
+    CHECK(first("\xE2\x96\xB6")==sym);
+    CHECK(first("\xE2\x96\xB6\xEF\xB8\x8F")==sym);
+    CHECK(first("\xE2\x8F\xAE")==emj);
+    CHECK(first("\xF0\x9F\x98\x80")==emj);
+    CHECK(first("\xF0\x9F\xA7\x91\xE2\x80\x8D\xF0\x9F\x92\xBB")==emj);
+   }
+   h.set_shaping(false);
+   // Sin Segoe UI Symbol en la lista, sigue detras como cara registrada y la cobertura la prefiere.
+   h.set_fallback_families({"Segoe UI Emoji"});
+   CHECK(first("\xE2\x96\xB6")==sym);
+   // Cobertura propia: AetherColor solo para U+1F600; ⏮ pasa a la de simbolos.
+   h.set_fallback_families({"Segoe UI Emoji","Segoe UI Symbol"});
+   h.set_family_coverage("segoe ui emoji",{{0x1F600,0x1F600}});
+   CHECK(first("\xE2\x8F\xAE")==sym&&first("\xF0\x9F\x98\x80")==emj);
+   h.set_family_coverage("Segoe UI Emoji",{});
+   CHECK(first("\xE2\x96\xB6")==emj); // sin cobertura manda el orden, y Emoji va antes
+  }
+ }
+
+ // Si ninguna otra cara tiene el caracter, la de emoji lo da aunque este fuera de su cobertura.
+ {
+  const auto color=slurp(dir+"/aethercolor-400.ttf"),complex=slurp(dir+"/aethercomplex-400.ttf");
+  TextHost h;
+  CHECK(h.add_font("AetherComplex",400,complex)==TextHost::AddStatus::ok);
+  CHECK(h.add_font("Segoe UI Emoji",400,color)==TextHost::AddStatus::ok);
+  auto* base=h.select("AetherComplex",400);auto* emj=h.select("Segoe UI Emoji",400);
+  CHECK(base&&emj);
+  if(base&&emj){const auto l=h.shape("\xE2\x96\xB6",*base,20);CHECK(l.glyphs.size()==1&&l.glyphs[0].face==emj&&l.missing==0);}
+ }
+
  // font-weight 800 con 400, 700 y 900 registradas: la 900 (CSS Fonts 4, como
  // DirectWrite con Segoe UI Black), sin engordar la 700.
  {

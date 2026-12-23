@@ -127,6 +127,14 @@ public:
  // Cadena de reserva configurable por el anfitrion (familias, en orden). Cambiarla
  // cambia la generacion y vacia las lineas colocadas.
  void set_fallback_families(std::vector<std::string> families);
+ // Cobertura de una familia en la reserva: fuera de estos tramos (inclusivos)
+ // la familia solo se usa si ninguna otra de la reserva tiene el caracter.
+ // Vacio: toda su cmap. Segoe UI Emoji trae por defecto la de DirectWrite
+ // (text/windows_fallback.h), para que el modulo de Windows elija como Direct2D.
+ struct CodeRange { std::uint32_t first{},last{}; };
+ void set_family_coverage(std::string_view family,std::vector<CodeRange> ranges);
+ // true si la reserva puede sacar `cp` de la cara sin salirse de su cobertura.
+ bool serves(const Face&,std::uint32_t cp)const noexcept;
  const std::vector<std::string>& fallback_families()const noexcept{return fallback_;}
  // Kerning entre pares (T3.4). Desactivado por defecto: el layout del motor
  // solo mide igual que se pinta cuando usa este host para medir (roadmap,
@@ -234,6 +242,7 @@ private:
  std::size_t mask_limit_{default_mask_byte_limit},instance_limit_{default_instance_limit};
  std::uint64_t evictions_{};
  std::uint64_t generation_{next_generation()};
+ std::unordered_map<std::string,std::vector<CodeRange>> coverage_;
  bool kerning_{};
  bool shaping_{};
  BaseDirection base_direction_{BaseDirection::ltr};

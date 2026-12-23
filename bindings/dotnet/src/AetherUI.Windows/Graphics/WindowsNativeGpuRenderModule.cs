@@ -50,6 +50,9 @@ public sealed class WindowsNativeGpuRenderOptions
         new("Segoe UI", 400, Path.Combine(fontsDirectory, "segoeui.ttf")),
         new("Segoe UI", 300, Path.Combine(fontsDirectory, "segoeuil.ttf")),
         new("Segoe UI", 350, Path.Combine(fontsDirectory, "segoeuisl.ttf")),
+        // Semibold también como 500: DirectWrite da la 600 para 500 y las reglas de CSS darían la 400. Así 500 sale
+        // como en Direct2D sin tocar las reglas del núcleo; 450 a 499 eligen esta cara (DirectWrite, la 400).
+        new("Segoe UI", 500, Path.Combine(fontsDirectory, "seguisb.ttf")),
         new("Segoe UI", 600, Path.Combine(fontsDirectory, "seguisb.ttf")),
         new("Segoe UI", 700, Path.Combine(fontsDirectory, "segoeuib.ttf")),
         // Black: 800 y 900 la eligen (CSS Fonts 4, como DirectWrite) en vez de engordar la 700.
@@ -65,9 +68,9 @@ public sealed class WindowsNativeGpuRenderOptions
     ];
 
     /// <summary>
-    /// Reserva para emoji en color (🎵 🧑‍💻) y símbolos (▶ ⏮), como la de DirectWrite: Segoe UI Emoji primero, que
-    /// pinta cada carácter con su propio glifo (⏮ en color, ▶ en el color del texto), y Segoe UI Symbol para lo que
-    /// Emoji no tiene o para la forma de texto (U+FE0E).
+    /// Reserva para emoji en color (🎵 🧑‍💻) y símbolos (▶ ⏮), como la de DirectWrite. El host de texto da a Segoe UI
+    /// Emoji la cobertura que mide DirectWrite en Windows (⏮ ⏭ 🎵 de Emoji, en color; ▶ de Segoe UI Symbol, en el color
+    /// del texto), y fuera de ella solo la usa para lo que ninguna otra fuente tiene.
     /// </summary>
     public static IReadOnlyList<string> DefaultFallbackFamilies { get; } = ["Segoe UI Emoji", "Segoe UI Symbol"];
 
