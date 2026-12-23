@@ -323,19 +323,23 @@ int main(int argc, char** argv) {
       EXPECT(aether_gpu_surface_destroy(surface) == AETHER_OK);
     }
 
-  // 3. Sombra con radio bajo recorte con radio: por la CPU; el siguiente cuadro
-  // vuelve a la GPU.
+  // 3. Una imagen más ancha que una página del atlas: por la CPU; el siguiente
+  // cuadro vuelve a la GPU.
   {
     set_client(hwnd, 260, 140);
     EXPECT(aether_gpu_surface_create(hwnd, 260, 140, 4, extra, &s) == AETHER_OK);
+    aether_image_store_t wide = nullptr;
+    EXPECT(aether_image_store_create(&wide) == AETHER_OK);
+    gpu_pages::add_wide(wide);
     gpu_pages::Scene rounded;
-    gpu_pages::build(rounded, host, gpu_pages::fallback_html, gpu_pages::fallback_css, 260, 140);
+    gpu_pages::build(rounded, host, gpu_pages::fallback_html, gpu_pages::fallback_css, 260, 140, wide);
     auto rep = report_with(nullptr);
-    EXPECT(aether_gpu_surface_render(s, rounded.list, host, nullptr, 0, &rep) == AETHER_OK);
-    std::printf("sombra bajo recorte con radio: camino %s, rechazo %u en el comando %d\n", path_name(rep.path), rep.gpu_refusal, rep.gpu_refused_index);
-    EXPECT(rep.path == AETHER_GPU_SURFACE_PATH_CPU && rep.gpu_refusal == AETHER_GPU_REFUSAL_UNSUPPORTED && rep.gpu_refused_index >= 0);
+    EXPECT(aether_gpu_surface_render(s, rounded.list, host, wide, 0, &rep) == AETHER_OK);
+    std::printf("imagen de %d px: camino %s, rechazo %u en el comando %d\n", gpu_pages::wide_width, path_name(rep.path), rep.gpu_refusal,
+                rep.gpu_refused_index);
+    EXPECT(rep.path == AETHER_GPU_SURFACE_PATH_CPU && rep.gpu_refusal == AETHER_GPU_REFUSAL_LIMIT && rep.gpu_refused_index >= 0);
     EXPECT(rep.cpu_frames == 1 && rep.gpu_frames == 0);
-    hold(hold_seconds, "sombra bajo recorte con radio por la CPU", s, rounded.list, host);
+    hold(hold_seconds, "imagen demasiado ancha por la CPU", s, rounded.list, host);  // sin almacén: la CPU sin la imagen
     gpu_pages::Scene plain;
     gpu_pages::build(plain, host, gpu_pages::form_html, gpu_pages::form_css, 260, 140);
     rep = report_with(nullptr);
@@ -385,6 +389,7 @@ int main(int argc, char** argv) {
     EXPECT(aether_gpu_surface_resize(s, 400, 340) == AETHER_OK);
     EXPECT(aether_gpu_surface_destroy(s) == AETHER_OK);
     s = nullptr;
+    aether_image_store_destroy(wide);
   }
 
   // 4 y 5. CPU_ONLY y tiempos: la página de tarjetas y una grande (1920x1080 px CSS, a escala 1 y 2, que es 4K).

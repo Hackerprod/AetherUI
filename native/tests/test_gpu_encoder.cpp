@@ -258,8 +258,6 @@ int main() {
       return p::BoxShadow{r, k, {dx, 4, blur, spread, {.1f, .2f, .6f, .8f}, inset}};
     };
     refused("sombra con radios que no caben", {background, sh({40, 40, 60, 50}, {40, 5, 40, 5, 0, 0, 0, 0}, 3, 4, 1, 0)}, R::shadow_shape, 1);
-    not_yet("sombra con radios bajo un recorte con radio",
-            {background, p::PushClip{{10, 10, 100, 90}, radii(12)}, sh({40, 40, 60, 50}, radii(6), 3, 4, 1, 0), p::PopClip{}}, 2);
     refused("sombra interior", {background, sh({40, 40, 60, 50}, {}, 3, 4, 1, 1)}, R::shadow_shape, 1);
     refused("sombra demasiado extensa", {background, p::Fill{{0, 0, 5, 5}, {}, {0, 0, 0, 1}}, sh({40, 40, 9000, 50}, {}, 3, 4, 1, 0)}, R::shadow_extent, 2);
     refused("sombra demasiado desplazada", {background, sh({40, 40, 60, 50}, {}, 9000, 4, 1, 0)}, R::shadow_extent, 1);

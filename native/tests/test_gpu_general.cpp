@@ -10,7 +10,7 @@
 //     recortes con radio, degradados, sombras (también con radio), texto normal y
 //     negrita) a escala 1, 1,25, 1,5 y 2: la GPU las acepta todas y queda,
 //     como mucho, a 1/255 por canal de la CPU.
-//  2. Lo que la GPU aún no pinta (sombra con radio bajo un recorte con radio)
+//  2. Lo que la GPU aún no pinta (una imagen más ancha que una página del atlas)
 //     cae a la CPU con su motivo
 //     y el índice de su comando.
 //  3. Un receptor que pinta (devuelve true) deja el FrameStore sin cuadro
@@ -101,6 +101,7 @@ struct Outcome {
   g::EncodeResult encoded{};
   int max_diff{-1};
   std::size_t differing{};
+  std::size_t images{};  // tramos de imagen en la lista de la GPU
 };
 
 static int checks = 0;
@@ -108,7 +109,7 @@ static int checks = 0;
 static Outcome run(aether_text_host_t host, const char* html, const char* css, int css_w, int css_h, int quarters,
                    aether_image_store_t images = nullptr, std::uint32_t flags = 0, gen::Report* out_report = nullptr) {
   gpu_pages::Scene scene;
-  gpu_pages::build(scene, host, html, css, css_w, css_h);
+  gpu_pages::build(scene, host, html, css, css_w, css_h, images);
   const float dpi = float(quarters) / 4.0f;
   const int w = (css_w * quarters + 2) / 4, h = (css_h * quarters + 2) / 4;
   r::FrameStore store;
@@ -125,6 +126,8 @@ static Outcome run(aether_text_host_t host, const char* html, const char* css, i
   o.encoded = sink.encoded;
   o.accepted = sink.encoded.status == g::EncodeStatus::ok;
   if (!o.accepted) return o;
+  for (const auto& shape : sink.list.shapes)
+    if (shape.flags[2] == std::uint32_t(g::ShapeKind::image)) ++o.images;
   std::span<const std::uint8_t> view;
   r::Viewport v;
   std::uint64_t seq = 0;
@@ -163,14 +166,32 @@ int main(int argc, char** argv) {
       CHECK(o.max_diff <= 1);
     }
 
-  // 2. Sombra con radio bajo un recorte con radio: todavía no la pinta la GPU,
-  // el cuadro va por la CPU.
+  // 1b. Tarjeta girada: la CPU pinta el giro en una capa (T4.1) y la GPU
+  // dibuja la imagen remuestreada.
+  for (const int quarters : {4, 8}) {
+    const auto o = run(host, gpu_pages::rotated_html, gpu_pages::rotated_css, 300, 200, quarters);
+    if (!o.accepted)
+      std::cerr << "tarjeta girada x" << quarters / 4.0 << ": la GPU rechaza el comando " << o.encoded.source << " (motivo "
+                << int(o.encoded.refused) << ", estado " << int(o.encoded.status) << ")\n";
+    CHECK(o.accepted);
+    std::printf("tarjeta girada a escala %.2f: %zu tramos de imagen, %zu bytes distintos de la CPU, como mucho %d/255\n", quarters / 4.0,
+                o.images, o.differing, o.max_diff);
+    CHECK(o.images > 0);
+    CHECK(o.max_diff <= 2);
+  }
+
+  // 2. Una imagen más ancha que una página del atlas (4096 px): no la pinta
+  // la GPU, el cuadro va por la CPU.
   {
-    const auto o = run(host, gpu_pages::fallback_html, gpu_pages::fallback_css, 260, 140, 4);
+    aether_image_store_t wide = nullptr;
+    CHECK(aether_image_store_create(&wide) == AETHER_OK);
+    gpu_pages::add_wide(wide);
+    const auto o = run(host, gpu_pages::fallback_html, gpu_pages::fallback_css, 260, 140, 4, wide);
     CHECK(!o.accepted);
-    CHECK(o.encoded.status == g::EncodeStatus::unsupported);
-    std::printf("sombra bajo recorte con radio: la GPU rechaza el comando %u (motivo %d), la pinta la CPU\n", o.encoded.source,
-                int(o.encoded.refused));
+    CHECK(o.encoded.status != g::EncodeStatus::ok);
+    std::printf("imagen de %d px: la GPU rechaza el comando %u (estado %d), la pinta la CPU\n", gpu_pages::wide_width, o.encoded.source,
+                int(o.encoded.status));
+    aether_image_store_destroy(wide);
     ++checks;
   }
 

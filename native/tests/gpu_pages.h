@@ -128,14 +128,27 @@ inline const char* rounded_shadow_css =
 
 // Lo que la GPU aún no pinta y la CPU sí: una sombra con radio dentro de un
 // recorte con radio (overflow:hidden con border-radius). Ese cuadro va por la CPU.
-inline const char* fallback_html =
-    "<html><body><div class='clip'><div class='box'>Sombra bajo recorte</div></div></body></html>";
+// Lo que la GPU no pinta: una imagen más ancha que una página del atlas de
+// imágenes (4096 px frente a 2048), dibujada a su tamaño; la pinta la CPU.
+inline const char* wide_source = "franja.png";
+inline const char* fallback_html = "<html><body><div class='strip'></div><p>Imagen demasiado ancha</p></body></html>";
 inline const char* fallback_css =
     "html{font-family:sans-serif;font-size:14px;line-height:20px}"
     "body{background-color:#fff;padding:20px}"
-    ".clip{width:200px;height:90px;padding:14px;overflow:hidden;border-radius:16px;background-color:#f1f4f9}"
-    ".box{width:150px;height:50px;border-radius:10px;background-color:#fff;box-shadow:0 4px 12px rgba(0,0,0,0.3)}";
+    ".strip{width:4096px;height:4px;background-image:url('franja.png');background-repeat:no-repeat}";
+inline constexpr int wide_width = 4096, wide_height = 4;
 
+// Tarjeta girada (T4.1): la ruta general pinta el ámbito en una capa en la CPU
+// y deja en el cuadro su imagen remuestreada, que dibuja la GPU (T6.8).
+inline const char* rotated_html =
+    "<html><body><div class='card'><div class='title'>Tarjeta girada</div><div class='text'>Texto dentro de un giro</div></div>"
+    "</body></html>";
+inline const char* rotated_css =
+    "html{font-family:sans-serif;font-size:14px;line-height:20px}"
+    "body{background-color:#f4f6fa;padding:30px}"
+    ".card{width:180px;height:80px;padding:12px;border-radius:10px;background-color:#fff;border:1px solid #d0d6e2;"
+    "transform:rotate(8deg)}"
+    ".title{font-weight:700;color:#1a2440}.text{color:#4a5468}";
 
 // Sombra con más desenfoque del que pinta nadie (80 px, tope 64), como la del
 // reproductor de música de los ejemplos: en estricto rechaza el cuadro; con
@@ -190,6 +203,16 @@ inline std::string thumb_cards_html() {
 inline std::string thumb_cards_css() {
   return std::string(big_cards_css) +
          ".thumb{width:48px;height:36px;margin-top:4px;background-image:url('miniatura.png');background-size:cover;background-repeat:no-repeat}";
+}
+// Añade la franja de 4096x4 px (gris opaco con rayas) al almacén.
+inline void add_wide(aether_image_store_t store) {
+  std::vector<uint8_t> px(std::size_t(wide_width) * wide_height * 4);
+  for (std::size_t i = 0; i < px.size(); i += 4) {
+    const uint8_t v = uint8_t((i / 4) % 7 * 30);
+    px[i] = px[i + 1] = px[i + 2] = v;
+    px[i + 3] = 255;
+  }
+  GPU_PAGES_OK(aether_image_store_add_pixels(store, wide_source, wide_width, wide_height, px.data(), std::size_t(wide_width) * 4));
 }
 // Añade la miniatura (BGRA8 premultiplicado, color y alfa que cambian por
 // texel) al almacén.
