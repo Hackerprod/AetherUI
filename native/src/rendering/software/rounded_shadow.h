@@ -705,6 +705,17 @@ public:
   if(wins.data()[win_count+row_slots+std::size_t(x-x0)]<0)return std::numeric_limits<double>::quiet_NaN();
   return sampled_cover(x,y,p,arc(p,clip));
  }
+ // T4.3, sombra interior: area de las celdas de 1/16 del pixel (x,y) que suma
+ // clipped_cover (centro dentro del recorte y fuera de B), para restarle su
+ // integral. Las mismas celdas que arc; sin desenfoque no se usa.
+ template<class Clip> double clipped_area(int x,int y,const Clip& clip) const noexcept {
+  const Box p{col_lo(x),row_lo(y),col_hi(x),row_hi(y)};
+  if(!(p.r>p.l&&p.b>p.t))return 0;
+  const Arc a=arc(p,clip);
+  int cells=0;
+  for(int sy=0;sy<16;++sy)for(int k=0;k<a.runs[sy];++k)cells+=a.run[sy][2*k+1]-a.run[sy][2*k];
+  return (p.r-p.l)*(p.b-p.t)*cells/256;
+ }
  // Pixeles [a,b) de la fila y que caen enteros dentro de B: sus cuatro vertices
  // dentro de la figura de B (convexa), decididos con el tramo de fila de B
  // (shape_row) en el borde de arriba y en el de abajo del pixel, solo donde no

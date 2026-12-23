@@ -3272,6 +3272,20 @@ if(AETHERUI_BUILD_TESTS)
     target_compile_features(aether_shadow_blur_range_test PRIVATE cxx_std_20)
     set_target_properties(aether_shadow_blur_range_test PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME aether.shadow-blur-range COMMAND aether_shadow_blur_range_test)
+    # Sombra de caja interior sin radios (T4.3): cobertura frente a una verdad
+    # aparte, bajo recorte rectangular y redondeado, y tramos iguales al oraculo.
+    add_executable(aether_shadow_inset_test tests/test_shadow_inset.cpp
+        src/rendering/software/software_renderer.cpp
+        src/rendering/native_frame.cpp
+        src/rendering/preparation/aether_command_source.cpp
+        src/rendering/preparation/paint_snapshot.cpp
+        src/rendering/preparation/preparation_metrics.cpp)
+    target_include_directories(aether_shadow_inset_test PRIVATE src
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/preparation/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(aether_shadow_inset_test PRIVATE cxx_std_20)
+    set_target_properties(aether_shadow_inset_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME aether.shadow-inset COMMAND aether_shadow_inset_test)
     # Render propio: el rasterizado por tramos tiene que dar los mismos bytes que
     # el oraculo pixel a pixel (roadmap T0.6). La variante larga solo corre con
     # `ctest -C Nightly`.

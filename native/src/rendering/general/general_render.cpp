@@ -488,7 +488,8 @@ void normalize(Work& w) {
   } else if(auto* shadow=std::get_if<p::BoxShadow>(&command)) {
    auto& s=shadow->shadow;
    if(!w.diagnostic)continue;
-   if(s.inset||shadow->rect.width>8192||shadow->rect.height>8192||std::abs(s.offset_x)>8192||std::abs(s.offset_y)>8192||std::abs(s.spread_radius)>8192) {
+   // T4.3: la CPU pinta la sombra interior, con radios o sin ellos.
+   if((s.inset&&!software::capabilities().inset_shadows)||shadow->rect.width>8192||shadow->rect.height>8192||std::abs(s.offset_x)>8192||std::abs(s.offset_y)>8192||std::abs(s.spread_radius)>8192) {
     w.dropped(w.origin[i],w.tag[i],s.inset?Reason::box_shadow_inset:Reason::box_shadow_range);w.erase(i--);continue;
    }
    Reason changed=Reason::none;
@@ -772,7 +773,7 @@ Reason explain(const Command& c) noexcept {
  if(const auto* m=std::get_if<p::PushTransform>(&c))return translation(m->matrix)?Reason::none:Reason::transform;
  if(const auto* b=std::get_if<p::BoxShadow>(&c)) {
   const auto& s=b->shadow;
-  if(s.inset)return Reason::box_shadow_inset;
+  if(s.inset&&!software::capabilities().inset_shadows)return Reason::box_shadow_inset;
   if(rounded(b->radii)&&!exact_uneven(b->radii,b->rect,software::capabilities().rounded_shadows))return Reason::box_shadow_rounded;
   if(s.blur_radius>software::capabilities().shadow_max_blur||(s.blur_radius>0&&s.blur_radius<software::capabilities().shadow_min_blur)||std::abs(s.spread_radius)>8192||std::abs(s.offset_x)>8192||
      std::abs(s.offset_y)>8192||b->rect.width>8192||b->rect.height>8192)return Reason::box_shadow_range;

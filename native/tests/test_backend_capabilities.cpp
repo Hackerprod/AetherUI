@@ -101,8 +101,8 @@ int main() {
   require(cpu.rounded_shadows, "sombras exteriores con radios (T4.2)");
   require(cpu.nested_rounded_clips && cpu.borders_in_rounded_clip, "recortes redondeados anidados y bordes bajo ellos (T4.7)");
   require(cpu.shadows_in_rounded_clip, "sombras rectangulares bajo recorte redondeado (T4.7)");
+  require(cpu.inset_shadows, "sombras interiores, con radios o sin ellos (T4.3)");
   require(!cpu.affine_transforms && !cpu.non_uniform_radii &&
-          !cpu.inset_shadows &&
           !cpu.blurred_text_shadows && !cpu.spread_text_shadows, "lo que la CPU no pinta no figura");
   require(resolved::narrow(cpu, cpu) == cpu, "estrechar con ella misma no cambia nada");
 
@@ -233,8 +233,11 @@ int main() {
             R::nested_rounded_clip, &c, 2);
   }
   {
+    // T4.3: la sombra interior se pinta; sin la capacidad, se rechaza.
     auto sh = blur(6); sh.inset = 1;
-    refused("sombra interior", {shadow(sh)}, R::shadow_shape);
+    painted("sombra interior", {shadow(sh)}, nullptr);
+    auto c = cpu; c.inset_shadows = false;
+    refused("sombra interior sin la capacidad", {shadow(sh)}, R::shadow_shape, &c);
   }
   // Sombra exterior con radios (T4.2, septimo paso): se pinta, uniformes, por
   // esquina o elipticos, con desenfoque o sin el; sin la capacidad, con radios
@@ -352,7 +355,7 @@ int main() {
     refused("transformacion con tabla amplia", {p::PushTransform{{2, 0, 0, 2, 0, 0}}, p::PopTransform{}}, R::transform, &c);
     refused("desenfoque 9000 con tabla amplia", {shadow(blur(9000))}, R::shadow_blur, &c);
     auto inset = blur(6); inset.inset = true;
-    refused("sombra interior con tabla amplia", {shadow(inset)}, R::shadow_shape, &c);
+    painted("sombra interior con tabla amplia", {shadow(inset)}, &c);
     painted("escena con tabla amplia", scene, &c);
   }
 
