@@ -225,6 +225,18 @@ int main() {
   std::printf("gpu-encoder: %zu glifos en las escenas de texto\n", text_glyphs);
   require(text_glyphs > 200, "las escenas de texto pintan glifos");
 
+  // T6.10: las capas afines sin remuestrear las codifica la GPU y las rechaza
+  // la CPU (motivo de transformación); aether.gpu-general compara el resultado.
+  for (auto& scene : gpu_scenes::affine_scenes()) {
+    const auto frame = prepare(std::move(scene.commands));
+    require(cpu(frame).result.refused == R::transform, scene.name + ": la cpu la rechaza");
+    const auto q = run_gpu(frame);
+    require(q.result.status == g::EncodeStatus::ok, scene.name + ": la gpu la pinta");
+    std::size_t painted = 0;
+    for (std::size_t i = 3; i < q.pixels.size(); i += 4) painted += q.pixels[i] != 0;
+    require(painted > 0, scene.name + ": pinta algo");
+  }
+
   // 4. Rechazos con el mismo motivo e índice que la CPU con las capacidades de la GPU.
   refused("recorte con radio mayor que media caja", {background, p::PushClip{{10, 10, 50, 20}, radii(12)}, p::Fill{{0, 0, 20, 20}, {}, {1, 0, 0, 1}}, p::PopClip{}},
           R::radii, 1);

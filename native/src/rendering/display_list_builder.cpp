@@ -100,6 +100,90 @@ static bool resolve_gradient_for_paint(const aether_display_list_builder_s* buil
         : aether_linear_gradient_resolve(GradientKernelReadView(source), context, resolved);
 }
 
+/* ── background-clip: text ─────────────────────────────────────────── */
+// The background positioning area of the text gradient that `text` (a fragment)
+// carries: the padding box of its element (background-origin: padding-box). An
+// inline element has no box of its own; its area is its fragments' lines laid
+// end to end (box-decoration-break: slice), seen from this fragment's line.
+static aether_rectf text_gradient_area(const aether_layout_box_s* text, const aether_layout_box_s* parent) {
+    if (parent && parent->element == text->element && parent->padding_box.width > 0.f && parent->padding_box.height > 0.f)
+        return parent->padding_box;
+    aether_rectf area = text->content_box;
+    if (!parent) return area;
+    const auto inside = [&](const aether_layout_box_s* box) {
+        if (box->ellipsis_hidden) return false;
+        for (const auto* node = box->element; node && node != parent->element; node = node->parent)
+            if (node == text->element) return true;
+        return false;
+    };
+    float before = 0.f, total = 0.f, line_left = 0.f, line_right = 0.f, own_left = area.x;
+    bool open = false, own_line = false;
+    const auto close = [&] {
+        if (own_line) { before = total; own_left = line_left; own_line = false; }
+        if (open) total += line_right - line_left;
+        open = false;
+    };
+    for (const auto* box : parent->children) {
+        if (!inside(box)) continue;
+        const auto& rect = box->kind == LAYOUT_BOX_TEXT ? box->content_box : box->margin_box;
+        if (open && rect.x < line_right - .5f) close();
+        if (!open) { line_left = rect.x; line_right = rect.x; open = true; }
+        line_right = std::max(line_right, rect.x + rect.width);
+        if (box == text) own_line = true;
+    }
+    close();
+    if (total > 0.f) { area.x = own_left - before; area.width = total; }
+    return area;
+}
+
+// A text command has one rect, for its glyphs and for its gradient line. Rewrites
+// a gradient resolved for `area` as the same colours over `rect`: the stops move
+// to the gradient line of `rect`, and where it cuts the ramp a stop takes the
+// colour of the ramp there (premultiplied interpolation, as CSS). Never needs
+// more stops than it has.
+static void rebase_gradient(aether_linear_gradient& gradient, aether_rectf area, aether_rectf rect) {
+    const double dx = gradient.direction_x, dy = gradient.direction_y;
+    const auto line = [&](aether_rectf r) { return std::abs(r.width * dx) + std::abs(r.height * dy); };
+    const double whole = line(area), own = line(rect);
+    if (gradient.stop_count < 2 || !(whole > 0.) || !(own > 0.)) return;
+    const double span = own / whole;
+    const double start = ((double(rect.x) + rect.width / 2. - area.x - area.width / 2.) * dx +
+                          (double(rect.y) + rect.height / 2. - area.y - area.height / 2.) * dy) / whole + .5 - span / 2.;
+    const double end = start + span;
+    if (std::abs(start) < 1e-6 && std::abs(end - 1.) < 1e-6) return;
+    const std::vector<aether_gradient_stop> stops(gradient.stops, gradient.stops + gradient.stop_count);
+    // The stop at `at`; on a hard transition, its side after (or before) it.
+    const auto cut = [&](double at, bool after, float offset) {
+        size_t next = 0;
+        while (next < stops.size() && (after ? stops[next].offset <= at : stops[next].offset < at)) ++next;
+        aether_gradient_stop out = stops[next == 0 ? 0 : next - 1];
+        if (next > 0 && next < stops.size()) {
+            const auto& a = stops[next - 1]; const auto& b = stops[next];
+            const float t = float((at - a.offset) / (double(b.offset) - a.offset));
+            const float alpha = a.color.a + (b.color.a - a.color.a) * t;
+            const auto mix = [&](float u, float v) {
+                const float value = u * a.color.a + (v * b.color.a - u * a.color.a) * t;
+                return alpha > 0.f ? std::clamp(value / alpha, 0.f, 1.f) : 0.f;
+            };
+            out.color = {mix(a.color.r, b.color.r), mix(a.color.g, b.color.g), mix(a.color.b, b.color.b), alpha};
+        }
+        out.position = {}; out.has_position = AETHER_FALSE; out.offset = offset;
+        return out;
+    };
+    int32_t count = 0;
+    const bool cut_start = stops.front().offset <= start, cut_end = stops.back().offset >= end;
+    if (cut_start) gradient.stops[count++] = cut(start, true, 0.f);
+    for (const auto& stop : stops) {
+        if (stop.offset <= start || stop.offset >= end) continue;
+        gradient.stops[count] = stop;
+        gradient.stops[count++].offset = float(std::clamp((stop.offset - start) / span, 0., 1.));
+    }
+    if (cut_end) gradient.stops[count++] = cut(end, false, 1.f);
+    // Past either end of the ramp: one flat colour, as two equal stops.
+    if (count == 1) { gradient.stops[1] = gradient.stops[0]; gradient.stops[0].offset = 0.f; gradient.stops[1].offset = 1.f; count = 2; }
+    gradient.stop_count = count;
+}
+
 /* ── command emitters ─────────────────────────────────────────────── */
 
 static void emit_fill_rounded_rect(std::vector<aether_paint_command_t>& cmds,
@@ -504,6 +588,12 @@ static void paint_box(aether_display_list_builder_s* builder,
         (void)aether_transition_runtime_opacity_override(
             builder->transition_runtime, box->element, &own_opacity);
     }
+    // A text fragment borrows its element's style. When that element has a box,
+    // it is the one painting this fragment and its opacity (group or inherited)
+    // is already there: applying it again would square it. An inline element has
+    // no box, so its fragments carry its opacity.
+    if (box->kind == LAYOUT_BOX_TEXT && box->element && parent_ctx.element_box &&
+        parent_ctx.element_box->element == box->element) own_opacity = 1.f;
     // CSS opacity applies to the element's whole subtree (it creates a stacking
     // context in Chrome): multiply this box's own opacity (with any live
     // transition override) by the accumulated opacity of its ancestors.
@@ -549,6 +639,7 @@ static void paint_box(aether_display_list_builder_s* builder,
     }
     ctx.effective_opacity = native||public_group ? 1.f : own_opacity * parent_ctx.inherited_opacity;
     ctx.inherited_opacity = ctx.effective_opacity;
+    ctx.element_box = box;
 
     // CSS transforms are post-layout and scope over the element's own paint
     // plus every descendant. Keeping this as Display List structure avoids
@@ -592,8 +683,10 @@ static void paint_box(aether_display_list_builder_s* builder,
             if (style.has_text_gradient) {
                 aether_linear_gradient gradient{};
                 paint_gradient_guard_s gradient_guard{gradient};
-                if (resolve_gradient_for_paint(builder, view.text_gradient(), box->content_box,
+                const auto area = text_gradient_area(box, parent_ctx.element_box);
+                if (resolve_gradient_for_paint(builder, view.text_gradient(), area,
                                                style.font_size, &gradient)) {
+                    rebase_gradient(gradient, area, box->content_box);
                     emit_draw_text_gradient(cmds, box->text.c_str(), box->content_box,
                                             style.text_family(), style.font_size, style.font_weight,
                                             AETHER_TEXT_ALIGN_START, gradient, ctx.effective_opacity,

@@ -443,6 +443,33 @@ int main(int argc, char** argv) {
               atlas_uploads, std::size_t(atlas.pages()));
   require(text_compared > 0, "hay escenas de texto");
 
+  // T6.10: capas afines sin remuestrear. Solo las pinta la GPU (la CPU las
+  // remuestrea antes, en la ruta general): el shader frente a su emulación,
+  // que aether.gpu-general compara con la CPU.
+  for (auto& scene : scenes::affine_scenes()) {
+    const auto frame = prepare(std::move(scene.commands));
+    g::DrawList list;
+    if (!encode(frame, W, H, scene.dpi, list)) {
+      require(false, scene.name + ": el codificador la rechaza");
+      continue;
+    }
+    const auto emulated = g::emulate(list, atlas_image);
+    std::vector<std::uint8_t> painted;
+    auto* t = target_for(W, H);
+    if (!t) break;
+    if (device->render(list, *t) != g::DeviceStatus::ok || t->read_pixels(painted) != g::DeviceStatus::ok) {
+      require(false, scene.name + ": el dispositivo falla");
+      continue;
+    }
+    const auto d = compare(painted, emulated);
+    std::printf("%s: %zu pixeles distintos de la emulacion (max %u/255)\n", scene.name.c_str(), d.differing, d.max);
+    require(d.max <= 1, scene.name + ": la gpu se aparta de la emulacion");
+    if (d.max > 1) {
+      write_bmp(scene.name + " emulacion", emulated, W, H);
+      write_bmp(scene.name + " d3d11", painted, W, H);
+    }
+  }
+
   // Una lista que no se dibuja rompe la cadena del atlas: el dispositivo
   // rechaza la siguiente (invalid) y, vaciado el atlas, vuelve a ir bien.
   {

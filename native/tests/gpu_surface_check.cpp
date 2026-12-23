@@ -402,7 +402,10 @@ int main(int argc, char** argv) {
     aether_image_store_t thumbs = nullptr;
     EXPECT(aether_image_store_create(&thumbs) == AETHER_OK);
     gpu_pages::add_thumb(thumbs);
-    struct Timed { const char* name; const char* html; const char* css; int w, h; uint32_t quarters; aether_image_store_t images; };
+    // alt: CSS que se añade en los cuadros impares (nullptr: la barra de arriba cambia de color).
+    struct Timed { const char* name; const char* html; const char* css; int w, h; uint32_t quarters; aether_image_store_t images;
+                   const char* alt = nullptr; };
+    const std::string rotated_html = gpu_pages::rotated_panel_html();
     const Timed timed[] = {
         {gpu_pages::pages[0].name, gpu_pages::pages[0].html, gpu_pages::pages[0].css, gpu_pages::pages[0].w, gpu_pages::pages[0].h, 4, nullptr},
         {"panel grande 1920x1080", big_html.c_str(), gpu_pages::big_cards_css, 1920, 1080, 4, nullptr},
@@ -411,6 +414,8 @@ int main(int argc, char** argv) {
         {"panel con miniaturas 4K (3840x2160)", thumb_html.c_str(), thumb_css.c_str(), 1920, 1080, 8, thumbs},
         {"panel con efectos de texto 1920x1080", big_html.c_str(), effects_css.c_str(), 1920, 1080, 4, nullptr},
         {"panel con efectos de texto 4K (3840x2160)", big_html.c_str(), effects_css.c_str(), 1920, 1080, 8, nullptr},
+        {"panel girado 1920x1080", rotated_html.c_str(), gpu_pages::rotated_panel_css, 1920, 1080, 4, nullptr, gpu_pages::rotated_panel_alt_css},
+        {"panel girado 4K (3840x2160)", rotated_html.c_str(), gpu_pages::rotated_panel_css, 1920, 1080, 8, nullptr, gpu_pages::rotated_panel_alt_css},
     };
     for (const auto& page : timed) {
       const int pw = int((page.w * page.quarters + 2) / 4), ph = int((page.h * page.quarters + 2) / 4);
@@ -421,7 +426,7 @@ int main(int argc, char** argv) {
       // arriba cambia de color), para que ningún camino se ahorre el cuadro
       // por ser igual al anterior; con la misma lista siempre, el segundo
       // tiempo es el de un cuadro que no cambia.
-      const std::string css_b = std::string(page.css) + ".bar{background-image:none;background-color:#7a2bd6}";
+      const std::string css_b = std::string(page.css) + (page.alt ? page.alt : ".bar{background-image:none;background-color:#7a2bd6}");
       gpu_pages::Scene scenes[2];
       gpu_pages::build(scenes[0], host, page.html, page.css, page.w, page.h, page.images);
       gpu_pages::build(scenes[1], host, page.html, css_b.c_str(), page.w, page.h, page.images);
