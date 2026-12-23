@@ -251,6 +251,29 @@ sombra de texto sin desenfoque del propio texto, así que no aplica el límite d
 desplazamiento de sombra de la CPU (`text_shadow_max_offset`, 8192 px); una
 sombra más lejos que eso se pinta en la GPU y se rechaza en la CPU.
 
+**Sombra de texto difusa y texto con degradado (T4.8 y T4.5).** No tienen
+shader ni figura propios. La ruta general los calcula una vez al resolver el
+texto (`general/text_effects.h`) y los entrega como algo que el codificador ya
+sabe pintar: la sombra desenfocada, como baldosas A8 (hasta 512×256) que son
+los glifos de una fuente fabricada para ella, así que van al atlas de glifos
+con el color de la sombra; el degradado, como baldosas BGRA8 premultiplicadas
+(hasta 1024×512) a un téxel por píxel, así que van al atlas de imágenes. La
+CPU pinta esas mismas baldosas, y por eso los dos caminos dan los mismos
+bytes. La identidad de cada baldosa es su contenido (texto, fuente, tamaño,
+desenfoque o paradas, fase), y no su sitio en la página: desplazar o repintar
+no recalcula ni vuelve a subir nada. La primera vez cuesta CPU, menos de 1 ms
+en una línea normal. Se eligió así por la medida de las sombras de caja: el
+desenfoque por píxel en el shader salió mucho más lento que la máscara
+guardada en el atlas.
+
+**Letras grandes.** El rasterizador rechaza un glifo de más de 128 px, y antes
+uno con muchas aristas, porque reserva el peor caso; esas letras no se
+pintaban. Ahora el host de texto las rasteriza en baldosas de 256×256 (solo
+las que se ven y tienen tinta) y cada una entra como un glifo más de la misma
+fuente, con su número en los 16 bits altos del `glyph_id`. Para el codificador
+y para la CPU son máscaras normales, y caben en las páginas del atlas a
+cualquier tamaño.
+
 **Degradados lineales (T6.6).** Un relleno con degradado es una figura más
 (`ShapeKind::gradient`) con la misma caja, radios y recorte que un relleno
 sólido; el codificador aplica los rechazos de la CPU en su orden (coordenadas
@@ -339,7 +362,7 @@ sombras exteriores rectangulares con desenfoque, expansión y desplazamiento,
 también bajo recortes con radio, en capas y con scroll;
 texto de color sólido con máscaras A8 de la CPU,
 dentro de recortes rectangulares y con radio, en capas y con scroll; sombras
-de texto sin desenfoque; traslaciones y scroll; capas de opacidad;
+de texto con y sin desenfoque y texto con degradado; traslaciones y scroll; capas de opacidad;
 filtros de fondo (`blur`, `brightness`, `contrast` y `saturate`, ver abajo);
 densidades 1, 1,25, 1,5 y 2.
 

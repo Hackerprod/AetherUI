@@ -110,6 +110,7 @@ std::optional<ErrorCode> validate_command(const Command& command, std::size_t& b
        !std::isfinite(value.shadow.spread_radius) || !nonnegative(value.shadow.blur_radius) ||
        (value.shadow.inset != AETHER_FALSE && value.shadow.inset != AETHER_TRUE)) return ErrorCode::INVALID_PAYLOAD;
   } else if constexpr (std::is_same_v<T,Text>) {
+   if (value.gradient && value.native) return ErrorCode::INVALID_PAYLOAD; // T4.5: se resuelve antes de preparar
    return validate_text(value, bytes);
   } else if constexpr (std::is_same_v<T,TextShadow>) {
    // Ciclo 13: campos de texto (reutiliza validate_text_fields con

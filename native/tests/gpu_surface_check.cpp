@@ -397,6 +397,8 @@ int main(int argc, char** argv) {
     const std::string big_html = gpu_pages::big_cards_html();
     // T6.8: el mismo panel con una miniatura (background-image) por tarjeta.
     const std::string thumb_html = gpu_pages::thumb_cards_html(), thumb_css = gpu_pages::thumb_cards_css();
+    // T4.5 y T4.8: el mismo panel con texto en degradado y con sombra difusa.
+    const std::string effects_css = gpu_pages::effects_cards_css();
     aether_image_store_t thumbs = nullptr;
     EXPECT(aether_image_store_create(&thumbs) == AETHER_OK);
     gpu_pages::add_thumb(thumbs);
@@ -417,6 +419,8 @@ int main(int argc, char** argv) {
         {"panel con barra de cristal 4K (3840x2160)", bar_html.c_str(), glass_css.c_str(), 1920, 1080, 8, nullptr},
         {"panel con velo y dialogo 1920x1080", dialog_html.c_str(), glass_css.c_str(), 1920, 1080, 4, nullptr},
         {"panel con velo y dialogo 4K (3840x2160)", dialog_html.c_str(), glass_css.c_str(), 1920, 1080, 8, nullptr},
+        {"panel con efectos de texto 1920x1080", big_html.c_str(), effects_css.c_str(), 1920, 1080, 4, nullptr},
+        {"panel con efectos de texto 4K (3840x2160)", big_html.c_str(), effects_css.c_str(), 1920, 1080, 8, nullptr},
         {"panel girado 1920x1080", rotated_html.c_str(), gpu_pages::rotated_panel_css, 1920, 1080, 4, nullptr, gpu_pages::rotated_panel_alt_css},
         {"panel girado 4K (3840x2160)", rotated_html.c_str(), gpu_pages::rotated_panel_css, 1920, 1080, 8, nullptr, gpu_pages::rotated_panel_alt_css},
     };

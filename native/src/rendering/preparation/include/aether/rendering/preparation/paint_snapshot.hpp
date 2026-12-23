@@ -40,11 +40,14 @@ struct NativeText {
  std::shared_ptr<const aether::rendering::text::ShapedRun> run;
  float baseline{}; // absolute content-space Y, before transforms and scroll
 };
+// gradient (T4.5): texto con degradado; su caja es gradient_rect y `color` no
+// cuenta. La ruta general lo resuelve a imagenes antes de preparar el cuadro
+// (general/text_effects.h): un texto ya conformado que aun lo lleve no es valido.
 // font_style y decoration (ABI 0.51) van al final para que las inicializaciones
 // por agregado anteriores sigan valiendo: cero es lo que se pintaba antes.
 struct Text { std::string text; Rect rect{}; std::string font_family; float font_size{};
  std::int32_t font_weight{}; std::int32_t text_align{}; Color color{}; aether_bool_t wrap{}; std::optional<NativeText> native;
- std::int32_t font_style{}; aether_text_decoration decoration{}; };
+ std::int32_t font_style{}; aether_text_decoration decoration{}; std::shared_ptr<const LinearGradientFill> gradient{}; };
 // Ciclo 13 (Cambio 8): sombra de texto blur 0. Mismos campos de texto que
 // Text (el color vive en shadow.color); la nativa se adjunta por peek en el
 // snapshot (D9/Cambio 9): la sombra comparte el ShapedRun del texto que la
@@ -59,6 +62,10 @@ struct DecodedImage {
  std::int32_t width{}, height{};
  std::vector<std::uint8_t> pixels; // BGRA8 premultiplied, width*4 bytes per row,
                                     // size == width*height*4. Invariant validated in §2.2.
+ // Identidad de 128 bits del contenido, si quien la crea ya la sabe (0: no).
+ // Dos imagenes con la misma tienen los mismos pixeles; ahorra recorrerlos en
+ // cada cuadro resuelto (resolved::detail::content_id).
+ std::uint64_t content_high{}, content_low{};
 };
 // T6.10: remuestreo de una capa afín (general_render.cpp, Resample), que hace
 // la GPU en lugar de la CPU. El píxel de dispositivo (X, Y) toma, sobre la

@@ -166,6 +166,15 @@ public:
  // Mascara A8 del glifo en la fase horizontal dada (0..63); nullptr si el
  // rasterizador la rechaza. phase_y es siempre 0 (linea base en pixel entero).
  std::shared_ptr<const text::GlyphMaskA8> mask(Face&,const std::shared_ptr<const text::FontInstance>&,std::uint16_t glyph,unsigned phase_x);
+ // Glifo que `mask` rechaza por grande (mas de 128 px, o antes si tiene muchas
+ // aristas): su mascara en baldosas de glyph_tile px alineadas a su caja, solo
+ // las que tocan `visible` (pixeles respecto al origen del glifo, y hacia
+ // abajo) y tienen tinta. Cada baldosa es una mascara de la misma fuente cuyo
+ // glyph_id lleva su numero en los 16 bits altos, y se guarda como las demas.
+ // false: tampoco se puede asi.
+ static constexpr int glyph_tile=256;
+ bool mask_tiles(Face&,const std::shared_ptr<const text::FontInstance>&,std::uint16_t glyph,unsigned phase_x,
+                 tt::RasterWindow visible,std::vector<std::shared_ptr<const text::GlyphMaskA8>>& out);
  // Retira las lineas colocadas que no se usaron en el cuadro anterior y, si
  // las caches pasan de su limite, desaloja las mascaras e instancias usadas
  // hace mas tiempo hasta quedar en tres cuartos del limite (T1.6). Con cada
@@ -195,6 +204,8 @@ public:
   std::int32_t size_26_6{};
   LineGeometry geometry{};
   std::uint32_t glyphs{},missing{};
+  bool tiled{};             // lleva baldosas de letras grandes, las que se ven en `visible`
+  tt::RasterWindow visible{};
   std::uint64_t used{};
  };
  static constexpr std::size_t max_placed_lines=16384;

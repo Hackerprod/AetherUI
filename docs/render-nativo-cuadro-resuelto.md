@@ -66,10 +66,10 @@ La opacidad está en la cabecera común porque todas las operaciones la admiten.
 | `FILL_ROUNDED_RECT_GRADIENT` | `fill` con pintura degradada; las paradas van a `stops`. |
 | `STROKE_ROUNDED_RECT` | `stroke`. |
 | `DRAW_TEXT` | `glyphs` con pintura sólida. El resolvedor conforma el texto una sola vez. |
-| `DRAW_TEXT_GRADIENT` | `glyphs` con pintura degradada. |
+| `DRAW_TEXT_GRADIENT` | Hoy, `image`: la ruta general compone el degradado con las máscaras de los glifos en baldosas BGRA8 alineadas a píxel (`general/text_effects.h`, T4.5) antes de resolver. El formato conserva `glyphs` con pintura degradada para un backend que lo pinte directamente. |
 | `PUSH_CLIP` / `POP_CLIP` | Un nodo nuevo en `clips`, hijo del recorte vigente. Las operaciones de dentro lo nombran; no quedan operaciones de apilar y desapilar. |
 | `FILL_BORDER_SIDE` | Los lados consecutivos de una misma caja se agrupan en un `borders`. |
-| `DRAW_TEXT_SHADOW` | `glyphs` con el origen desplazado, color de la sombra y radio de desenfoque. Comparte los glifos de su texto. |
+| `DRAW_TEXT_SHADOW` | `glyphs` con el origen desplazado, color de la sombra y radio de desenfoque. Comparte los glifos de su texto. Con desenfoque, la ruta general entrega la sombra ya desenfocada como `glyphs` de una fuente fabricada con sus baldosas A8, con radio 0 (`general/text_effects.h`, T4.8). |
 | `DRAW_BACKGROUND_IMAGE` | `image`; la imagen entra en `images` por identidad. |
 | `APPLY_BACKDROP_FILTER` | `backdrop_filter`; la lista del motor va a `filter_steps`. |
 | `PUSH_TRANSFORM` / `POP_TRANSFORM` | Un nodo nuevo en `transforms`, hijo del vigente. |
@@ -164,7 +164,7 @@ Por escena del benchmark, a 1080p (medido antes del paso 3; cada nodo ocupa ahor
 
 Coste medido de resolver y validar en modo sombra: unos 0,26 ms por cuadro en `texto` (5,4 ms frente a 5,7 ms de P50 en dos pasadas alternas) y dentro del ruido en `panel` y `planos`. Es un coste añadido solo en modo sombra; cuando el núcleo consuma el cuadro resuelto, sustituirá trabajo que hoy hace la primera pasada.
 
-Lo que el resolvedor no puede producir todavía, porque la captura actual lo rechaza o lo transforma antes de la preparación: texto con degradado y el papel de las piezas de la barra de desplazamiento (la preparación las entrega ya como rellenos). Llegan con la captura única de T1.4.
+Lo que el resolvedor no puede producir todavía, porque la captura actual lo rechaza o lo transforma antes de la preparación: el papel de las piezas de la barra de desplazamiento (la preparación las entrega ya como rellenos). Llegan con la captura única de T1.4.
 
 Lo que el paso siguiente de T1.2 tiene que respetar para no cambiar ni un byte, visto al leer `render_impl`:
 

@@ -74,4 +74,9 @@ Outcome render_display_list(FrameStore&,aether_display_list_t,TextHost*,std::uin
 // Para pruebas: veces que un ambito afin (T4.1) se tomo ya remuestreado del
 // cuadro anterior en esta superficie.
 std::uint64_t affine_cache_hits(FrameStore&) noexcept;
+// Para pruebas: veces que una sombra de texto con desenfoque o un texto con
+// degradado (T4.8, T4.5) salio de la cache de esta superficie, y cuantos se
+// calcularon y se guardaron en ella.
+struct TextEffectCounts { std::uint64_t hits{}, stores{}; };
+TextEffectCounts text_effect_counts(FrameStore&) noexcept;
 }
