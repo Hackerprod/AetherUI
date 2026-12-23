@@ -809,7 +809,20 @@ struct AeImage {
   uint affine;
   float mxx; float myx; float mxy; float myy; float qx; float qy;
   uint gx; uint gy;
+  // Imagen de más de 2048 texels de lado (hasta 4096): en trozos de 2048 x
+  // 2048 del atlas; record es su registro en los datos (4 floats por trozo:
+  // página, x, y, 0, por filas de across trozos). 0xFFFFFFFF si no hay trozos.
+  uint record; uint across;
 };
+
+// Texel (x, y) de la imagen, en trozos o en un solo sitio del atlas.
+AE_INLINE uint ae_image_at(AeImage m, uint x, uint y) {
+  AE_BRANCH if (m.record != 0xFFFFFFFFu) {
+    uint i = m.record + 4u * ((y >> 11u) * m.across + (x >> 11u));
+    return ae_image_texel(uint(ae_data(i)), uint(ae_data(i + 1u)) + (x & 2047u), uint(ae_data(i + 2u)) + (y & 2047u));
+  }
+  return ae_image_texel(m.page, m.ax + x, m.ay + y);
+}
 
 AE_INLINE float ae_channel(uint t, uint c) { return float((t >> (8u * c)) & 255u); }
 AE_INLINE uint ae_byte_of(float v) { return uint(floor(v * 255.0f + 0.5f)); }
@@ -817,7 +830,7 @@ AE_INLINE uint ae_byte_of(float v) { return uint(floor(v * 255.0f + 0.5f)); }
 // Texel (i, j) de la capa con cero fuera de ella, como Resample de la CPU.
 AE_INLINE uint ae_layer_texel(AeImage m, float i, float j) {
   if (i < 0.0f || j < 0.0f || i >= float(m.iw) || j >= float(m.ih)) return 0u;
-  return ae_image_texel(m.page, m.ax + uint(i), m.ay + uint(j));
+  return ae_image_at(m, uint(i), uint(j));
 }
 
 // T6.10: el remuestreo de la capa afín (general_render.cpp, Resample::row y,
@@ -876,8 +889,8 @@ AE_INLINE AePixel ae_image_shade(AeImage m, float x, float y) {
   float wmax = float(m.iw) - 1.0f, hmax = float(m.ih) - 1.0f;
   uint x0 = uint(clamp(i0, 0.0f, wmax)), x1 = uint(clamp(i0 + 1.0f, 0.0f, wmax));
   uint y0 = uint(clamp(j0, 0.0f, hmax)), y1 = uint(clamp(j0 + 1.0f, 0.0f, hmax));
-  uint p00 = ae_image_texel(m.page, m.ax + x0, m.ay + y0), p10 = ae_image_texel(m.page, m.ax + x1, m.ay + y0);
-  uint p01 = ae_image_texel(m.page, m.ax + x0, m.ay + y1), p11 = ae_image_texel(m.page, m.ax + x1, m.ay + y1);
+  uint p00 = ae_image_at(m, x0, y0), p10 = ae_image_at(m, x1, y0);
+  uint p01 = ae_image_at(m, x0, y1), p11 = ae_image_at(m, x1, y1);
   float w00 = (1.0f - t) * (1.0f - s), w10 = t * (1.0f - s), w01 = (1.0f - t) * s, w11 = t * s;
   float k = m.opacity * cov / 255.0f;
   float sa = w00 * ae_channel(p00, 3u) + w10 * ae_channel(p10, 3u) + w01 * ae_channel(p01, 3u) + w11 * ae_channel(p11, 3u);

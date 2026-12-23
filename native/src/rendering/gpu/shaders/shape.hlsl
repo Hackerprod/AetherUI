@@ -285,5 +285,7 @@ float4 ps_image(VsOut s) : SV_Target {
   m.qy = s.radii_y.y;
   m.gx = uint(s.radii_y.z);
   m.gy = uint(s.radii_y.w);
+  m.record = s.inner_radii_y.z != 0.0f ? uint(s.inner_radii_y.x) : 0xFFFFFFFFu;
+  m.across = uint(s.inner_radii_y.y);
   return color_of(ae_image_shade(m, x, y));
 }

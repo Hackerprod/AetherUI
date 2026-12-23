@@ -184,6 +184,8 @@ hlsl_code::AeImage load_image(const ShapeInstance& s) {
   m.qy = s.radii_y[1];
   m.gx = uint(s.radii_y[2]);
   m.gy = uint(s.radii_y[3]);
+  m.record = s.inner_radii_y[2] != 0.0f ? uint(s.inner_radii_y[0]) : 0xFFFFFFFFu;
+  m.across = uint(s.inner_radii_y[1]);
   return m;
 }
 

@@ -146,7 +146,7 @@ static double median(std::vector<double> v) {
   return v[v.size() / 2];
 }
 
-constexpr int gpu_strip_width = 3000;
+constexpr int gpu_strip_width = 8192;  // más de 4096 px de lado: la GPU no la pinta
 static void partial_repaint(HWND hwnd, aether_text_host_t host, uint32_t extra, int frames) {
   const std::string big_html = gpu_pages::big_cards_html();
   gpu_pages::Variants small(host, gpu_pages::cards_html, gpu_pages::cards_css, 640, 240, "12.480", "12.486", 1);
@@ -159,7 +159,7 @@ static void partial_repaint(HWND hwnd, aether_text_host_t host, uint32_t extra, 
   gpu_pages::Scene by_cpu;
   gpu_pages::build(by_cpu, host, "<html><body><div class='band'></div><p>Por la CPU</p></body></html>",
                    "html{font-family:sans-serif;font-size:14px;line-height:20px}body{background-color:#fff}"
-                   ".band{width:3000px;height:4px;background-image:url('banda.png');background-repeat:no-repeat}",
+                   ".band{width:8192px;height:4px;background-image:url('banda.png');background-repeat:no-repeat}",
                    640, 240, strip);
 
   // Verificación.
@@ -323,7 +323,7 @@ int main(int argc, char** argv) {
       EXPECT(aether_gpu_surface_destroy(surface) == AETHER_OK);
     }
 
-  // 3. Una imagen más ancha que una página del atlas: por la CPU; el siguiente
+  // 3. Una imagen de más de 4096 px de lado: por la CPU; el siguiente
   // cuadro vuelve a la GPU.
   {
     set_client(hwnd, 260, 140);
@@ -400,6 +400,9 @@ int main(int argc, char** argv) {
     aether_image_store_t thumbs = nullptr;
     EXPECT(aether_image_store_create(&thumbs) == AETHER_OK);
     gpu_pages::add_thumb(thumbs);
+    aether_image_store_t photos = nullptr;
+    EXPECT(aether_image_store_create(&photos) == AETHER_OK);
+    gpu_pages::add_photo(photos);
     // alt: CSS que se añade en los cuadros impares (nullptr: la barra de arriba cambia de color).
     struct Timed { const char* name; const char* html; const char* css; int w, h; uint32_t quarters; aether_image_store_t images;
                    const char* alt = nullptr; };
@@ -410,6 +413,7 @@ int main(int argc, char** argv) {
         {"panel grande 4K (3840x2160)", big_html.c_str(), gpu_pages::big_cards_css, 1920, 1080, 8, nullptr},
         {"panel con miniaturas 1920x1080", thumb_html.c_str(), thumb_css.c_str(), 1920, 1080, 4, thumbs},
         {"panel con miniaturas 4K (3840x2160)", thumb_html.c_str(), thumb_css.c_str(), 1920, 1080, 8, thumbs},
+        {"foto de 2560x1440 a escala 2", gpu_pages::photo_html, gpu_pages::photo_css, 1280, 720, 8, photos, ".title{color:#ffd23c}"},
         {"panel girado 1920x1080", rotated_html.c_str(), gpu_pages::rotated_panel_css, 1920, 1080, 4, nullptr, gpu_pages::rotated_panel_alt_css},
         {"panel girado 4K (3840x2160)", rotated_html.c_str(), gpu_pages::rotated_panel_css, 1920, 1080, 8, nullptr, gpu_pages::rotated_panel_alt_css},
     };
@@ -462,6 +466,7 @@ int main(int argc, char** argv) {
       }
     }
     aether_image_store_destroy(thumbs);
+    aether_image_store_destroy(photos);
   }
 
   // 6. Repintado parcial.

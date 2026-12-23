@@ -169,6 +169,10 @@ using GlyphAtlas = BasicAtlas<atlas_page_size, atlas_max_pages, 1>;
 // imagen más grande que una página la pinta la CPU.
 inline constexpr std::uint32_t image_page_size = 2048;
 inline constexpr std::uint32_t image_max_pages = 4;  // 64 MB de BGRA8 como mucho
+// Lado máximo de una imagen en la GPU: más de una página va en trozos de una
+// página (encoder.cpp, ae_image_at); más de 4096, la CPU.
+inline constexpr std::uint32_t image_max_side = 2 * image_page_size;
+static_assert(image_page_size == 2048, "ae_image_at parte las imágenes en trozos de 2048 (>> 11)");
 using ImageAtlas = BasicAtlas<image_page_size, image_max_pages, 4>;
 
 }  // namespace aether::rendering::gpu

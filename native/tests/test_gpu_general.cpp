@@ -10,7 +10,7 @@
 //     recortes con radio, degradados, sombras (también con radio), texto normal y
 //     negrita) a escala 1, 1,25, 1,5 y 2: la GPU las acepta todas y queda,
 //     como mucho, a 1/255 por canal de la CPU.
-//  2. Lo que la GPU aún no pinta (una imagen más ancha que una página del atlas)
+//  2. Lo que la GPU aún no pinta (una imagen de más de 4096 px de lado)
 //     cae a la CPU con su motivo
 //     y el índice de su comando.
 //  3. Un receptor que pinta (devuelve true) deja el FrameStore sin cuadro
@@ -185,18 +185,26 @@ int main(int argc, char** argv) {
   // 1c. Ámbitos afines (T6.10): con affine_layer_limit la ruta general deja la
   // capa sin remuestrear y la GPU la remuestrea; el cuadro queda a 1/255 del de
   // la CPU, que remuestrea ella misma.
-  for (const int quarters : {4, 6, 8}) {
+  // La última pasada: el panel girado de gpu_surface_check a escala 2, cuya capa
+  // pasa de 2048 px (la GPU la toma en trozos).
+  const std::string rotated = gpu_pages::rotated_panel_html();
+  struct AffinePage { const char* html; const char* css; int w, h, quarters; std::size_t layers; };
+  for (const AffinePage& page : {AffinePage{gpu_pages::affine_html, gpu_pages::affine_css, 520, 300, 4, 5},
+                                 AffinePage{gpu_pages::affine_html, gpu_pages::affine_css, 520, 300, 6, 5},
+                                 AffinePage{gpu_pages::affine_html, gpu_pages::affine_css, 520, 300, 8, 5},
+                                 AffinePage{rotated.c_str(), gpu_pages::rotated_panel_css, 1100, 760, 8, 1}}) {
+    const int quarters = page.quarters;
     gpu_pages::Scene scene;
-    gpu_pages::build(scene, host, gpu_pages::affine_html, gpu_pages::affine_css, 520, 300);
+    gpu_pages::build(scene, host, page.html, page.css, page.w, page.h);
     const float dpi = float(quarters) / 4.0f;
-    const int w = (520 * quarters + 2) / 4, h = (300 * quarters + 2) / 4;
+    const int w = (page.w * quarters + 2) / 4, h = (page.h * quarters + 2) / 4;
     r::FrameStore cpu_store, gpu_store;
     CHECK(cpu_store.resize({w, h, dpi}) == r::FrameStatus::ok && gpu_store.resize({w, h, dpi}) == r::FrameStatus::ok);
     gen::Report cpu_report, gpu_report;
     const auto c = gen::render_display_list(cpu_store, scene.list, &host->host, 0, dpi, cpu_report, nullptr, nullptr);
     CHECK(!c.preparation && c.render.status == r::software::Status::ok);
     EmulatingSink sink{std::uint32_t(w), std::uint32_t(h), double(dpi)};
-    sink.affine = int(g::image_page_size);
+    sink.affine = int(g::image_max_side);
     sink.paints = true;
     const auto q = gen::render_display_list(gpu_store, scene.list, &host->host, 0, dpi, gpu_report, nullptr, &sink);
     CHECK(!q.preparation && q.render.status == r::software::Status::ok && sink.encoded.status == g::EncodeStatus::ok);
@@ -215,7 +223,7 @@ int main(int argc, char** argv) {
       if (d > 1) ++over1;
       worst = std::max(worst, d);
     }
-    if (const char* dump = std::getenv("AETHER_AFFINE_DUMP"); dump && quarters == 4) {
+    if (const char* dump = std::getenv("AETHER_AFFINE_DUMP"); dump && quarters == 4 && page.layers == 5) {
       std::FILE* f = std::fopen(dump, "wb");
       if (f) {
         std::fwrite(view.data(), 1, view.size(), f);
@@ -225,7 +233,7 @@ int main(int argc, char** argv) {
     }
     std::printf("ámbitos afines a escala %.2f: %zu capas remuestreadas por la GPU, %zu bytes distintos de la CPU (%zu a más de 1/255), como mucho %d/255\n",
                 double(dpi), affine, differing, over1, worst);
-    CHECK(affine == 5);
+    CHECK(affine == page.layers);
     CHECK(worst <= 2 && over1 * 10000 <= view.size());
     // Si el receptor no pinta el cuadro, se repite con el remuestreo de la CPU:
     // el cuadro es el de la CPU, byte a byte.
@@ -233,7 +241,7 @@ int main(int argc, char** argv) {
       r::FrameStore again;
       CHECK(again.resize({w, h, dpi}) == r::FrameStatus::ok);
       EmulatingSink refusing{std::uint32_t(w), std::uint32_t(h), double(dpi)};
-      refusing.affine = int(g::image_page_size);
+      refusing.affine = int(g::image_max_side);
       gen::Report rep;
       const auto o = gen::render_display_list(again, scene.list, &host->host, 0, dpi, rep, nullptr, &refusing);
       CHECK(!o.preparation && o.render.status == r::software::Status::ok);
@@ -244,8 +252,22 @@ int main(int argc, char** argv) {
     ++checks;
   }
 
-  // 2. Una imagen más ancha que una página del atlas (4096 px): no la pinta
-  // la GPU, el cuadro va por la CPU.
+  // 1d. Foto de fondo de 2560x1440 a tamaño real (escala 2): la GPU la pinta
+  // en trozos de 2048, a 1/255 de la CPU.
+  {
+    aether_image_store_t photo = nullptr;
+    CHECK(aether_image_store_create(&photo) == AETHER_OK);
+    gpu_pages::add_photo(photo);
+    const auto o = run(host, gpu_pages::photo_html, gpu_pages::photo_css, 1280, 720, 8, photo);
+    CHECK(o.accepted);
+    std::printf("foto de 2560x1440 a escala 2: %zu tramos de imagen, %zu bytes distintos de la CPU, como mucho %d/255\n", o.images, o.differing,
+                o.max_diff);
+    CHECK(o.images >= 1 && o.max_diff <= 1);
+    aether_image_store_destroy(photo);
+  }
+
+  // 2. Una imagen de más de 4096 px de lado (8192): no la pinta la GPU, el
+  // cuadro va por la CPU.
   {
     aether_image_store_t wide = nullptr;
     CHECK(aether_image_store_create(&wide) == AETHER_OK);

@@ -685,16 +685,41 @@ class Encoder {
     const Box r = intersect(clip, original);
     if (empty(r)) return {};
     const auto w = std::uint32_t(decoded.width), h = std::uint32_t(decoded.height);
-    if (w > image_page_size || h > image_page_size) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    // Hasta 4096 texels de lado: más allá, la CPU (el atlas tiene 4 páginas
+    // de 2048, 64 MB). Más de 2048, en trozos de 2048 x 2048 (ae_image_at).
+    if (w > image_max_side || h > image_max_side) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
     if (!image_atlas_) {
       image_atlas_ = glyphs_->image_atlas ? glyphs_->image_atlas : &local_image_atlas_;
       image_atlas_->begin_frame();
     }
-    const GlyphKey key{resource.id.high, resource.id.low, 0, 0, w, h, 0, 0};
-    const auto slot = image_atlas_->place(key, w, h,
-                                          [&decoded](std::uint8_t* to) { std::memcpy(to, decoded.pixels.data(), decoded.pixels.size()); },
-                                          out_.image_uploads);
-    if (!slot) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    const std::uint32_t across = (w + image_page_size - 1) / image_page_size, down = (h + image_page_size - 1) / image_page_size;
+    const bool pieced = across * down > 1;
+    std::uint32_t record = no_clip;
+    std::optional<AtlasSlot> slot;
+    if (pieced && out_.data_texels() + across * down > max_data_texels)
+      return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    std::vector<float> pieces;
+    for (std::uint32_t py = 0; py < down; ++py)
+      for (std::uint32_t px = 0; px < across; ++px) {
+        const std::uint32_t x0p = px * image_page_size, y0p = py * image_page_size;
+        const std::uint32_t pw = std::min(image_page_size, w - x0p), ph = std::min(image_page_size, h - y0p);
+        const GlyphKey key{resource.id.high, resource.id.low, pieced ? 1 + py * across + px : 0, 0, w, h, 0, 0};
+        const auto at = image_atlas_->place(key, pw, ph,
+                                            [&](std::uint8_t* to) {
+                                              for (std::uint32_t row = 0; row < ph; ++row)
+                                                std::memcpy(to + std::size_t(row) * pw * 4,
+                                                            decoded.pixels.data() + ((std::size_t(y0p) + row) * w + x0p) * 4, std::size_t(pw) * 4);
+                                            },
+                                            out_.image_uploads);
+        if (!at) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+        if (!pieced) slot = at;
+        pieces.insert(pieces.end(), {float(at->page), float(at->x), float(at->y), 0.0f});
+      }
+    if (pieced) {
+      record = std::uint32_t(out_.data.size());
+      out_.data.insert(out_.data.end(), pieces.begin(), pieces.end());
+      slot = AtlasSlot{0, 0, 0};
+    }
     if (out_.shapes.size() >= max_shapes) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
     ShapeInstance s{};
     const double x0 = std::floor(r.l), y0 = std::floor(r.t), x1 = std::ceil(r.r), y1 = std::ceil(r.b);
@@ -721,6 +746,11 @@ class Encoder {
     s.inner_radii_x[0] = float(o.opacity);
     s.flags[0] = slot->page;
     s.flags[2] = std::uint32_t(ShapeKind::image);
+    if (pieced) {
+      s.inner_radii_y[0] = float(record);
+      s.inner_radii_y[1] = float(across);
+      s.inner_radii_y[2] = 1;
+    }
     if (v.affine) {
       // q(X, Y) = scale * (inversa * (X, Y) - (ox, oy)) en el píxel X de la
       // tesela de la CPU, que es el del dispositivo menos el desplazamiento.

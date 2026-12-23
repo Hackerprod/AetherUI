@@ -128,15 +128,15 @@ inline const char* rounded_shadow_css =
 
 // Lo que la GPU aún no pinta y la CPU sí: una sombra con radio dentro de un
 // recorte con radio (overflow:hidden con border-radius). Ese cuadro va por la CPU.
-// Lo que la GPU no pinta: una imagen más ancha que una página del atlas de
-// imágenes (4096 px frente a 2048), dibujada a su tamaño; la pinta la CPU.
+// Lo que la GPU no pinta: una imagen de más de 4096 px de lado (8192 px de
+// ancho, el máximo del almacén), dibujada a su tamaño; la pinta la CPU.
 inline const char* wide_source = "franja.png";
 inline const char* fallback_html = "<html><body><div class='strip'></div><p>Imagen demasiado ancha</p></body></html>";
 inline const char* fallback_css =
     "html{font-family:sans-serif;font-size:14px;line-height:20px}"
     "body{background-color:#fff;padding:20px}"
-    ".strip{width:4096px;height:4px;background-image:url('franja.png');background-repeat:no-repeat}";
-inline constexpr int wide_width = 4096, wide_height = 4;
+    ".strip{width:8192px;height:4px;background-image:url('franja.png');background-repeat:no-repeat}";
+inline constexpr int wide_width = 8192, wide_height = 4;
 
 // Tarjeta girada (T4.1): la ruta general pinta el ámbito en una capa en la CPU
 // y deja en el cuadro su imagen remuestreada, que dibuja la GPU (T6.8).
@@ -237,7 +237,29 @@ inline std::string thumb_cards_css() {
   return std::string(big_cards_css) +
          ".thumb{width:48px;height:36px;margin-top:4px;background-image:url('miniatura.png');background-size:cover;background-repeat:no-repeat}";
 }
-// Añade la franja de 4096x4 px (gris opaco con rayas) al almacén.
+// Foto de fondo de 2560x1440 px (más de una página del atlas): a escala 2,
+// una página de 1280x720 px CSS la muestra a tamaño real, en cuatro trozos.
+inline const char* photo_source = "foto.png";
+inline const char* photo_html = "<html><body><div class='hero'><div class='title'>Foto de fondo</div></div></body></html>";
+inline const char* photo_css =
+    "html{font-family:sans-serif;font-size:16px;line-height:22px}"
+    "body{background-color:#101418}"
+    ".hero{width:1280px;height:720px;background-image:url('foto.png');background-size:cover;background-repeat:no-repeat}"
+    ".title{padding:40px;font-size:32px;line-height:40px;font-weight:700;color:#fff}";
+inline void add_photo(aether_image_store_t store) {
+  const int w = 2560, h = 1440;
+  std::vector<uint8_t> px(std::size_t(w) * h * 4);
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x) {
+      uint8_t* p = px.data() + (std::size_t(y) * w + x) * 4;
+      p[0] = uint8_t((x * 255) / (w - 1));
+      p[1] = uint8_t((y * 255) / (h - 1));
+      p[2] = uint8_t(((x / 37 + y / 23) % 2) ? 200 : 60);
+      p[3] = 255;
+    }
+  GPU_PAGES_OK(aether_image_store_add_pixels(store, photo_source, w, h, px.data(), std::size_t(w) * 4));
+}
+// Añade la franja de 8192x4 px (gris opaco con rayas) al almacén.
 inline void add_wide(aether_image_store_t store) {
   std::vector<uint8_t> px(std::size_t(wide_width) * wide_height * 4);
   for (std::size_t i = 0; i < px.size(); i += 4) {

@@ -167,14 +167,14 @@ internal static class NativeGpuModuleTests
                 Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Gpu &&
                                 backend.LastFrame.Approximated + backend.LastFrame.Omitted >= 1 && backend.LastFrame.FirstIssueCommand >= 0 &&
                                 backend.LastFrame.FirstIssueReason == 32, $"sombra de 80 px aproximada: {backend.LastFrame}");
-                // Una imagen más ancha que una página del atlas (4096 px) cae a la
-                // CPU, y el cuadro se pinta igual.
-                var wide = new byte[4096 * 4 * 4];
+                // Una imagen de más de 4096 px de lado (8192) cae a la CPU, y el
+                // cuadro se pinta igual.
+                var wide = new byte[8192 * 4 * 4];
                 for (var i = 3; i < wide.Length; i += 4) wide[i] = 255;
-                var strip = new RectF(0, 10, 4096, 4);
+                var strip = new RectF(0, 10, 8192, 4);
                 backend.Render(new DisplayList([new DrawBackgroundImageCommand("franja", strip, default, default, BackgroundImageSizeKind.Auto,
-                    default, default, BackgroundRepeat.NoRepeat, BackgroundRepeat.NoRepeat, 1, new RectF(0, 0, 4096, 4), strip, true,
-                    new(new(4096, 4), wide))]), new ColorRgba(1, 1, 1));
+                    default, default, BackgroundRepeat.NoRepeat, BackgroundRepeat.NoRepeat, 1, new RectF(0, 0, 8192, 4), strip, true,
+                    new(new(8192, 4), wide))]), new ColorRgba(1, 1, 1));
                 Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Cpu &&
                                 backend.LastFrame.Refusal == NativeGpuRefusal.Limit, $"vuelta a la CPU: {backend.LastFrame}");
                 backend.Resize(200, 120, 1);

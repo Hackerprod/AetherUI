@@ -858,6 +858,19 @@ inline std::vector<Scene> scenes(int random_count = 60) {
           p::PopTransform{}, p::EndOpacity{1}, p::PushScroll{3, 0, 7.5f}, img(pic, {100, 40, 35, 25}, {0, 0, 7, 5}, .5f), p::PopScroll{}},
          false);
   }
+  // Imágenes de más de 2048 texels de lado (hasta 4096): en trozos de 2048 del
+  // atlas. A tamaño real con la costura entre trozos dentro de la escena (en x
+  // en la primera, en y en la segunda), y reducidas, con los cuatro trozos.
+  {
+    const auto img = [](std::shared_ptr<const p::DecodedImage> i, p::Rect d, p::Rect src, float op) { return p::Image{d, src, op, std::move(i)}; };
+    static const auto wide = test_image(2100, 1900, 41), tall = test_image(1000, 4096, 42), big = test_image(3000, 1300, 43);
+    same("imagen ancha en trozos, costura en x", {bg, img(wide, {-1990.5f, -900.25f, 2100, 1900}, {0, 0, 2100, 1900}, 1)}, false);
+    same("imagen alta en trozos, costura en y, escalada",
+         {bg, img(tall, {-900, -2010.5f, 1100, 4300}, {0, 0, 1000, 4096}, .8f), p::PushClip{{90, 10, 60, 90}, radii(16)},
+          img(wide, {60, -40, 200, 180}, {1900, 1700, 200, 180}, 1), p::PopClip{}},
+         false);
+    same("imagen de 3000 px reducida", {bg, img(big, {10, 20, 140, 61}, {0, 0, 3000, 1300}, 1)}, false);
+  }
   Random irnd{31415};
   for (int scene = 0; scene < random_count / 3; ++scene) {
     std::vector<p::Command> cmds{bg};
