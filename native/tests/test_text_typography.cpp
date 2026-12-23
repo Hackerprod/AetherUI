@@ -682,7 +682,7 @@ int main(int argc,char** argv) {
    CHECK(one("\xF0\x9F\x98\x80",col,3));
    // U+25B6 se pinta como texto por defecto: la primera de la reserva; con U+FE0F, la de color.
    CHECK(one("\xE2\x96\xB6",sym,2));
-   CHECK(one("\xE2\x96\xB6\xEF\xB8\x8F",col,4));
+   CHECK(one("\xE2\x96\xB6\xEF\xB8\x8F",col,15));
    CHECK(one("\xE2\x8F\xAE",sym,3));
    // Persona + ZWJ + portatil: un solo glifo de la cara en color, con el avance del ligado.
    const auto tech=h.shape("\xF0\x9F\xA7\x91\xE2\x80\x8D\xF0\x9F\x92\xBB",*base,20);
@@ -702,10 +702,39 @@ int main(int argc,char** argv) {
    CHECK(one("\xE2\x96\xB6",sym,2));
    // Con el modelado, el selector se queda como glifo invisible sin avance (como HarfBuzz).
    {const auto l=h.shape("\xE2\x96\xB6\xEF\xB8\x8F",*base,20);
-    CHECK(!l.glyphs.empty()&&l.glyphs[0].face==col&&l.glyphs[0].glyph==4&&l.missing==0);NEAR(l.width,20.0);}
+    CHECK(!l.glyphs.empty()&&l.glyphs[0].face==col&&l.glyphs[0].glyph==15&&l.missing==0);NEAR(l.width,20.0);}
    CHECK(one("\xF0\x9F\x98\x80",col,3));
    h.set_shaping(false);
+   // Reserva con la de color primero (la de Windows: Segoe UI Emoji antes que
+   // Symbol). Sin selector manda el orden y el glifo de esa cara: U+25B6 sale
+   // monocromo de la de color y U+23EE en color, como en DirectWrite. U+FE0E
+   // busca un glifo sin capas; U+FE0F, la forma en color (cmap formato 14).
+   h.set_fallback_families({"AetherColor","AetherSymbol"});
+   CHECK(h.color_glyph(*col,0x23EE,0)&&!h.color_glyph(*col,0x25B6,0)&&h.color_glyph(*col,0x25B6,0xFE0F)&&!h.color_glyph(*col,0x25B6,0xFE0E));
+   CHECK(!h.color_glyph(*sym,0x23EE,0)&&!h.color_glyph(*col,0x41,0));
+   for(const bool shaping:{false,true}) {
+    h.set_shaping(shaping);
+    CHECK(one("\xE2\x96\xB6",col,4));
+    CHECK(one("\xE2\x8F\xAE",col,14));
+    const auto plain=h.shape("\xE2\x8F\xAE\xEF\xB8\x8E",*base,20);
+    CHECK(!plain.glyphs.empty()&&plain.glyphs[0].face==sym&&plain.glyphs[0].glyph==3);
+    const auto emoji=h.shape("\xE2\x96\xB6\xEF\xB8\x8F",*base,20);
+    CHECK(!emoji.glyphs.empty()&&emoji.glyphs[0].face==col&&emoji.glyphs[0].glyph==15);
+   }
+   h.set_shaping(false);
   }
+ }
+
+ // font-weight 800 con 400, 700 y 900 registradas: la 900 (CSS Fonts 4, como
+ // DirectWrite con Segoe UI Black), sin engordar la 700.
+ {
+  TextHost h;
+  CHECK(h.add_font("Pesos",400,typo400)==TextHost::AddStatus::ok);
+  CHECK(h.add_font("Pesos",700,typo700)==TextHost::AddStatus::ok);
+  CHECK(h.add_font("Pesos",900,typo700)==TextHost::AddStatus::ok);
+  for(const int w:{800,900}){auto* f=h.select("Pesos",w);CHECK(f&&f->weight==900);}
+  auto* f700=h.select("Pesos",700);CHECK(f700&&f700->weight==700);
+  auto* f600=h.select("Pesos",600);CHECK(f600&&f600->weight==700);
  }
 
  std::printf("text-typography: %d/%d comprobaciones\n",checks-failures,checks);

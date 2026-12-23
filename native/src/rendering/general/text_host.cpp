@@ -268,6 +268,17 @@ const tt::Kerning* TextHost::kerning_of(Face& f) noexcept {
  if(!f.kerning_read){f.kerning_read=true;f.kerning=tt::Kerning::read(f.source->byte_view());}
  return f.kerning&&!f.kerning->empty()?f.kerning.get():nullptr;
 }
+bool TextHost::color_glyph(Face& f,std::uint32_t cp,std::uint32_t next) {
+ const auto* color=color_of(f);
+ if(!color)return false;
+ std::uint32_t id=0;
+ if(tt::VariationMap::selector(next)&&f.variations) {
+  const auto r=f.variations->find(cp,next);
+  if(r.kind==tt::VariationMap::Kind::glyph)id=std::uint32_t(r.glyph)+1;
+ }
+ if(!id)id=lookup(f,cp);
+ return id&&!color->layers(std::uint16_t(id-1)).empty();
+}
 const tt::ColorGlyphs* TextHost::color_of(Face& f) noexcept {
  if(!f.color_read) {
   f.color_read=true;
@@ -347,15 +358,20 @@ TextHost::Line TextHost::shape_opentype(std::string_view utf8,Face& primary,doub
   Face* whole=nullptr;
   if(!items[begin].attaches) {
    // Presentacion pedida por el grupo (emoji: caras en color primero).
-   int pref=emoji_preference(items[begin].cp,begin+1<end?items[begin+1].cp:0);
-   for(std::size_t k=begin+1;k<end&&!pref;++k)if(items[k].cp==0x200D||items[k].cp==0x20E3||text::emoji::skin_tone(items[k].cp))pref=1;
-   if(!pref&&text::emoji::regional_indicator(items[begin].cp))pref=1;
+   const std::uint32_t next=begin+1<end?items[begin+1].cp:0;
+   int pref=emoji_preference(items[begin].cp,next);
+   bool sequence=text::emoji::regional_indicator(items[begin].cp);
+   for(std::size_t k=begin+1;k<end;++k)if(items[k].cp==0x200D||items[k].cp==0x20E3||text::emoji::skin_tone(items[k].cp)||text::emoji::tag_character(items[k].cp))sequence=true;
+   if(sequence&&!pref)pref=1;
+   // Un caracter con su selector: cuenta el glifo que le toca; una secuencia
+   // (la junta el GSUB de la fuente): cuenta que la cara tenga color.
+   const auto colored=[&](Face& f){return sequence?color_of(f)!=nullptr:color_glyph(f,items[begin].cp,next);};
    const bool primary_covers=covers(primary,begin,end);
-   if(primary_covers&&!(pref>0&&!color_of(primary)))whole=&primary;
+   if(primary_covers&&!(pref>0&&!colored(primary)))whole=&primary;
    else {
     for(int pass=pref?0:1;pass<2&&!whole;++pass)
      for(Face* candidate:fallback()) {
-      if(pass==0&&(color_of(*candidate)!=nullptr)!=(pref>0))continue;
+      if(pass==0&&colored(*candidate)!=(pref>0))continue;
       if(covers(*candidate,begin,end)){whole=candidate;break;}
      }
     if(!whole&&primary_covers)whole=&primary;
@@ -532,19 +548,20 @@ TextHost::Line TextHost::shape(std::string_view utf8,Face& primary,double size_p
   std::uint32_t next=0;
   if(i<utf8.size()){std::size_t j=i;next=decode_utf8(utf8,j);}
   const int pref=emoji_preference(cp,next);
-  if(id&&pref>0&&!color_of(primary)) {
-   // Un emoji que la primaria solo tiene en monocromo sale de una cara en
-   // color de la reserva si la hay (como Chrome); si no, el de la primaria.
+  if(id&&pref>0&&!color_glyph(primary,cp,next)) {
+   // Un emoji que la primaria solo tiene en monocromo sale de una cara de la
+   // reserva que lo tenga en color, si la hay (como Chrome); si no, el de la primaria.
    for(Face* candidate:fallback())
-    if(candidate!=&primary&&color_of(*candidate))
-     if(const auto other=lookup(*candidate,cp)){face=candidate;id=other;break;}
+    if(candidate!=&primary&&color_glyph(*candidate,cp,next)){face=candidate;id=lookup(*candidate,cp);break;}
   }
   if(!id) {
-   // Reserva: para un emoji, primero las caras en color (y para U+FE0E las
-   // que no lo son), en el orden de la reserva; despues cualquiera.
+   // Reserva: para un emoji, primero las caras que lo tienen en color (y para
+   // U+FE0E las que lo tienen sin color), en el orden de la reserva; despues
+   // cualquiera. Sin preferencia, el orden de la reserva decide, y el glifo de
+   // esa cara sale en color si lo tiene (como DirectWrite).
    for(int pass=pref?0:1;pass<2&&!id;++pass)
     for(Face* candidate:fallback()) {
-     if(pass==0&&(color_of(*candidate)!=nullptr)!=(pref>0))continue;
+     if(pass==0&&color_glyph(*candidate,cp,next)!=(pref>0))continue;
      if(const auto other=lookup(*candidate,cp)){face=candidate;id=other;break;}
     }
   }

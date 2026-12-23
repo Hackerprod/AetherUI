@@ -96,6 +96,13 @@ internal static class NativeGpuModuleTests
         host.SetFallbackFamilies(["AetherSymbol"]);
         var text = host.Measure("\U0001F600\uFE0E", style, -1, 0).Width;
         Expect.True(Math.Abs(text - 12) < .01f, $"😀 con presentación de texto, de AetherSymbol: {text}");
+        // La reserva de Windows va con la de color primero: ⏮ sale de AetherColor (1000 unidades).
+        host.SetFallbackFamilies(["AetherColor", "AetherSymbol"]);
+        var previous = host.Measure("\u23EE", style, -1, 0).Width;
+        Expect.True(Math.Abs(previous - 20) < .01f, $"⏮ con la de color primero: {previous}");
+        Expect.True(WindowsNativeGpuRenderOptions.DefaultFallbackFamilies[0] == "Segoe UI Emoji", "Segoe UI Emoji va primero en la reserva");
+        Expect.True(WindowsNativeGpuRenderOptions.DefaultFaces("F").Any(f => f.Family == "Segoe UI" && f.Weight == 900),
+            "Segoe UI Black (900) está entre las caras por defecto");
         host.SetFallbackFamilies([]);
         var threw = false;
         try { host.SetFallbackFamilies([""]); } catch (ArgumentException) { threw = true; }

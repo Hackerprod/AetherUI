@@ -158,6 +158,11 @@ public:
  // nullptr si no tiene. Una cara con color es la que se prefiere para los
  // caracteres que se pintan como emoji (Emoji_Presentation o con U+FE0F).
  const tt::ColorGlyphs* color_of(Face&) noexcept;
+ // true si la cara pinta `cp` (seguido de `next`, que puede ser un selector de
+ // variacion) con capas de color: el glifo que le toca tiene capas COLR. Una
+ // fuente de emoji puede tener la forma de texto en monocromo y la de emoji en
+ // color tras U+FE0F (Segoe UI Emoji lo hace asi).
+ bool color_glyph(Face&,std::uint32_t cp,std::uint32_t next);
  static constexpr std::size_t max_shaped_lines=16384;
  std::size_t shaped_lines()const noexcept{return shaped_.size();}
  std::uint64_t shaped_hits()const noexcept{return shaped_hits_;}

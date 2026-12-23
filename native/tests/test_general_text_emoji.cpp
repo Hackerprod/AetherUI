@@ -140,6 +140,24 @@ int main(int argc,char** argv) {
    CHECK(e.box([&](int x,int y){return e.is(x,y,0,255,0);},x0,y0,x1,y1));
    CHECK(x1-x0+1==40&&y1-y0+1==32);
   }
+  // 2b. Con la de color primero (la reserva de Windows): U+23EE en color (azul
+  // de la paleta, no el gris del texto) y U+25B6 monocromo de la de color, en
+  // el color del texto; U+23EE U+FE0E de la de simbolos, en gris.
+  {
+   const char* first_color[]={"AetherColor","AetherSymbol"};
+   OK(aether_text_host_set_fallback_families(host,first_color,2));
+   const Shot prev=paint(host,"\xE2\x8F\xAE","#a1a1aa");
+   CHECK(prev.box([&](int x,int y){return prev.is(x,y,0,0,255);},x0,y0,x1,y1));
+   CHECK(x1-x0+1==40&&y1-y0+1==32);
+   CHECK(!prev.box([&](int x,int y){return prev.is(x,y,0xa1,0xa1,0xaa);},x0,y0,x1,y1));
+   const Shot play=paint(host,"\xE2\x96\xB6","#a1a1aa");
+   CHECK(play.box([&](int x,int y){return play.is(x,y,0xa1,0xa1,0xaa);},x0,y0,x1,y1));
+   CHECK(x1-x0+1==40&&y1-y0+1==32);
+   const Shot text=paint(host,"\xE2\x8F\xAE\xEF\xB8\x8E","#a1a1aa");
+   CHECK(text.box([&](int x,int y){return text.is(x,y,0xa1,0xa1,0xaa);},x0,y0,x1,y1));
+   CHECK(x1-x0+1==20&&y1-y0+1==24);
+   OK(aether_text_host_set_fallback_families(host,fams,2));
+  }
   // 3. Persona + ZWJ + portatil: un glifo, rojo con la caja media verde (no
   // el amarillo de la persona ni el azul del portatil). La bandera: rojo y amarillo.
   for(const auto& [text,MR,MG]:{std::tuple{"\xF0\x9F\xA7\x91\xE2\x80\x8D\xF0\x9F\x92\xBB",0,255},std::tuple{"\xF0\x9F\x87\xAA\xF0\x9F\x87\xB8",255,255}}) {

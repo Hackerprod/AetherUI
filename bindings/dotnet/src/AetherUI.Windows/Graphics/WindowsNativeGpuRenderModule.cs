@@ -48,20 +48,28 @@ public sealed class WindowsNativeGpuRenderOptions
     public static IReadOnlyList<NativeGpuFontFace> DefaultFaces(string fontsDirectory) =>
     [
         new("Segoe UI", 400, Path.Combine(fontsDirectory, "segoeui.ttf")),
+        new("Segoe UI", 300, Path.Combine(fontsDirectory, "segoeuil.ttf")),
+        new("Segoe UI", 350, Path.Combine(fontsDirectory, "segoeuisl.ttf")),
         new("Segoe UI", 600, Path.Combine(fontsDirectory, "seguisb.ttf")),
         new("Segoe UI", 700, Path.Combine(fontsDirectory, "segoeuib.ttf")),
+        // Black: 800 y 900 la eligen (CSS Fonts 4, como DirectWrite) en vez de engordar la 700.
+        new("Segoe UI", 900, Path.Combine(fontsDirectory, "seguibl.ttf")),
         new("Arial", 400, Path.Combine(fontsDirectory, "arial.ttf")),
         new("Arial", 700, Path.Combine(fontsDirectory, "arialbd.ttf")),
         new("Times New Roman", 400, Path.Combine(fontsDirectory, "times.ttf")),
         new("Times New Roman", 700, Path.Combine(fontsDirectory, "timesbd.ttf")),
         new("Consolas", 400, Path.Combine(fontsDirectory, "consola.ttf")),
         new("Consolas", 700, Path.Combine(fontsDirectory, "consolab.ttf")),
-        new("Segoe UI Symbol", 400, Path.Combine(fontsDirectory, "seguisym.ttf")),
         new("Segoe UI Emoji", 400, Path.Combine(fontsDirectory, "seguiemj.ttf")),
+        new("Segoe UI Symbol", 400, Path.Combine(fontsDirectory, "seguisym.ttf")),
     ];
 
-    /// <summary>Reserva para símbolos (▶ ⏮) y emoji en color (🎵 🧑‍💻), como la de DirectWrite.</summary>
-    public static IReadOnlyList<string> DefaultFallbackFamilies { get; } = ["Segoe UI Symbol", "Segoe UI Emoji"];
+    /// <summary>
+    /// Reserva para emoji en color (🎵 🧑‍💻) y símbolos (▶ ⏮), como la de DirectWrite: Segoe UI Emoji primero, que
+    /// pinta cada carácter con su propio glifo (⏮ en color, ▶ en el color del texto), y Segoe UI Symbol para lo que
+    /// Emoji no tiene o para la forma de texto (U+FE0E).
+    /// </summary>
+    public static IReadOnlyList<string> DefaultFallbackFamilies { get; } = ["Segoe UI Emoji", "Segoe UI Symbol"];
 
     public static IReadOnlyDictionary<string, string> DefaultAliases { get; } = new Dictionary<string, string>
     {

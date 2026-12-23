@@ -5,7 +5,9 @@ Obra original, dominio publico (CC0 1.0). Rectangulos de medidas conocidas, unit
   aethercolor-400.ttf   AetherColor 400, con COLR version 0 y CPAL (paleta 0: rojo, azul, verde, amarillo).
     - U+1F600: tres capas, de abajo a arriba: caja entera roja, caja media azul y caja pequena con el color del
       texto (indice 0xFFFF). Su glifo base tiene contorno propio (el monocromo de reserva).
-    - U+25B6: una capa verde. U+1F9D1 (persona): amarilla. U+1F4BB (portatil): azul.
+    - U+25B6: monocromo por defecto (sin capas) y, con U+FE0F (cmap formato 14), un glifo de una capa
+      verde. U+23EE: una capa azul sin selector (como Segoe UI Emoji, que pinta en color ese caracter de
+      presentacion de texto). U+1F9D1 (persona): amarilla. U+1F4BB (portatil): azul.
     - U+1F9D1 U+200D U+1F4BB se juntan por ccmp en un glifo de dos capas (rojo y verde), y U+1F1EA U+1F1F8
       (bandera) en uno de dos capas (rojo y amarillo).
   aethersymbol-400.ttf  AetherSymbol 400, monocromo: U+25B6, U+23EE y U+1F600, cajas de 600.
@@ -43,11 +45,11 @@ def rect(x0, y0, x1, y1):
     return pen.glyph()
 
 
-def build(family, glyphs, cmap, fea=None, colr=None, palette=None):
+def build(family, glyphs, cmap, fea=None, colr=None, palette=None, uvs=None):
     fb = FontBuilder(1000, isTTF=True)
     order = [".notdef"] + [g for g in glyphs if g != ".notdef"]
     fb.setupGlyphOrder(order)
-    fb.setupCharacterMap(cmap)
+    fb.setupCharacterMap(cmap, uvs=uvs)
     outlines = {".notdef": rect(50, 0, 450, 600)}
     metrics = {".notdef": (500, 50)}
     for name, (adv, box) in glyphs.items():
@@ -78,13 +80,15 @@ color_glyphs = {
     "u1F1EA": (700, (50, 0, 650, 700)), "u1F1F8": (700, (50, 0, 650, 700)),
     "technologist": (1000, FULL), "flag_es": (1000, FULL),
     "layer_full": (1000, FULL), "layer_mid": (1000, MID), "layer_small": (1000, SMALL),
+    "u23EE": (1000, FULL), "u25B6.emoji": (1000, FULL),
 }
 color_cmap = {0x20: "space", 0x200D: "zwj", 0x1F600: "u1F600", 0x25B6: "u25B6", 0x1F9D1: "u1F9D1",
-              0x1F4BB: "u1F4BB", 0x1F1EA: "u1F1EA", 0x1F1F8: "u1F1F8"}
+              0x1F4BB: "u1F4BB", 0x1F1EA: "u1F1EA", 0x1F1F8: "u1F1F8", 0x23EE: "u23EE"}
 RED, BLUE, GREEN, YELLOW, FG = 0, 1, 2, 3, 0xFFFF
 colr = {
     "u1F600": [("layer_full", RED), ("layer_mid", BLUE), ("layer_small", FG)],
-    "u25B6": [("layer_full", GREEN)],
+    "u25B6.emoji": [("layer_full", GREEN)],
+    "u23EE": [("layer_full", BLUE)],
     "u1F9D1": [("layer_full", YELLOW)],
     "u1F4BB": [("layer_full", BLUE)],
     "technologist": [("layer_full", RED), ("layer_mid", GREEN)],
@@ -98,7 +102,8 @@ feature ccmp {
   sub u1F1EA u1F1F8 by flag_es;
 } ccmp;
 """
-build("AetherColor", color_glyphs, color_cmap, fea, colr, palette)
+build("AetherColor", color_glyphs, color_cmap, fea, colr, palette,
+      uvs=[(0x25B6, 0xFE0F, "u25B6.emoji"), (0x25B6, 0xFE0E, None)])
 
 symbol_glyphs = {"space": (300, None), "u25B6": (600, (50, 0, 550, 600)), "u23EE": (600, (50, 0, 550, 600)),
                  "u1F600": (600, (50, 0, 550, 600))}
