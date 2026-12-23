@@ -9,6 +9,7 @@
 #define AETHER_RENDERING_GPU_RHI_DEVICE_H
 
 #include "../draw_list.h"
+#include "../list_damage.h"
 #include "../../resolved/backend_capabilities.h"
 #include <cstddef>
 #include <cstdint>
@@ -64,6 +65,26 @@ class SwapchainTarget : public Target {
   virtual DeviceStatus present(PresentMode mode) = 0;
   // Modelo de presentación que se consiguió ("flip-discard", "flip-sequential" o "discard").
   virtual const char* model() const noexcept = 0;
+  // T6.17: hace cuántas presentaciones se pintó lo que guarda el búfer
+  // trasero, para repintar solo lo que cambió desde entonces. 0: no se sabe
+  // (cadena nueva o redimensionada, modelo que no lo conserva) y hay que
+  // pintarlo entero.
+  virtual std::uint32_t buffer_age() const noexcept { return 0; }
+  // Como present, diciendo qué parte cambia frente al cuadro que se ve (los
+  // rectángulos de daño de T6.2). El búfer tiene que estar entero igualmente.
+  virtual DeviceStatus present_region(PresentMode mode, const PaintRegion& changed) {
+    (void)changed;
+    return present(mode);
+  }
+  // false si el sistema no llegó a mostrar la última presentación (ventana
+  // tapada o minimizada): un cuadro igual tiene que volver a presentarse.
+  virtual bool shown() const noexcept { return true; }
+  // Copia a memoria el búfer trasero, como OffscreenTarget::read_pixels. Solo
+  // para pruebas y para el modo de verificación.
+  virtual DeviceStatus read_back_buffer(std::vector<std::uint8_t>& bgra) {
+    (void)bgra;
+    return DeviceStatus::unsupported;
+  }
 };
 
 // Tiempo de GPU de un cuadro ya terminado, medido con consultas de tiempo del
@@ -102,6 +123,13 @@ class Device {
   // Limpia el destino a transparente y pinta la lista. El tamaño de la lista
   // tiene que ser el del destino.
   virtual DeviceStatus render(const DrawList& list, Target& target) = 0;
+  // T6.17: repinta solo las cajas de un corte de la lista (gpu::cut) y deja el
+  // resto del destino como está. Con un corte vacío solo sube lo nuevo de los
+  // atlas, para que la lista siguiente siga a esta.
+  virtual DeviceStatus render_cut(const DrawList& list, const Cut& cut, Target& target) {
+    (void)list, (void)cut, (void)target;
+    return DeviceStatus::unsupported;
+  }
   // Copia en el destino una imagen BGRA8 premultiplicada de su mismo tamaño,
   // de arriba abajo, con `stride` bytes por fila. Es para presentar un cuadro
   // que pintó la CPU (T6.16), sin pasar por la lista.

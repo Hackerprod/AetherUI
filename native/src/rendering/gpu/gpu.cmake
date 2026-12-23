@@ -50,6 +50,19 @@ if(AETHERUI_BUILD_TESTS)
     aether_gpu_target_defaults(aether_gpu_encoder_test)
     add_test(NAME aether.gpu-encoder COMMAND aether_gpu_encoder_test)
 
+    # T6.17: repintado parcial, el mismo cuadro que el entero con cualquier
+    # número de búferes de intercambio.
+    add_executable(aether_gpu_damage_test
+        "${AETHER_GPU_ROOT}/tests/test_gpu_damage.cpp"
+        "${AETHER_GPU_DIR}/encoder.cpp"
+        "${AETHER_GPU_DIR}/emulator.cpp"
+        "${AETHER_GPU_DIR}/list_damage.cpp"
+        ${AETHER_GPU_CPU_REFERENCE})
+    aether_gpu_target_defaults(aether_gpu_damage_test)
+    find_package(Threads REQUIRED)
+    target_link_libraries(aether_gpu_damage_test PRIVATE Threads::Threads)
+    add_test(NAME aether.gpu-damage COMMAND aether_gpu_damage_test)
+
     # T6.3: el DXBC embebido corresponde a las fuentes HLSL actuales.
     add_executable(aether_gpu_shader_sources_test "${AETHER_GPU_ROOT}/tests/test_gpu_shader_sources.cpp")
     aether_gpu_target_defaults(aether_gpu_shader_sources_test)
@@ -62,6 +75,7 @@ if(AETHER_GPU_D3D11)
     endif()
     add_library(aether_gpu_d3d11 STATIC
         "${AETHER_GPU_DIR}/encoder.cpp"
+        "${AETHER_GPU_DIR}/list_damage.cpp"
         "${AETHER_GPU_DIR}/d3d11/d3d11_device.cpp")
     aether_gpu_target_defaults(aether_gpu_d3d11)
     target_link_libraries(aether_gpu_d3d11 PUBLIC d3d11 dxgi)

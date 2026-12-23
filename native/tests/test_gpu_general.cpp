@@ -31,6 +31,7 @@
 #include "../src/rendering/gpu/emulator.h"
 #include "../src/rendering/gpu/encoder.h"
 #include "../src/rendering/gpu/glyph_atlas.h"
+#include "../src/rendering/gpu/list_damage.h"
 #include "../src/rendering/native_frame.h"
 #include "../src/rendering/resolved/resolve.h"
 #include <algorithm>
@@ -325,6 +326,46 @@ int main(int argc, char** argv) {
       CHECK(tiles >= 20 && worst <= 2 && over1 * 10000 <= view.size());
     }
     aether_image_store_destroy(images);
+  }
+
+  // 3d. T6.17: el panel con un cambio pequeño (una cifra), uno mediano (14
+  // tarjetas) y uno total (el fondo), sobre dos búferes que se alternan como
+  // los de la cadena de intercambio: el repintado parcial deja el mismo cuadro
+  // que el entero, y el cambio pequeño repinta poco.
+  {
+    gpu_pages::Variants panel(host, gpu_pages::big_cards_html(), gpu_pages::big_cards_css, 1920, 1080, ">1000<", ">1006<", 14);
+    r::FrameStore store;
+    CHECK(store.resize({1920, 1080, 1}) == r::FrameStatus::ok);
+    EmulatingSink sink(1920, 1080, 1);
+    sink.paints = true;
+    g::ListDamage damage;
+    g::Cut cut;
+    std::vector<std::uint8_t> buffers[2];
+    int presents = 0;
+    const char* const names[] = {"nada", "cambio pequeño", "cambio mediano", "cambio total"};
+    int before = 0;
+    for (const int v : {0, 1, 0, 1, 2, 0, 3}) {
+      gen::Report report;
+      const auto outcome = gen::render_display_list(store, panel.scenes[v].list, &host->host, 0, 1, report, nullptr, &sink);
+      CHECK(!outcome.preparation && outcome.render.status == r::software::Status::ok && sink.encoded.status == g::EncodeStatus::ok);
+      const auto t0 = std::chrono::steady_clock::now();
+      const auto& plan = damage.next(sink.list, presents >= 2 ? 2 : 0);
+      if (!plan.paint.full) g::cut(sink.list, plan.paint, cut);
+      const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+      auto& back = buffers[presents % 2];
+      if (plan.paint.full) back = sink.pixels;
+      else CHECK(g::emulate_cut(sink.list, cut, sink.image, back));
+      CHECK(back == sink.pixels);
+      std::printf("panel, %s: cambia el %.2f %% de la ventana, se repinta el %.2f %% con %zu de %zu figuras (%.0f us de comparar y cortar)\n", names[v ? v : before],
+                  plan.changed.full ? 100.0 : 100.0 * double(plan.changed.pixels) / (1920.0 * 1080), plan.paint.full ? 100.0 : 100.0 * double(plan.paint.pixels) / (1920.0 * 1080),
+                  plan.paint.full ? sink.list.shapes.size() : cut.shapes.size(), sink.list.shapes.size(), us);
+      if (presents >= 2 && v == 1) CHECK(!plan.paint.full && plan.paint.pixels * 100 < 1920 * 1080);
+      if (v == 2) CHECK(!plan.paint.full);
+      ++presents;
+      damage.presented();
+      before = v;
+    }
+    ++checks;
   }
 
   // 4. Lista creada desde comandos.

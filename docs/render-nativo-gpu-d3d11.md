@@ -15,6 +15,7 @@ native/src/rendering/gpu/
   draw_list.h              lista de dibujo: figuras por instancia y comandos (tramos, capas)
   glyph_atlas.h            atlas de máscaras A8: estantes en páginas de 1024x1024, desalojo por página
   encoder.h/.cpp           cuadro resuelto -> lista de dibujo; mismas reglas y rechazos que la CPU
+  list_damage.h/.cpp       repintado parcial: qué cambia entre dos listas y qué parte de la lista lo repinta
   emulator.h/.cpp          ejecuta en C++ la misma fuente que el pixel shader (solo pruebas)
   rhi/device.h             interfaz de dispositivo, destinos y presentación, sin tipos de D3D
   d3d11/d3d11_device.*     implementación Direct3D 11 (único sitio con tipos de D3D11 y DXGI)
@@ -29,6 +30,8 @@ native/src/rendering/gpu/
 native/tests/
   test_gpu_encoder.cpp         Linux: codificador + emulación frente a la CPU
   test_gpu_shader_sources.cpp  Linux: el DXBC corresponde a las fuentes actuales
+  test_gpu_damage.cpp          Linux: el repintado parcial es el entero, con 1, 2 y 3 búferes
+  gpu_sequences.h              cuadros que cambian poco a poco, para las pruebas del repintado parcial
   gpu_scenes.h                 escenas compartidas por la prueba de Linux y la de Windows
   gpu_d3d11_selftest.cpp       Windows: dispositivo real frente a CPU y emulación
   gpu_d3d11_demo.cpp           Windows: ventana animada con tiempos por cuadro
@@ -84,14 +87,55 @@ fuente cambia sin regenerar. En Windows, el objetivo
 `aether_gpu_regenerate_shaders` regenera con el d3dcompiler_47 del sistema; el
 DXBC generado por vkd3d no está probado todavía en Windows real.
 
-**Presentación (T6.2).** `CreateSwapChainForHwnd` con `FLIP_DISCARD`, si no
-`FLIP_SEQUENTIAL` (Windows 8), si no el modelo clásico `DISCARD`; BGRA8, dos
-búferes, vsync configurable (`PresentMode`), `ResizeBuffers` al cambiar de
-tamaño, `DXGI_STATUS_OCCLUDED` cuenta como bien, y los errores de dispositivo
-quitado o reiniciado se informan como `device_lost`. Sin lectura de vuelta ni
-subida de píxeles: por cuadro solo sube el búfer de instancias. Pendiente de
-T6.2: rectángulos de daño (`Present1` con `DXGI_PRESENT_PARAMETERS`), que
-necesitan regiones dañadas del render propio (T2.5, T6.17).
+**Presentación (T6.2).** `CreateSwapChainForHwnd` con `FLIP_SEQUENTIAL`, si no
+`FLIP_DISCARD`, si no el modelo clásico `DISCARD`; BGRA8, dos búferes, vsync
+configurable (`PresentMode`), `ResizeBuffers` al cambiar de tamaño, y los
+errores de dispositivo quitado o reiniciado se informan como `device_lost`. Sin
+subida de píxeles: por cuadro solo sube el búfer de instancias. Lo que cambia
+se presenta con `Present1` y sus rectángulos de daño; si el sistema no los
+admite, entero. `DXGI_STATUS_OCCLUDED` cuenta como bien, pero ese cuadro no se
+da por mostrado y lo que guardaban los búferes deja de valer.
+
+**Repintado parcial (T6.17).** Un cuadro distinto del que se ve repinta solo
+las cajas que cambian. `ListDamage` compara la lista de dibujo con la del
+último cuadro presentado con el mismo algoritmo que la CPU
+(`software/damage.h`): alinea las dos listas y el daño es la unión, en hasta
+ocho cajas, de los elementos sin pareja. La clave de una figura son los 192
+bytes de su instancia con los índices a la textura de datos (colores de borde,
+geometría de discontinuos y punteados, paradas, curvas de recorte, baldosas de
+sombra) sustituidos por su contenido, así que insertar algo antes no ensucia lo
+de después. Un glifo, una baldosa o una imagen cuyo sitio del atlas se sube en
+este mismo cuadro cuenta como cambiado, porque el sitio pudo ser de otra cosa.
+Un tipo de figura que la comparación no conoce se repinta siempre.
+
+`FLIP_SEQUENTIAL` conserva lo que se pintó en cada búfer. Con dos, el trasero
+guarda el cuadro de hace dos presentaciones (`buffer_age`), y se repinta el
+daño de este cuadro más el del anterior. Se repinta entero cuando no se sabe
+qué guarda el búfer: los dos primeros cuadros, tras cambiar de tamaño, tras
+perder el dispositivo, tras un cuadro que pintó la CPU, tras una presentación
+que el sistema no mostró, con `FLIP_DISCARD` o `DISCARD`, y cuando el daño
+llega al 85 % de la ventana.
+
+`gpu::cut` saca de la lista lo que toca cada caja, en su orden, y
+`Device::render_cut` lo pinta: borra las cajas con `ClearView`, limita cada
+llamada con la tijera y abre, borra y compone solo la parte de cada capa que
+hace falta. Los shaders no cambian: un píxel repintado pasa por las mismas
+operaciones, con los mismos valores, que en el cuadro entero.
+
+*Filtros de fondo.* Un elemento que lee lo ya pintado debajo necesita que su
+alcance se repinte entero, porque el búfer guarda el resultado final y no lo
+que había debajo en su momento. `ListDamage::describe` tiene el sitio donde
+apuntar `{caja, radio}` en `Keys::readers`; `close_over_readers` amplía el daño
+hasta que ningún alcance queda a medias y cabe en una sola caja. Hoy ninguna
+figura lo usa.
+
+*Lo que no hace.* No compone el scroll copiando píxeles, como la CPU desde T5.4:
+al desplazar, repinta la zona desplazada. No conserva capas entre cuadros. Un
+cuadro que pinta la CPU se sube entero.
+
+*Para medir y comprobar.* `AETHER_GPU_FULL_REPAINT=1` repinta siempre entero.
+`AETHER_DAMAGE_VERIFY=1` compara cada repintado parcial con el entero, dentro
+de la aplicación, y avisa por stderr. Las dos se leen al crear la superficie.
 
 **Bordes con esquinas rectas (T6.4, segundo paso).** Un grupo de bordes es
 una figura más del mismo shader (`ShapeKind::border` en `flags[2]`), con la
