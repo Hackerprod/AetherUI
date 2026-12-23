@@ -195,18 +195,19 @@ int main(int argc, char** argv) {
     ++checks;
   }
 
-  // 2b. Una sombra con desenfoque de 80 px (el tope es 64): con
-  // diagnostic_flag (AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE) se omite,
-  // queda en el informe y la GPU pinta el resto del cuadro.
+  // 2b. Una sombra con desenfoque de 80 px. Desde T4.3 la CPU la pinta exacta
+  // (su tope es 8192), asi que ni el modo aproximado
+  // (AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE) la toca; la GPU (tope 64)
+  // rechaza el comando y el cuadro lo pinta la CPU entero, sin perderse.
   {
     gen::Report rep;
     const auto o = run(host, gpu_pages::wide_blur_html, gpu_pages::wide_blur_css, 260, 140, 6, nullptr, gen::diagnostic_flag, &rep);
-    CHECK(o.accepted);
-    CHECK(rep.dropped + rep.degraded >= 1 && rep.issue_count >= 1);
-    CHECK(rep.first_issue_reason == gen::Reason::box_shadow_range);
-    std::printf("sombra de 80 px en modo aproximado: %u omitidos, %u aproximados, motivo %u, la GPU pinta el resto (%d/255 de la CPU)\n",
-                rep.dropped, rep.degraded, unsigned(rep.first_issue_reason), o.max_diff);
-    CHECK(o.max_diff <= 1);
+    CHECK(!o.accepted);
+    CHECK(o.encoded.status != g::EncodeStatus::ok);
+    CHECK(rep.dropped == 0 && rep.degraded == 0);
+    std::printf("sombra de 80 px en modo aproximado: la CPU la pinta exacta; la GPU rechaza el comando %u (estado %d) y el cuadro es el de la CPU\n",
+                o.encoded.source, int(o.encoded.status));
+    ++checks;
   }
 
   // 3. Un receptor que pinta deja el cuadro de la CPU sin hacer.

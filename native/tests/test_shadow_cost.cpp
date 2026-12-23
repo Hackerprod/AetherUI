@@ -150,7 +150,7 @@ int main() {
    * píxeles difieren). Blur 64 → 575232 = 120000 + 120000 + 335232
    * ((332+272)·256 + 90304·2; r = intersect(viewport, support) =
    * (0,0,332,272)). Solo prepare/render para los rechazos:
-   * blur 8193 (desde T4.3 el tope es 8192), offset 8193, spread 8193 e inset → unsupported. */
+   * blur 8193 (desde T4.3 el tope es 8192), offset 8193, spread 8193 → unsupported; desde T4.3 la sombra interior se pinta. */
   {
     auto r = s::render(store, prepare({fill({0, 0, 400, 300}, bg()), shadow(4, 4, 1, 0, black())}));
     require_budget(r, 342720, "K5 blur 1 budget");
@@ -180,8 +180,17 @@ int main() {
                       "K5 offset 8193");
   require_unsupported(store, {fill({0, 0, 400, 300}, bg()), shadow(4, 4, 0, 8193, black())},
                       "K5 spread 8193");
-  require_unsupported(store, {fill({0, 0, 400, 300}, bg()), shadow(4, 4, 0, 0, black(), AETHER_TRUE)},
-                      "K5 inset");
+  /* T4.3: la sombra interior se pinta. Sin desenfoque y desplazada (4,4), cubre
+   * las 4 columnas de la izquierda y las 4 filas de arriba de la caja; el
+   * cargo es el de K1 (las mismas lineas y pixeles de la caja). */
+  {
+    auto r = s::render(store, prepare({fill({0, 0, 400, 300}, bg()), shadow(4, 4, 0, 0, black(), AETHER_TRUE)}));
+    require_budget(r, 338560, "K5 inset budget");
+    require_pixel(store, 41, 100, {0, 0, 0, 255}, "K5 inset (41,100)");
+    require_pixel(store, 100, 41, {0, 0, 0, 255}, "K5 inset (100,41)");
+    require_pixel(store, 100, 100, {250, 246, 244, 255}, "K5 inset (100,100)");
+    require_pixel(store, 39, 100, {250, 246, 244, 255}, "K5 inset (39,100)");
+  }
   /* K6: alfa 0.5. 338560 = 120000 + 120000 + 98560. */
   {
     p::Color half = {0, 0, 0, 0.5f};
