@@ -175,8 +175,9 @@ static void gradient_frames(aether_text_host_t host) {
   {"linear-gradient(37deg,#ff0000 20%,#00ff00 20%,#00ff00 61%,#0000ff 61%)",37,{{.2,1,0,0,1},{.2,0,1,0,1},{.61,0,1,0,1},{.61,0,0,1,1}},1},
   {"linear-gradient(90deg,#ff0000 33.3%,#0000ff 33.3%)",90,{{.333,1,0,0,1},{.333,0,0,1,1}},1},
   {"linear-gradient(-70deg,rgba(255,0,0,.2),rgba(0,0,255,.9))",-70,{{0,1,0,0,.2},{1,0,0,1,.9}},.6}};
+ // La caja se ciñe a la palabra: el degradado es el mismo si se resuelve para una que para otra.
  for(const auto& c:cases)for(const float scale:{1.f,1.25f,2.f}) {
-  const std::string css=std::string("body{font-family:sans-serif;font-size:26px;font-weight:700;background:#ffffff}p{white-space:nowrap;margin:20px 17.3px;background:")+c.css+";background-clip:text;color:transparent;opacity:"+std::to_string(c.opacity)+"}";
+  const std::string css=std::string("body{font-family:sans-serif;font-size:26px;font-weight:700;background:#ffffff}p{display:inline-block;white-space:nowrap;margin:20px 17.3px;background:")+c.css+";background-clip:text;color:transparent;opacity:"+std::to_string(c.opacity)+"}";
   gpu_pages::Scene s;gpu_pages::build(s,host,"<body><p>Degradado</p></body>",css.c_str(),W,H);
   CHECK(count_tag(s.list,AETHER_PAINT_DRAW_TEXT_GRADIENT)==1);
   const auto got=shoot(s.list,th,W,H,scale);
