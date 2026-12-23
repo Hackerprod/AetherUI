@@ -747,13 +747,14 @@ AE_INLINE float ae_clipped_shadow(AeShadow s, float x, float y) {
 // ellas el codificador calcula la cobertura en la CPU, con las tablas de
 // rounded_shadow.h (los mismos números que el render de CPU), y la guarda en
 // el atlas como bytes: una baldosa por esquina, que dura entre cuadros y se
-// comparte entre sombras con la misma geometría local. El registro (8 texels,
-// 8 floats por esquina): caja local [l, r) x [t, b) en píxeles de la figura,
+// comparte entre sombras con la misma geometría local. El registro (8 floats
+// por baldosa, round baldosas: 4 por esquina, u 8 si un recorte con radio
+// corta la sombra): caja local [l, r) x [t, b) en píxeles de la figura,
 // página y esquina de la baldosa en el atlas; caja vacía si no hay baldosa.
 // Sin atlas (la composición, que no pinta sombras) se queda la rectangular.
-AE_INLINE uint ae_shadow_tile(uint record, float x, float y, uint u) {
+AE_INLINE uint ae_shadow_tile(uint record, uint count, float x, float y, uint u) {
 #ifdef AE_ATLAS
-  AE_LOOP for (uint k = 0u; k < 4u; ++k) {
+  AE_LOOP for (uint k = 0u; k < count; ++k) {
     uint i = record + 8u * k;
     float l = ae_data(i), t = ae_data(i + 1u), r = ae_data(i + 2u), b = ae_data(i + 3u);
     if (x >= l && x < r && y >= t && y < b)
@@ -776,7 +777,7 @@ AE_INLINE AePixel ae_shadow_shade(AeShadow s, float x, float y) {
     covered = col.all * row.all - col.part * row.part;
   }
   uint u = ae_unit_byte(covered);
-  AE_BRANCH if (s.round != 0u) u = ae_shadow_tile(s.tiles, x, y, u);
+  AE_BRANCH if (s.round != 0u) u = ae_shadow_tile(s.tiles, s.round, x, y, u);
   uint sa = ae_mul(s.a, u);
   AePixel p;
   p.b = ae_mul(s.b, sa);
@@ -802,16 +803,70 @@ struct AeImage {
   float sx; float sy; float sw; float sh;  // origen en la imagen, en texels
   uint ax; uint ay; uint iw; uint ih; uint page;
   float opacity;
+  // T6.10: capa afín sin remuestrear (0 no, 1 con gx * gy muestras, 2 exacta).
+  // El punto de la capa del píxel local (x, y) es q0 + M (x + 0.5, y + 0.5),
+  // con M = (dqx/dx, dqy/dx; dqx/dy, dqy/dy) = (mxx, myx; mxy, myy).
+  uint affine;
+  float mxx; float myx; float mxy; float myy; float qx; float qy;
+  uint gx; uint gy;
 };
 
 AE_INLINE float ae_channel(uint t, uint c) { return float((t >> (8u * c)) & 255u); }
 AE_INLINE uint ae_byte_of(float v) { return uint(floor(v * 255.0f + 0.5f)); }
+
+// Texel (i, j) de la capa con cero fuera de ella, como Resample de la CPU.
+AE_INLINE uint ae_layer_texel(AeImage m, float i, float j) {
+  if (i < 0.0f || j < 0.0f || i >= float(m.iw) || j >= float(m.ih)) return 0u;
+  return ae_image_texel(m.page, m.ax + uint(i), m.ay + uint(j));
+}
+
+// T6.10: el remuestreo de la capa afín (general_render.cpp, Resample::row y,
+// con exact, Resample::pixel), en float como Resample::row: los cuatro bytes
+// premultiplicados del píxel, B, G, R, A del menos significativo al más.
+AE_INLINE uint ae_affine_texel(AeImage m, float x, float y) {
+  float cx = m.qx + m.mxx * (x + 0.5f) + m.mxy * (y + 0.5f);
+  float cy = m.qy + m.myx * (x + 0.5f) + m.myy * (y + 0.5f);
+  if (m.affine == 2u) return ae_layer_texel(m, floor(cx), floor(cy));
+  float ab = 0.0f, ag = 0.0f, ar = 0.0f, aa = 0.0f;
+  AE_LOOP for (uint j = 0u; j < m.gy; ++j) {
+    AE_LOOP for (uint i = 0u; i < m.gx; ++i) {
+      float dx = (float(i) + 0.5f) / float(m.gx) - 0.5f, dy = (float(j) + 0.5f) / float(m.gy) - 0.5f;
+      float fx = cx + (m.mxx * dx + m.mxy * dy - 0.5f), fy = cy + (m.myx * dx + m.myy * dy - 0.5f);
+      float i0 = floor(fx), j0 = floor(fy);
+      float t = fx - i0, u = fy - j0;
+      uint p00 = ae_layer_texel(m, i0, j0), p10 = ae_layer_texel(m, i0 + 1.0f, j0);
+      uint p01 = ae_layer_texel(m, i0, j0 + 1.0f), p11 = ae_layer_texel(m, i0 + 1.0f, j0 + 1.0f);
+      float w00 = (1.0f - t) * (1.0f - u), w10 = t * (1.0f - u), w01 = (1.0f - t) * u, w11 = t * u;
+      ab += w00 * ae_channel(p00, 0u) + w10 * ae_channel(p10, 0u) + w01 * ae_channel(p01, 0u) + w11 * ae_channel(p11, 0u);
+      ag += w00 * ae_channel(p00, 1u) + w10 * ae_channel(p10, 1u) + w01 * ae_channel(p01, 1u) + w11 * ae_channel(p11, 1u);
+      ar += w00 * ae_channel(p00, 2u) + w10 * ae_channel(p10, 2u) + w01 * ae_channel(p01, 2u) + w11 * ae_channel(p11, 2u);
+      aa += w00 * ae_channel(p00, 3u) + w10 * ae_channel(p10, 3u) + w01 * ae_channel(p01, 3u) + w11 * ae_channel(p11, 3u);
+    }
+  }
+  float inv = 1.0f / float(m.gx * m.gy);
+  uint a = uint(clamp(floor(aa * inv + 0.5f), 0.0f, 255.0f));
+  uint b = min(a, uint(clamp(floor(ab * inv + 0.5f), 0.0f, 255.0f)));
+  uint g = min(a, uint(clamp(floor(ag * inv + 0.5f), 0.0f, 255.0f)));
+  uint r = min(a, uint(clamp(floor(ar * inv + 0.5f), 0.0f, 255.0f)));
+  return b | (g << 8u) | (r << 16u) | (a << 24u);
+}
 
 AE_INLINE AePixel ae_image_shade(AeImage m, float x, float y) {
   AePixel p;
   p.b = 0u; p.g = 0u; p.r = 0u; p.a = 0u;
   float cov = clamp(ae_shape_coverage(m.shape, x, y), 0.0f, 1.0f);
   if (!(cov > 0.0f)) return p;
+  // La CPU pinta las teselas remuestreadas 1:1 por esta misma rama: cada
+  // píxel es su texel entero (las muestras bilineales caen en su centro).
+  AE_BRANCH if (m.affine != 0u) {
+    uint q = ae_affine_texel(m, x, y);
+    float kq = m.opacity * cov / 255.0f;
+    p.a = ae_byte_of(ae_channel(q, 3u) * kq);
+    p.b = min(p.a, ae_byte_of(ae_channel(q, 0u) * kq));
+    p.g = min(p.a, ae_byte_of(ae_channel(q, 1u) * kq));
+    p.r = min(p.a, ae_byte_of(ae_channel(q, 2u) * kq));
+    return p;
+  }
   AeRect d = m.shape.original;
   float u = m.sx + (x + 0.5f - d.l) * m.sw / (d.r - d.l);
   float v = m.sy + (y + 0.5f - d.t) * m.sh / (d.b - d.t);

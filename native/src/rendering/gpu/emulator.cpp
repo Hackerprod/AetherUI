@@ -185,12 +185,22 @@ hlsl_code::AeImage load_image(const ShapeInstance& s) {
   m.ih = uint(s.inner[3]);
   m.page = s.flags[0];
   m.opacity = s.inner_radii_x[0];
+  m.affine = s.flags[1];
+  m.mxx = s.radii_x[0];
+  m.myx = s.radii_x[1];
+  m.mxy = s.radii_x[2];
+  m.myy = s.radii_x[3];
+  m.qx = s.radii_y[0];
+  m.qy = s.radii_y[1];
+  m.gx = uint(s.radii_y[2]);
+  m.gy = uint(s.radii_y[3]);
   return m;
 }
 
 // T6.11: el filtro `b` con la figura `s` sobre `target` (de w x h), leyendo de él
-// o, si below no es nulo, de `below` con `target` encima.
-void draw_backdrop(const Backdrop& b, const ShapeInstance& s, std::vector<std::uint8_t>& target, const std::vector<std::uint8_t>* below, int w, int h) {
+// o, si below no es nulo, de `below` con `target` encima. Solo pinta en `part`.
+void draw_backdrop(const Backdrop& b, const ShapeInstance& s, std::vector<std::uint8_t>& target, const std::vector<std::uint8_t>* below, int w, int h,
+                   const PixelBox& part) {
   using namespace hlsl_code;
   const BackdropPasses passes = make_passes(b, w, h);
   const auto& r = passes.read;
@@ -232,8 +242,8 @@ void draw_backdrop(const Backdrop& b, const ShapeInstance& s, std::vector<std::u
   }
   const AeSource o = bind(passes.last);
   const AeShape shape = load(s);
-  for (int y = std::max(0, s.box[1]); y < std::min(h, s.box[3]); ++y)
-    for (int x = std::max(0, s.box[0]); x < std::min(w, s.box[2]); ++x) {
+  for (int y = std::max(part.t, s.box[1]); y < std::min(part.b, s.box[3]); ++y)
+    for (int x = std::max(part.l, s.box[0]); x < std::min(part.r, s.box[2]); ++x) {
       const AeTexel t = ae_bd_colors(ae_bd_enlarge(o, passes.last.target[3], x, y), passes.last.counts[0]);
       const AeReplace p = ae_backdrop_shade(shape, float(x - s.box[0]), float(y - s.box[1]), t);
       auto* d = target.data() + (std::size_t(y) * std::size_t(w) + std::size_t(x)) * 4;
@@ -268,41 +278,54 @@ std::vector<std::uint8_t> emulate(const DrawList& list) {
   return emulate(list, atlas);
 }
 
-std::vector<std::uint8_t> emulate(const DrawList& list, AtlasImage& atlas) {
+namespace {
+// Pinta sobre `base`: la lista entera (cut nulo, base transparente) o un corte.
+std::vector<std::uint8_t> run(const DrawList& list, const Cut* cut, AtlasImage& atlas, std::vector<std::uint8_t> base) {
   using namespace hlsl_code;
-  if (!atlas.apply(list)) return {};
   atlas_texels = atlas.texels.data();
   image_texels = atlas.image_texels.data();
   data_floats = list.data.data();
   const std::size_t w = list.width, h = list.height, size = w * h * 4;
   std::vector<std::vector<std::uint8_t>> stack;
-  stack.emplace_back(size, std::uint8_t(0));
-  for (const auto& c : list.commands) {
+  stack.push_back(std::move(base));
+  const auto& shapes = cut ? cut->shapes : list.shapes;
+  const auto& commands = cut ? cut->commands : list.commands;
+  const PixelBox window{0, 0, int(w), int(h)};
+  for (std::size_t n = 0; n < commands.size(); ++n) {
+    const auto& c = commands[n];
+    const PixelBox part = cut ? software::damage::meet(cut->regions[n], window) : window;  // la tijera
     if (c.kind == CommandKind::begin_layer) {
-      stack.emplace_back(size, std::uint8_t(0));
+      // En un corte la GPU solo borra su caja: lo de fuera es lo que hubiera,
+      // aquí un valor que se notaría si algo lo leyera.
+      stack.emplace_back(size, std::uint8_t(cut ? 0xA5 : 0));
+      for (int y = part.t; cut && y < part.b; ++y)
+        std::fill_n(stack.back().begin() + (std::ptrdiff_t(y) * std::ptrdiff_t(w) + part.l) * 4, std::ptrdiff_t(part.r - part.l) * 4, std::uint8_t(0));
       continue;
     }
     if (c.kind == CommandKind::end_layer) {
       const auto layer = std::move(stack.back());
       stack.pop_back();
       auto& dst = stack.back();
-      for (std::size_t i = 0; i < size; i += 4) {
-        const AePixel p = ae_layer(layer[i], layer[i + 1], layer[i + 2], layer[i + 3], c.opacity);
-        dst[i] = std::uint8_t(ae_over(p.b, dst[i], p.a));
-        dst[i + 1] = std::uint8_t(ae_over(p.g, dst[i + 1], p.a));
-        dst[i + 2] = std::uint8_t(ae_over(p.r, dst[i + 2], p.a));
-        dst[i + 3] = std::uint8_t(ae_over(p.a, dst[i + 3], p.a));
+      for (int y = part.t; y < part.b; ++y) {
+        const std::size_t row = std::size_t(y) * w * 4;
+        for (std::size_t i = row + std::size_t(part.l) * 4; i < row + std::size_t(part.r) * 4; i += 4) {
+          const AePixel p = ae_layer(layer[i], layer[i + 1], layer[i + 2], layer[i + 3], c.opacity);
+          dst[i] = std::uint8_t(ae_over(p.b, dst[i], p.a));
+          dst[i + 1] = std::uint8_t(ae_over(p.g, dst[i + 1], p.a));
+          dst[i + 2] = std::uint8_t(ae_over(p.r, dst[i + 2], p.a));
+          dst[i + 3] = std::uint8_t(ae_over(p.a, dst[i + 3], p.a));
+        }
       }
       continue;
     }
     auto& dst = stack.back();
     if (c.kind == CommandKind::backdrop) {
       const auto& b = list.backdrops[c.count];
-      draw_backdrop(b, list.shapes[c.first], dst, b.below_layer ? &stack[stack.size() - 2] : nullptr, int(w), int(h));
+      draw_backdrop(b, shapes[c.first], dst, b.below_layer ? &stack[stack.size() - 2] : nullptr, int(w), int(h), part);
       continue;
     }
     for (std::uint32_t k = c.first; k < c.first + c.count; ++k) {
-      const auto& s = list.shapes[k];
+      const auto& s = shapes[k];
       const bool border = s.flags[2] == std::uint32_t(ShapeKind::border);
       const bool glyph = s.flags[2] == std::uint32_t(ShapeKind::glyph);
       const bool gradient = s.flags[2] == std::uint32_t(ShapeKind::gradient);
@@ -315,8 +338,8 @@ std::vector<std::uint8_t> emulate(const DrawList& list, AtlasImage& atlas) {
       const AeGlyph mask = glyph ? load_glyph(s) : AeGlyph{};
       const AeBorder group = border ? load_border(s, list.data) : AeBorder{};
       // Igual que el rasterizador: solo los píxeles de la caja dentro de la ventana.
-      const int x0 = s.box[0] < 0 ? 0 : s.box[0], y0 = s.box[1] < 0 ? 0 : s.box[1];
-      const int x1 = s.box[2] > int(w) ? int(w) : s.box[2], y1 = s.box[3] > int(h) ? int(h) : s.box[3];
+      const int x0 = std::max(s.box[0], part.l), y0 = std::max(s.box[1], part.t);
+      const int x1 = std::min(s.box[2], part.r), y1 = std::min(s.box[3], part.b);
       for (int y = y0; y < y1; ++y)
         for (int x = x0; x < x1; ++x) {
           const float lx = float(x - s.box[0]), ly = float(y - s.box[1]);
@@ -335,6 +358,21 @@ std::vector<std::uint8_t> emulate(const DrawList& list, AtlasImage& atlas) {
     }
   }
   return std::move(stack.front());
+}
+}  // namespace
+
+std::vector<std::uint8_t> emulate(const DrawList& list, AtlasImage& atlas) {
+  if (!atlas.apply(list)) return {};
+  return run(list, nullptr, atlas, std::vector<std::uint8_t>(std::size_t(list.width) * list.height * 4));
+}
+
+bool emulate_cut(const DrawList& list, const Cut& cut, AtlasImage& atlas, std::vector<std::uint8_t>& pixels) {
+  if (pixels.size() != std::size_t(list.width) * list.height * 4 || !atlas.apply(list)) return false;
+  for (const auto& b : cut.clears)
+    for (int y = b.t; y < b.b; ++y)
+      std::fill_n(pixels.begin() + (std::ptrdiff_t(y) * std::ptrdiff_t(list.width) + b.l) * 4, std::ptrdiff_t(b.r - b.l) * 4, std::uint8_t(0));
+  pixels = run(list, &cut, atlas, std::move(pixels));
+  return true;
 }
 
 }  // namespace aether::rendering::gpu

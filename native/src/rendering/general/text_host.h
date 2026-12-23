@@ -11,6 +11,7 @@
 #include "../text/font_tables.h"
 #include "../text/font_kerning.h"
 #include "../text/cmap_variations.h"
+#include "../text/font_color.h"
 #include "../text/shaped_run.h"
 #include "pointer_set.h"
 #include <cstdint>
@@ -71,6 +72,10 @@ public:
   // primera vez que hacen falta, y planes por escritura, sentido y kerning.
   std::shared_ptr<const text::shaping::LayoutTables> layout;
   std::unordered_map<std::uint64_t,std::shared_ptr<const text::shaping::ShapePlan>> plans;
+  // Glifos en color por capas (COLR version 0 y CPAL), leidos la primera vez
+  // que hacen falta; nullptr si la cara no trae color.
+  std::shared_ptr<const tt::ColorGlyphs> color;
+  bool color_read{};
  };
  struct LineMetrics { double ascent{}, descent{}, gap{}; double natural()const noexcept{return ascent+descent+gap;} };
  // Donde cae una linea colocada, en pixeles de dispositivo: inicio de la pluma,
@@ -149,6 +154,10 @@ public:
  // unas 25 veces mas que el camino sin modelado y el layout mide las mismas
  // palabras una y otra vez. Se vacia cuando cambia la generacion (fuentes,
  // alias, reserva, kerning, modelado o direccion) y entera al llegar al tope.
+ // Capas de color de la cara (COLR version 0 y CPAL, leidas la primera vez);
+ // nullptr si no tiene. Una cara con color es la que se prefiere para los
+ // caracteres que se pintan como emoji (Emoji_Presentation o con U+FE0F).
+ const tt::ColorGlyphs* color_of(Face&) noexcept;
  static constexpr std::size_t max_shaped_lines=16384;
  std::size_t shaped_lines()const noexcept{return shaped_.size();}
  std::uint64_t shaped_hits()const noexcept{return shaped_hits_;}
@@ -176,8 +185,12 @@ public:
  // alineacion, tamano, espaciado, rectangulo y desplazamientos), asi que la
  // misma clave da exactamente los mismos runs. Se vacian al anadir fuentes o
  // al vaciar las caches de mascaras, porque los runs las referencian.
+ // Color propio de un run colocado: una capa de un glifo en color (COLR) con
+ // el color de su paleta. Sin `set`, el run va con el color del texto.
+ struct RunColor { bool set{}; float r{},g{},b{},a{}; };
  struct PlacedLine {
   std::vector<std::pair<std::shared_ptr<const text::ShapedRun>,float>> runs; // run y linea base
+  std::vector<RunColor> colors; // vacio, o uno por run
   std::vector<std::shared_ptr<const text::GlyphMaskA8>> masks; // todas las que usa la linea
   std::int32_t size_26_6{};
   LineGeometry geometry{};

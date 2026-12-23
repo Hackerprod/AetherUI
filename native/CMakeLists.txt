@@ -1351,6 +1351,13 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_public_opacity_groups_test PRIVATE Threads::Threads)
     add_test(NAME aether.public-opacity-groups COMMAND aether_public_opacity_groups_test
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf)
+    # Texto que toma prestado el estilo de su elemento: opacidad una sola vez y
+    # background-clip: text con el degradado de la caja entera.
+    add_executable(aether_text_opacity_gradient_test tests/test_text_opacity_gradient.cpp)
+    target_compile_options(aether_text_opacity_gradient_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    target_link_libraries(aether_text_opacity_gradient_test PRIVATE aether_core)
+    add_test(NAME aether.text-opacity-gradient COMMAND aether_text_opacity_gradient_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf)
     # T5.3: medida de las capas guardadas por debajo de la lista publica (opcional).
     add_executable(aether_kept_layers_benchmark EXCLUDE_FROM_ALL tests/benchmark_kept_layers.cpp
         $<TARGET_OBJECTS:aether_background_image_test_core>)
@@ -1394,7 +1401,7 @@ if(AETHERUI_BUILD_TESTS)
     # preparado -> resuelto -> lista de dibujo) sobre paginas reales, con la
     # emulacion del shader, contra la CPU.
     add_executable(aether_gpu_general_test tests/test_gpu_general.cpp
-        src/rendering/gpu/encoder.cpp
+        src/rendering/gpu/encoder.cpp src/rendering/gpu/list_damage.cpp
         src/rendering/gpu/emulator.cpp
         $<TARGET_OBJECTS:aether_background_image_test_core>)
     target_include_directories(aether_gpu_general_test PRIVATE include src src/rendering/preparation/include)
@@ -1434,6 +1441,18 @@ if(AETHERUI_BUILD_TESTS)
     add_test(NAME aether.text-decoration COMMAND aether_general_text_decoration_test
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf)
+    # Render propio: simbolos y emoji (reserva con preferencia por la cara en
+    # color, secuencias con ZWJ, capas COLR v0 y CPAL) en CPU, referencia y GPU emulada.
+    add_executable(aether_general_text_emoji_test tests/test_general_text_emoji.cpp
+        src/rendering/gpu/encoder.cpp
+        src/rendering/gpu/emulator.cpp
+        $<TARGET_OBJECTS:aether_background_image_test_core>)
+    target_include_directories(aether_general_text_emoji_test PRIVATE include src src/rendering/preparation/include)
+    target_compile_definitions(aether_general_text_emoji_test PRIVATE AETHER_EXPORTS)
+    target_compile_options(aether_general_text_emoji_test PRIVATE -Wall -Wextra -pedantic -ffp-contract=off -UNDEBUG)
+    target_link_libraries(aether_general_text_emoji_test PRIVATE Threads::Threads)
+    add_test(NAME aether.text-emoji COMMAND aether_general_text_emoji_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts)
     # Render propio, T2.5: repintado parcial por filas, contra el cuadro nuevo y el oraculo.
     add_executable(aether_general_partial_damage_test tests/test_general_partial_damage.cpp
         $<TARGET_OBJECTS:aether_background_image_test_core>)

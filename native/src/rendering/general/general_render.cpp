@@ -38,6 +38,10 @@ struct Work {
  std::uint64_t extra_work{};
  // Resultados de ambitos afines del cuadro anterior en la misma superficie (T4.1).
  struct AffineCache* affine_cache{};
+ // T6.10: lado maximo de una capa afin que remuestrea el receptor (0: la CPU),
+ // y si alguna se dejo sin remuestrear en este cuadro.
+ int sink_affine{};
+ bool used_sink_affine{};
  // Reserva las cuatro columnas a la vez: crecer origin/tag/spacing de uno en
  // uno costaba unas 60 reservas por cuadro en `interfaz` (T2.3).
  void reserve(std::size_t n) {commands.reserve(n);origin.reserve(n);tag.reserve(n);spacing.reserve(n);}
@@ -559,14 +563,14 @@ struct Displacement {
  double x()const noexcept{return tx+sx;}
  double y()const noexcept{return ty+sy;}
 };
-struct Placed { std::shared_ptr<const text::ShapedRun> run; float baseline{}; };
+struct Placed { std::shared_ptr<const text::ShapedRun> run; float baseline{}; TextHost::RunColor color{}; };
 struct TextInput { const std::string* text; p::Rect rect; const std::string* family; float font_size; std::int32_t weight,align; float spacing; double extra_x,extra_y; std::int32_t style{}; };
 // Convierte una linea en uno o mas runs (uno por cara) ya colocados en la
 // rejilla de dispositivo: linea base en pixel entero, pluma en cuartos de pixel.
 // Memoria de trabajo de `place` que se conserva entre lineas del mismo cuadro,
 // para no reservar y hacer crecer los mismos vectores en cada comando de texto.
 struct PlaceScratch {
- struct Pending { TextHost::Face* face{}; std::vector<text::Glyph> glyphs; std::vector<std::int64_t> at; };
+ struct Pending { TextHost::Face* face{}; std::vector<text::Glyph> glyphs; std::vector<std::int64_t> at; TextHost::RunColor color{}; };
  std::vector<Pending> runs; std::size_t used{};
  std::vector<std::int64_t> at;
 };
@@ -612,13 +616,29 @@ bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& 
   const std::int64_t at=origin_x+std::llround((pen+g.offset_x)*4)*16;
   const std::int64_t rise=std::llround(g.offset_y)*64;
   pen+=g.advance+spacing;
-  if(!g.drawable)continue;
-  if(scratch.used==0||runs[scratch.used-1].face!=g.face) {
+  const auto fresh_run=[&](TextHost::RunColor color)->PlaceScratch::Pending&{
    if(scratch.used==runs.size())runs.emplace_back();
-   auto& fresh=runs[scratch.used++];fresh.face=g.face;fresh.glyphs.clear();fresh.at.clear();
+   auto& fresh=runs[scratch.used++];fresh.face=g.face;fresh.glyphs.clear();fresh.at.clear();fresh.color=color;
+   return fresh;
+  };
+  const auto clamped_rise=std::int32_t(std::clamp<std::int64_t>(rise,-65536LL*64,65536LL*64));
+  // Glifo en color (COLR version 0): una capa por run, en orden, cada una con
+  // el color de su paleta o, la capa 0xFFFF, con el del texto. Un glifo base
+  // sin capas o una cara sin COLR se pintan como siempre, con el del texto.
+  if(const auto* color=host.color_of(*g.face)) if(const auto layers=color->layers(g.glyph);!layers.empty()) {
+   for(const auto& layer:layers) {
+    TextHost::RunColor c{};
+    text::truetype::ColorGlyphs::Rgba8 rgba{};
+    if(color->color(layer.palette,rgba))c={true,float(rgba.r)/255.f,float(rgba.g)/255.f,float(rgba.b)/255.f,float(rgba.a)/255.f};
+    auto& run=fresh_run(c);
+    run.glyphs.push_back({layer.glyph,g.cluster,0,0,0,clamped_rise});run.at.push_back(at);
+   }
+   continue;
   }
+  if(!g.drawable)continue;
+  if(scratch.used==0||runs[scratch.used-1].face!=g.face||runs[scratch.used-1].color.set)fresh_run({});
   auto& current=runs[scratch.used-1];
-  current.glyphs.push_back({g.glyph,g.cluster,0,0,0,std::int32_t(std::clamp<std::int64_t>(rise,-65536LL*64,65536LL*64))});current.at.push_back(at);
+  current.glyphs.push_back({g.glyph,g.cluster,0,0,0,clamped_rise});current.at.push_back(at);
  }
  for(std::size_t r=0;r<scratch.used;++r) {
   auto& pending=runs[r];
@@ -642,7 +662,7 @@ bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& 
    kept[k].offset_x=std::int32_t(offset_x);kept[k].offset_y=std::int32_t(offset_y);kept[k].advance_x=std::int32_t(advance);
   }
   report.glyphs+=std::uint32_t(kept.size());
-  out.push_back({std::make_shared<const text::ShapedRun>(std::move(font),*in.text,std::move(kept),run_metrics),absolute});
+  out.push_back({std::make_shared<const text::ShapedRun>(std::move(font),*in.text,std::move(kept),run_metrics),absolute,pending.color});
  }
  return true;
 }
@@ -730,7 +750,8 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
    // reutilizan sus runs y sus mascaras, que son identicos (T2.3).
    line_key(key,shifted,displacement.x(),displacement.y());
    if(const auto* kept=host->find_line(key)) {
-    for(const auto& r:kept->runs)placed.push_back({r.first,r.second});
+    for(std::size_t r=0;r<kept->runs.size();++r)
+     placed.push_back({kept->runs[r].first,kept->runs[r].second,r<kept->colors.size()?kept->colors[r]:TextHost::RunColor{}});
     for(const auto& m:kept->masks)if(seen.insert(m.get()))masks.push_back(m);
     size_26_6=kept->size_26_6;geometry=kept->geometry;w.report->glyphs+=kept->glyphs;w.report->missing_glyphs+=kept->missing;ok=true;
    } else {
@@ -740,7 +761,9 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
     if(ok) {
      TextHost::PlacedLine line;
      line.runs.reserve(placed.size());
-     for(const auto& r:placed)line.runs.emplace_back(r.run,r.baseline);
+     bool any_color=false;
+     for(const auto& r:placed){line.runs.emplace_back(r.run,r.baseline);any_color|=r.color.set;}
+     if(any_color){line.colors.reserve(placed.size());for(const auto& r:placed)line.colors.push_back(r.color);}
      std::sort(line_masks.begin(),line_masks.end());
      line_masks.erase(std::unique(line_masks.begin(),line_masks.end()),line_masks.end());
      line.masks=line_masks;
@@ -770,7 +793,11 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
   };
   if(decoration.lines&&!decorate(next,decoration,line_color,geometry,displacement.x(),displacement.y(),w.origin[i],w.tag[i],false))too_many();
   for(auto& run:placed) {
-   if(t){auto copy=*t;copy.font_size=float(size_26_6)/64.f;copy.wrap=AETHER_FALSE;copy.native=p::NativeText{std::move(run.run),run.baseline};next.push(std::move(copy),w.origin[i],w.tag[i]);}
+   if(t){auto copy=*t;copy.font_size=float(size_26_6)/64.f;copy.wrap=AETHER_FALSE;copy.native=p::NativeText{std::move(run.run),run.baseline};
+    // Capa de un emoji en color: el color de su paleta, sin mezclar con el del
+    // texto (el color CSS solo tine las capas 0xFFFF, como en Chrome y DirectWrite).
+    if(run.color.set)copy.color={run.color.r,run.color.g,run.color.b,run.color.a};
+    next.push(std::move(copy),w.origin[i],w.tag[i]);}
    else {auto copy=*sh;copy.font_size=float(size_26_6)/64.f;copy.wrap=AETHER_FALSE;copy.native=p::NativeText{std::move(run.run),run.baseline};next.push(std::move(copy),w.origin[i],w.tag[i]);}
   }
   if(decoration.lines&&!decorate(next,decoration,line_color,geometry,displacement.x(),displacement.y(),w.origin[i],w.tag[i],true))too_many();
@@ -934,7 +961,7 @@ void reduce_images(Work& w) {
  std::vector<std::pair<ReducedKey,std::shared_ptr<const p::DecodedImage>>> made;
  for(auto& command:w.commands) {
   auto* image=std::get_if<p::Image>(&command);
-  if(!image||!image->image)continue;
+  if(!image||!image->image||image->affine)continue; // T6.10: la capa afin se remuestrea entera
   const double rx=double(image->source.width)/image->destination.width,ry=double(image->source.height)/image->destination.height;
   if(!(rx>threshold||ry>threshold))continue;
   const auto target=[](double dest,double src,double ratio){
@@ -1394,8 +1421,10 @@ std::optional<Outcome> paint_affine(Work& w,TextHost* host,std::uint32_t flags,i
    key_pod(cache_key,device);key_pod(cache_key,acc_x);key_pod(cache_key,acc_y);key_pod(cache_key,clips.back());
    key_pod(cache_key,width);key_pod(cache_key,height);key_pod(cache_key,flags);key_pod(cache_key,w.diagnostic);
    key_pod(cache_key,reinterpret_cast<std::uintptr_t>(host));key_pod(cache_key,host?host->generation():std::uint64_t(0));
+   key_pod(cache_key,w.sink_affine);
    if(auto* hit=w.affine_cache->find(cache_key)) {
     copy_range(replacement,hit->replacement,0,hit->replacement.commands.size());
+    for(const auto& c:replacement.commands)if(const auto* im=std::get_if<p::Image>(&c))if(im->affine)w.used_sink_affine=true;
     w.extra_work+=hit->extra;
     const auto inserted=replacement.commands.size();
     replace_range(w,i,*end+1,std::move(replacement));
@@ -1463,7 +1492,20 @@ std::optional<Outcome> paint_affine(Work& w,TextHost* host,std::uint32_t flags,i
   }
   const int L=int(shown.l),Tt=int(shown.t),Wd=int(shown.r-shown.l),Hd=int(shown.b-shown.t);
   bool painted=false;
-  for(int ty=0;ty<Hd;ty+=image_tile)for(int tx=0;tx<Wd;tx+=image_tile) {
+  // T6.10: el receptor remuestrea la capa (la misma cuenta que Resample::row y,
+  // con exact, que pixel): una sola imagen con la capa y el muestreo.
+  const bool to_sink=depth==0&&w.sink_affine>0&&W<=w.sink_affine&&H<=w.sink_affine;
+  if(to_sink) {
+   auto image=std::make_shared<p::DecodedImage>();
+   image->width=W;image->height=H;image->pixels=layer.pixels;
+   auto sample=std::make_shared<p::AffineSampling>();
+   sample->a=inv.a;sample->b=inv.b;sample->c=inv.c;sample->d=inv.d;sample->e=inv.e;sample->f=inv.f;
+   sample->scale=scale;sample->ox=ox;sample->oy=oy;sample->gx=sampler.gx;sample->gy=sampler.gy;sample->exact=use_exact;
+   p::Image draw;draw.destination={float(L),float(Tt),float(Wd),float(Hd)};draw.source={0,0,float(W),float(H)};
+   draw.opacity=1;draw.image=std::move(image);draw.affine=std::move(sample);
+   replacement.push(std::move(draw),origin,tag);painted=true;w.used_sink_affine=true;
+  }
+  for(int ty=0;!to_sink&&ty<Hd;ty+=image_tile)for(int tx=0;tx<Wd;tx+=image_tile) {
    const int tw=std::min(image_tile,Wd-tx),th=std::min(image_tile,Hd-ty);
    auto image=std::make_shared<p::DecodedImage>();
    image->width=tw;image->height=th;image->pixels.resize(std::size_t(tw)*std::size_t(th)*4);
@@ -1612,6 +1654,7 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
  try {
   if(!list)return {p::Error{ErrorCode::INVALID_LIST}};
   Work work;work.report=&report;work.diagnostic=(flags&diagnostic_flag)!=0;work.images=images;
+  work.sink_affine=sink&&!(flags&cpu_affine_flag)&&!(flags&reference_flag)?std::max(0,sink->affine_layer_limit()):0;
   if(auto error=capture(list,work))return {error}; // capture ya anoto el comando y su motivo
   if(!(device_scale>=0.25f&&device_scale<=16))return {p::Error{ErrorCode::NUMERIC_RANGE}};
   // El oraculo nunca usa la cache: sigue siendo el camino completo.
@@ -1689,6 +1732,12 @@ Outcome render_display_list(FrameStore& store,aether_display_list_t list,TextHos
      }
     }
     return {std::nullopt,software::Result{}};
+   }
+   // T6.10: el receptor no pinto el cuadro y lleva capas afines sin
+   // remuestrear, que la CPU no pinta: se repite con el remuestreo de la CPU.
+   if(work.used_sink_affine) {
+    if(cache)cache->drop();
+    return render_display_list(store,list,host,flags|cpu_affine_flag,device_scale,report,images,sink);
    }
    const auto result=software::render_general(store,std::get<p::PreparedFrame>(prepared),masks,nullptr,(flags&reference_flag)!=0,
     first_try?fresh_identity:0,first_try?previous_identity:0);

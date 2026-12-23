@@ -32,6 +32,7 @@ struct paint_context_s {
     bool has_transform_override = false;
     aether_transform_matrix transform_override{};  /* resolved override or matrix */
     bool has_transform = false;                    /* whether a transform bracket must be pushed */
+    const aether_layout_box_s* element_box = nullptr; /* the element box being painted (the parent, for a text fragment) */
 };
 
 struct aether_display_list_builder_s {

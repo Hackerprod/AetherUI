@@ -179,6 +179,7 @@ inline bool lower(const preparation::PreparedFrame& prepared,Lowered& out) {
      if(op.payload>=f.image_draws.size()) return false;
      const auto& v=f.image_draws[op.payload];
      if(v.image>=out.bindings.images.size()) return false;
+     if(v.affine) return false;  // T6.10: solo la GPU remuestrea la capa
      prep::Image p;p.destination=rect(v.destination);p.source=rect(v.source);p.opacity=op.opacity;p.image=out.bindings.images[v.image];
      own(prep::Command{std::move(p)},os);
      break;

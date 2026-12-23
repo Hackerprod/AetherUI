@@ -128,14 +128,70 @@ inline const char* rounded_shadow_css =
 
 // Lo que la GPU aún no pinta y la CPU sí: una sombra con radio dentro de un
 // recorte con radio (overflow:hidden con border-radius). Ese cuadro va por la CPU.
-inline const char* fallback_html =
-    "<html><body><div class='clip'><div class='box'>Sombra bajo recorte</div></div></body></html>";
+// Lo que la GPU no pinta: una imagen más ancha que una página del atlas de
+// imágenes (4096 px frente a 2048), dibujada a su tamaño; la pinta la CPU.
+inline const char* wide_source = "franja.png";
+inline const char* fallback_html = "<html><body><div class='strip'></div><p>Imagen demasiado ancha</p></body></html>";
 inline const char* fallback_css =
     "html{font-family:sans-serif;font-size:14px;line-height:20px}"
     "body{background-color:#fff;padding:20px}"
-    ".clip{width:200px;height:90px;padding:14px;overflow:hidden;border-radius:16px;background-color:#f1f4f9}"
-    ".box{width:150px;height:50px;border-radius:10px;background-color:#fff;box-shadow:0 4px 12px rgba(0,0,0,0.3)}";
+    ".strip{width:4096px;height:4px;background-image:url('franja.png');background-repeat:no-repeat}";
+inline constexpr int wide_width = 4096, wide_height = 4;
 
+// Tarjeta girada (T4.1): la ruta general pinta el ámbito en una capa en la CPU
+// y deja en el cuadro su imagen remuestreada, que dibuja la GPU (T6.8).
+inline const char* rotated_html =
+    "<html><body><div class='card'><div class='title'>Tarjeta girada</div><div class='text'>Texto dentro de un giro</div></div>"
+    "</body></html>";
+inline const char* rotated_css =
+    "html{font-family:sans-serif;font-size:14px;line-height:20px}"
+    "body{background-color:#f4f6fa;padding:30px}"
+    ".card{width:180px;height:80px;padding:12px;border-radius:10px;background-color:#fff;border:1px solid #d0d6e2;"
+    "transform:rotate(8deg)}"
+    ".title{font-weight:700;color:#1a2440}.text{color:#4a5468}";
+
+// Sombra con más desenfoque del que pinta nadie (80 px, tope 64), como la del
+// reproductor de música de los ejemplos: en estricto rechaza el cuadro; con
+// AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE se omite y el resto se pinta.
+inline const char* wide_blur_html =
+    "<html><body><div class='card'>Sombra muy difusa</div><p>El resto del cuadro</p></body></html>";
+inline const char* wide_blur_css =
+    "html{font-family:sans-serif;font-size:14px;line-height:20px}"
+    "body{background-color:#f4f6fa;padding:20px}"
+    ".card{width:160px;height:60px;border-radius:12px;background-color:#fff;box-shadow:0 25px 80px -12px rgba(0,0,0,0.25)}";
+
+// Varios ámbitos afines (T6.10): giros exactos y no exactos, sesgo, escala por
+// eje y un giro dentro de un recorte con radio y con opacidad.
+inline const char* affine_html =
+    "<html><body><div class='row'><div class='c r8'>Giro de 8 grados</div><div class='c r90'>Giro de 90</div>"
+    "<div class='c sk'>Sesgo</div></div><div class='row'><div class='c sc'>Escala por eje</div>"
+    "<div class='clip'><div class='c r20'>Dentro de un recorte</div></div></div></body></html>";
+inline const char* affine_css =
+    "html{font-family:sans-serif;font-size:13px;line-height:18px}"
+    "body{background-color:#f4f6fa;padding:24px}"
+    ".row{display:flex;gap:40px;margin-bottom:50px}"
+    ".c{width:120px;height:56px;padding:8px;border-radius:10px;background-color:#fff;border:1px solid #c8d0e0;color:#1a2440;"
+    "box-shadow:0 2px 6px rgba(0,0,0,0.2)}"
+    ".r8{transform:rotate(8deg)}.r90{transform:rotate(90deg)}.sk{transform:skewX(14deg)}.sc{transform:scale(1.3,0.8)}"
+    ".clip{width:170px;height:90px;border-radius:18px;overflow:hidden;background-color:#dfe6f2;opacity:0.8}"
+    ".r20{transform:rotate(-20deg);margin:14px}";
+
+// Panel de 700x440 px CSS con 12 tarjetas, girado (T6.10, medida de los giros):
+// rotated_panel_alt_css lo gira un grado más, para un cuadro distinto cada vez.
+inline std::string rotated_panel_html() {
+  std::string html = "<html><body><div class='panel'>";
+  for (int i = 0; i < 12; ++i)
+    html += "<div class='card'><div class='head'>Indicador " + std::to_string(i + 1) + "</div><p>Valor " + std::to_string(500 + 13 * i) + "</p></div>";
+  return html + "</div></body></html>";
+}
+inline const char* rotated_panel_css =
+    "html{font-family:sans-serif;font-size:13px;line-height:18px}"
+    "body{background-color:#eef1f6;padding:120px 160px}"
+    ".panel{width:700px;height:440px;display:flex;flex-wrap:wrap;gap:12px;padding:12px;background-color:#fff;border-radius:14px;"
+    "box-shadow:0 4px 14px rgba(0,0,0,0.18);transform:rotate(8deg)}"
+    ".card{width:208px;height:120px;padding:10px;border-radius:10px;background-color:#f6f8fc;border:1px solid #d5dbe6}"
+    ".head{font-weight:700;color:#1a2440}";
+inline const char* rotated_panel_alt_css = ".panel{transform:rotate(9deg)}";
 
 // T4.9 y T6.11: filtros de fondo. Una barra y un diálogo de cristal sobre texto y
 // tarjetas, uno de ellos con opacidad (su fondo es lo de debajo de su grupo), y
@@ -221,6 +277,16 @@ inline std::string thumb_cards_css() {
   return std::string(big_cards_css) +
          ".thumb{width:48px;height:36px;margin-top:4px;background-image:url('miniatura.png');background-size:cover;background-repeat:no-repeat}";
 }
+// Añade la franja de 4096x4 px (gris opaco con rayas) al almacén.
+inline void add_wide(aether_image_store_t store) {
+  std::vector<uint8_t> px(std::size_t(wide_width) * wide_height * 4);
+  for (std::size_t i = 0; i < px.size(); i += 4) {
+    const uint8_t v = uint8_t((i / 4) % 7 * 30);
+    px[i] = px[i + 1] = px[i + 2] = v;
+    px[i + 3] = 255;
+  }
+  GPU_PAGES_OK(aether_image_store_add_pixels(store, wide_source, wide_width, wide_height, px.data(), std::size_t(wide_width) * 4));
+}
 // Añade la miniatura (BGRA8 premultiplicado, color y alfa que cambian por
 // texel) al almacén.
 inline void add_thumb(aether_image_store_t store) {
@@ -238,6 +304,27 @@ inline void add_thumb(aether_image_store_t store) {
   }
   GPU_PAGES_OK(aether_image_store_add_pixels(store, thumb_source, w, h, px.data(), std::size_t(w) * 4));
 }
+
+// ---- Repintado parcial (T6.17) --------------------------------------------
+inline std::string replaced(std::string text, const std::string& from, const std::string& to, int times = 1) {
+  std::size_t at = 0;
+  for (int i = 0; i < times && (at = text.find(from, at)) != std::string::npos; ++i, at += to.size()) text.replace(at, from.size(), to);
+  return text;
+}
+
+// Una página y tres versiones de ella: con otra cifra en la primera tarjeta,
+// con otro color en unas cuantas tarjetas y con otro fondo.
+struct Variants {
+  static constexpr int count = 4;
+  Scene scenes[count];
+  Variants(aether_text_host_t host, const std::string& html, const std::string& css, int w, int h, const char* number, const char* other, int cards) {
+    const std::string marked = css + ".x{background-color:#fff4d6}";
+    build(scenes[0], host, html.c_str(), marked.c_str(), w, h);
+    build(scenes[1], host, replaced(html, number, other).c_str(), marked.c_str(), w, h);
+    build(scenes[2], host, replaced(html, "class='card'", "class='card x'", cards).c_str(), marked.c_str(), w, h);
+    build(scenes[3], host, html.c_str(), (marked + "body{background-color:#dfe6ee}").c_str(), w, h);
+  }
+};
 
 }  // namespace gpu_pages
 #endif

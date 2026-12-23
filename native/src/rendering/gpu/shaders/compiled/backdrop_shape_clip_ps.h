@@ -2,8 +2,8 @@
 // native/scripts/compile_gpu_shaders.sh lo regenera.
 // aether-hlsl-source backdrop_shape_clip.hlsl 43829a6147674064
 // aether-hlsl-source backdrop_shape.hlsl ab81efd61b715631
-// aether-hlsl-source shape.hlsl bdcaae4ce486e4b9
-// aether-hlsl-source coverage.hlsli 56ea076c6e9c7d2f
+// aether-hlsl-source shape.hlsl 554294e04cad430a
+// aether-hlsl-source coverage.hlsli 069ce6730590926c
 // aether-hlsl-source backdrop_pass.hlsli 4359e786f350f82c
 // aether-hlsl-source backdrop.hlsli 1b23da46bbf571a6
 // aether-hlsl-compiler wine-d3dcompiler_47

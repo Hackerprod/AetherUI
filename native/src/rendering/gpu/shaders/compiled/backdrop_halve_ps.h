@@ -1,7 +1,7 @@
 // Generado por gpu/hlslc/hlslc a partir de shaders/backdrop.hlsl (ps_halve, ps_5_0). No editar a mano:
 // native/scripts/compile_gpu_shaders.sh lo regenera.
 // aether-hlsl-source backdrop.hlsl 2aa465b6d8cf0582
-// aether-hlsl-source coverage.hlsli 56ea076c6e9c7d2f
+// aether-hlsl-source coverage.hlsli 069ce6730590926c
 // aether-hlsl-source backdrop_pass.hlsli 4359e786f350f82c
 // aether-hlsl-source backdrop.hlsli 1b23da46bbf571a6
 // aether-hlsl-compiler wine-d3dcompiler_47

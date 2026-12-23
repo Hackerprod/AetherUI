@@ -2352,6 +2352,9 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     } // else de la guarda if constexpr (D2)
    } else if(const auto* img=image_command(command)) {
     if(!img->image) return refuse(Refusal::resource);
+    // T6.10: una capa afín sin remuestrear es para la GPU; la ruta general
+    // repite el cuadro con el remuestreo de la CPU si la GPU no la pinta.
+    if(img->affine) return refuse(Refusal::transform);
     // El recorte por viewport/clip no toca el source: el muestreo mapea
     // desde original (sin recortar), así que un tile parcialmente visible
     // muestrea la porción correcta automáticamente.

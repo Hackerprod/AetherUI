@@ -104,7 +104,7 @@ inline bool same_command(const prep::Command& a,const prep::Command& b) noexcept
    same_floats(x->shadow.blur_radius,y.shadow.blur_radius)&&same_floats(x->shadow.spread_radius,y.shadow.spread_radius)&&same_floats(x->shadow.color,y.shadow.color)&&
    (x->shadow.inset!=0)==(y.shadow.inset!=0);
  }
- if(const auto* x=std::get_if<prep::Image>(&a)) { const auto& y=std::get<prep::Image>(b); return same_floats(x->destination,y.destination)&&same_floats(x->source,y.source)&&same_floats(x->opacity,y.opacity)&&x->image==y.image; }
+ if(const auto* x=std::get_if<prep::Image>(&a)) { const auto& y=std::get<prep::Image>(b); return same_floats(x->destination,y.destination)&&same_floats(x->source,y.source)&&same_floats(x->opacity,y.opacity)&&x->image==y.image&&x->affine==y.affine; }
  if(const auto* x=std::get_if<prep::PushClip>(&a)) { const auto& y=std::get<prep::PushClip>(b); return same_floats(x->rect,y.rect)&&same_floats(x->radii,y.radii); }
  if(const auto* x=std::get_if<prep::PushTransform>(&a)) return same_floats(x->matrix,std::get<prep::PushTransform>(b).matrix);
  if(const auto* x=std::get_if<prep::BeginOpacity>(&a)) return same_floats(x->opacity,std::get<prep::BeginOpacity>(b).opacity);

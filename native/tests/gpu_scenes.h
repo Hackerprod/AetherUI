@@ -108,6 +108,59 @@ inline std::shared_ptr<const p::DecodedImage> test_image(int w, int h, std::uint
   return img;
 }
 
+// T6.10: capas afines sin remuestrear (preparation::Image::affine), que solo
+// pinta la GPU: la CPU las rechaza y la ruta general la remuestrea ella misma
+// (aether.gpu-general compara las dos). Aquí sirven para comparar el shader
+// con su emulación. Capa de lw x lh texeles para un rectángulo local de
+// (lw - 2) / scale x (lh - 2) / scale, girado angle grados alrededor de su
+// centro, que cae en (cx, cy) del dispositivo.
+inline p::Image affine_layer(int lw, int lh, std::uint32_t seed, double angle, double skew, double scale, double cx, double cy, int g, bool exact) {
+  const double t = angle * 3.14159265358979323846 / 180, co = std::cos(t), si = std::sin(t);
+  // Matriz al dispositivo: rotación por sesgo horizontal; centro local (w/2, h/2).
+  const double w = (lw - 2) / scale, h = (lh - 2) / scale;
+  const double m11 = co, m12 = si, m21 = -si + co * skew, m22 = co + si * skew;  // (x, y) -> (m11 x + m21 y, m12 x + m22 y)
+  const double det = m11 * m22 - m12 * m21;
+  const double tx = cx - (m11 * w / 2 + m21 * h / 2), ty = cy - (m12 * w / 2 + m22 * h / 2);
+  auto a = std::make_shared<p::AffineSampling>();
+  a->a = m22 / det;
+  a->b = -m12 / det;
+  a->c = -m21 / det;
+  a->d = m11 / det;
+  a->e = -(a->a * tx + a->c * ty);
+  a->f = -(a->b * tx + a->d * ty);
+  a->scale = scale;
+  a->ox = a->oy = -1 / scale;
+  a->gx = a->gy = g;
+  a->exact = exact;
+  // Caja del dispositivo: las cuatro esquinas, en enteros.
+  double l = 1e9, tp = 1e9, r = -1e9, b = -1e9;
+  for (const auto& [x, y] : {std::pair{0.0, 0.0}, std::pair{w, 0.0}, std::pair{0.0, h}, std::pair{w, h}}) {
+    const double X = m11 * x + m21 * y + tx, Y = m12 * x + m22 * y + ty;
+    l = std::min(l, X), tp = std::min(tp, Y), r = std::max(r, X), b = std::max(b, Y);
+  }
+  l = std::floor(l) - 1, tp = std::floor(tp) - 1, r = std::ceil(r) + 1, b = std::ceil(b) + 1;
+  p::Image im;
+  im.destination = {float(l), float(tp), float(r - l), float(b - tp)};
+  im.source = {0, 0, float(lw), float(lh)};
+  im.opacity = 1;
+  im.image = test_image(lw, lh, seed);
+  im.affine = std::move(a);
+  return im;
+}
+
+inline std::vector<Scene> affine_scenes() {
+  std::vector<Scene> out;
+  const p::Fill bg = background();
+  out.push_back({"capa girada 8 grados", {bg, affine_layer(122, 82, 11, 8, 0, 2, 80, 60, 2, false)}, false, 1});
+  out.push_back({"capa girada 90 grados exacta", {bg, affine_layer(62, 42, 12, 90, 0, 1, 80, 60, 1, true)}, false, 1});
+  out.push_back({"capa con sesgo y 3x3 muestras", {bg, affine_layer(140, 90, 13, -12, .25, 3, 70, 55, 3, false)}, false, 1});
+  out.push_back({"capa girada bajo recorte con radio y opacidad",
+                 {bg, p::PushClip{{20, 15, 120, 90}, radii(24)}, p::BeginOpacity{1, 0, .6f}, affine_layer(160, 120, 14, 33, 0, 2, 80, 60, 2, false),
+                  p::EndOpacity{1}, p::PopClip{}},
+                 false, 1});
+  return out;
+}
+
 inline std::vector<Scene> scenes(int random_count = 60) {
   const auto bg = background();
   std::vector<Scene> out;
@@ -629,6 +682,46 @@ inline std::vector<Scene> scenes(int random_count = 60) {
           p::PushScroll{3, 0, 12.5f}, rshadow({90, 60, 50, 40}, radii(14), -4, 4, 20, 0, ink), p::PopScroll{}, p::PopClip{}},
          false);
   }
+  // Sombras con radios bajo recortes con radio que no tocan ningún píxel de
+  // ellas: la CPU las calcula sin el recorte y la GPU también. Una tarjeta en
+  // un panel redondeado con margen, anidados, elípticos y con desplazamiento.
+  {
+    const auto rshadow = [](p::Rect r, p::Radii k, float dx, float dy, float blur, float spread, p::Color c) {
+      return p::BoxShadow{r, k, {dx, dy, blur, spread, c, 0}};
+    };
+    const p::Color ink{0, 0, 0, .5f}, blue{.1f, .2f, .7f, .8f}, white{1, 1, 1, 1}, panel{.94f, .95f, .97f, 1};
+    same("sombras con radios bajo recorte con radio",
+         {bg, p::PushClip{{4, 4, 152, 112}, radii(16)}, p::Fill{{4, 4, 152, 112}, {}, panel},
+          rshadow({30, 28, 60, 40}, radii(8), 0, 2, 6, 0, ink), p::Fill{{30, 28, 60, 40}, radii(8), white},
+          rshadow({100.5f, 30.25f, 35.5f, 50.75f}, {10, 4, 0, 6, 6, 10, 0, 3}, -1.5f, 2.25f, 4, 1, blue), p::PopClip{}},
+         false);
+    same("sombras con radios bajo recortes con radio anidados y desplazados",
+         {bg, p::PushClip{{2, 2, 156, 116}, {20, 10, 8, 8, 14, 12, 6, 6}}, p::PushTransform{{1, 0, 0, 1, 3.5f, -2.25f}},
+          p::PushClip{{10, 12, 140, 96}, radii(12)}, p::PushScroll{3, 0, 6.5f},
+          rshadow({40, 40, 70, 40}, radii(10), 2, 3, 8, -1, ink), p::Fill{{40, 40, 70, 40}, radii(10), white}, p::PopScroll{},
+          p::PopClip{}, p::PopTransform{}, p::PopClip{}},
+         false);
+  }
+  // Sombras con radios que un recorte con radio corta: la CPU las calcula en el
+  // dispositivo, con el recorte, y la GPU usa esos mismos bytes en baldosas.
+  {
+    const auto rshadow = [](p::Rect r, p::Radii k, float dx, float dy, float blur, float spread, p::Color c) {
+      return p::BoxShadow{r, k, {dx, dy, blur, spread, c, 0}};
+    };
+    const p::Color ink{0, 0, 0, .5f}, blue{.1f, .2f, .6f, .8f}, white{1, 1, 1, 1}, panel{.94f, .95f, .97f, 1};
+    same("sombras con radios cortadas por un recorte con radio",
+         {bg, p::PushClip{{10, 10, 100, 90}, radii(12)}, rshadow({40, 40, 60, 50}, radii(6), 3, 4, 4, 1, blue), p::PopClip{},
+          p::PushClip{{24, 24, 120, 70}, radii(12)}, p::Fill{{24, 24, 120, 70}, {}, panel}, rshadow({20, 20, 80, 40}, radii(10), 0, 2, 6, 0, ink),
+          p::Fill{{20, 20, 80, 40}, radii(10), white}, p::PopClip{}},
+         false);
+    same("sombras con radios cortadas por recortes elípticos y anidados",
+         {bg, p::PushClip{{6, 8, 148, 104}, {24, 12, 6, 18, 10, 30, 14, 8}}, p::PushTransform{{1, 0, 0, 1, 2.5f, 1.25f}},
+          p::PushClip{{12, 14, 120, 80}, radii(16)}, rshadow({8, 10, 70, 50}, {14, 8, 4, 10, 6, 12, 2, 9}, -2, 3, 10, 2, ink),
+          rshadow({90.5f, 60.25f, 50, 40}, radii(12), 4, 4, 0, 1.5f, blue), p::PopClip{}, p::PopTransform{}, p::PopClip{}},
+         false);
+    same("sombra con radios grande cortada por un recorte con radio",
+         {bg, p::PushClip{{20, 15, 120, 90}, radii(30)}, rshadow({10, 5, 140, 110}, radii(20), 0, 0, 24, 4, ink), p::PopClip{}}, false);
+  }
   // T4.2: desenfoque menor que 1 px (la CPU, en forma cerrada), rectas y con radios.
   {
     const p::Color ink{0, 0, 0, .6f}, blue{.1f, .2f, .7f, .9f}, white{1, 1, 1, 1};
@@ -659,6 +752,36 @@ inline std::vector<Scene> scenes(int random_count = 60) {
       if (shrnd.next() % 2) cmds.push_back(p::Fill{{x, y, w, h}, k, shrnd.color()});
     }
     out.push_back({"sombras con radios aleatorias " + std::to_string(scene), std::move(cmds), false, 1});
+  }
+  // Sombras con radios bajo recortes con radio aleatorios (uno o dos, con
+  // radios uniformes o por esquina): cortadas o no, la GPU las pinta.
+  Random scrnd{8128};
+  for (int scene = 0; scene < random_count / 3; ++scene) {
+    std::vector<p::Command> cmds{bg};
+    const int depth = 1 + int(scrnd.next() % 2);
+    for (int d = 0; d < depth; ++d) {
+      const float x = scrnd.range(-10, 60), y = scrnd.range(-10, 40), w = scrnd.range(40, 150), h = scrnd.range(30, 110);
+      const float m = std::min(w, h) / 2;
+      p::Radii k = radii(scrnd.range(1, m));
+      if (scrnd.next() % 2) {
+        const float a = scrnd.range(0, m), b = scrnd.range(0, m), c = scrnd.range(0, m), e = scrnd.range(0, m);
+        k = p::Radii{a, b, c, e, e, c, b, a};
+      }
+      cmds.push_back(p::PushClip{{x, y, w, h}, k});
+    }
+    const int count = 1 + int(scrnd.next() % 3);
+    for (int i = 0; i < count; ++i) {
+      const float x = scrnd.range(-20, 130), y = scrnd.range(-20, 90), w = scrnd.range(8, 90), h = scrnd.range(8, 70);
+      const float m = std::min(w, h) / 2;
+      const p::Radii k = scrnd.next() % 2 ? radii(scrnd.range(1, m)) : p::Radii{scrnd.range(0, m), scrnd.range(0, m), scrnd.range(0, m), scrnd.range(0, m),
+                                                                                    scrnd.range(0, m), scrnd.range(0, m), scrnd.range(0, m), scrnd.range(0, m)};
+      const float blur = scrnd.next() % 4 == 0 ? 0.0f : scrnd.range(1, 30);
+      const float spread = scrnd.next() % 3 == 0 ? 0.0f : scrnd.range(-4, 8);
+      cmds.push_back(p::BoxShadow{{x, y, w, h}, k, {scrnd.range(-10, 10), scrnd.range(-10, 10), blur, spread, scrnd.color(), 0}});
+      if (scrnd.next() % 2) cmds.push_back(p::Fill{{x, y, w, h}, k, scrnd.color()});
+    }
+    for (int d = 0; d < depth; ++d) cmds.push_back(p::PopClip{});
+    out.push_back({"sombras con radios bajo recortes con radio aleatorios " + std::to_string(scene), std::move(cmds), false, 1});
   }
   // Recortes con radio aleatorios: hasta tres anidados, con traslaciones, y
   // dentro rellenos, trazos y bordes.
