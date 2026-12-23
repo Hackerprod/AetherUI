@@ -126,6 +126,10 @@ struct GpuSink final : gen::PreparedSink {
     bool presented{};
     GpuSink(aether_gpu_surface_s& surface, r::Viewport v) : s(surface), viewport(v) {}
 
+    // T6.10: la GPU remuestrea las capas afines que caben en una página del
+    // atlas de imágenes.
+    int affine_layer_limit() const noexcept override { return (s.device && s.chain) ? int(g::image_page_size) : 0; }
+
     bool still_showing() noexcept override {
         if (!s.showing_gpu_frame || !s.device || !s.chain || !s.chain->shown()) return false;
         presented = true;

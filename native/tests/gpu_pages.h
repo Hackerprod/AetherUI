@@ -160,6 +160,39 @@ inline const char* wide_blur_css =
     "body{background-color:#f4f6fa;padding:20px}"
     ".card{width:160px;height:60px;border-radius:12px;background-color:#fff;box-shadow:0 25px 80px -12px rgba(0,0,0,0.25)}";
 
+// Varios ámbitos afines (T6.10): giros exactos y no exactos, sesgo, escala por
+// eje y un giro dentro de un recorte con radio y con opacidad.
+inline const char* affine_html =
+    "<html><body><div class='row'><div class='c r8'>Giro de 8 grados</div><div class='c r90'>Giro de 90</div>"
+    "<div class='c sk'>Sesgo</div></div><div class='row'><div class='c sc'>Escala por eje</div>"
+    "<div class='clip'><div class='c r20'>Dentro de un recorte</div></div></div></body></html>";
+inline const char* affine_css =
+    "html{font-family:sans-serif;font-size:13px;line-height:18px}"
+    "body{background-color:#f4f6fa;padding:24px}"
+    ".row{display:flex;gap:40px;margin-bottom:50px}"
+    ".c{width:120px;height:56px;padding:8px;border-radius:10px;background-color:#fff;border:1px solid #c8d0e0;color:#1a2440;"
+    "box-shadow:0 2px 6px rgba(0,0,0,0.2)}"
+    ".r8{transform:rotate(8deg)}.r90{transform:rotate(90deg)}.sk{transform:skewX(14deg)}.sc{transform:scale(1.3,0.8)}"
+    ".clip{width:170px;height:90px;border-radius:18px;overflow:hidden;background-color:#dfe6f2;opacity:0.8}"
+    ".r20{transform:rotate(-20deg);margin:14px}";
+
+// Panel de 700x440 px CSS con 12 tarjetas, girado (T6.10, medida de los giros):
+// rotated_panel_alt_css lo gira un grado más, para un cuadro distinto cada vez.
+inline std::string rotated_panel_html() {
+  std::string html = "<html><body><div class='panel'>";
+  for (int i = 0; i < 12; ++i)
+    html += "<div class='card'><div class='head'>Indicador " + std::to_string(i + 1) + "</div><p>Valor " + std::to_string(500 + 13 * i) + "</p></div>";
+  return html + "</div></body></html>";
+}
+inline const char* rotated_panel_css =
+    "html{font-family:sans-serif;font-size:13px;line-height:18px}"
+    "body{background-color:#eef1f6;padding:120px 160px}"
+    ".panel{width:700px;height:440px;display:flex;flex-wrap:wrap;gap:12px;padding:12px;background-color:#fff;border-radius:14px;"
+    "box-shadow:0 4px 14px rgba(0,0,0,0.18);transform:rotate(8deg)}"
+    ".card{width:208px;height:120px;padding:10px;border-radius:10px;background-color:#f6f8fc;border:1px solid #d5dbe6}"
+    ".head{font-weight:700;color:#1a2440}";
+inline const char* rotated_panel_alt_css = ".panel{transform:rotate(9deg)}";
+
 struct Page { const char* name; const char* html; const char* css; int w, h; };
 inline const Page pages[] = {
     {"tarjetas", cards_html, cards_css, 640, 240},

@@ -60,11 +60,25 @@ struct DecodedImage {
  std::vector<std::uint8_t> pixels; // BGRA8 premultiplied, width*4 bytes per row,
                                     // size == width*height*4. Invariant validated in §2.2.
 };
+// T6.10: remuestreo de una capa afín (general_render.cpp, Resample), que hace
+// la GPU en lugar de la CPU. El píxel de dispositivo (X, Y) toma, sobre la
+// capa, el punto q = scale * (inverse * (X, Y) - (ox, oy)): con exact, el texel
+// de su centro; si no, la media de gx * gy muestras bilineales.
+struct AffineSampling {
+ double a{1},b{},c{},d{1},e{},f{}; // inversa de la matriz al dispositivo
+ double scale{1},ox{},oy{};
+ int gx{1},gy{1};
+ bool exact{};
+};
 struct Image {
  Rect destination{}; // tile destino en espacio de pintado (== ABI destination_rect)
  Rect source{};      // tile origen en píxeles intrínsecos (== ABI source_rect)
  float opacity{1};   // opacidad de capa 0..1 (ya plegada por el builder)
  std::shared_ptr<const DecodedImage> image; // nulo solo si no asignado: la validación lo rechaza
+ // T6.10: solo con un receptor que lo pide (PreparedSink::affine_images): la
+ // imagen es la capa sin remuestrear y destination, la caja de dispositivo. La
+ // CPU no la pinta (la rechaza con motivo de transformación).
+ std::shared_ptr<const AffineSampling> affine{};
 };
 struct PushClip { Rect rect{}; Radii radii{}; };
 struct PopClip {};

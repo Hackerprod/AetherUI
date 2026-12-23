@@ -141,7 +141,10 @@ struct Borders { Rect outer{}, inner{}; Radii outer_radii{}, inner_radii{}; std:
 // Semántica de CSS: `blur_radius` es el radio de desenfoque (sigma = radio/2).
 struct BoxShadow { Rect rect{}; Radii radii{}; double offset_x{}, offset_y{}, blur_radius{}, spread{}; Color color{}; bool inset{}; };
 
-struct ImageDraw { Rect destination{}; Rect source{}; Index image{}; };
+// T6.10: affine, el remuestreo de una capa afín (preparation::AffineSampling);
+// solo lo pinta la GPU.
+struct AffineSample { double a{1},b{},c{},d{1},e{},f{}; double scale{1},ox{},oy{}; int gx{1},gy{1}; bool exact{}; };
+struct ImageDraw { Rect destination{}; Rect source{}; Index image{}; bool affine{}; AffineSample sample{}; };
 
 // Texto ya conformado. Una sombra de texto es otra tirada con el origen
 // desplazado, pintura sólida y `blur_radius` mayor que cero.
