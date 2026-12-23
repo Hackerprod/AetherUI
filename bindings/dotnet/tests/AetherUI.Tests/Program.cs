@@ -119,6 +119,7 @@ internal static class Program
         ("Native ABI drift: aether_display_list_create (ABI 0.55), no capability bit", NativeAbiDriftTests.DisplayListCreateMirrorsHeader),
         ("Native GPU module (T6.16): the managed list is written for the core with scroll resolved and scrollbars as fills", NativeGpuModuleTests.WriterMatchesNativeLayout),
         ("Native GPU module (T6.16): a real window paints through Direct3D 11 and falls back to the CPU", NativeGpuModuleTests.WindowPaintsThroughGpu),
+        ("Native text host: symbol and emoji fallback families (Segoe UI Symbol and Emoji on Windows)", NativeGpuModuleTests.FallbackFamiliesReachSymbolsAndEmoji),
         ("TEXT-EDIT P1: caret-aware single-line editing (insert at caret, grapheme / pair-safe delete, events, rebuilds, click, scroll, blink)", TextEditTests.Run),
         ("Font metrics (ABI 0.48): the managed callback registers, answers through the ABI and clears", FontMetricsInteropTests.Run),
         ("Inline fragments (ABI 0.49): the opted-in host publishes the per-line rectangles of plain inline elements", InlineFragmentsInteropTests.Run),

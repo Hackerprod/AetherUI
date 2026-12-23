@@ -38,8 +38,10 @@ struct Reader {
  Reader sub(std::size_t at,std::size_t n)const{range(at,n);return {bytes.subspan(at,n),run};}
 };
 inline constexpr std::uint32_t tag(char a,char b,char c,char d){return(std::uint32_t(a)<<24)|(std::uint32_t(b)<<16)|(std::uint32_t(c)<<8)|std::uint32_t(d);}
+// COLR y CPAL se aceptan: el contorno del glifo base sigue siendo el de reserva y
+// las capas en color las lee aparte font_color.h (Segoe UI Emoji las trae).
 inline bool denied(std::uint32_t t){
- constexpr std::array tags{tag('C','F','F',' '),tag('C','F','F','2'),tag('f','v','a','r'),tag('g','v','a','r'),tag('a','v','a','r'),tag('H','V','A','R'),tag('V','V','A','R'),tag('M','V','A','R'),tag('C','O','L','R'),tag('C','P','A','L'),tag('S','V','G',' '),tag('C','B','D','T'),tag('C','B','L','C'),tag('s','b','i','x'),tag('E','B','D','T'),tag('E','B','L','C')};
+ constexpr std::array tags{tag('C','F','F',' '),tag('C','F','F','2'),tag('f','v','a','r'),tag('g','v','a','r'),tag('a','v','a','r'),tag('H','V','A','R'),tag('V','V','A','R'),tag('M','V','A','R'),tag('S','V','G',' '),tag('C','B','D','T'),tag('C','B','L','C'),tag('s','b','i','x'),tag('E','B','D','T'),tag('E','B','L','C')};
  return std::find(tags.begin(),tags.end(),t)!=tags.end();
 }
 inline Point midpoint(Point a,Point b){return{(a.x+b.x)*.5,(a.y+b.y)*.5};}
