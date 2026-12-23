@@ -14,6 +14,7 @@
 #define AETHER_RENDERING_RESOLVED_RESOLVE_H
 
 #include "resolved_frame.h"
+#include <cmath>
 #include "../text/shaped_run.h"
 #include <aether/rendering/preparation/paint_snapshot.hpp>
 #include <algorithm>
@@ -203,12 +204,20 @@ inline ResolveResult resolve(const preparation::PreparedFrame& prepared,std::uin
    if(found==images.end()) {
     if(f.images.size()>=limits::max_resources) return fail(ResolveError::limit);
     const auto& img=*c->image;
-    f.images.push_back({content_id(img.pixels.data(),img.pixels.size(),(std::uint64_t(std::uint32_t(img.width))<<32)|std::uint32_t(img.height)),
+    f.images.push_back({img.content_high||img.content_low?ResourceId{img.content_high,img.content_low}:
+                         content_id(img.pixels.data(),img.pixels.size(),(std::uint64_t(std::uint32_t(img.width))<<32)|std::uint32_t(img.height)),
                         std::uint32_t(img.width),std::uint32_t(img.height)});
     if(bindings) bindings->images.push_back(c->image);
     found=images.emplace(c->image.get(),Index(f.images.size()-1)).first;
    }
-   f.image_draws.push_back({to_rect(c->destination),to_rect(c->source),found->second});
+   ImageDraw draw{to_rect(c->destination),to_rect(c->source),found->second};
+   if(const auto* a=c->affine.get()) {
+    if(!(std::isfinite(a->a)&&std::isfinite(a->b)&&std::isfinite(a->c)&&std::isfinite(a->d)&&std::isfinite(a->e)&&std::isfinite(a->f)&&
+         std::isfinite(a->scale)&&std::isfinite(a->ox)&&std::isfinite(a->oy)&&a->gx>=1&&a->gy>=1&&a->gx<=16&&a->gy<=16))
+     return fail(ResolveError::invalid);
+    draw.affine=true;draw.sample={a->a,a->b,a->c,a->d,a->e,a->f,a->scale,a->ox,a->oy,a->gx,a->gy,a->exact};
+   }
+   f.image_draws.push_back(draw);
    emit(OperationKind::image,Index(f.image_draws.size()-1),c->opacity);
   } else if(const auto* c=std::get_if<prep::Text>(&command)) {
    if(!c->native||!c->native->run) return fail(ResolveError::text_not_resolved);

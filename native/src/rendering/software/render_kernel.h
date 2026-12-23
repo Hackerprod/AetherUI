@@ -2326,6 +2326,9 @@ template<class ClipPolicy,class Storage,class Events> Result plan_events(Storage
     } // else de la guarda if constexpr (D2)
    } else if(const auto* img=image_command(command)) {
     if(!img->image) return refuse(Refusal::resource);
+    // T6.10: una capa afín sin remuestrear es para la GPU; la ruta general
+    // repite el cuadro con el remuestreo de la CPU si la GPU no la pinta.
+    if(img->affine) return refuse(Refusal::transform);
     // El recorte por viewport/clip no toca el source: el muestreo mapea
     // desde original (sin recortar), así que un tile parcialmente visible
     // muestrea la porción correcta automáticamente.
@@ -2600,6 +2603,18 @@ template<class G> bool same_gradient(const G* a,const G* b) noexcept {
   return true;
  } else return false;
 }
+// Mismo contenido: la imagen compartida, su recorte de origen y su opacidad. El
+// comando vive en su cuadro preparado, asi que su direccion cambia en cada uno.
+inline bool same_image(const prep::Image* a,const prep::Image* b) noexcept {
+ return a==b||(a&&b&&a->image==b->image&&a->opacity==b->opacity&&same_prep_rect(a->source,b->source));
+}
+// Imagen entera pintada 1:1 en pixeles enteros y opaca: cada centro de pixel cae
+// en un centro de texel y el pintado no interpola nada.
+template<class Draw> bool aligned_image(const Draw& d) noexcept {
+ const auto& o=d.original;const auto& i=*d.image;
+ return integral_rect(o)&&i.opacity==1&&i.source.x==0&&i.source.y==0&&double(i.source.width)==i.image->width&&double(i.source.height)==i.image->height&&
+  o.r-o.l==i.image->width&&o.b-o.t==i.image->height;
+}
 inline bool same_border(const prep::BorderGroup* a,const prep::BorderGroup* b) noexcept {
  if(a==b)return true;
  if(!a||!b)return false;
@@ -2622,7 +2637,7 @@ template<class Mask,class Gradient> bool same_draw(const DrawData<Mask,Gradient>
   same_rect(a.inner_original,b.inner_original)&&a.inner_radius==b.inner_radius&&same_clip(&a.clip,&b.clip)&&
   a.shadow==b.shadow&&same_rect(a.source,b.source)&&same_rect(a.excluded,b.excluded)&&a.sigma==b.sigma&&same_border(a.border,b.border)&&
   a.layer_event==b.layer_event&&a.layer_opacity==b.layer_opacity&&a.displacement_x==b.displacement_x&&a.displacement_y==b.displacement_y&&
-  a.mask==b.mask&&same_gradient(a.gradient,b.gradient)&&same_rect(a.gradient_rect,b.gradient_rect)&&a.image==b.image&&same_rect(a.image_src,b.image_src)&&
+  a.mask==b.mask&&same_gradient(a.gradient,b.gradient)&&same_rect(a.gradient_rect,b.gradient_rect)&&same_image(a.image,b.image)&&same_rect(a.image_src,b.image_src)&&
   a.elliptic==b.elliptic&&(!a.elliptic||same_radii(a.corners,b.corners))&&
   a.inner_elliptic==b.inner_elliptic&&(!a.inner_elliptic||same_radii(a.inner_corners,b.inner_corners))&&
   a.round_shadow==b.round_shadow&&(!a.round_shadow||(same_shadow_radii(a.shadow_radii,b.shadow_radii)&&same_shadow_radii(a.hole_radii,b.hole_radii)))&&
@@ -2640,7 +2655,7 @@ template<class Mask,class Gradient> std::uint64_t draw_hash(const DrawData<Mask,
  h=mix(h,bits(double(d.color.r)));h=mix(h,bits(double(d.color.g)));h=mix(h,bits(double(d.color.b)));h=mix(h,bits(double(d.color.a)));
  h=mix(h,bits(d.radius));h=mix(h,bits(d.layer_opacity));
  h=mix(h,std::uint64_t(reinterpret_cast<std::uintptr_t>(d.mask.get())));
- h=mix(h,std::uint64_t(reinterpret_cast<std::uintptr_t>(d.image)));
+ h=mix(h,std::uint64_t(reinterpret_cast<std::uintptr_t>(d.image?d.image->image.get():nullptr)));
  h=mix(h,(d.shadow?1u:0u)|(d.gradient?2u:0u)|(d.border?4u:0u)|(d.elliptic?8u:0u));
  return h;
 }
@@ -2728,9 +2743,10 @@ template<class Mask,class Gradient> bool same_draw_shifted(const DrawData<Mask,G
  // capa vale 0 y componerla no cambia nada); lo que pinta lo deciden sus
  // dibujos, que la alineacion empareja (movidos o no) uno a uno.
  if(a.layer_event||b.layer_event)return a.layer_event==b.layer_event&&a.layer_opacity==b.layer_opacity;
- // Fuera: imagenes y bordes discontinuos o punteados (su geometria se calcula
+ // Fuera: imagenes que no van 1:1 en pixeles enteros y bordes discontinuos o punteados (su geometria se calcula
  // en coordenadas absolutas), y sombras con radio sin tablas locales.
- if(a.image||b.image||a.dash||b.dash||a.dot_geo||b.dot_geo||a.dotted||b.dotted)return false;
+ if((a.image||b.image)&&!(same_image(a.image,b.image)&&aligned_image(a)&&aligned_image(b)))return false;
+ if(a.dash||b.dash||a.dot_geo||b.dot_geo||a.dotted||b.dotted)return false;
  if(a.round_shadow!=b.round_shadow||(a.round_shadow&&!(a.shadow_local&&b.shadow_local)))return false;
  return same_color(a.color,b.color)&&a.radius==b.radius&&a.inner_radius==b.inner_radius&&a.shadow==b.shadow&&a.sigma==b.sigma&&
   same_border(a.border,b.border)&&a.layer_opacity==b.layer_opacity&&a.mask==b.mask&&same_gradient(a.gradient,b.gradient)&&
@@ -3767,6 +3783,21 @@ template<class ClipPolicy,class Storage> Result render_frame(Storage storage,typ
          if(solid[k])blend_span(row+std::size_t((segments[k].a)-tx0)*4,segments[k].b-segments[k].a,full[0],full[1],full[2],full_sa);
          x=segments[k].b;
         }
+       }
+      } else if(draw.image) {
+       // Imagen 1:1: el muestreo da el texel exacto y la cobertura es 1, asi que
+       // el pixel es source-over de sus bytes, como en el oraculo.
+       Span f=aligned_image(draw)?full_pixels(r,y,whole):Span{0,0};
+       if(some(f)&&rounded(draw.clip))f=clip_central_pixels(draw.clip,y,f);
+       if(some(f)&&until(f.a)) {
+        const auto& decoded=*draw.image->image;
+        const std::uint8_t* s=decoded.pixels.data()+(std::size_t(double(y)-draw.original.t)*std::size_t(decoded.width)+std::size_t(double(f.a)-draw.original.l))*4;
+        auto* p=row+std::size_t(f.a-tx0)*4;
+        for(int i=0;i<f.b-f.a;++i,p+=4,s+=4) {
+         const unsigned sa=s[3];
+         if(sa)blend_pixel(p,std::min<unsigned>(s[0],sa),std::min<unsigned>(s[1],sa),std::min<unsigned>(s[2],sa),sa);
+        }
+        x=f.b;
        }
       } else if(draw.mask) {
        // Glifo. En pixeles enteros el filtro fraccionario es la identidad.

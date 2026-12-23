@@ -28,7 +28,7 @@ internal static class NativeGpuModuleTests
             new PopScrollOffsetCommand(),
             new PopClipCommand(),
             new DrawScrollbarChromeCommand(7),
-            new DrawTextGradientCommand("Degradado", new RectF(120, 150, 120, 24), "sans-serif", 14, FontWeight.Normal, TextAlign.Left, gradient, 1),
+            new DrawTextGradientCommand("Degradado", new RectF(120, 150, 120, 24), "sans-serif", 14, FontWeight.Normal, TextAlign.Left, gradient, .5f, 1.5f),
             new ApplyBackdropFilterCommand(new RectF(0, 0, 10, 10), CornerRadii.Zero, []),
         };
         var chrome = new ScrollbarChrome(false, true, default, default, new RectF(245, 90, 5, 60), new RectF(245, 95, 5, 20), default);
@@ -36,7 +36,7 @@ internal static class NativeGpuModuleTests
         var list = NativeDisplayListWriter.Create(new DisplayList(commands), new RectF(0, 0, 260, 190), new ColorRgba(1, 1, 1), State, out var report);
         try
         {
-            Expect.True(report is { Commands: 10, ScrollOffsets: 1, ScrollbarChromes: 1, SkippedBackdropFilters: 1, ApproximatedTextGradients: 1 },
+            Expect.True(report is { Commands: 10, ScrollOffsets: 1, ScrollbarChromes: 1, SkippedBackdropFilters: 1 },
                 $"informe de escritura inesperado: {report}");
             var tags = new List<int>();
             var size = (int)NativeMethods.PaintCommandSize();
@@ -56,6 +56,12 @@ internal static class NativeGpuModuleTests
                     if (i == 5)
                         Expect.True(Marshal.PtrToStringUTF8(new IntPtr(BitConverter.ToInt64(bytes, NativePaintCommandLayout.TextPointer))) == "Desplazado" &&
                                         BitConverter.ToInt32(bytes, NativePaintCommandLayout.TextWeight) == 700, "texto y peso");
+                    if (i == 9)
+                        Expect.True(Marshal.PtrToStringUTF8(new IntPtr(BitConverter.ToInt64(bytes, NativePaintCommandLayout.TextPointer))) == "Degradado" &&
+                                        BitConverter.ToSingle(bytes, NativePaintCommandLayout.TextGradientData) == 1 &&
+                                        BitConverter.ToInt32(bytes, NativePaintCommandLayout.TextGradientData + 16) == 2 &&
+                                        BitConverter.ToSingle(bytes, NativePaintCommandLayout.TextGradientOpacity) == .5f &&
+                                        BitConverter.ToSingle(bytes, NativePaintCommandLayout.TextGradientLetterSpacing) == 1.5f, "texto con su degradado entero");
                     NativeMethods.PaintCommandFree(buffer);
                 }
             }
@@ -63,8 +69,8 @@ internal static class NativeGpuModuleTests
             {
                 Marshal.FreeHGlobal(buffer);
             }
-            // Relleno del clear, relleno, degradado, recorte, traslación, texto, fin, fin, barra, texto con el color medio.
-            Expect.True(string.Join(",", tags) == "0,0,2,6,12,4,13,7,0,4", "orden de comandos: " + string.Join(",", tags));
+            // Relleno del clear, relleno, degradado, recorte, traslación, texto, fin, fin, barra, texto con degradado.
+            Expect.True(string.Join(",", tags) == "0,0,2,6,12,4,13,7,0,5", "orden de comandos: " + string.Join(",", tags));
         }
         finally
         {
@@ -146,6 +152,9 @@ internal static class NativeGpuModuleTests
                     new FillRoundedRectangleCommand(new RectF(10, 10, 120, 40), CornerRadii.Uniform(8), new ColorRgba(.2f, .4f, .9f)),
                     new DrawTextCommand("Hola", new RectF(20, 18, 100, 24), "Segoe UI", 16, FontWeight.Normal, TextAlign.Left, new ColorRgba(1, 1, 1)),
                     new DrawBoxShadowCommand(new RectF(160, 20, 80, 40), CornerRadii.Zero, new BoxShadow(0, 2, 6, 0, new ColorRgba(0, 0, 0, .3f), false)),
+                    new DrawTextShadowCommand("Difusa", new RectF(20, 70, 100, 24), "Segoe UI", 16, FontWeight.Normal, TextAlign.Left, new BoxShadow(1, 2, 5, 0, new ColorRgba(0, 0, 0, .6f), false)),
+                    new DrawTextGradientCommand("Degradado", new RectF(20, 100, 120, 24), "Segoe UI", 16, FontWeight.Bold, TextAlign.Left,
+                        new LinearGradient(1, 0, [new GradientStop(new ColorRgba(1, 0, 0), 0), new GradientStop(new ColorRgba(0, 0, 1), 1)]), 1),
                 ]);
                 backend.Render(list, new ColorRgba(1, 1, 1));
                 Expect.True(backend.LastStatus == 0, $"estado del cuadro {backend.LastStatus}");

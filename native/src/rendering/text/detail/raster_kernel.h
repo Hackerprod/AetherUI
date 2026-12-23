@@ -66,12 +66,15 @@ template<class Vector> void heap_sort(Vector& v,Run& run){
  for(std::size_t i=v.size()/2;i>0;--i){run.tick();sift(i-1,v.size());}
  for(std::size_t n=v.size();n>1;--n){run.tick();swap(0,n-1);sift(0,n-1);}
 }
-template<class Storage> typename Storage::Result rasterize_impl(Storage storage,std::shared_ptr<const typename Storage::Outline> outline,std::shared_ptr<const typename Storage::Font> font,unsigned phase_x,unsigned phase_y,Cancellation* cancel,RasterWork* diagnostic,AggregateBudget* aggregate,AggregateBudget* mask_bytes,bool active_bound=false) noexcept {
+template<class Storage> typename Storage::Result rasterize_impl(Storage storage,std::shared_ptr<const typename Storage::Outline> outline,std::shared_ptr<const typename Storage::Font> font,unsigned phase_x,unsigned phase_y,Cancellation* cancel,RasterWork* diagnostic,AggregateBudget* aggregate,AggregateBudget* mask_bytes,bool active_bound=false,const RasterWindow* window=nullptr) noexcept {
+ // Con ventana (letras grandes por baldosas) la reserva es la ajustada y los
+ // topes de tamano y de trabajo son los suyos; sin ella nada cambia.
+ const std::uint64_t work_limit=window?max_window_work:max_raster_work;
  RasterWork local{};RasterWork& work=diagnostic?*diagnostic:local;work={};Run run{cancel,work};
  try {
   run.check();if(!outline||!font||phase_x>63||phase_y>63)throw RasterError::invalid_input;
   if(!storage.identity(*outline,*font))throw RasterError::invalid_input;
-  if(font->face_index!=0||storage.face_index(*outline)!=0||!admitted_raster_flags(font->raster_flags)||font->size_26_6<1||font->size_26_6>8192)throw RasterError::unsupported;
+  if(font->face_index!=0||storage.face_index(*outline)!=0||!admitted_raster_flags(font->raster_flags)||font->size_26_6<1||font->size_26_6>(window?max_window_size_26_6:max_raster_size_26_6))throw RasterError::unsupported;
   const auto units=outline->units_per_em();if(units<16||units>16384)throw RasterError::invalid_input;
   const double scale=double(font->size_26_6)/(64*double(units));
   const double advance=double(outline->metrics.advance)*scale,advance64=std::round(double(outline->metrics.advance)*font->size_26_6/units);
@@ -101,7 +104,12 @@ template<class Storage> typename Storage::Result rasterize_impl(Storage storage,
    else piece(segment.kind,a,b,c,sign);
   }
   std::uint32_t width=0,height=0;std::int32_t left=0,top=0;
-  if(!outline->segments.empty()&&minx!=maxx&&miny!=maxy){
+  if(window) {
+   if(window->right<=window->left||window->bottom<=window->top)throw RasterError::invalid_input;
+   if(std::int64_t(window->right)-window->left>max_window_width||std::int64_t(window->bottom)-window->top>max_window_height||
+      std::abs(std::int64_t(window->left))>65536||std::abs(std::int64_t(window->top))>65536)throw RasterError::budget_exceeded;
+   width=std::uint32_t(window->right-window->left);height=std::uint32_t(window->bottom-window->top);left=window->left;top=-window->top;
+  }else if(!outline->segments.empty()&&minx!=maxx&&miny!=maxy){
    const auto l=std::floor(minx),t=std::floor(miny),w=std::ceil(maxx)-l,h=std::ceil(maxy)-t;
    if(!std::isfinite(w)||!std::isfinite(h)||w<0||h<0)throw RasterError::numeric_failure;
    if(w>2048||h>2048||std::abs(l)>65536||std::abs(t)>65536)throw RasterError::budget_exceeded;
@@ -114,7 +122,7 @@ template<class Storage> typename Storage::Result rasterize_impl(Storage storage,
    work.edge_scan_pairs=mul(scans,s);
    const auto k=active_bound_detail::search_bound(scans);
    const auto prepass=add(add(mul(mul(2,s),k),mul(4,s)),32);
-   if(prepass>max_raster_work)throw RasterError::budget_exceeded;
+   if(prepass>work_limit)throw RasterError::budget_exceeded;
    if(aggregate){if(aggregate->remaining<prepass)throw RasterError::budget_exceeded;aggregate->remaining-=prepass;work.aggregate_charged=prepass;}
    work.prepass_reserved=prepass;work.reserved=prepass;
    // Tick sites: init/final=2; per edge begin/accumulate=2; two lower-bound
@@ -124,12 +132,12 @@ template<class Storage> typename Storage::Result rasterize_impl(Storage storage,
    if(work.active_pairs>work.edge_scan_pairs)throw RasterError::numeric_failure;
    const auto residual=add(add(add(add(mul(12,pixels),mul(80,height)),mul(16,width)),mul(8,add(work.transformed_segments,work.generated_pieces))),256);
    const auto main=add(add(work.edge_scan_pairs,mul(work.active_pairs,96+8*(log+1))),residual);
-   const auto total=add(prepass,main);if(total>max_raster_work)throw RasterError::budget_exceeded;
+   const auto total=add(prepass,main);if(total>work_limit)throw RasterError::budget_exceeded;
    if(aggregate){if(aggregate->remaining<main)throw RasterError::budget_exceeded;aggregate->remaining-=main;work.aggregate_charged=total;}
    work.main_reserved=main;work.reserved=total;
   }else{
   work.reserved=add(add(add(add(add(mul(mul(scans,s),96+8*(log+1)),mul(12,pixels)),mul(80,height)),mul(16,width)),mul(8,add(work.transformed_segments,work.generated_pieces))),256);
-  if(work.reserved>max_raster_work)throw RasterError::budget_exceeded;
+  if(work.reserved>work_limit)throw RasterError::budget_exceeded;
   if(aggregate){if(aggregate->remaining<work.reserved)throw RasterError::budget_exceeded;aggregate->remaining-=work.reserved;work.aggregate_charged=work.reserved;}
   }
   if(mask_bytes){if(pixels>mask_bytes->remaining)throw RasterError::budget_exceeded;mask_bytes->remaining-=pixels;work.mask_charged=pixels;}

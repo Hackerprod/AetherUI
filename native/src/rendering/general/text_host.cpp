@@ -635,7 +635,8 @@ std::shared_ptr<const text::GlyphMaskA8> bold_mask(const std::shared_ptr<const t
    const int ix=tx>=0?tx/64:-((63-tx)/64),iy=ty>=0?ty/64:-((63-ty)/64);
    auto raster=tt::rasterize(outline,font,unsigned(tx-ix*64),unsigned(ty-iy*64));
    auto* output=std::get_if<tt::RasterOutput>(&raster);
-   if(!output)return plain();
+   // Demasiado grande: va por baldosas (mask_tiles), que tambien engrosan.
+   if(!output)return std::get<tt::RasterError>(raster)==tt::RasterError::budget_exceeded?nullptr:plain();
    parts[count++]={output->mask,ix,iy};
   }
   // Caja comun en pixeles de dispositivo (x a la derecha, y hacia abajo).
@@ -646,7 +647,7 @@ std::shared_ptr<const text::GlyphMaskA8> bold_mask(const std::shared_ptr<const t
    else{left=std::min(left,l);top=std::min(top,t);right=std::max(right,l+long(m.width));bottom=std::max(bottom,t+long(m.height));}}
   if(!any)return parts[0].mask;
   const auto w=std::uint32_t(right-left),h=std::uint32_t(bottom-top);
-  if(w>2048||h>2048)return plain();
+  if(w>2048||h>2048)return nullptr;
   std::vector<std::uint8_t> bytes(std::size_t(w)*h,0);
   for(int i=0;i<count;++i){const auto& m=*parts[i].mask;if(!m.width)continue;
    const long ox=long(m.bearing_left)+parts[i].dx-left,oy=-long(m.bearing_top)+parts[i].dy-top;
@@ -688,6 +689,60 @@ std::shared_ptr<const text::GlyphMaskA8> TextHost::mask(Face& f,const std::share
  f.masks.emplace(key,Face::CachedMask{result,frame_,bytes});
  return result;
 }
+bool TextHost::mask_tiles(Face& f,const std::shared_ptr<const text::FontInstance>& font,std::uint16_t id,unsigned phase_x,
+                          tt::RasterWindow visible,std::vector<std::shared_ptr<const text::GlyphMaskA8>>& out) {
+ const auto& info=glyph(f,id);
+ if(!info.ok||!info.outline)return false;
+ phase_x&=63u;
+ const auto outline=info.outline;
+ auto box=tt::raster_box(*outline,*font,phase_x,0);
+ if(box.right<=box.left)return false;
+ // Negrita sintetica: la union de cuatro copias, como en bold_mask.
+ const int step=f.synthetic_bold?int(std::lround(synthetic_bold_radius(double(font->size_26_6)/64)*64)):0;
+ const int grow=(step+63)/64;
+ box.left-=grow;box.top-=grow;box.right+=grow;box.bottom+=grow;
+ const int columns=(box.right-box.left+glyph_tile-1)/glyph_tile,rows=(box.bottom-box.top+glyph_tile-1)/glyph_tile;
+ if(std::int64_t(columns)*rows>=65535)return false;
+ const auto cell=[](std::int64_t at,std::int64_t origin){return (at-origin)/glyph_tile;};
+ const std::int64_t l=std::max(visible.left,box.left),t=std::max(visible.top,box.top),r=std::min(visible.right,box.right),b=std::min(visible.bottom,box.bottom);
+ if(l>=r||t>=b)return true; // no se ve nada de ella
+ const int c0=int(cell(l,box.left)),c1=int(cell(r-1,box.left)),r0=int(cell(t,box.top)),r1=int(cell(b-1,box.top));
+ const auto key=[&](int row,int column){return (std::uint64_t(row)*std::uint64_t(columns)+std::uint64_t(column)+1)<<44|
+  (std::uint64_t(std::uint32_t(font->size_26_6))<<24)|(std::uint64_t(id)<<8)|phase_x;};
+ for(int row=r0;row<=r1;++row) {
+  // Las que faltan de esta fila, de la primera a la ultima, de una pasada.
+  int first=c1+1,last=c0-1;
+  for(int c=c0;c<=c1;++c)if(!f.masks.contains(key(row,c))){first=std::min(first,c);last=c;}
+  if(first<=last) {
+   const tt::RasterWindow band{box.left+first*glyph_tile,box.top+row*glyph_tile,
+    std::min(box.right,box.left+(last+1)*glyph_tile),std::min(box.bottom,box.top+(row+1)*glyph_tile)};
+   const std::size_t w=std::size_t(band.right-band.left),h=std::size_t(band.bottom-band.top);
+   std::vector<std::uint8_t> bytes;
+   for(int copy=0;copy<(step?4:1);++copy) {
+    const int tx=int(phase_x)+(step?(copy&1?step:-step):0),ty=step?(copy&2?step:-step):0;
+    const int ix=tx>=0?tx/64:-((63-tx)/64),iy=ty>=0?ty/64:-((63-ty)/64);
+    auto raster=tt::rasterize_window(outline,font,unsigned(tx-ix*64),unsigned(ty-iy*64),{band.left-ix,band.top-iy,band.right-ix,band.bottom-iy});
+    auto* output=std::get_if<tt::RasterOutput>(&raster);
+    if(!output)return false;
+    if(bytes.empty())bytes=output->mask->bytes;
+    else for(std::size_t k=0;k<bytes.size();++k)bytes[k]=std::max(bytes[k],output->mask->bytes[k]);
+   }
+   for(int c=first;c<=last;++c) {
+    if(f.masks.contains(key(row,c)))continue;
+    const std::size_t x0=std::size_t(c-first)*glyph_tile,tw=std::min<std::size_t>(glyph_tile,w-x0);
+    std::vector<std::uint8_t> part(tw*h);bool ink=false;
+    for(std::size_t y=0;y<h;++y)for(std::size_t x=0;x<tw;++x){const auto v=bytes[y*w+x0+x];part[y*tw+x]=v;ink=ink||v;}
+    std::shared_ptr<const text::GlyphMaskA8> mask; // sin tinta: se guarda que no hay nada
+    if(ink)mask=std::make_shared<const text::GlyphMaskA8>(font,std::uint32_t(id)|std::uint32_t(row*columns+c+1)<<16,font->raster_flags,phase_x,0u,
+     std::uint32_t(tw),std::uint32_t(h),std::uint32_t(tw),band.left+int(x0),-band.top,std::move(part));
+    const std::size_t size=(mask?mask->bytes.size():0)+128;
+    mask_bytes_+=size;f.masks.emplace(key(row,c),Face::CachedMask{std::move(mask),frame_,size});
+   }
+  }
+  for(int c=c0;c<=c1;++c){auto& kept=f.masks.at(key(row,c));kept.used=frame_;if(kept.mask)out.push_back(kept.mask);}
+ }
+ return true;
+}
 std::size_t TextHost::cached_instances() const noexcept {
  std::size_t n=0;
  for(const auto* face:cached_)n+=face->instances.size();
@@ -723,7 +778,7 @@ void TextHost::evict() {
    if(const auto it=line_use.find(m.mask.get());it!=line_use.end())used=std::max(used,it->second);
    m.used=used;
    masks.push_back({used,f,key,m.bytes});
-   auto& s=per_size[std::int32_t(key>>24)];s.first=std::max(s.first,used);s.second+=m.bytes;
+   auto& s=per_size[std::int32_t(key>>24&0xfffff)];s.first=std::max(s.first,used);s.second+=m.bytes;
   }
   for(auto& [size,inst]:face.instances) {
    std::uint64_t used=inst.used;std::size_t bytes=0;
@@ -750,7 +805,7 @@ void TextHost::evict() {
   auto& face=*cached_[e.face];
   const auto size=std::int32_t(std::uint32_t(e.key));
   for(auto it=face.masks.begin();it!=face.masks.end();)
-   if(std::int32_t(it->first>>24)==size){auto next=std::next(it);drop_mask(face,it);it=next;}else ++it;
+   if(std::int32_t(it->first>>24&0xfffff)==size){auto next=std::next(it);drop_mask(face,it);it=next;}else ++it;
   face.instances.erase(size);--count;
  }
  // Mascaras por bytes, de la menos usada recientemente a la mas.
@@ -780,7 +835,7 @@ const TextHost::PlacedLine* TextHost::find_line(std::string_view key) noexcept {
 void TextHost::keep_line(std::string_view key,PlacedLine line) {
  if(lines_.size()>=max_placed_lines)return;
  line.used=frame_;
- lines_.emplace(std::string(key),std::move(line));
+ lines_.insert_or_assign(std::string(key),std::move(line));
 }
 aether_text_metrics_t TextHost::measure(const char* text,const aether_computed_style_t* style,float used_line_height,float max_width) noexcept {
  aether_text_metrics_t out{0,0,0};

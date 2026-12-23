@@ -128,8 +128,8 @@ typedef enum aether_surface_render_reason_e {
     AETHER_RENDER_REASON_GEOMETRY_RANGE = 4,     /* geometria fuera del rango admitido */
     AETHER_RENDER_REASON_TEXT_NOT_RESOLVED = 10, /* sin host, sin fuente o tamano no admitido */
     AETHER_RENDER_REASON_TEXT_INVALID_UTF8 = 11,
-    AETHER_RENDER_REASON_TEXT_GRADIENT = 12,     /* DRAW_TEXT_GRADIENT */
-    AETHER_RENDER_REASON_TEXT_SHADOW_BLUR = 13,  /* sombra de texto con desenfoque, extension o inset */
+    AETHER_RENDER_REASON_TEXT_GRADIENT = 12,     /* DRAW_TEXT_GRADIENT con menos de 2 paradas o mas de 64 */
+    AETHER_RENDER_REASON_TEXT_SHADOW_BLUR = 13,  /* sombra de texto con extension, inset o desenfoque mayor de 8192 px */
     AETHER_RENDER_REASON_TEXT_DECORATION = 14,   /* ABI 0.51: decoracion ondulada (diagnostico: recta) */
     AETHER_RENDER_REASON_NONUNIFORM_RADII = 20,  /* radios distintos por esquina o elipticos */
     AETHER_RENDER_REASON_BORDER_ROUNDED = 21,    /* lados de borde con radio que no forman un trazo uniforme */
@@ -189,9 +189,9 @@ typedef struct aether_surface_render_report_s {
  * enumera cada comando afectado con su motivo. Aproximaciones: radios no
  * uniformes -> radio minimo; borde con radio -> trazo uniforme o lados rectos;
  * sombra de caja con radio -> rectangular; recorte redondeado no
- * admitido -> rectangular; texto con gradiente -> color medio; decoracion
+ * admitido -> rectangular; decoracion
  * ondulada -> recta. Omisiones: sombra
- * de texto con desenfoque, imagenes de fondo sin pixeles en el almacen, backdrop-filter y barra de scroll. */
+ * de texto con extension o inset, texto con un degradado no admitido, imagenes de fondo sin pixeles en el almacen, backdrop-filter y barra de scroll. */
 #define AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE UINT32_C(1)
 
 /* Pinta con el rasterizador de referencia, pixel a pixel, en vez del rapido por

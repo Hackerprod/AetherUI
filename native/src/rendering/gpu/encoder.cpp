@@ -677,6 +677,11 @@ class Encoder {
     const Box original = translated(v.destination, dx, dy);
     // El muestreo se mide contra el tramo entero: en el rango del float.
     if (!bounded(original)) return refuse(Refusal::coordinates);
+    // T6.10: una capa afín la remuestrea el shader con la cuenta de la CPU, en
+    // píxeles enteros del dispositivo (la ruta general la deja ahí).
+    if (v.affine && (dx != std::floor(dx) || dy != std::floor(dy) || original.l != std::floor(original.l) ||
+                     original.t != std::floor(original.t)))
+      return refuse(Refusal::transform);
     const Box r = intersect(clip, original);
     if (empty(r)) return {};
     const auto w = std::uint32_t(decoded.width), h = std::uint32_t(decoded.height);
@@ -716,6 +721,21 @@ class Encoder {
     s.inner_radii_x[0] = float(o.opacity);
     s.flags[0] = slot->page;
     s.flags[2] = std::uint32_t(ShapeKind::image);
+    if (v.affine) {
+      // q(X, Y) = scale * (inversa * (X, Y) - (ox, oy)) en el píxel X de la
+      // tesela de la CPU, que es el del dispositivo menos el desplazamiento.
+      const auto& a = v.sample;
+      const double X0 = x0 - dx, Y0 = y0 - dy;
+      s.flags[1] = a.exact ? 2u : 1u;
+      s.radii_x[0] = float(a.scale * a.a);
+      s.radii_x[1] = float(a.scale * a.b);
+      s.radii_x[2] = float(a.scale * a.c);
+      s.radii_x[3] = float(a.scale * a.d);
+      s.radii_y[0] = float(a.scale * (a.a * X0 + a.c * Y0 + a.e - a.ox));
+      s.radii_y[1] = float(a.scale * (a.b * X0 + a.d * Y0 + a.f - a.oy));
+      s.radii_y[2] = float(a.exact ? 1 : a.gx);
+      s.radii_y[3] = float(a.exact ? 1 : a.gy);
+    }
     if (const Failure f = clip_chain(o, s); f.status != EncodeStatus::ok) return f;
     push(o, s);
     return {};

@@ -64,6 +64,7 @@ struct EmulatingSink final : gen::PreparedSink {
   std::uint32_t width, height;
   double scale;
   bool paints{};  // true: dice que pintó (la CPU no pinta el cuadro)
+  int affine{};   // affine_layer_limit (T6.10): 0, la CPU remuestrea las capas afines
   bool showing{};  // still_showing: ya muestra el cuadro anterior
   bool asked{};
   bool called{};
@@ -75,6 +76,7 @@ struct EmulatingSink final : gen::PreparedSink {
   g::AtlasImage image;
   g::DrawList list;
   EmulatingSink(std::uint32_t w, std::uint32_t h, double s) : width(w), height(h), scale(s) {}
+  int affine_layer_limit() const noexcept override { return affine; }
   bool still_showing() noexcept override {
     asked = true;
     return showing;
@@ -178,6 +180,68 @@ int main(int argc, char** argv) {
                 o.images, o.differing, o.max_diff);
     CHECK(o.images > 0);
     CHECK(o.max_diff <= 2);
+  }
+
+  // 1c. Ámbitos afines (T6.10): con affine_layer_limit la ruta general deja la
+  // capa sin remuestrear y la GPU la remuestrea; el cuadro queda a 1/255 del de
+  // la CPU, que remuestrea ella misma.
+  for (const int quarters : {4, 6, 8}) {
+    gpu_pages::Scene scene;
+    gpu_pages::build(scene, host, gpu_pages::affine_html, gpu_pages::affine_css, 520, 300);
+    const float dpi = float(quarters) / 4.0f;
+    const int w = (520 * quarters + 2) / 4, h = (300 * quarters + 2) / 4;
+    r::FrameStore cpu_store, gpu_store;
+    CHECK(cpu_store.resize({w, h, dpi}) == r::FrameStatus::ok && gpu_store.resize({w, h, dpi}) == r::FrameStatus::ok);
+    gen::Report cpu_report, gpu_report;
+    const auto c = gen::render_display_list(cpu_store, scene.list, &host->host, 0, dpi, cpu_report, nullptr, nullptr);
+    CHECK(!c.preparation && c.render.status == r::software::Status::ok);
+    EmulatingSink sink{std::uint32_t(w), std::uint32_t(h), double(dpi)};
+    sink.affine = int(g::image_page_size);
+    sink.paints = true;
+    const auto q = gen::render_display_list(gpu_store, scene.list, &host->host, 0, dpi, gpu_report, nullptr, &sink);
+    CHECK(!q.preparation && q.render.status == r::software::Status::ok && sink.encoded.status == g::EncodeStatus::ok);
+    std::size_t affine = 0;
+    for (const auto& sh : sink.list.shapes)
+      if (sh.flags[2] == std::uint32_t(g::ShapeKind::image) && sh.flags[1] != 0) ++affine;
+    std::span<const std::uint8_t> view;
+    r::Viewport v;
+    std::uint64_t seq = 0;
+    CHECK(cpu_store.confirmed_view(view, v, seq) == r::FrameStatus::ok && view.size() == sink.pixels.size());
+    int worst = 0;
+    std::size_t differing = 0, over1 = 0;
+    for (std::size_t i = 0; i < view.size() && i < sink.pixels.size(); ++i) {
+      const int d = std::abs(int(view[i]) - int(sink.pixels[i]));
+      if (d) ++differing;
+      if (d > 1) ++over1;
+      worst = std::max(worst, d);
+    }
+    if (const char* dump = std::getenv("AETHER_AFFINE_DUMP"); dump && quarters == 4) {
+      std::FILE* f = std::fopen(dump, "wb");
+      if (f) {
+        std::fwrite(view.data(), 1, view.size(), f);
+        std::fwrite(sink.pixels.data(), 1, sink.pixels.size(), f);
+        std::fclose(f);
+      }
+    }
+    std::printf("ámbitos afines a escala %.2f: %zu capas remuestreadas por la GPU, %zu bytes distintos de la CPU (%zu a más de 1/255), como mucho %d/255\n",
+                double(dpi), affine, differing, over1, worst);
+    CHECK(affine == 5);
+    CHECK(worst <= 2 && over1 * 10000 <= view.size());
+    // Si el receptor no pinta el cuadro, se repite con el remuestreo de la CPU:
+    // el cuadro es el de la CPU, byte a byte.
+    {
+      r::FrameStore again;
+      CHECK(again.resize({w, h, dpi}) == r::FrameStatus::ok);
+      EmulatingSink refusing{std::uint32_t(w), std::uint32_t(h), double(dpi)};
+      refusing.affine = int(g::image_page_size);
+      gen::Report rep;
+      const auto o = gen::render_display_list(again, scene.list, &host->host, 0, dpi, rep, nullptr, &refusing);
+      CHECK(!o.preparation && o.render.status == r::software::Status::ok);
+      std::span<const std::uint8_t> other;
+      CHECK(again.confirmed_view(other, v, seq) == r::FrameStatus::ok);
+      CHECK(other.size() == view.size() && std::equal(other.begin(), other.end(), view.begin()));
+    }
+    ++checks;
   }
 
   // 2. Una imagen más ancha que una página del atlas (4096 px): no la pinta
@@ -328,7 +392,43 @@ int main(int argc, char** argv) {
     aether_image_store_destroy(images);
   }
 
-  // 3d. T6.17: el panel con un cambio pequeño (una cifra), uno mediano (14
+  // 3d. T4.5 y T4.8: el panel con la cifra de cada tarjeta en degradado y con
+  // sombra difusa. Todo va por la GPU, las teselas se suben una vez y el
+  // segundo cuadro, distinto, no sube ninguna.
+  {
+    const std::string html = gpu_pages::big_cards_html(), css = gpu_pages::effects_cards_css();
+    const std::string css_b = css + ".bar{background-image:none;background-color:#7a2bd6}";
+    for (const int quarters : {4, 8}) {
+      gpu_pages::Scene scenes[2];
+      gpu_pages::build(scenes[0], host, html.c_str(), css.c_str(), 1920, 1080);
+      gpu_pages::build(scenes[1], host, html.c_str(), css_b.c_str(), 1920, 1080);
+      const float dpi = float(quarters) / 4.0f;
+      const int w = (1920 * quarters + 2) / 4, h = (1080 * quarters + 2) / 4;
+      r::FrameStore store;
+      CHECK(store.resize({w, h, dpi}) == r::FrameStatus::ok);
+      EmulatingSink sink{std::uint32_t(w), std::uint32_t(h), double(dpi)};
+      std::size_t tiles = 0, uploads[2] = {}, different = 0;
+      for (int f = 0; f < 2; ++f) {
+        gen::Report report;
+        const auto outcome = gen::render_display_list(store, scenes[f].list, &host->host, 0, dpi, report, nullptr, &sink);
+        CHECK(!outcome.preparation && outcome.render.status == r::software::Status::ok && sink.encoded.status == g::EncodeStatus::ok);
+        CHECK(report.issue_count == 0);
+        uploads[f] = sink.list.image_uploads.size() + sink.list.atlas_uploads.size();
+        tiles = 0;
+        for (const auto& sh : sink.list.shapes) tiles += sh.flags[2] == std::uint32_t(g::ShapeKind::image);
+        std::span<const std::uint8_t> view;
+        r::Viewport v;
+        std::uint64_t seq = 0;
+        CHECK(store.confirmed_view(view, v, seq) == r::FrameStatus::ok && view.size() == sink.pixels.size());
+        for (std::size_t i = 0; i < view.size() && i < sink.pixels.size(); ++i) different += std::abs(int(view[i]) - int(sink.pixels[i])) > 1;
+      }
+      std::printf("panel con efectos de texto a escala %.0f: %zu teselas de degradado, %zu subidas en el primer cuadro y %zu en el segundo, %zu bytes a mas de 1/255 de la CPU\n",
+                  double(dpi), tiles, uploads[0], uploads[1], different);
+      CHECK(tiles >= 20 && uploads[0] > 0 && uploads[1] == 0 && different == 0);
+    }
+  }
+
+  // 3e. T6.17: el panel con un cambio pequeño (una cifra), uno mediano (14
   // tarjetas) y uno total (el fondo), sobre dos búferes que se alternan como
   // los de la cadena de intercambio: el repintado parcial deja el mismo cuadro
   // que el entero, y el cambio pequeño repinta poco.

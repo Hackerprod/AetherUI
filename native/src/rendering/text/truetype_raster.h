@@ -16,6 +16,16 @@ inline constexpr double synthetic_oblique_skew=0.24932800284318069; // tan(14 gr
 inline constexpr std::uint32_t q1_synthetic_bold=0x200;
 inline constexpr bool admitted_raster_flags(std::uint32_t f) noexcept {return (f&~(q1_synthetic_oblique|q1_synthetic_bold))==q1_unhinted;}
 inline constexpr std::uint64_t max_raster_work=50000000;
+inline constexpr std::int32_t max_raster_size_26_6=8192; // 128 px
+// Letras grandes: `rasterize` reserva el peor caso (cada submuestra cruza todas
+// las aristas) y no pasa de 128 px, asi que rechaza letras que cuestan poco.
+// `rasterize_window` rasteriza solo una ventana del glifo, en pixeles enteros
+// respecto a su origen (y hacia abajo), con la reserva ajustada a las aristas
+// que cruzan la ventana. Da los mismos bytes que esa parte de la mascara entera.
+inline constexpr std::int32_t max_window_size_26_6=4096*64;
+inline constexpr std::uint64_t max_window_work=4000000000;
+inline constexpr std::int64_t max_window_width=8192,max_window_height=512;
+struct RasterWindow { std::int32_t left{},top{},right{},bottom{}; };
 enum class RasterError { invalid_input, unsupported, numeric_failure, budget_exceeded, out_of_memory, cancelled };
 // split_segments counts retained nonhorizontal pieces (the scan cost S).
 // generated_pieces includes horizontal pieces and is independently capped.
@@ -32,6 +42,11 @@ using RasterResult=std::variant<RasterOutput,RasterError>;
 // Unhinted design-unit outlines only. No HTML/provider/shaping registration.
 RasterResult rasterize(std::shared_ptr<const Outline>,std::shared_ptr<const FontInstance>,
  unsigned phase_x,unsigned phase_y,Cancellation* =nullptr,RasterWork* =nullptr,AggregateBudget* =nullptr) noexcept;
+// Caja del glifo en pixeles enteros (la de la mascara entera); vacia si no
+// tiene tinta o si su geometria no es finita.
+RasterWindow raster_box(const Outline&,const FontInstance&,unsigned phase_x,unsigned phase_y) noexcept;
+RasterResult rasterize_window(std::shared_ptr<const Outline>,std::shared_ptr<const FontInstance>,
+ unsigned phase_x,unsigned phase_y,RasterWindow) noexcept;
 // Masks charged before A8 allocation, even if subsequently deduplicated.
 // Document-only tighter reservation. Pixel algorithm and legacy reservations unchanged.
 RasterResult rasterize_document_budgeted(std::shared_ptr<const Outline>,std::shared_ptr<const FontInstance>,unsigned phase_x,unsigned phase_y,AggregateBudget& raster,AggregateBudget& mask_bytes,Cancellation* =nullptr,RasterWork* =nullptr) noexcept;

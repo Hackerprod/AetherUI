@@ -15,6 +15,9 @@ namespace aether::rendering::general {
 // Solo diagnostico: aproxima u omite lo que no sabe pintar y lo enumera en el
 // informe. Nunca es un modo de produccion.
 inline constexpr std::uint32_t diagnostic_flag = 1u;
+// Interna (T6.10): repite el cuadro con el remuestreo afin de la CPU, despues de
+// que el receptor no pintara las capas afines sin remuestrear.
+inline constexpr std::uint32_t cpu_affine_flag = 1u << 30;
 inline constexpr std::uint32_t reference_flag = 2u;
 // Motivo estable de un rechazo (estricto) o de una aproximacion u omision
 // (diagnostico). Los valores son ABI: coinciden con aether_surface_render_reason_t.
@@ -53,6 +56,10 @@ struct PreparedSink {
  // si el receptor ya muestra ese cuadro, pintado por el, y no hace falta
  // volver a pintarlo. Se pregunta antes de paint.
  virtual bool still_showing() noexcept {return false;}
+ // T6.10: el lado mas largo de una capa afin que el receptor remuestrea el
+ // mismo (preparation::Image::affine), 0 si no lo hace. Si luego no pinta el
+ // cuadro, se repite con el remuestreo de la CPU.
+ virtual int affine_layer_limit() const noexcept {return 0;}
 protected:
  ~PreparedSink() = default;
 };
@@ -67,4 +74,9 @@ Outcome render_display_list(FrameStore&,aether_display_list_t,TextHost*,std::uin
 // Para pruebas: veces que un ambito afin (T4.1) se tomo ya remuestreado del
 // cuadro anterior en esta superficie.
 std::uint64_t affine_cache_hits(FrameStore&) noexcept;
+// Para pruebas: veces que una sombra de texto con desenfoque o un texto con
+// degradado (T4.8, T4.5) salio de la cache de esta superficie, y cuantos se
+// calcularon y se guardaron en ella.
+struct TextEffectCounts { std::uint64_t hits{}, stores{}; };
+TextEffectCounts text_effect_counts(FrameStore&) noexcept;
 }
