@@ -26,6 +26,11 @@ struct Options {
 // precompilados. Devuelve nullptr con `status` distinto de ok si no puede.
 std::unique_ptr<Device> create_device(const Options& options, DeviceStatus& status);
 
+// true si la variable de entorno del proceso está puesta y no es "0". Se lee
+// del sistema en cada llamada, no de la copia de la biblioteca de C (cada DLL
+// puede tener la suya): así una prueba la cambia para la superficie siguiente.
+bool environment_flag(const char* name) noexcept;
+
 // Mensajes que dejó la capa de depuración desde la última llamada (vacío sin
 // capa de depuración). Para las pruebas: T6.1 exige cero avisos.
 std::vector<std::string> debug_messages(Device& device);

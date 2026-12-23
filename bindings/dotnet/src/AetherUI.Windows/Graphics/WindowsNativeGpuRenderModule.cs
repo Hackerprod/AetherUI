@@ -18,6 +18,13 @@ public sealed class WindowsNativeGpuRenderOptions
     /// </summary>
     public IReadOnlyList<NativeGpuFontFace> Faces { get; init; } = [];
 
+    /// <summary>
+    /// Familias de reserva, en orden, para los caracteres que la fuente pedida no tiene (símbolos y emoji), como hace
+    /// DirectWrite. Para un emoji se prefiere la que lo tiene en color. Vacío: las de <see cref="DefaultFallbackFamilies"/>
+    /// que se hayan registrado. Después de ellas, cualquier cara registrada.
+    /// </summary>
+    public IReadOnlyList<string> FallbackFamilies { get; init; } = [];
+
     /// <summary>Alias CSS (por ejemplo "sans-serif") hacia una familia registrada. Vacío: los de <see cref="DefaultAliases"/>.</summary>
     public IReadOnlyDictionary<string, string> Aliases { get; init; } = new Dictionary<string, string>();
 
@@ -30,6 +37,14 @@ public sealed class WindowsNativeGpuRenderOptions
     /// <summary>Usa WARP, el rasterizador por software de Windows, en vez de la GPU.</summary>
     public bool Warp { get; init; }
 
+    /// <summary>
+    /// Estricto: un comando que el render propio no sabe pintar rechaza el cuadro entero y la ventana no cambia.
+    /// Sin él (por defecto), ese comando se aproxima o se omite, el resto se pinta, y
+    /// <see cref="NativeGpuRenderBackend.LastFrame"/> cuenta los afectados con el primero y su motivo; además se
+    /// escribe un aviso con <see cref="System.Diagnostics.Trace"/> cada vez que cambia el motivo.
+    /// </summary>
+    public bool Strict { get; init; }
+
     public static IReadOnlyList<NativeGpuFontFace> DefaultFaces(string fontsDirectory) =>
     [
         new("Segoe UI", 400, Path.Combine(fontsDirectory, "segoeui.ttf")),
@@ -41,7 +56,12 @@ public sealed class WindowsNativeGpuRenderOptions
         new("Times New Roman", 700, Path.Combine(fontsDirectory, "timesbd.ttf")),
         new("Consolas", 400, Path.Combine(fontsDirectory, "consola.ttf")),
         new("Consolas", 700, Path.Combine(fontsDirectory, "consolab.ttf")),
+        new("Segoe UI Symbol", 400, Path.Combine(fontsDirectory, "seguisym.ttf")),
+        new("Segoe UI Emoji", 400, Path.Combine(fontsDirectory, "seguiemj.ttf")),
     ];
+
+    /// <summary>Reserva para símbolos (▶ ⏮) y emoji en color (🎵 🧑‍💻), como la de DirectWrite.</summary>
+    public static IReadOnlyList<string> DefaultFallbackFamilies { get; } = ["Segoe UI Symbol", "Segoe UI Emoji"];
 
     public static IReadOnlyDictionary<string, string> DefaultAliases { get; } = new Dictionary<string, string>
     {
@@ -93,6 +113,7 @@ public sealed class NativeGpuRenderBackend : IRenderBackendWithText, ITextMeasur
                         (options.Warp ? NativeGpuSurfaceOptions.Warp : 0);
             // DPI-01, como el módulo Direct2D: el motor ya escala (entorno de estilos) y aquí se pinta 1:1.
             _surface = new NativeGpuSurface(windowHandle, width, height, 4, flags);
+            _approximate = !options.Strict;
             _width = width;
             _height = height;
         }
@@ -104,7 +125,10 @@ public sealed class NativeGpuRenderBackend : IRenderBackendWithText, ITextMeasur
         }
     }
 
-    /// <summary>Informe del último cuadro (camino GPU o CPU, y por qué).</summary>
+    private readonly bool _approximate;
+    private uint _lastIssue;
+
+    /// <summary>Informe del último cuadro (camino GPU o CPU, y por qué; en modo aproximado, lo aproximado y omitido).</summary>
     public NativeGpuSurfaceReport LastFrame { get; private set; }
 
     /// <summary>Estado de la ABI del último cuadro (0 si se pintó) y lo que la escritura omitió.</summary>
@@ -135,8 +159,16 @@ public sealed class NativeGpuRenderBackend : IRenderBackendWithText, ITextMeasur
         try
         {
             LastWrite = write;
-            LastStatus = _surface.Render(list, _text, _images, out var report);
+            LastStatus = _surface.Render(list, _text, _images, _approximate, out var report);
             LastFrame = report;
+            var issue = report.Approximated + report.Omitted > 0 ? report.FirstIssueReason : 0u;
+            if (issue != _lastIssue)
+            {
+                _lastIssue = issue;
+                if (issue != 0)
+                    System.Diagnostics.Trace.TraceWarning(
+                        $"AetherUI render propio: {report.Approximated} comandos aproximados y {report.Omitted} omitidos; el primero, el comando {report.FirstIssueCommand}, por el motivo {report.FirstIssueReason} (aether_surface_render_reason_t).");
+            }
         }
         finally
         {
@@ -208,5 +240,9 @@ public sealed class NativeGpuRenderBackend : IRenderBackendWithText, ITextMeasur
         var aliases = options.Aliases.Count > 0 ? options.Aliases : WindowsNativeGpuRenderOptions.DefaultAliases;
         foreach (var (alias, family) in aliases)
             if (registered.Contains(family) && !registered.Contains(alias)) host.AddAlias(alias, family);
+        // La reserva solo con familias registradas: una que falta (o que el decodificador no lee) no cuenta.
+        var fallback = options.FallbackFamilies.Count > 0 ? options.FallbackFamilies : WindowsNativeGpuRenderOptions.DefaultFallbackFamilies;
+        var usable = fallback.Where(registered.Contains).ToArray();
+        if (usable.Length > 0) host.SetFallbackFamilies(usable);
     }
 }

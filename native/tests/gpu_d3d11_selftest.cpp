@@ -10,11 +10,15 @@
 //    un 0,5 % de píxeles por encima de 2/255);
 //  - T6.2: cadena de intercambio sobre una ventana propia, presentación con
 //    y sin vsync y cambio de tamaño;
+//  - T6.17: en secuencias de cuadros que cambian poco a poco, el repintado
+//    parcial deja en una textura propia y en el búfer trasero de la cadena de
+//    intercambio la misma imagen que repintar entero, byte a byte, también al
+//    cambiar de tamaño, tras un cuadro de la CPU y con otro dispositivo;
 //  - el búfer de instancias crece (miles de figuras en un cuadro) y las capas
 //    se reutilizan entre cuadros.
 //
 // Uso: gpu_d3d11_selftest [--warp | --hardware] [--debug] [--dump carpeta]
-//                         [--scenes N] [--no-window]
+//                         [--scenes N] [--parciales N] [--no-window]
 // Código de salida 0 si todo pasa, 1 si algo falla, 2 si no hay dispositivo.
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -22,9 +26,11 @@
 #include "../src/rendering/gpu/d3d11/d3d11_device.h"
 #include "../src/rendering/gpu/emulator.h"
 #include "../src/rendering/gpu/encoder.h"
+#include "../src/rendering/gpu/list_damage.h"
 #include "../src/rendering/resolved/resolve.h"
 #include "../src/rendering/software/software_renderer.h"
 #include "gpu_scenes.h"
+#include "gpu_sequences.h"
 
 #include <windows.h>
 
@@ -157,20 +163,142 @@ void pump() {
   }
 }
 
-void swapchain_test(g::Device& device, bool debug) {
+HWND make_window(std::uint32_t w, std::uint32_t h) {
   WNDCLASSW wc{};
   wc.lpfnWndProc = window_proc;
   wc.hInstance = GetModuleHandleW(nullptr);
   wc.lpszClassName = L"AetherGpuSelftest";
   RegisterClassW(&wc);
-  RECT rc{0, 0, LONG(scenes::width), LONG(scenes::height)};
+  RECT rc{0, 0, LONG(w), LONG(h)};
   AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
   HWND hwnd = CreateWindowW(wc.lpszClassName, L"AetherUI GPU selftest", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left,
                             rc.bottom - rc.top, nullptr, nullptr, wc.hInstance, nullptr);
   require(hwnd != nullptr, "crear la ventana de prueba");
-  if (!hwnd) return;
+  if (!hwnd) return nullptr;
   ShowWindow(hwnd, SW_SHOWNOACTIVATE);
   pump();
+  return hwnd;
+}
+
+// T6.17: repintado parcial contra entero, en una textura propia (el destino
+// guarda el cuadro anterior) y en el búfer trasero de una cadena (guarda el de
+// hace buffer_age presentaciones).
+void partial_repaint_test(const g::d3d11::Options& options, bool window, int frames) {
+  g::DeviceStatus status{};
+  std::unique_ptr<g::Device> device;
+  std::unique_ptr<g::OffscreenTarget> kept, whole;
+  std::unique_ptr<g::SwapchainTarget> chain;
+  g::GlyphAtlas atlas;
+  g::ListDamage of_texture, of_chain;
+  std::uint32_t w = scenes::width, h = scenes::height;
+  HWND hwnd = window ? make_window(w, h) : nullptr;
+  std::size_t compared[2]{}, partial[2]{}, different[2]{}, skipped = 0;
+  double painted[2]{};
+  scenes::Sequence sequence(4242);
+  static g::ImageAtlas images;
+  bool have_texture = false;
+  for (int f = 0; f < frames; ++f) {
+    if (f) sequence.mutate();
+    if (f % 60 == 0) {  // dispositivo nuevo, como tras perder el anterior
+      chain.reset();
+      kept.reset();
+      whole.reset();
+      device = g::d3d11::create_device(options, status);
+      require(device != nullptr, "repintado parcial: crear el dispositivo");
+      if (!device) break;
+      atlas = g::GlyphAtlas{};
+      images = g::ImageAtlas{};
+      of_texture.invalidate();
+      of_chain.invalidate();
+      if (hwnd) chain = device->create_swapchain(hwnd, w, h, status);
+    }
+    if (f % 25 == 24) {  // otro tamaño
+      w = w == scenes::width ? scenes::width - 23 : scenes::width;
+      h = h == scenes::height ? scenes::height - 17 : scenes::height;
+      if (chain) require(chain->resize(w, h) == g::DeviceStatus::ok, "repintado parcial: cambiar el tamano de la cadena");
+    }
+    if (!kept || kept->width() != w || kept->height() != h) {
+      kept = device->create_offscreen(w, h, status);
+      whole = device->create_offscreen(w, h, status);
+      have_texture = false;
+      require(kept && whole, "repintado parcial: crear las texturas");
+      if (!kept || !whole) break;
+    }
+    if (chain && f % 40 == 30) {  // un cuadro de la CPU en medio
+      const std::vector<std::uint8_t> flat(std::size_t(w) * h * 4, 0x80);
+      require(device->upload_pixels(*chain, flat.data(), std::size_t(w) * 4) == g::DeviceStatus::ok && chain->present(g::PresentMode::immediate) == g::DeviceStatus::ok,
+              "repintado parcial: presentar un cuadro de la CPU");
+      of_chain.invalidate();
+    }
+    auto commands = sequence.frame(float(w), float(h));
+    g::DrawList list;
+    atlas.begin_frame();
+    {
+      resolved::Bindings bindings;
+      const auto frame = prepare(std::move(commands));
+      auto r = resolved::resolve(frame, w, h, 1, &bindings);
+      const bool ok = std::holds_alternative<resolved::Frame>(r) &&
+                      g::encode(std::get<resolved::Frame>(r), list, g::GlyphInputs{sequence.masks(), &atlas, bindings.images, &images}).status == g::EncodeStatus::ok;
+      require(ok, "repintado parcial: codificar el cuadro " + std::to_string(f));
+      if (!ok) break;
+    }
+    std::vector<std::uint8_t> full, now;
+    if (device->render(list, *whole) != g::DeviceStatus::ok || whole->read_pixels(full) != g::DeviceStatus::ok) {
+      require(false, "repintado parcial: pintar entero el cuadro " + std::to_string(f));
+      break;
+    }
+    pump();
+    for (int k = 0; k < (chain ? 2 : 1); ++k) {
+      auto& damage = k ? of_chain : of_texture;
+      const auto& plan = damage.next(list, k ? chain->buffer_age() : have_texture ? 1u : 0u);
+      g::Target& to = k ? static_cast<g::Target&>(*chain) : *kept;
+      if (plan.changed.nothing() && (k ? chain->shown() : have_texture)) {
+        ++skipped;
+        damage.unchanged();
+        continue;
+      }
+      g::DeviceStatus st{};
+      if (plan.paint.full) {
+        st = device->render(list, to);
+      } else {
+        g::Cut cut;
+        g::cut(list, plan.paint, cut);
+        st = device->render_cut(list, cut, to);
+        ++partial[k];
+        painted[k] += double(plan.paint.pixels) / (double(w) * h);
+      }
+      const auto read = k ? chain->read_back_buffer(now) : kept->read_pixels(now);
+      require(st == g::DeviceStatus::ok && read == g::DeviceStatus::ok, "repintado parcial: pintar el cuadro " + std::to_string(f) + (k ? " en la ventana" : ""));
+      ++compared[k];
+      if (const auto d = compare(now, full); d.differing) {
+        ++different[k];
+        require(different[k] > 5, "repintado parcial, cuadro " + std::to_string(f) + (k ? " (ventana)" : " (textura)") + ": " + std::to_string(d.differing) +
+                                      " pixeles distintos del entero, max " + std::to_string(d.max) + "/255" + (plan.paint.full ? " (y se pinto entero)" : ""));
+        write_bmp("parcial " + std::to_string(f) + (k ? " ventana" : " textura"), now, w, h);
+        write_bmp("entero " + std::to_string(f), full, w, h);
+      }
+      if (k) require(chain->present_region(f % 3 ? g::PresentMode::immediate : g::PresentMode::vsync, plan.changed) == g::DeviceStatus::ok, "repintado parcial: presentar");
+      else have_texture = true;
+      damage.presented();
+    }
+    if (options.debug_layer) require(drain(*device).empty(), "repintado parcial: la capa de depuracion avisa");
+  }
+  for (int k = 0; k < (hwnd ? 2 : 1); ++k) {
+    std::printf("repintado parcial en %s: %zu cuadros, %zu parciales (%.1f %% de la ventana de media), %zu distintos del entero\n",
+                k ? "la ventana" : "una textura", compared[k], partial[k], partial[k] ? 100 * painted[k] / double(partial[k]) : 0.0, different[k]);
+    require(partial[k] > 0, k ? "hay repintados parciales en la ventana" : "hay repintados parciales en la textura");
+  }
+  std::printf("repintado parcial: %zu cuadros sin nada que cambiar\n", skipped);
+  chain.reset();
+  kept.reset();
+  whole.reset();
+  if (hwnd) DestroyWindow(hwnd);
+  pump();
+}
+
+void swapchain_test(g::Device& device, bool debug) {
+  HWND hwnd = make_window(scenes::width, scenes::height);
+  if (!hwnd) return;
   g::DeviceStatus status{};
   auto chain = device.create_swapchain(hwnd, scenes::width, scenes::height, status);
   require(chain != nullptr, std::string("crear la cadena de intercambio: ") + g::status_name(status));
@@ -211,6 +339,7 @@ int main(int argc, char** argv) {
   g::d3d11::Options options;
   int random_scenes = 60;
   bool window = true;
+  int partial_frames = 240;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--warp") options.adapter = g::d3d11::Adapter::warp;
@@ -219,8 +348,9 @@ int main(int argc, char** argv) {
     else if (a == "--no-window") window = false;
     else if (a == "--dump" && i + 1 < argc) dump_dir = argv[++i];
     else if (a == "--scenes" && i + 1 < argc) random_scenes = std::atoi(argv[++i]);
+    else if (a == "--parciales" && i + 1 < argc) partial_frames = std::max(2, std::atoi(argv[++i]));
     else {
-      std::printf("uso: %s [--warp | --hardware] [--debug] [--dump carpeta] [--scenes N] [--no-window]\n", argv[0]);
+      std::printf("uso: %s [--warp | --hardware] [--debug] [--dump carpeta] [--scenes N] [--parciales N] [--no-window]\n", argv[0]);
       return 2;
     }
   }
@@ -400,6 +530,8 @@ int main(int argc, char** argv) {
   }
 
   if (window) swapchain_test(*device, options.debug_layer);
+  target.reset();
+  partial_repaint_test(options, window, partial_frames);
 
   if (failures) {
     std::printf("%d fallos\n", failures);
