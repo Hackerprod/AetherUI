@@ -405,19 +405,32 @@ public:
    else{q.own_y=true;q.r0r=at;at+=2*ny;q.v_row=at;at+=2*ny*nv;q.h_row=at;at+=2*ny*nh;q.w_v=wat;wat+=2*ny;}
   }
   cell_count=at;win_count=wat;
+  wins.resize(win_count);
+  for(int k=0;k<4;++k){
+   const Zone& q=z[k];if(!q.some())continue;
+   if(q.own_y)for(int y=q.ya;y<q.yb;++y){
+    double lo,hi;canon(row_lo(y),row_hi(y),c[k].fy,lo,hi);
+    int* w=wins.data()+q.w_v+2*std::size_t(y-q.ya);window(pos.data(),c[k].at_v,c[k].nv,lo,hi,sigma,w[0],w[1]);
+   }
+   if(q.own_x)for(int x=q.xa;x<q.xb;++x){
+    double lo,hi;canon(col_lo(x),col_hi(x),c[k].fx,lo,hi);
+    int* w=wins.data()+q.w_h+2*std::size_t(x-q.xa);window(pos.data(),c[k].at_h,c[k].nh,lo,hi,sigma,w[0],w[1]);
+   }
+  }
+
   // Caches de las subceldas. Ranura 0, la figura S; por grupo de esquinas con
   // los mismos valores en ese eje, la cola del vertice, el rectangulo pegado y
   // un nodo por ranura (parte v y parte h). Las filas valen para la fila que se
   // pinta; las columnas, para todo el dibujo, solo en las columnas que tocan una
   // caja de esquina de B (las unicas con pixeles que cruzan su arco).
-  row_slots=1;col_slots=1;
+  row_slots=1;
   for(int k=0;k<4;++k){
    xg[k]=yg[k]=-1;
    if(!z[k].some())continue;
    for(int j=0;j<k&&xg[k]<0;++j)if(z[j].some()&&same_x(j,k))xg[k]=xg[j];
    for(int j=0;j<k&&yg[k]<0;++j)if(z[j].some()&&same_y(j,k))yg[k]=yg[j];
    const std::size_t n=2+std::size_t(c[k].nv+c[k].nh);
-   if(xg[k]<0){xg[k]=k;col_at[k]=col_slots;col_slots+=n;}
+   if(xg[k]<0)xg[k]=k;
    if(yg[k]<0){yg[k]=k;row_at[k]=row_slots;row_slots+=n;}
   }
   cache_cols=0;
@@ -440,18 +453,53 @@ public:
    }
    index[x-x0]=touch?int(cache_cols++):-1;
   }
-  wins.resize(win_count+row_slots+nx_all+cache_cols*col_slots);
-  for(int k=0;k<4;++k){
-   const Zone& q=z[k];if(!q.some())continue;
-   if(q.own_y)for(int y=q.ya;y<q.yb;++y){
-    double lo,hi;canon(row_lo(y),row_hi(y),c[k].fy,lo,hi);
-    int* w=wins.data()+q.w_v+2*std::size_t(y-q.ya);window(pos.data(),c[k].at_v,c[k].nv,lo,hi,sigma,w[0],w[1]);
-   }
-   if(q.own_x)for(int x=q.xa;x<q.xb;++x){
-    double lo,hi;canon(col_lo(x),col_hi(x),c[k].fx,lo,hi);
-    int* w=wins.data()+q.w_h+2*std::size_t(x-q.xa);window(pos.data(),c[k].at_h,c[k].nh,lo,hi,sigma,w[0],w[1]);
+  // T4.3: la cache de una columna solo guarda, por grupo, los nodos que piden
+  // sus pixeles de subceldas: los de la parte v en la union de las ventanas de
+  // sus filas y los de la parte h en la ventana de la columna, desde una base
+  // por columna y grupo, tantos como la union mas ancha de cada parte. Mismos
+  // nodos y mismos numeros que guardandolos todos; menos memoria, que con
+  // radios grandes y poco desenfoque pasaba del tope (max_doubles).
+  std::vector<int> lo_v(4*cache_cols,0),hi_v(4*cache_cols,0),lo_h(4*cache_cols,0),hi_h(4*cache_cols,0);
+  std::vector<unsigned char> seen_v(4*cache_cols,0),seen_h(4*cache_cols,0);
+  if(sigma>0){
+   const auto mark=[&](int x,int y){
+    const int ci=wins.data()[win_count+row_slots+std::size_t(x-x0)];if(ci<0)return;
+    for(int k=0;k<4;++k){
+     if(!in_zone(k,x,y))continue;
+     const std::size_t at=4*std::size_t(ci)+std::size_t(xg[k]);
+     const int* v=win_v(k,y);const int* h=win_h(k,x);
+     if(v[1]>v[0]){if(!seen_v[at]){lo_v[at]=v[0];hi_v[at]=v[1];seen_v[at]=1;}else{lo_v[at]=std::min(lo_v[at],v[0]);hi_v[at]=std::max(hi_v[at],v[1]);}}
+     if(h[1]>h[0]){if(!seen_h[at]){lo_h[at]=h[0];hi_h[at]=h[1];seen_h[at]=1;}else{lo_h[at]=std::min(lo_h[at],h[0]);hi_h[at]=std::max(hi_h[at],h[1]);}}
+    }
+   };
+   visit_special([&](int x,int y,Hole h){if(h==Hole::sampled)mark(x,y);});
+   if(clip.active())for(int y=y0;y<y1;++y){
+    const auto [a,e]=clip.central(y,x0,x1);
+    const auto each=[&](int x){if(col_hi(x)>col_lo(x)&&row_hi(y)>row_lo(y)&&needs_cells(x,y,clip))mark(x,y);};
+    for(int x=x0;x<std::min(a,x1);++x)each(x);
+    for(int x=std::max(e,x0);x<x1;++x)each(x);
    }
   }
+  // Por columna con cache: su primera ranura y, por grupo, su primera ranura,
+  // los anchos de las partes v y h y sus nodos base (col_meta, 21 enteros).
+  col_total=0;
+  std::vector<int> meta(21*cache_cols,0);
+  for(std::size_t ci=0;ci<cache_cols;++ci){
+   int* m=meta.data()+21*ci;
+   m[0]=int(col_total);
+   std::size_t at=1;
+   for(int k=0;k<4;++k){
+    if(!z[k].some()||xg[k]!=k)continue;
+    const std::size_t u=4*ci+std::size_t(k);
+    const int wv=hi_v[u]-lo_v[u],wh=hi_h[u]-lo_h[u];
+    int* g=m+1+5*k;g[0]=int(at);g[1]=wv;g[2]=wh;g[3]=lo_v[u];g[4]=lo_h[u];
+    at+=2+std::size_t(wv)+std::size_t(wh);
+   }
+   col_total+=at;
+  }
+  col_meta_at=win_count+row_slots+nx_all+col_total;
+  wins.resize(col_meta_at+meta.size());
+  std::copy(meta.begin(),meta.end(),wins.data()+col_meta_at);
  }
  // Lo que cuesta pintar el dibujo; recorre los pixeles de las cajas de esquina
  // de B (y de S sin desenfoque) para saber cuales se integran por subceldas.
@@ -513,7 +561,7 @@ public:
   // de fila de cada ranura se evaluan la primera vez que un pixel de esa fila
   // los pide (row_needs, la misma lista que usa sampled_cover).
   std::sort(sampled.begin(),sampled.end());
-  std::vector<unsigned> known(row_slots,0u),known_col(cache_cols*col_slots,0u);
+  std::vector<unsigned> known(row_slots,0u),known_col(col_total,0u);
   const int* index=wins.data()+win_count+row_slots;
   int at_y=0;bool any=false;
   for(const auto& [y,x,cut]:sampled){
@@ -532,7 +580,15 @@ public:
    // Toda columna con un pixel de subceldas tiene cache (shape); si no, el plan
    // no puede contarla y la sombra se rechaza en vez de escribir fuera.
    if(index[x-x0]<0){w.doubles=std::numeric_limits<std::uint64_t>::max();return w;}
-   unsigned* col_known=known_col.data()+std::size_t(index[x-x0])*col_slots;
+   // T4.3: cada ventana que pedira el pixel cae en lo guardado de su columna
+   // (shape las une sobre estos mismos pixeles); si no, se rechaza.
+   for(int k=0;k<4;++k){
+    if(!in_zone(k,x,y))continue;
+    const int* g=col_group(index[x-x0],xg[k]);
+    const int* v=win_v(k,y);const int* h=win_h(k,x);
+    if((v[1]>v[0]&&(v[0]<g[3]||v[1]-g[3]>g[1]))||(h[1]>h[0]&&(h[0]<g[4]||h[1]-g[4]>g[2]))){w.doubles=std::numeric_limits<std::uint64_t>::max();return w;}
+   }
+   unsigned* col_known=known_col.data()+std::size_t(col_meta(index[x-x0])[0]);
    const auto count=[&](unsigned* seen){
     return [&,seen](std::size_t slot,unsigned mask,unsigned evals){
      const unsigned missing=mask&~seen[slot];
@@ -550,7 +606,7 @@ public:
  void fill() {
   cells.resize(cell_count);
   sub.resize(sub_need());
-  std::fill_n(wins.data()+win_count+row_slots+std::size_t(x1-x0),cache_cols*col_slots,0);
+  std::fill_n(wins.data()+win_count+row_slots+std::size_t(x1-x0),col_total,0);
   row_ready=false;plain_ready=false;
   for(int k=0;k<4;++k){
    const Zone& q=z[k];if(!q.some())continue;
@@ -705,7 +761,13 @@ private:
  std::size_t nodes{},cell_count{},win_count{};
  // Caches de las subceldas: ranuras por eje, primera ranura de cada grupo de
  // esquinas (indice: la primera esquina del grupo) y columnas con cache.
- std::size_t row_slots{},col_slots{},row_at[4]{},col_at[4]{},cache_cols{};
+ std::size_t row_slots{},row_at[4]{},cache_cols{};
+ // T4.3: ranuras de columna, por columna con cache y grupo (col_meta).
+ std::size_t col_total{},col_meta_at{};int col_now{};
+ const int* col_meta(int column) const noexcept {return wins.data()+col_meta_at+21*std::size_t(column);}
+ // Del grupo k en la columna: primera ranura, ancho v, ancho h, base v y base h.
+ const int* col_group(int column,int k) const noexcept {return col_meta(column)+1+5*k;}
+ int column_of(int x) const noexcept {return wins.data()[win_count+row_slots+std::size_t(x-x0)];}
  int xg[4]{},yg[4]{};
  int row_y{};bool row_ready{};
  int plain_y{};bool plain_ready{};std::pair<int,int> plain{};
@@ -785,10 +847,10 @@ private:
    const std::size_t m=std::size_t(std::max(z[k].xb-z[k].xa,z[k].yb-z[k].ya));
    f=std::max(f,3*(2*m+2));
   }
-  return f+64+17*(row_slots+cache_cols*col_slots);
+  return f+64+17*(row_slots+col_total);
  }
- std::size_t row_cache_at() const noexcept {return sub_need()-17*(row_slots+cache_cols*col_slots);}
- std::size_t col_cache_at() const noexcept {return sub_need()-17*cache_cols*col_slots;}
+ std::size_t row_cache_at() const noexcept {return sub_need()-17*(row_slots+col_total);}
+ std::size_t col_cache_at() const noexcept {return sub_need()-17*col_total;}
  // Pixeles especiales: los que tocan una caja de esquina de B (o, sin
  // desenfoque, de S) dentro del dibujo, cada uno una vez; f(x,y,hueco).
  template<class F> void visit_special(F&& f) const {
@@ -936,17 +998,27 @@ private:
   row(std::size_t(0),rmask,2u);col(std::size_t(0),cmask,2u);
   for(int k=0;k<4;++k){
    if(!in_zone(k,x,y))continue;
-   const std::size_t rb=row_at[yg[k]],cb=col_at[xg[k]],nv=std::size_t(c[k].nv);
+   const int* g=col_group(column_of(x),xg[k]);
+   const std::size_t rb=row_at[yg[k]],cb=std::size_t(g[0]),nv=std::size_t(c[k].nv);
    row(rb,rmask,1u);row(rb+1,rmask,1u);col(cb,cmask,1u);col(cb+1,cmask,1u);
+   const int vb=g[3],hb=g[4];const std::size_t wv=std::size_t(g[1]);
    const int* v=win_v(k,y);
-   for(int w=v[0];w<v[1];++w){row(rb+2+std::size_t(w),rmask,1u);col(cb+2+std::size_t(w),cmask,1u);}
+   for(int w=v[0];w<v[1];++w){row(rb+2+std::size_t(w),rmask,1u);col(cb+2+std::size_t(w-vb),cmask,1u);}
    const int* h=win_h(k,x);
-   for(int w=h[0];w<h[1];++w){row(rb+2+nv+std::size_t(w),rmask,1u);col(cb+2+nv+std::size_t(w),cmask,1u);}
+   for(int w=h[0];w<h[1];++w){row(rb+2+nv+std::size_t(w),rmask,1u);col(cb+2+wv+std::size_t(w-hb),cmask,1u);}
   }
  }
  // Grupo (su primera esquina) de una ranura de un eje.
  static int group_of(std::size_t slot,const std::size_t* at,const int* g,const Corner* cs,const Zone* zs) noexcept {
   for(int k=0;k<4;++k)if(zs[k].some()&&g[k]==k&&slot>=at[k]&&slot<at[k]+2+std::size_t(cs[k].nv+cs[k].nh))return k;
+  return 0;
+ }
+ int col_group_of(std::size_t slot) const noexcept {
+  for(int k=0;k<4;++k){
+   if(!z[k].some()||xg[k]!=k)continue;
+   const int* g=col_group(col_now,k);
+   if(slot>=std::size_t(g[0])&&slot<std::size_t(g[0])+2+std::size_t(g[1])+std::size_t(g[2]))return k;
+  }
   return 0;
  }
  // Valor de una ranura de fila en el borde de fila i (posicion t); cache es la
@@ -965,13 +1037,14 @@ private:
  // Lo mismo para una ranura de columna; cache es la de la columna.
  double col_value(std::size_t slot,double t,const double* cache,int i) const noexcept {
   if(slot==0)return band_at(t,s.l,s.r,sigma,tail((t-s.l)/sigma));
-  const int k=group_of(slot,col_at,xg,c,z);
-  const Corner& e=c[k];const std::size_t j=slot-col_at[k];
+  const int k=col_group_of(slot);
+  const int* g=col_group(col_now,k);
+  const Corner& e=c[k];const std::size_t j=slot-std::size_t(g[0]);
   if(j==0)return tail((e.fx*t-e.vx)/sigma);
-  const double qx=cache[17*col_at[k]+std::size_t(i)];
+  const double qx=cache[17*std::size_t(g[0])+std::size_t(i)];
   if(j==1)return e.fx*band_at(e.fx*t,e.vx,e.us,sigma,qx);
-  if(j<2+std::size_t(e.nv)){const std::size_t n=e.at_v+(j-2);return e.fx*band_at(e.fx*t,e.vx,edge[n],sigma,qx);}
-  const std::size_t n=e.at_h+(j-2-std::size_t(e.nv));
+  if(j<2+std::size_t(g[1])){const std::size_t n=e.at_v+std::size_t(g[3])+(j-2);return e.fx*band_at(e.fx*t,e.vx,edge[n],sigma,qx);}
+  const std::size_t n=e.at_h+std::size_t(g[4])+(j-2-std::size_t(g[1]));
   return e.fx*weight[n]*edge_cdf((e.fx*t-pos[n])/sigma);
  }
  double sampled_cover(int x,int y,Box p,const Arc& a) noexcept {
@@ -985,8 +1058,9 @@ private:
   int* row_known=wins.data()+win_count;
   if(!row_ready||row_y!=y){std::fill_n(row_known,row_slots,0);row_y=y;row_ready=true;}
   const int column=wins.data()[win_count+row_slots+std::size_t(x-x0)];
-  double* cols=sub.data()+col_cache_at()+17*std::size_t(column)*col_slots;
-  int* col_known=wins.data()+win_count+row_slots+std::size_t(x1-x0)+std::size_t(column)*col_slots;
+  col_now=column;
+  double* cols=sub.data()+col_cache_at()+17*std::size_t(col_meta(column)[0]);
+  int* col_known=wins.data()+win_count+row_slots+std::size_t(x1-x0)+std::size_t(col_meta(column)[0]);
   const auto fill_with=[&](int* known,double* cache,const double* at,auto value){
    return [=,this](std::size_t slot,unsigned mask,unsigned){
     const unsigned missing=mask&~unsigned(known[slot]);
@@ -1010,11 +1084,13 @@ private:
   double sum=over(0,0);
   for(int k=0;k<4;++k){
    if(!in_zone(k,x,y))continue;
-   const std::size_t rb=row_at[yg[k]],cb=col_at[xg[k]],nv=std::size_t(c[k].nv);
+   const int* g=col_group(column,xg[k]);
+   const std::size_t rb=row_at[yg[k]],cb=std::size_t(g[0]),nv=std::size_t(c[k].nv);
    const int* v=win_v(k,y);const int* h=win_h(k,x);
+   const int vb=g[3],hb=g[4];const std::size_t wv=std::size_t(g[1]);
    sum-=over(cb+1,rb+1);
-   for(int w=v[0];w<v[1];++w)sum-=over(cb+2+std::size_t(w),rb+2+std::size_t(w));
-   for(int w=h[0];w<h[1];++w)sum-=over(cb+2+nv+std::size_t(w),rb+2+nv+std::size_t(w));
+   for(int w=v[0];w<v[1];++w)sum-=over(cb+2+std::size_t(w-vb),rb+2+std::size_t(w));
+   for(int w=h[0];w<h[1];++w)sum-=over(cb+2+wv+std::size_t(w-hb),rb+2+nv+std::size_t(w));
   }
   return sum;
  }

@@ -189,18 +189,18 @@ void renderer_part(const Corpus& corpus_set) {
 
 // ---- 3. Tablas de las sombras con radios ----------------------------------
 struct Figure { Box s{}, b{}, r{}; Radii sr{}, br{}; double sigma{}; int x0{}, x1{}, y0{}, y1{}; };
-Figure figure(std::mt19937& rng, int t, const double* sigmas, int sigma_count) {
+Figure figure(std::mt19937& rng, int t, const double* sigmas, int sigma_count, double scale) {
     std::uniform_real_distribution<double> U(0, 1);
     Figure f;
     f.sigma = sigmas[t % sigma_count];
-    const double w = 6 + U(rng) * 20, h = 5 + U(rng) * 16;
+    const double w = (6 + U(rng) * 20) * scale, h = (5 + U(rng) * 16) * scale;
     const double ox = std::floor(U(rng) * 16) / 16 + 6, oy = U(rng) * 3 + 6;
     f.b = {ox, oy, ox + w, oy + h};
     const int kind = t % 4;
     for (int k = 0; k < 4; ++k) {
         if (kind == 0) { f.br.x[k] = f.br.y[k] = std::min(w, h) * .5; }
         else if (kind == 1) { f.br.x[k] = w * .5; f.br.y[k] = h * .5; }
-        else { f.br.x[k] = U(rng) * std::min(w * .5, 10.0); f.br.y[k] = U(rng) * std::min(h * .5, 10.0); }
+        else { f.br.x[k] = U(rng) * std::min(w * .5, 10 * scale); f.br.y[k] = U(rng) * std::min(h * .5, 10 * scale); }
     }
     if (kind == 3) f.br.x[t % 4] = 0;
     const double spreads[] = {0, 1.5, -1.25, 3, .5};
@@ -268,17 +268,24 @@ double truth(const Figure& f, const rs::Corner* cs, rs::Hole hole, Box p, int m)
         want -= shape_rect(f.s, cs, {std::max(p.l, f.b.l), std::max(p.t, f.b.t), std::min(p.r, f.b.r), std::min(p.b, f.b.b)}, f.sigma, m);
     return want;
 }
-struct RoundedSet { std::uint32_t seed; const double* sigmas; int sigma_count; int figures; int m_sampled, m_plain; int every; const char* label; };
+struct RoundedSet { std::uint32_t seed; const double* sigmas; int sigma_count; int figures; int m_sampled, m_plain; int every; const char* label; double scale = 1; };
 void rounded_part(const RoundedSet& set) {
     std::mt19937 rng(set.seed);
     double worst[3]{0, 0, 0}, convergence = 0;
     long count[3]{0, 0, 0};
     int figures = 0;
+    std::size_t max_doubles_seen = 0;
     for (int t = 0; t < set.figures; ++t) {
-        const Figure f = figure(rng, t, set.sigmas, set.sigma_count);
+        const Figure f = figure(rng, t, set.sigmas, set.sigma_count, set.scale);
         if (!rs::shape_fits(f.sr, f.sigma)) { check(false, "las tablas no caben", t); continue; }
         Tables tab({}, {}, {}, {}, {}, {});
         tab.shape(f.s, f.sr, f.b, f.br, f.sigma, f.r, f.x0, f.x1, f.y0, f.y1);
+        // T4.3: con figuras grandes y poco desenfoque, la cache de columnas solo
+        // guarda las ventanas que piden sus pixeles; el plan debe caber en el
+        // tope y cubrir todos los pixeles (si no, work() pide memoria infinita).
+        const std::size_t doubles = tab.work().doubles;
+        check(doubles <= rs::max_doubles, "las tablas pasan del tope", t);
+        max_doubles_seen = std::max(max_doubles_seen, doubles);
         tab.fill();
         rs::Corner cs[4];
         for (int k = 0; k < 4; ++k) cs[k] = rs::corner_of(f.s, f.sr, k, f.sigma);
@@ -305,8 +312,8 @@ void rounded_part(const RoundedSet& set) {
         ++figures;
     }
     std::printf("sombras con radios: %d figuras con %s; rectangulo de B %ld pixeles, error max %.2g; "
-                "muesca sin hueco %ld, %.2g; arco de B %ld, %.2g; convergencia de la verdad %.2g\n",
-                figures, set.label, count[0], worst[0], count[1], worst[1], count[2], worst[2], convergence);
+                "muesca sin hueco %ld, %.2g; arco de B %ld, %.2g; convergencia de la verdad %.2g; tablas hasta %zu doubles\n",
+                figures, set.label, count[0], worst[0], count[1], worst[1], count[2], worst[2], convergence, max_doubles_seen);
     check(count[0] > 20 && count[1] > 20 && count[2] > 10, "pocos pixeles comparados con la verdad", -3);
     check(convergence < 2e-7, "la verdad de las muescas no converge", -3);
     for (int c = 0; c < 3; ++c) check(worst[c] < 2e-6, "error frente a la verdad mayor de 2e-6", c);
@@ -321,6 +328,10 @@ int main() {
     static const double large_sigmas[] = {33, 50, 80, 150};
     rounded_part({20261221, small_sigmas, 6, 24, 600, 2000, 3, "sigma de 0.03 a 0.45"});
     rounded_part({20261222, large_sigmas, 4, 16, 200, 400, 7, "sigma de 33 a 150"});
+    // T4.3: figuras de 60 a 260 px con radios grandes y sigma de 0.25 a 1; antes
+    // de guardar la cache de columnas por ventanas, varias pasaban del tope.
+    static const double big_sigmas[] = {.25, .5, 1};
+    rounded_part({20261223, big_sigmas, 3, 12, 600, 2000, 37, "figuras de 60 a 260 px y sigma de 0.25 a 1", 10});
     if (failures) return 1;
     std::puts("ok");
     return 0;
