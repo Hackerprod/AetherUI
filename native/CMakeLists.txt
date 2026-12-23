@@ -1342,6 +1342,13 @@ if(AETHERUI_BUILD_TESTS)
     target_link_libraries(aether_public_opacity_groups_test PRIVATE Threads::Threads)
     add_test(NAME aether.public-opacity-groups COMMAND aether_public_opacity_groups_test
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans-Bold.ttf)
+    # Texto que toma prestado el estilo de su elemento: opacidad una sola vez y
+    # background-clip: text con el degradado de la caja entera.
+    add_executable(aether_text_opacity_gradient_test tests/test_text_opacity_gradient.cpp)
+    target_compile_options(aether_text_opacity_gradient_test PRIVATE -Wall -Wextra -pedantic -UNDEBUG)
+    target_link_libraries(aether_text_opacity_gradient_test PRIVATE aether_core)
+    add_test(NAME aether.text-opacity-gradient COMMAND aether_text_opacity_gradient_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fonts/DejaVuSans.ttf)
     # T5.3: medida de las capas guardadas por debajo de la lista publica (opcional).
     add_executable(aether_kept_layers_benchmark EXCLUDE_FROM_ALL tests/benchmark_kept_layers.cpp
         $<TARGET_OBJECTS:aether_background_image_test_core>)
