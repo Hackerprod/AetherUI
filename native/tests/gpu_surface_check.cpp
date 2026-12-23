@@ -6,15 +6,17 @@
 //  1. ABI 0.54, tamaño del informe y argumentos inválidos.
 //  2. Las páginas de tests/gpu_pages.h, a escala 1, 1,25, 1,5 y 2, las pinta
 //     la GPU (camino GPU, sin rechazo).
-//  3. La sombra con radio cae a la CPU con su motivo y su comando, y el
-//     cuadro siguiente sin ella vuelve a la GPU.
+//  3. Una sombra con radio bajo un recorte con radio cae a la CPU con su
+//     motivo y su comando, y el cuadro siguiente sin ella vuelve a la GPU.
 //  4. CPU_ONLY pinta todo por la CPU; cambiar de tamaño sigue pintando.
 //  5. Tiempo por cuadro (pintar y presentar, medido en la CPU) por la GPU y
 //     por la CPU, con --frames cuadros (60 por defecto): la página de tarjetas
-//     y un panel grande con 40 tarjetas a 1920x1080 y a 4K (3840x2160), con
-//     un cuadro distinto cada vez ("cambiando") y con el mismo ("sin cambios").
+//     y un panel grande con 40 tarjetas a 1920x1080 y a 4K (3840x2160), sin
+//     y con una miniatura (background-image) en cada tarjeta, con
+//     un cuadro distinto cada vez ("cambiando") y con el mismo ("sin cambios",
+//     que la GPU no repinta ni presenta).
 // Con --mostrar S, deja S segundos en pantalla la página de tarjetas pintada
-// por la GPU y luego la sombra con radio pintada por la CPU, para mirarlas.
+// por la GPU y luego la sombra bajo recorte pintada por la CPU, para mirarlas.
 // La igualdad de los píxeles con la CPU la comprueban aether.gpu-general (en
 // Linux, con la emulación del shader) y gpu_d3d11_selftest (en la GPU).
 #define WIN32_LEAN_AND_MEAN
@@ -57,9 +59,22 @@ static void pump() {
   }
 }
 
+// Sin esto Windows recorta la ventana al tamaño de la pantalla (y con DPI
+// virtualizado, al de la pantalla escalada): el panel de 1920x1080 o de 4K
+// se presentaría estirado sobre una ventana más pequeña.
+static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_GETMINMAXINFO) {
+    auto* info = reinterpret_cast<MINMAXINFO*>(lp);
+    info->ptMaxTrackSize.x = info->ptMaxSize.x = 16384;
+    info->ptMaxTrackSize.y = info->ptMaxSize.y = 16384;
+    return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
 static HWND make_window(int w, int h) {
   WNDCLASSW wc{};
-  wc.lpfnWndProc = DefWindowProcW;
+  wc.lpfnWndProc = window_proc;
   wc.hInstance = GetModuleHandleW(nullptr);
   wc.lpszClassName = L"AetherGpuSurfaceCheck";
   wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
@@ -75,14 +90,19 @@ static HWND make_window(int w, int h) {
 }
 
 // La cadena de presentación es del tamaño del cuadro: la ventana se ajusta a él.
-static void set_client(HWND hwnd, int w, int h) {
+// Pone el área de cliente en w x h píxeles y dice si lo consiguió.
+static bool set_client(HWND hwnd, int w, int h) {
   RECT rc{0, 0, w, h};
   AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
   SetWindowPos(hwnd, nullptr, 0, 0, rc.right - rc.left, rc.bottom - rc.top, SWP_NOMOVE | SWP_NOZORDER);
   pump();
   RECT client{};
   GetClientRect(hwnd, &client);
-  if (client.right != w || client.bottom != h) std::printf("aviso: la ventana quedó de %ldx%ld en vez de %dx%d\n", client.right, client.bottom, w, h);
+  if (client.right != w || client.bottom != h) {
+    std::printf("aviso: la ventana quedó de %ldx%ld en vez de %dx%d\n", client.right, client.bottom, w, h);
+    return false;
+  }
+  return true;
 }
 
 static aether_gpu_surface_report_t report_with(aether_surface_render_report_t* inner) {
@@ -123,6 +143,9 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "uso: gpu_surface_check DejaVuSans.ttf DejaVuSans-Bold.ttf [--warp] [--vsync] [--frames N] [--mostrar S]\n");
     return 2;
   }
+  // Píxeles reales: sin esto, con la pantalla escalada, Windows virtualiza
+  // las coordenadas y la ventana no llega al tamaño pedido.
+  SetProcessDPIAware();
   uint32_t extra = 0;
   int frames = 60;
   int hold_seconds = 0;
@@ -180,29 +203,56 @@ int main(int argc, char** argv) {
       EXPECT(aether_gpu_surface_destroy(surface) == AETHER_OK);
     }
 
-  // 3. Sombra con radio: por la CPU; el siguiente cuadro vuelve a la GPU.
+  // 3. Sombra con radio bajo recorte con radio: por la CPU; el siguiente cuadro
+  // vuelve a la GPU.
   {
     set_client(hwnd, 260, 140);
     EXPECT(aether_gpu_surface_create(hwnd, 260, 140, 4, extra, &s) == AETHER_OK);
     gpu_pages::Scene rounded;
-    gpu_pages::build(rounded, host, gpu_pages::rounded_shadow_html, gpu_pages::rounded_shadow_css, 260, 140);
+    gpu_pages::build(rounded, host, gpu_pages::fallback_html, gpu_pages::fallback_css, 260, 140);
     auto rep = report_with(nullptr);
     EXPECT(aether_gpu_surface_render(s, rounded.list, host, nullptr, 0, &rep) == AETHER_OK);
-    std::printf("sombra con radio: camino %s, rechazo %u en el comando %d\n", path_name(rep.path), rep.gpu_refusal, rep.gpu_refused_index);
+    std::printf("sombra bajo recorte con radio: camino %s, rechazo %u en el comando %d\n", path_name(rep.path), rep.gpu_refusal, rep.gpu_refused_index);
     EXPECT(rep.path == AETHER_GPU_SURFACE_PATH_CPU && rep.gpu_refusal == AETHER_GPU_REFUSAL_UNSUPPORTED && rep.gpu_refused_index >= 0);
     EXPECT(rep.cpu_frames == 1 && rep.gpu_frames == 0);
-    hold(hold_seconds, "sombra con radio por la CPU", s, rounded.list, host);
+    hold(hold_seconds, "sombra bajo recorte con radio por la CPU", s, rounded.list, host);
     gpu_pages::Scene plain;
     gpu_pages::build(plain, host, gpu_pages::form_html, gpu_pages::form_css, 260, 140);
     rep = report_with(nullptr);
     EXPECT(aether_gpu_surface_render(s, plain.list, host, nullptr, 0, &rep) == AETHER_OK);
     EXPECT(rep.path == AETHER_GPU_SURFACE_PATH_GPU && rep.gpu_frames == 1 && rep.cpu_frames >= 1);
+    // El mismo cuadro otra vez: la ventana ya lo muestra, no se repinta ni se
+    // presenta, y cuenta como de GPU. Uno que pintó la CPU sí se repite.
+    rep = report_with(nullptr);
+    EXPECT(aether_gpu_surface_render(s, plain.list, host, nullptr, 0, &rep) == AETHER_OK);
+    EXPECT(rep.path == AETHER_GPU_SURFACE_PATH_GPU && rep.gpu_frames == 2);
     // Argumentos del cuadro.
     EXPECT(aether_gpu_surface_render(s, plain.list, host, nullptr, 1, &rep) == AETHER_ERROR_INVALID_ARGUMENT);
     EXPECT(aether_gpu_surface_render(s, nullptr, host, nullptr, 0, &rep) == AETHER_ERROR_NULL_ARG);
     auto bad = report_with(nullptr);
     bad.size = 8;
     EXPECT(aether_gpu_surface_render(s, plain.list, host, nullptr, 0, &bad) == AETHER_ERROR_INVALID_ARGUMENT);
+    // Sombra de 80 px de desenfoque (el tope es 64): en estricto el cuadro se
+    // rechaza entero; con AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE se
+    // aproxima, queda en el informe y la GPU pinta el resto.
+    {
+      gpu_pages::Scene blur;
+      gpu_pages::build(blur, host, gpu_pages::wide_blur_html, gpu_pages::wide_blur_css, 260, 140);
+      aether_surface_render_report_t render{};
+      render.size = sizeof render;
+      auto strict = report_with(&render);
+      EXPECT(aether_gpu_surface_render(s, blur.list, host, nullptr, 0, &strict) != AETHER_OK);
+      EXPECT(aether_gpu_surface_render(s, blur.list, host, nullptr, AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE, nullptr) ==
+             AETHER_ERROR_INVALID_ARGUMENT);
+      render = {};
+      render.size = sizeof render;
+      auto loose = report_with(&render);
+      EXPECT(aether_gpu_surface_render(s, blur.list, host, nullptr, AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE, &loose) == AETHER_OK);
+      std::printf("sombra de 80 px aproximada: camino %s, %u aproximados, %u omitidos, motivo %u\n", path_name(loose.path), render.degraded,
+                  render.dropped, render.first_issue_reason);
+      EXPECT(loose.path == AETHER_GPU_SURFACE_PATH_GPU && render.degraded + render.dropped >= 1 &&
+             render.first_issue_reason == AETHER_RENDER_REASON_BOX_SHADOW_RANGE);
+    }
     // 4. Cambio de tamaño, y tamaño cero (suspendida).
     set_client(hwnd, 400, 340);
     EXPECT(aether_gpu_surface_resize(s, 400, 340) == AETHER_OK);
@@ -220,23 +270,32 @@ int main(int argc, char** argv) {
   // 4 y 5. CPU_ONLY y tiempos: la página de tarjetas y una grande (1920x1080 px CSS, a escala 1 y 2, que es 4K).
   {
     const std::string big_html = gpu_pages::big_cards_html();
-    struct Timed { const char* name; const char* html; const char* css; int w, h; uint32_t quarters; };
+    // T6.8: el mismo panel con una miniatura (background-image) por tarjeta.
+    const std::string thumb_html = gpu_pages::thumb_cards_html(), thumb_css = gpu_pages::thumb_cards_css();
+    aether_image_store_t thumbs = nullptr;
+    EXPECT(aether_image_store_create(&thumbs) == AETHER_OK);
+    gpu_pages::add_thumb(thumbs);
+    struct Timed { const char* name; const char* html; const char* css; int w, h; uint32_t quarters; aether_image_store_t images; };
     const Timed timed[] = {
-        {gpu_pages::pages[0].name, gpu_pages::pages[0].html, gpu_pages::pages[0].css, gpu_pages::pages[0].w, gpu_pages::pages[0].h, 4},
-        {"panel grande 1920x1080", big_html.c_str(), gpu_pages::big_cards_css, 1920, 1080, 4},
-        {"panel grande 4K (3840x2160)", big_html.c_str(), gpu_pages::big_cards_css, 1920, 1080, 8},
+        {gpu_pages::pages[0].name, gpu_pages::pages[0].html, gpu_pages::pages[0].css, gpu_pages::pages[0].w, gpu_pages::pages[0].h, 4, nullptr},
+        {"panel grande 1920x1080", big_html.c_str(), gpu_pages::big_cards_css, 1920, 1080, 4, nullptr},
+        {"panel grande 4K (3840x2160)", big_html.c_str(), gpu_pages::big_cards_css, 1920, 1080, 8, nullptr},
+        {"panel con miniaturas 1920x1080", thumb_html.c_str(), thumb_css.c_str(), 1920, 1080, 4, thumbs},
+        {"panel con miniaturas 4K (3840x2160)", thumb_html.c_str(), thumb_css.c_str(), 1920, 1080, 8, thumbs},
     };
     for (const auto& page : timed) {
       const int pw = int((page.w * page.quarters + 2) / 4), ph = int((page.h * page.quarters + 2) / 4);
-      set_client(hwnd, pw, ph);
+      // El tiempo solo vale si la ventana tiene el tamaño de la superficie.
+      const bool sized = set_client(hwnd, pw, ph);
+      EXPECT(sized);
       // Dos versiones de la página que se alternan cuadro a cuadro (la barra de
       // arriba cambia de color), para que ningún camino se ahorre el cuadro
       // por ser igual al anterior; con la misma lista siempre, el segundo
       // tiempo es el de un cuadro que no cambia.
       const std::string css_b = std::string(page.css) + ".bar{background-image:none;background-color:#7a2bd6}";
       gpu_pages::Scene scenes[2];
-      gpu_pages::build(scenes[0], host, page.html, page.css, page.w, page.h);
-      gpu_pages::build(scenes[1], host, page.html, css_b.c_str(), page.w, page.h);
+      gpu_pages::build(scenes[0], host, page.html, page.css, page.w, page.h, page.images);
+      gpu_pages::build(scenes[1], host, page.html, css_b.c_str(), page.w, page.h, page.images);
       for (const bool changing : {true, false})
       for (const uint32_t mode : {0u, uint32_t(AETHER_GPU_SURFACE_CPU_ONLY)}) {
         aether_gpu_surface_t surface = nullptr;
@@ -248,7 +307,7 @@ int main(int argc, char** argv) {
         for (int f = 0; f < frames + 5; ++f) {
           auto rep = report_with(nullptr);
           const auto t0 = std::chrono::steady_clock::now();
-          const auto st = aether_gpu_surface_render(surface, scenes[changing ? f % 2 : 0].list, host, nullptr, 0, &rep);
+          const auto st = aether_gpu_surface_render(surface, scenes[changing ? f % 2 : 0].list, host, page.images, 0, &rep);
           const auto t1 = std::chrono::steady_clock::now();
           if (st != AETHER_OK) {
             EXPECT(st == AETHER_OK);
@@ -264,12 +323,15 @@ int main(int argc, char** argv) {
         EXPECT(path == (cpu_only ? AETHER_GPU_SURFACE_PATH_CPU : AETHER_GPU_SURFACE_PATH_GPU));
         if (!cpu_only && path != AETHER_GPU_SURFACE_PATH_GPU) std::printf("  (rechazo %u en el comando %d)\n", refusal, refused);
         std::sort(ms.begin(), ms.end());
-        std::printf("%s, %s, %s: pintar y presentar, mediana %.3f ms, p95 %.3f ms (%zu cuadros)\n", page.name,
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        std::printf("%s, %s, %s: pintar y presentar, mediana %.3f ms, p95 %.3f ms (%zu cuadros, superficie %dx%d, ventana %ldx%ld)\n", page.name,
                     changing ? "cambiando" : "sin cambios", cpu_only ? "por la CPU" : "por la GPU", median(ms), ms.empty() ? 0.0 : ms[std::min(ms.size() - 1, ms.size() * 95 / 100)],
-                    ms.size());
+                    ms.size(), pw, ph, client.right, client.bottom);
         EXPECT(aether_gpu_surface_destroy(surface) == AETHER_OK);
       }
     }
+    aether_image_store_destroy(thumbs);
   }
 
   DestroyWindow(hwnd);

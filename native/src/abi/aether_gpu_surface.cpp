@@ -41,8 +41,12 @@ struct aether_gpu_surface_s {
     std::unique_ptr<g::Device> device;
     std::unique_ptr<g::SwapchainTarget> chain;
     g::GlyphAtlas atlas;
+    g::ImageAtlas images;
     g::DrawList list;
     std::uint32_t chain_width{}, chain_height{};
+    // El último cuadro presentado lo pintó la GPU en esta cadena: uno igual
+    // (acierto de la caché de preparados) no se vuelve a pintar ni presentar.
+    bool showing_gpu_frame{};
 #endif
 };
 
@@ -104,6 +108,12 @@ struct GpuSink final : gen::PreparedSink {
     bool presented{};
     GpuSink(aether_gpu_surface_s& surface, r::Viewport v) : s(surface), viewport(v) {}
 
+    bool still_showing() noexcept override {
+        if (!s.showing_gpu_frame || !s.device || !s.chain) return false;
+        presented = true;
+        return true;
+    }
+
     bool paint(const r::preparation::PreparedFrame& frame,
                std::span<const std::shared_ptr<const r::text::GlyphMaskA8>> masks) noexcept override {
         try {
@@ -112,14 +122,15 @@ struct GpuSink final : gen::PreparedSink {
                 return false;
             }
             const auto w = uint32_t(viewport.width), h = uint32_t(viewport.height);
-            auto resolved = r::resolved::resolve(frame, w, h, double(viewport.dpi));
+            r::resolved::Bindings bindings;
+            auto resolved = r::resolved::resolve(frame, w, h, double(viewport.dpi), &bindings);
             if (auto* failure = std::get_if<r::resolved::ResolveFailure>(&resolved)) {
                 refusal = AETHER_GPU_REFUSAL_UNSUPPORTED;
                 refused_index = int32_t(failure->source);
                 return false;
             }
             s.atlas.begin_frame();
-            const auto e = g::encode(std::get<r::resolved::Frame>(resolved), s.list, g::GlyphInputs{masks, &s.atlas});
+            const auto e = g::encode(std::get<r::resolved::Frame>(resolved), s.list, g::GlyphInputs{masks, &s.atlas, bindings.images, &s.images});
             if (e.status != g::EncodeStatus::ok) {
                 refusal = e.status == g::EncodeStatus::limit_exceeded ? AETHER_GPU_REFUSAL_LIMIT : AETHER_GPU_REFUSAL_UNSUPPORTED;
                 refused_index = int32_t(e.source);
@@ -135,9 +146,12 @@ struct GpuSink final : gen::PreparedSink {
                 s.chain.reset();
                 s.device.reset();
                 s.atlas = g::GlyphAtlas{};
+                s.images = g::ImageAtlas{};
+                s.showing_gpu_frame = false;
                 return false;
             }
             presented = true;
+            s.showing_gpu_frame = true;
             return true;
         } catch (...) {
             refusal = AETHER_GPU_REFUSAL_DEVICE;
@@ -154,14 +168,17 @@ bool ensure_device(aether_gpu_surface_s& s, uint32_t w, uint32_t h) {
         s.device = g::d3d11::create_device(options, st);
         if (!s.device) return false;
         s.atlas = g::GlyphAtlas{};
+        s.images = g::ImageAtlas{};
     }
     if (!s.chain) {
         g::DeviceStatus st{};
         s.chain = s.device->create_swapchain(s.window, w, h, st);
+        s.showing_gpu_frame = false;
         if (!s.chain) return false;
         s.chain_width = w;
         s.chain_height = h;
     } else if (s.chain_width != w || s.chain_height != h) {
+        s.showing_gpu_frame = false;
         if (s.chain->resize(w, h) != g::DeviceStatus::ok) {
             s.chain.reset();
             return false;
@@ -254,11 +271,15 @@ AETHER_API aether_status_t aether_gpu_surface_render(aether_gpu_surface_t surfac
         auto status = frame_status(surface->store.current_viewport(viewport));
         if (status != AETHER_OK) return status;
         if (!list) return AETHER_ERROR_NULL_ARG;
-        if (flags != 0) return AETHER_ERROR_INVALID_ARGUMENT;
+        if (flags & ~uint32_t(AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE)) return AETHER_ERROR_INVALID_ARGUMENT;
         if (report && report->size != sizeof(*report)) return AETHER_ERROR_INVALID_ARGUMENT;
+        // Como aether_surface_render: aproximar exige el informe de la ruta general.
+        if ((flags & AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE) && !(report && report->render)) return AETHER_ERROR_INVALID_ARGUMENT;
         if (report && report->render && report->render->size != sizeof(*report->render)) return AETHER_ERROR_INVALID_ARGUMENT;
         if (report && report->render && report->render->issue_capacity && !report->render->issues) return AETHER_ERROR_INVALID_ARGUMENT;
         if (!viewport.width || !viewport.height) return AETHER_ERROR_SUSPENDED;
+        static_assert(AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE == gen::diagnostic_flag);
+        const std::uint32_t render_flags = flags & AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE;
         gen::Report inner;
         uint32_t path = AETHER_GPU_SURFACE_PATH_NONE, refusal = AETHER_GPU_REFUSAL_NONE;
         int32_t refused_index = -1;
@@ -268,7 +289,7 @@ AETHER_API aether_status_t aether_gpu_surface_render(aether_gpu_surface_t surfac
                          ensure_device(*surface, uint32_t(viewport.width), uint32_t(viewport.height));
         GpuSink sink(*surface, viewport);
         if (!gpu && !(surface->flags & AETHER_GPU_SURFACE_CPU_ONLY)) sink.refusal = AETHER_GPU_REFUSAL_DEVICE;
-        outcome = gen::render_display_list(surface->store, list, text_host ? &text_host->host : nullptr, 0, viewport.dpi, inner,
+        outcome = gen::render_display_list(surface->store, list, text_host ? &text_host->host : nullptr, render_flags, viewport.dpi, inner,
                                            images ? &images->registry : nullptr, gpu ? &sink : nullptr);
         refusal = sink.refusal;
         refused_index = sink.refused_index;
@@ -279,13 +300,14 @@ AETHER_API aether_status_t aether_gpu_surface_render(aether_gpu_surface_t surfac
             } else {
                 path = AETHER_GPU_SURFACE_PATH_CPU;
                 ++surface->cpu_frames;
+                surface->showing_gpu_frame = false;
                 if (!present_cpu_frame(*surface) &&
                     ensure_device(*surface, uint32_t(viewport.width), uint32_t(viewport.height)))
                     present_cpu_frame(*surface);  // un segundo intento con el dispositivo recreado
             }
         }
 #else
-        outcome = gen::render_display_list(surface->store, list, text_host ? &text_host->host : nullptr, 0, viewport.dpi, inner,
+        outcome = gen::render_display_list(surface->store, list, text_host ? &text_host->host : nullptr, render_flags, viewport.dpi, inner,
                                            images ? &images->registry : nullptr);
         if (!outcome.preparation && outcome.render.status == r::software::Status::ok) {
             path = AETHER_GPU_SURFACE_PATH_CPU;

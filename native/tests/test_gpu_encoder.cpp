@@ -66,9 +66,10 @@ Cpu cpu(const p::PreparedFrame& frame, const resolved::BackendCapabilities* caps
 struct Gpu { g::EncodeResult result; g::DrawList list; std::vector<std::uint8_t> pixels; };
 Gpu run_gpu(const p::PreparedFrame& frame, double dpi = 1) {
   Gpu out;
-  auto resolved = resolved::resolve(frame, W, H, dpi);
+  resolved::Bindings bindings;
+  auto resolved = resolved::resolve(frame, W, H, dpi, &bindings);
   if (!std::holds_alternative<resolved::Frame>(resolved)) { std::fprintf(stderr, "FAIL: resolve\n"); std::exit(1); }
-  out.result = g::encode(std::get<resolved::Frame>(resolved), out.list);
+  out.result = g::encode(std::get<resolved::Frame>(resolved), out.list, g::GlyphInputs{{}, nullptr, bindings.images});
   if (out.result.status == g::EncodeStatus::ok) out.pixels = g::emulate(out.list);
   return out;
 }
@@ -206,7 +207,7 @@ int main() {
                 c.dashed_max_segments == s::capabilities().dashed_max_segments && c.rounded_borders && c.rounded_layered_borders && c.rounded_dashed_borders &&
                 c.rounded_dotted_borders && c.rounded_clips && c.non_uniform_clips && c.nested_rounded_clips && c.borders_in_rounded_clip,
             "capacidades admitidas");
-    require(!c.affine_transforms && c.non_uniform_gradients && !c.inset_shadows && !c.rounded_shadows && c.shadows_in_rounded_clip && c.shadow_max_blur == 64 && c.shadow_max_extent == 8192 &&
+    require(!c.affine_transforms && c.non_uniform_gradients && !c.inset_shadows && c.rounded_shadows && c.shadows_in_rounded_clip && c.shadow_max_blur == 64 && c.shadow_max_extent == 8192 &&
                 !c.blurred_text_shadows,
             "capacidades que la gpu aun no pinta");
     // Los límites numéricos de lo que la GPU no pinta valen 0; el resto tiene que
@@ -256,12 +257,14 @@ int main() {
     const auto sh = [](p::Rect r, p::Radii k, float dx, float blur, float spread, int inset) {
       return p::BoxShadow{r, k, {dx, 4, blur, spread, {.1f, .2f, .6f, .8f}, inset}};
     };
-    refused("sombra con radios", {background, sh({40, 40, 60, 50}, radii(6), 3, 4, 1, 0)}, R::shadow_shape, 1);
+    refused("sombra con radios que no caben", {background, sh({40, 40, 60, 50}, {40, 5, 40, 5, 0, 0, 0, 0}, 3, 4, 1, 0)}, R::shadow_shape, 1);
+    not_yet("sombra con radios bajo un recorte con radio",
+            {background, p::PushClip{{10, 10, 100, 90}, radii(12)}, sh({40, 40, 60, 50}, radii(6), 3, 4, 1, 0), p::PopClip{}}, 2);
     refused("sombra interior", {background, sh({40, 40, 60, 50}, {}, 3, 4, 1, 1)}, R::shadow_shape, 1);
     refused("sombra demasiado extensa", {background, p::Fill{{0, 0, 5, 5}, {}, {0, 0, 0, 1}}, sh({40, 40, 9000, 50}, {}, 3, 4, 1, 0)}, R::shadow_extent, 2);
     refused("sombra demasiado desplazada", {background, sh({40, 40, 60, 50}, {}, 9000, 4, 1, 0)}, R::shadow_extent, 1);
     refused("sombra demasiado desenfocada", {background, sh({40, 40, 60, 50}, {}, 3, 70, 1, 0)}, R::shadow_blur, 1);
-    refused("sombra con desenfoque menor que un píxel", {background, sh({40, 40, 60, 50}, {}, 3, .5f, 1, 0)}, R::shadow_blur, 1);
+
     refused("sombra con su caja fuera de rango", {background, sh({65530, 40, 60, 50}, {}, 3, 4, 1, 0)}, R::coordinates, 1);
     refused("sombra cuyo soporte sale de rango", {background, sh({65400, 40, 60, 50}, {}, 3, 40, 1, 0)}, R::coordinates, 1);
     // T6.6: los rechazos de los degradados, en el mismo orden que la CPU.
@@ -419,6 +422,37 @@ int main() {
     require(q.result.status == g::EncodeStatus::ok && q.list.shapes.size() == 5 && q.list.commands.size() == 5 && q.list.draw_calls() == 4 &&
                 q.list.max_layer_depth == 1,
             "lotes y figuras fuera de la ventana omitidas");
+  }
+
+  // 6. T6.7, segunda parte: las baldosas de las esquinas de una sombra con
+  // radios se comparten entre sombras con la misma geometría local y, con un
+  // atlas que dura, entre cuadros.
+  {
+    const auto cards = [](float dx) {
+      std::vector<p::Command> c{background};
+      for (int i = 0; i < 3; ++i) {
+        const p::Rect r{14 + 46.0f * float(i) + dx, 30, 30, 40};
+        c.push_back(p::BoxShadow{r, radii(8), {0, 2, 6, 0, {0, 0, 0, .3f}, 0}});
+        c.push_back(p::Fill{r, radii(8), {1, 1, 1, 1}});
+      }
+      return c;
+    };
+    g::GlyphAtlas atlas;
+    g::AtlasImage image;
+    std::size_t first_uploads = 0, second_uploads = 0;
+    bool same_pixels = true;
+    for (const float dx : {0.0f, 7.0f}) {
+      const auto frame = prepare(cards(dx));
+      g::DrawList list;
+      const auto e = g::encode(resolve_or_die(frame), list, g::GlyphInputs{{}, &atlas});
+      require(e.status == g::EncodeStatus::ok, "baldosas de sombra: codifica");
+      (dx == 0 ? first_uploads : second_uploads) = list.atlas_uploads.size();
+      const auto d = compare(g::emulate(list, image), cpu(frame).pixels);
+      same_pixels &= d.max <= 1;
+    }
+    require(first_uploads == 4 && second_uploads == 0 && same_pixels,
+            "baldosas de sombra: 4 para tres tarjetas iguales y ninguna en el cuadro siguiente (" + std::to_string(first_uploads) + ", " +
+                std::to_string(second_uploads) + ")");
   }
 
   std::printf("gpu-encoder: %zu escenas, %zu de %zu pixeles con alguna diferencia, diferencia maxima %u/255\n", compared_scenes, differing_pixels,

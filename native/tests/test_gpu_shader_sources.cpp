@@ -23,6 +23,8 @@
 #include "../src/rendering/gpu/shaders/compiled/shape_ps.h"
 #include "../src/rendering/gpu/shaders/compiled/shape_vs.h"
 #include "../src/rendering/gpu/shaders/compiled/shadow_clip_ps.h"
+#include "../src/rendering/gpu/shaders/compiled/image_ps.h"
+#include "../src/rendering/gpu/shaders/compiled/image_clip_ps.h"
 #include "../src/rendering/gpu/shaders/compiled/shadow_ps.h"
 
 #include <cstdint>
@@ -110,6 +112,8 @@ int main(int argc, char** argv) {
   check_header(dir, "gradient_clip_ps.h", "shape_clip.hlsl");
   check_header(dir, "shadow_ps.h", "shape.hlsl");
   check_header(dir, "shadow_clip_ps.h", "shape_clip.hlsl");
+  check_header(dir, "image_ps.h", "shape.hlsl");
+  check_header(dir, "image_clip_ps.h", "shape_clip.hlsl");
   check_header(dir, "composite_vs.h", "composite.hlsl");
   check_header(dir, "composite_ps.h", "composite.hlsl");
   namespace sh = aether::rendering::gpu::shaders;
@@ -126,6 +130,8 @@ int main(int argc, char** argv) {
   check_bytecode("gradient_clip_ps", sh::gradient_clip_ps);
   check_bytecode("shadow_ps", sh::shadow_ps);
   check_bytecode("shadow_clip_ps", sh::shadow_clip_ps);
+  check_bytecode("image_ps", sh::image_ps);
+  check_bytecode("image_clip_ps", sh::image_clip_ps);
   check_bytecode("composite_vs", sh::composite_vs);
   check_bytecode("composite_ps", sh::composite_ps);
   if (failures) { std::fprintf(stderr, "%d fallos\n", failures); return 1; }

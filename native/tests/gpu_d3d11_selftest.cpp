@@ -108,10 +108,15 @@ bool cpu(const p::PreparedFrame& frame, std::uint32_t w, std::uint32_t h, float 
 // lista sube solo lo que el dispositivo todavía no tiene.
 bool encode(const p::PreparedFrame& frame, std::uint32_t w, std::uint32_t h, double dpi, g::DrawList& list, const Masks* masks = nullptr,
             g::GlyphAtlas* atlas = nullptr) {
-  auto r = resolved::resolve(frame, w, h, dpi);
+  resolved::Bindings bindings;
+  auto r = resolved::resolve(frame, w, h, dpi, &bindings);
   if (!std::holds_alternative<resolved::Frame>(r)) return false;
   const auto& resolved = std::get<resolved::Frame>(r);
-  return (masks ? g::encode(resolved, list, g::GlyphInputs{*masks, atlas}) : g::encode(resolved, list)).status == g::EncodeStatus::ok;
+  static g::ImageAtlas images;  // como el atlas de glifos, dura entre escenas
+  const g::GlyphInputs inputs{masks ? std::span<const Masks::value_type>(*masks)
+                                    : std::span<const Masks::value_type>{},
+                              masks ? atlas : nullptr, bindings.images, &images};
+  return g::encode(resolved, list, inputs).status == g::EncodeStatus::ok;
 }
 
 struct Diff {

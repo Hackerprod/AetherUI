@@ -29,6 +29,16 @@ Texture2DArray<float> atlas : register(t2);
 uint ae_atlas(uint page, uint x, uint y) { return uint(atlas.Load(int4(int(x), int(y), int(page), 0)) * 255.0f + 0.5f); }
 #define AE_ATLAS 1
 
+// T6.8: atlas de imágenes (gpu::ImageAtlas), RGBA8_UNORM con los bytes B, G,
+// R, A de la imagen tal cual, una página por capa.
+Texture2DArray<float4> images : register(t3);
+uint ae_image_texel(uint page, uint x, uint y) {
+  float4 c = images.Load(int4(int(x), int(y), int(page), 0));
+  return uint(c.x * 255.0f + 0.5f) | (uint(c.y * 255.0f + 0.5f) << 8u) | (uint(c.z * 255.0f + 0.5f) << 16u) |
+         (uint(c.w * 255.0f + 0.5f) << 24u);
+}
+#define AE_IMAGES 1
+
 #include "coverage.hlsli"
 
 
@@ -231,5 +241,40 @@ float4 ps_shadow(VsOut s) : SV_Target {
   h.r = s.color.z;
   h.a = s.color.w;
   h.clip = to_clip(s.clip);
+  h.round = s.flags.x;
+  h.tiles = s.flags.y;
   return color_of(ae_shadow_shade(h, x, y));
+}
+
+// T6.8: tramos de imagen (ShapeKind::image, flags.z == 5), image_ps e
+// image_clip_ps. Ver draw_list.h.
+float4 ps_image(VsOut s) : SV_Target {
+  int px = int(floor(s.position.x));
+  int py = int(floor(s.position.y));
+  float x = float(px - s.box.x), y = float(py - s.box.y);
+  AeImage m;
+  m.shape.rect = to_rect(s.rect);
+  m.shape.original = to_rect(s.original);
+  m.shape.outer = to_corners(float4(0.0f, 0.0f, 0.0f, 0.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
+  m.shape.outer_rounded = 0u;
+  m.shape.inner = ae_rect(0.0f, 0.0f, 0.0f, 0.0f);
+  m.shape.inner_original = ae_rect(0.0f, 0.0f, 0.0f, 0.0f);
+  m.shape.hole = m.shape.outer;
+  m.shape.inner_rounded = 0u;
+  m.shape.b = 0u;
+  m.shape.g = 0u;
+  m.shape.r = 0u;
+  m.shape.a = 0u;
+  m.shape.clip = to_clip(s.clip);
+  m.sx = s.inner_original.x;
+  m.sy = s.inner_original.y;
+  m.sw = s.inner_original.z;
+  m.sh = s.inner_original.w;
+  m.ax = uint(s.inner.x);
+  m.ay = uint(s.inner.y);
+  m.iw = uint(s.inner.z);
+  m.ih = uint(s.inner.w);
+  m.page = s.flags.x;
+  m.opacity = s.inner_radii_x.x;
+  return color_of(ae_image_shade(m, x, y));
 }

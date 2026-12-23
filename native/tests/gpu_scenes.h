@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -90,6 +91,22 @@ struct Random {
     return {r, g, b, a};
   }
 };
+
+// T6.8: una imagen de prueba BGRA8 premultiplicada de w x h, con color y
+// alfa que cambian de texel a texel (canales nunca mayores que el alfa).
+inline std::shared_ptr<const p::DecodedImage> test_image(int w, int h, std::uint32_t seed) {
+  auto img = std::make_shared<p::DecodedImage>();
+  img->width = w;
+  img->height = h;
+  img->pixels.resize(std::size_t(w) * std::size_t(h) * 4);
+  Random rnd{seed};
+  for (std::size_t i = 0; i < img->pixels.size(); i += 4) {
+    const unsigned a = rnd.next() % 4 == 0 ? 255u : 40u + rnd.next() % 216u;
+    for (int c = 0; c < 3; ++c) img->pixels[i + std::size_t(c)] = std::uint8_t(rnd.next() % (a + 1));
+    img->pixels[i + 3] = std::uint8_t(a);
+  }
+  return img;
+}
 
 inline std::vector<Scene> scenes(int random_count = 60) {
   const auto bg = background();
@@ -585,6 +602,64 @@ inline std::vector<Scene> scenes(int random_count = 60) {
     if (clipped) cmds.push_back(p::PopClip{});
     out.push_back({"sombras aleatorias " + std::to_string(scene), std::move(cmds), false, 1});
   }
+  // T6.7, segunda parte: sombras exteriores con radios (rounded_shadow.h de la
+  // CPU). Fijas y aleatorias con su propia semilla; sin recortes con radio, que
+  // la GPU rechaza con estas sombras.
+  {
+    const auto rshadow = [](p::Rect r, p::Radii k, float dx, float dy, float blur, float spread, p::Color c) {
+      return p::BoxShadow{r, k, {dx, dy, blur, spread, c, 0}};
+    };
+    const p::Color ink{0, 0, 0, .6f}, blue{.1f, .2f, .7f, .9f}, warm{.9f, .4f, .1f, .5f}, white{1, 1, 1, 1};
+    same("sombras con radios",
+         {bg, rshadow({20, 20, 60, 40}, radii(8), 0, 2, 8, 0, ink), p::Fill{{20, 20, 60, 40}, radii(8), white},
+          rshadow({100.5f, 15.25f, 45.5f, 30.75f}, {12, 4, 0, 9, 6, 12, 0, 3}, -2.5f, 3.25f, 10, 2.5f, blue),
+          rshadow({30.25f, 75.5f, 70, 24}, radii(12), 1, 1, 3, -4, warm), rshadow({120, 70, 30, 30}, radii(15), 4, 4, 30, 6, ink)},
+         false);
+    same("sombras con radios sin desenfoque",
+         {bg, rshadow({20, 20, 60, 40}, radii(10), 3, 4, 0, 2, ink), p::Fill{{20, 20, 60, 40}, radii(10), white},
+          rshadow({100.5f, 15.25f, 45.5f, 30.75f}, {14, 3, 0, 9, 6, 12, 0, 3}, -2.5f, 3.25f, 0, -1.5f, blue)},
+         false);
+    same("sombras con radios grandes y pequeños",
+         {bg, rshadow({30, 25, 90, 60}, radii(30), 0, 0, 2, 0, ink), rshadow({140, 20, 40, 40}, radii(20), 5, 8, 64, 10, warm),
+          rshadow({20, 100, 30, 10}, {2, 1, 2, 1, 1, 2, 1, 2}, 0, 1, 1, 0, blue), rshadow({70, 95, 50, 20}, radii(4), 0, 0, 6, -2, ink)},
+         false);
+    same("sombra con radios en una capa, trasladada y desplazada",
+         {bg, p::BeginOpacity{1, 0, .6f}, p::PushTransform{{1, 0, 0, 1, 7.5f, -3.25f}}, rshadow({20, 20, 60, 40}, radii(9), 3, 3, 8, 1, blue),
+          p::Fill{{20, 20, 60, 40}, radii(9), white}, p::PopTransform{}, p::EndOpacity{1}, p::PushClip{{10, 10, 150, 100}, {}},
+          p::PushScroll{3, 0, 12.5f}, rshadow({90, 60, 50, 40}, radii(14), -4, 4, 20, 0, ink), p::PopScroll{}, p::PopClip{}},
+         false);
+  }
+  // T4.2: desenfoque menor que 1 px (la CPU, en forma cerrada), rectas y con radios.
+  {
+    const p::Color ink{0, 0, 0, .6f}, blue{.1f, .2f, .7f, .9f}, white{1, 1, 1, 1};
+    same("sombras con desenfoque menor que un pixel",
+         {bg, p::BoxShadow{{20, 20, 60, 40}, {}, {2, 3, .5f, 0, ink, 0}}, p::Fill{{20, 20, 60, 40}, {}, white},
+          p::BoxShadow{{100.5f, 15.25f, 45.5f, 30.75f}, {}, {-1.5f, 2.25f, .1f, 1.5f, blue, 0}},
+          p::BoxShadow{{30.25f, 75.5f, 70, 24}, radii(10), {1, 2, .75f, 0, ink, 0}}, p::Fill{{30.25f, 75.5f, 70, 24}, radii(10), white},
+          p::BoxShadow{{120, 70, 30, 30}, {12, 4, 0, 9, 6, 12, 0, 3}, {3, 3, .25f, 2, blue, 0}}},
+         false);
+  }
+  Random shrnd{2718};
+  for (int scene = 0; scene < random_count / 3; ++scene) {
+    std::vector<p::Command> cmds{bg};
+    const int count = 2 + int(shrnd.next() % 4);
+    for (int i = 0; i < count; ++i) {
+      const float x = shrnd.range(-20, 140), y = shrnd.range(-20, 100), w = shrnd.range(6, 90), h = shrnd.range(6, 70);
+      const float m = std::min(w, h) / 2;
+      p::Radii k{};
+      const auto shape = shrnd.next() % 3;
+      if (shape == 0) k = radii(shrnd.range(0, m));
+      else {
+        const float a = shrnd.range(0, m), b = shrnd.range(0, m), c = shrnd.range(0, m), d = shrnd.range(0, m);
+        k = shape == 1 ? p::Radii{a, b, c, d, a, b, c, d} : p::Radii{a, b, c, d, d, c, b, a};
+      }
+      const float blur = shrnd.next() % 4 == 0 ? 0.0f : shrnd.range(1, 40);
+      const float spread = shrnd.next() % 3 == 0 ? 0.0f : shrnd.range(-6, 10);
+      cmds.push_back(p::BoxShadow{{x, y, w, h}, k, {shrnd.range(-12, 12), shrnd.range(-12, 12), blur, spread, shrnd.color(), 0}});
+      if (shrnd.next() % 2) cmds.push_back(p::Fill{{x, y, w, h}, k, shrnd.color()});
+    }
+    out.push_back({"sombras con radios aleatorias " + std::to_string(scene), std::move(cmds), false, 1});
+  }
   // Recortes con radio aleatorios: hasta tres anidados, con traslaciones, y
   // dentro rellenos, trazos y bordes.
   Random crnd{5150};
@@ -634,6 +709,55 @@ inline std::vector<Scene> scenes(int random_count = 60) {
     }
     for (auto it = closing.rbegin(); it != closing.rend(); ++it) cmds.push_back(*it);
     out.push_back({"recortes con radio aleatorios " + std::to_string(scene), std::move(cmds), false, 1});
+  }
+  // T6.8: imágenes (tramos de DRAW_BACKGROUND_IMAGE ya resueltos), escaladas,
+  // recortadas, con opacidad, en mosaico, dentro de recortes con y sin radio
+  // y en capas. Otra semilla.
+  {
+    const auto pic = test_image(7, 5, 1), photo = test_image(32, 24, 2), dot = test_image(1, 1, 3);
+    const auto img = [](std::shared_ptr<const p::DecodedImage> i, p::Rect d, p::Rect src, float op) { return p::Image{d, src, op, std::move(i)}; };
+    same("imagenes escaladas",
+         {bg, img(pic, {10, 10, 70, 50}, {0, 0, 7, 5}, 1), img(pic, {90.25f, 12.5f, 33.5f, 21.75f}, {1, 1, 5, 3}, 1),
+          img(photo, {20, 70, 16, 12}, {0, 0, 32, 24}, .6f), img(photo, {50, 68.5f, 64, 48}, {4, 2, 20, 14}, 1),
+          img(dot, {125, 70, 20, 20}, {0, 0, 1, 1}, .8f)},
+         false);
+    std::vector<p::Command> tiles{bg};
+    for (int j = 0; j < 4; ++j)
+      for (int i = 0; i < 6; ++i) tiles.push_back(img(pic, {5.5f + 21 * float(i), 4.25f + 15 * float(j), 21, 15}, {0, 0, 7, 5}, 1));
+    same("imagenes en mosaico", std::move(tiles), false);
+    same("imagenes recortadas",
+         {bg, p::PushClip{{20.5f, 15.25f, 80, 50}, {}}, img(photo, {10, 10, 100, 70}, {0, 0, 32, 24}, 1), p::PopClip{},
+          p::PushClip{{100, 20, 50, 60}, radii(14)}, img(pic, {95, 15, 60, 70}, {0, 0, 7, 5}, .9f), p::PopClip{},
+          p::PushClip{{30, 72, 60, 24}, {10, 3, 0, 8, 6, 10, 0, 4}}, img(photo, {25, 70, 70, 30}, {2, 2, 28, 12}, 1), p::PopClip{}},
+         false);
+    same("imagenes en una capa, trasladadas",
+         {bg, p::BeginOpacity{1, 0, .7f}, p::PushTransform{{1, 0, 0, 1, 6.5f, -2.25f}}, img(photo, {20, 20, 64, 48}, {0, 0, 32, 24}, 1),
+          p::PopTransform{}, p::EndOpacity{1}, p::PushScroll{3, 0, 7.5f}, img(pic, {100, 40, 35, 25}, {0, 0, 7, 5}, .5f), p::PopScroll{}},
+         false);
+  }
+  Random irnd{31415};
+  for (int scene = 0; scene < random_count / 3; ++scene) {
+    std::vector<p::Command> cmds{bg};
+    const auto picture = test_image(1 + int(irnd.next() % 40), 1 + int(irnd.next() % 30), 10 + std::uint32_t(scene));
+    const float iw = float(picture->width), ih = float(picture->height);
+    bool clipped = false;
+    const int count = 2 + int(irnd.next() % 5);
+    for (int i = 0; i < count; ++i) {
+      const float x = irnd.range(-20, 140), y = irnd.range(-20, 100), w = irnd.range(2, 90), h = irnd.range(2, 70);
+      const auto kind = irnd.next() % 5;
+      if (kind == 0) { cmds.push_back(p::Fill{{x, y, w, h}, {}, irnd.color()}); continue; }
+      if (kind == 1 && !clipped) {
+        cmds.push_back(p::PushClip{{x, y, w + 30, h + 30}, radii(irnd.range(0, std::min(w + 30, h + 30) / 2))});
+        clipped = true;
+        continue;
+      }
+      const float sx = irnd.range(0, iw - 1), sy = irnd.range(0, ih - 1);
+      const float sw = irnd.range(.5f, iw - sx), sh = irnd.range(.5f, ih - sy);
+      const float op = irnd.next() % 3 == 0 ? irnd.range(.2f, 1) : 1;
+      cmds.push_back(p::Image{{x, y, w, h}, {sx, sy, sw, sh}, op, picture});
+    }
+    if (clipped) cmds.push_back(p::PopClip{});
+    out.push_back({"imagenes aleatorias " + std::to_string(scene), std::move(cmds), false, 1});
   }
   return out;
 }

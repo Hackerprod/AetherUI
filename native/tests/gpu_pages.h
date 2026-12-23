@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 #define GPU_PAGES_OK(x) do { if ((x) != AETHER_OK) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); std::exit(1); } } while (0)
 
@@ -37,7 +38,9 @@ struct Scene {
 
 // El mismo recorrido que cualquier anfitrión: el motor mide con el host de
 // texto y la ruta general pinta con él.
-inline void build(Scene& s, aether_text_host_t host, const char* html, const char* css, int w, int h) {
+// images: almacén de imágenes de la página (background-image), o nulo.
+inline void build(Scene& s, aether_text_host_t host, const char* html, const char* css, int w, int h,
+                  aether_image_store_t images = nullptr) {
   GPU_PAGES_OK(aether_doc_create(&s.doc));
   GPU_PAGES_OK(aether_doc_parse_html(s.doc, html));
   aether_style_runtime_options_t options{};
@@ -57,6 +60,7 @@ inline void build(Scene& s, aether_text_host_t host, const char* html, const cha
   GPU_PAGES_OK(aether_layout_set_font_metrics(s.engine, aether_text_host_font_metrics, host));
   GPU_PAGES_OK(aether_layout_layout(s.engine, s.doc, s.styles, float(w), float(h), nullptr, nullptr, &s.layout));
   GPU_PAGES_OK(aether_display_list_builder_create(aether_text_host_measure, host, &s.builder));
+  if (images) aether_display_list_builder_set_image_dimensions_callback(s.builder, aether_image_store_dimensions, images);
   aether_display_list_builder_set_contextual_text_measurer(s.builder, aether_text_host_measure_contextual, host);
   GPU_PAGES_OK(aether_display_list_build(s.builder, s.layout, nullptr, &s.list));
 }
@@ -74,7 +78,6 @@ inline const char* cards_css =
     ".bar{height:40px;padding-left:16px;line-height:40px;font-weight:700;color:#ffffff;"
     "background-image:linear-gradient(in srgb 90deg, #3056d3, #6a3fd0)}"
     ".grid{display:flex;padding:16px}"
-    // Sombra rectangular: la sombra con radio todavía no la pinta la GPU (ver 2).
     ".card{width:180px;margin-right:12px;padding:12px;background-color:#ffffff;border:1px solid #d5dbe3;"
     "box-shadow:0 2px 6px rgba(0,0,0,0.18)}"
     ".head{height:24px;line-height:24px;padding-left:8px;border-radius:6px;font-weight:700;color:#ffffff;"
@@ -114,22 +117,47 @@ inline const char* borders_css =
     ".inner{width:400px;height:90px;padding:10px;color:#fff;"
     "background-image:linear-gradient(in srgb 37deg, #ff6a3d, #5b2bd6)}";
 
-inline const char* rounded_shadow_html = "<html><body><div class='box'>Sombra con radio</div></body></html>";
+inline const char* rounded_shadow_html =
+    "<html><body><div class='box'>Sombra con radio</div><div class='pill'>Otra</div></body></html>";
 inline const char* rounded_shadow_css =
     "html{font-family:sans-serif;font-size:14px;line-height:20px}"
     "body{background-color:#fff;padding:30px}"
-    ".box{width:160px;height:60px;border-radius:12px;background-color:#fff;box-shadow:0 4px 12px rgba(0,0,0,0.3)}";
+    ".box{width:160px;height:60px;border-radius:12px;background-color:#fff;box-shadow:0 4px 12px rgba(0,0,0,0.3)}"
+    ".pill{width:90px;height:24px;margin-top:16px;border-radius:12px 4px;background-color:#e8eefc;"
+    "box-shadow:2px 3px 0 1px rgba(40,60,160,0.5)}";
 
+// Lo que la GPU aún no pinta y la CPU sí: una sombra con radio dentro de un
+// recorte con radio (overflow:hidden con border-radius). Ese cuadro va por la CPU.
+inline const char* fallback_html =
+    "<html><body><div class='clip'><div class='box'>Sombra bajo recorte</div></div></body></html>";
+inline const char* fallback_css =
+    "html{font-family:sans-serif;font-size:14px;line-height:20px}"
+    "body{background-color:#fff;padding:20px}"
+    ".clip{width:200px;height:90px;padding:14px;overflow:hidden;border-radius:16px;background-color:#f1f4f9}"
+    ".box{width:150px;height:50px;border-radius:10px;background-color:#fff;box-shadow:0 4px 12px rgba(0,0,0,0.3)}";
+
+
+// Sombra con más desenfoque del que pinta nadie (80 px, tope 64), como la del
+// reproductor de música de los ejemplos: en estricto rechaza el cuadro; con
+// AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE se omite y el resto se pinta.
+inline const char* wide_blur_html =
+    "<html><body><div class='card'>Sombra muy difusa</div><p>El resto del cuadro</p></body></html>";
+inline const char* wide_blur_css =
+    "html{font-family:sans-serif;font-size:14px;line-height:20px}"
+    "body{background-color:#f4f6fa;padding:20px}"
+    ".card{width:160px;height:60px;border-radius:12px;background-color:#fff;box-shadow:0 25px 80px -12px rgba(0,0,0,0.25)}";
 
 struct Page { const char* name; const char* html; const char* css; int w, h; };
 inline const Page pages[] = {
     {"tarjetas", cards_html, cards_css, 640, 240},
     {"formulario", form_html, form_css, 400, 340},
     {"bordes y recortes", borders_html, borders_css, 320, 300},
+    {"sombras con radio", rounded_shadow_html, rounded_shadow_css, 260, 180},
 };
 
 // Página grande para medir: un panel de 1920x1080 px CSS con 40 tarjetas como
-// las de `cards_html` (cabecera en degradado, borde, sombra, texto).
+// las de `cards_html` (cabecera en degradado, borde, sombra, texto), con
+// esquinas de 8 px y su sombra con radio.
 inline std::string big_cards_html() {
   std::string html = "<html><body><div class='app'><div class='bar'>Panel de control</div><div class='grid'>";
   for (int i = 0; i < 40; ++i)
@@ -144,10 +172,42 @@ inline const char* big_cards_css =
     "background-image:linear-gradient(in srgb 90deg, #3056d3, #6a3fd0)}"
     ".grid{display:flex;flex-wrap:wrap;padding:16px}"
     ".card{width:200px;height:200px;margin-right:16px;margin-bottom:16px;padding:12px;background-color:#ffffff;border:1px solid #d5dbe3;"
-    "box-shadow:0 2px 6px rgba(0,0,0,0.18)}"
+    "border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,0.18)}"
     ".head{height:24px;line-height:24px;padding-left:8px;border-radius:6px;font-weight:700;color:#ffffff;"
     "background-image:linear-gradient(in srgb 90deg, #1d8f6e, #2bb3a3)}"
     ".big{font-size:24px;line-height:32px;font-weight:700}";
+
+// T6.8: el panel grande con una miniatura en cada tarjeta, una imagen de
+// 32x24 px que background-size:cover escala a 48x36 px CSS (a escala 2, 96x72).
+inline const char* thumb_source = "miniatura.png";
+inline std::string thumb_cards_html() {
+  std::string html = "<html><body><div class='app'><div class='bar'>Panel de control</div><div class='grid'>";
+  for (int i = 0; i < 40; ++i)
+    html += "<div class='card'><div class='head'>Indicador " + std::to_string(i + 1) + "</div><p class='big'>" + std::to_string(1000 + 37 * i) +
+            "</p><div class='thumb'></div><p>Variación semanal.</p></div>";
+  return html + "</div></div></body></html>";
+}
+inline std::string thumb_cards_css() {
+  return std::string(big_cards_css) +
+         ".thumb{width:48px;height:36px;margin-top:4px;background-image:url('miniatura.png');background-size:cover;background-repeat:no-repeat}";
+}
+// Añade la miniatura (BGRA8 premultiplicado, color y alfa que cambian por
+// texel) al almacén.
+inline void add_thumb(aether_image_store_t store) {
+  const int w = 32, h = 24;
+  std::vector<uint8_t> px(std::size_t(w) * h * 4);
+  uint32_t seed = 7;
+  for (std::size_t i = 0; i < px.size(); i += 4) {
+    seed = seed * 1664525u + 1013904223u;
+    const unsigned a = (seed >> 8) % 4 == 0 ? 255u : 60u + (seed >> 12) % 196u;
+    for (int c = 0; c < 3; ++c) {
+      seed = seed * 1664525u + 1013904223u;
+      px[i + std::size_t(c)] = uint8_t((seed >> 8) % (a + 1));
+    }
+    px[i + 3] = uint8_t(a);
+  }
+  GPU_PAGES_OK(aether_image_store_add_pixels(store, thumb_source, w, h, px.data(), std::size_t(w) * 4));
+}
 
 }  // namespace gpu_pages
 #endif

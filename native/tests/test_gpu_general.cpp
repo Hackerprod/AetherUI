@@ -7,14 +7,16 @@
 // sobre páginas reales del motor (documento, estilos, layout, lista pública y
 // host de texto propio), y lo compara con lo que pinta la CPU del mismo cuadro:
 //  1. Páginas de aplicación (tarjetas, formulario, lista con bordes de estilos,
-//     recortes con radio, degradados, sombras rectangulares, texto normal y
+//     recortes con radio, degradados, sombras (también con radio), texto normal y
 //     negrita) a escala 1, 1,25, 1,5 y 2: la GPU las acepta todas y queda,
 //     como mucho, a 1/255 por canal de la CPU.
-//  2. Lo que la GPU aún no pinta (sombra con radio) cae a la CPU con su motivo
+//  2. Lo que la GPU aún no pinta (sombra con radio bajo un recorte con radio)
+//     cae a la CPU con su motivo
 //     y el índice de su comando.
 //  3. Un receptor que pinta (devuelve true) deja el FrameStore sin cuadro
 //     nuevo: la CPU no pinta ese cuadro. El mismo cuadro otra vez sale de la
 //     caché de cuadros preparados, también para el receptor.
+//     Si dice que ya lo muestra (still_showing), no se le pide pintarlo.
 //  4. ABI 0.55: aether_display_list_create copia una lista desde comandos
 //     (la entrada del módulo .NET): misma lista comando a comando y mismos
 //     píxeles, y rechaza entradas inválidas sin tocar nada.
@@ -25,13 +27,16 @@
 #include "gpu_pages.h"
 #include "../src/rendering/general/general_render.h"
 #include "../src/rendering/general/text_host_handle.h"
+#include "../src/rendering/general/image_store_handle.h"
 #include "../src/rendering/gpu/emulator.h"
 #include "../src/rendering/gpu/encoder.h"
 #include "../src/rendering/gpu/glyph_atlas.h"
 #include "../src/rendering/native_frame.h"
 #include "../src/rendering/resolved/resolve.h"
+#include <algorithm>
 #include <cassert>
 #include <cstring>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -58,24 +63,32 @@ struct EmulatingSink final : gen::PreparedSink {
   std::uint32_t width, height;
   double scale;
   bool paints{};  // true: dice que pintó (la CPU no pinta el cuadro)
+  bool showing{};  // still_showing: ya muestra el cuadro anterior
+  bool asked{};
   bool called{};
   g::EncodeResult encoded{};
   std::optional<r::resolved::ResolveFailure> resolve_failure;
   std::vector<std::uint8_t> pixels;
   g::GlyphAtlas atlas;
+  g::ImageAtlas image_atlas;
   g::AtlasImage image;
   g::DrawList list;
   EmulatingSink(std::uint32_t w, std::uint32_t h, double s) : width(w), height(h), scale(s) {}
+  bool still_showing() noexcept override {
+    asked = true;
+    return showing;
+  }
   bool paint(const r::preparation::PreparedFrame& frame,
              std::span<const std::shared_ptr<const r::text::GlyphMaskA8>> masks) noexcept override {
     called = true;
-    auto resolved = r::resolved::resolve(frame, width, height, scale);
+    r::resolved::Bindings bindings;
+    auto resolved = r::resolved::resolve(frame, width, height, scale, &bindings);
     if (auto* f = std::get_if<r::resolved::ResolveFailure>(&resolved)) {
       resolve_failure = *f;
       return false;
     }
     atlas.begin_frame();
-    encoded = g::encode(std::get<r::resolved::Frame>(resolved), list, g::GlyphInputs{masks, &atlas});
+    encoded = g::encode(std::get<r::resolved::Frame>(resolved), list, g::GlyphInputs{masks, &atlas, bindings.images, &image_atlas});
     if (encoded.status != g::EncodeStatus::ok) return false;
     pixels = g::emulate(list, image);
     return paints;
@@ -91,7 +104,8 @@ struct Outcome {
 
 static int checks = 0;
 
-static Outcome run(aether_text_host_t host, const char* html, const char* css, int css_w, int css_h, int quarters) {
+static Outcome run(aether_text_host_t host, const char* html, const char* css, int css_w, int css_h, int quarters,
+                   aether_image_store_t images = nullptr, std::uint32_t flags = 0, gen::Report* out_report = nullptr) {
   gpu_pages::Scene scene;
   gpu_pages::build(scene, host, html, css, css_w, css_h);
   const float dpi = float(quarters) / 4.0f;
@@ -100,7 +114,8 @@ static Outcome run(aether_text_host_t host, const char* html, const char* css, i
   CHECK(store.resize({w, h, dpi}) == r::FrameStatus::ok);
   EmulatingSink sink{std::uint32_t(w), std::uint32_t(h), double(dpi)};
   gen::Report report;
-  const auto outcome = gen::render_display_list(store, scene.list, &host->host, 0, dpi, report, nullptr, &sink);
+  const auto outcome = gen::render_display_list(store, scene.list, &host->host, flags, dpi, report, images ? &images->registry : nullptr, &sink);
+  if (out_report) *out_report = report;
   CHECK(!outcome.preparation);
   CHECK(outcome.render.status == r::software::Status::ok);
   CHECK(sink.called);
@@ -147,14 +162,29 @@ int main(int argc, char** argv) {
       CHECK(o.max_diff <= 1);
     }
 
-  // 2. Sombra con radio: todavía no la pinta la GPU, el cuadro va por la CPU.
+  // 2. Sombra con radio bajo un recorte con radio: todavía no la pinta la GPU,
+  // el cuadro va por la CPU.
   {
-    const auto o = run(host, gpu_pages::rounded_shadow_html, gpu_pages::rounded_shadow_css, 260, 140, 4);
+    const auto o = run(host, gpu_pages::fallback_html, gpu_pages::fallback_css, 260, 140, 4);
     CHECK(!o.accepted);
     CHECK(o.encoded.status == g::EncodeStatus::unsupported);
-    std::printf("sombra con radio: la GPU rechaza el comando %u (motivo %d), la pinta la CPU\n", o.encoded.source,
+    std::printf("sombra bajo recorte con radio: la GPU rechaza el comando %u (motivo %d), la pinta la CPU\n", o.encoded.source,
                 int(o.encoded.refused));
     ++checks;
+  }
+
+  // 2b. Una sombra con desenfoque de 80 px (el tope es 64): con
+  // diagnostic_flag (AETHER_SURFACE_RENDER_DIAGNOSTIC_APPROXIMATE) se omite,
+  // queda en el informe y la GPU pinta el resto del cuadro.
+  {
+    gen::Report rep;
+    const auto o = run(host, gpu_pages::wide_blur_html, gpu_pages::wide_blur_css, 260, 140, 6, nullptr, gen::diagnostic_flag, &rep);
+    CHECK(o.accepted);
+    CHECK(rep.dropped + rep.degraded >= 1 && rep.issue_count >= 1);
+    CHECK(rep.first_issue_reason == gen::Reason::box_shadow_range);
+    std::printf("sombra de 80 px en modo aproximado: %u omitidos, %u aproximados, motivo %u, la GPU pinta el resto (%d/255 de la CPU)\n",
+                rep.dropped, rep.degraded, unsigned(rep.first_issue_reason), o.max_diff);
+    CHECK(o.max_diff <= 1);
   }
 
   // 3. Un receptor que pinta deja el cuadro de la CPU sin hacer.
@@ -182,6 +212,17 @@ int main(int argc, char** argv) {
     CHECK(sink.called && report.reused_preparation && sink.pixels == first);
     CHECK(store.copy_confirmed(frame) == r::FrameStatus::ok);
     CHECK(!frame);
+    // Si el receptor ya muestra ese cuadro, no se le pide que lo pinte y la
+    // CPU tampoco lo pinta.
+    sink.called = false;
+    sink.asked = false;
+    sink.showing = true;
+    const auto shown = gen::render_display_list(store, scene.list, &host->host, 0, 1, report, nullptr, &sink);
+    CHECK(!shown.preparation && shown.render.status == r::software::Status::ok);
+    CHECK(sink.asked && !sink.called && report.reused_preparation);
+    CHECK(store.copy_confirmed(frame) == r::FrameStatus::ok);
+    CHECK(!frame);
+    sink.showing = false;
     // Y el siguiente cuadro, sin receptor, sí lo pinta la CPU (la caché de
     // cuadros preparados no se quedó a medias).
     const auto again = gen::render_display_list(store, scene.list, &host->host, 0, 1, report);
@@ -192,6 +233,77 @@ int main(int argc, char** argv) {
     for (std::size_t i = 0; i < sink.pixels.size(); ++i) max_diff = std::max(max_diff, std::abs(int(frame->pixels[i]) - int(sink.pixels[i])));
     CHECK(max_diff <= 1);
     ++checks;
+  }
+
+  // 3b. El panel grande con tarjetas redondeadas: las baldosas de las
+  // esquinas de sus sombras se calculan en el primer cuadro y el siguiente,
+  // distinto (cambia la barra), ya no sube ninguna.
+  {
+    const std::string html = gpu_pages::big_cards_html();
+    const std::string css_b = std::string(gpu_pages::big_cards_css) + ".bar{background-image:none;background-color:#7a2bd6}";
+    gpu_pages::Scene a, b;
+    gpu_pages::build(a, host, html.c_str(), gpu_pages::big_cards_css, 1920, 1080);
+    gpu_pages::build(b, host, html.c_str(), css_b.c_str(), 1920, 1080);
+    r::FrameStore store;
+    CHECK(store.resize({1920, 1080, 1}) == r::FrameStatus::ok);
+    EmulatingSink sink(1920, 1080, 1);
+    sink.paints = true;
+    double ms[2]{};
+    std::size_t uploads[2]{};
+    for (int f = 0; f < 2; ++f) {
+      gen::Report report;
+      const auto t0 = std::chrono::steady_clock::now();
+      const auto outcome = gen::render_display_list(store, (f ? b : a).list, &host->host, 0, 1, report, nullptr, &sink);
+      ms[f] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      CHECK(!outcome.preparation && outcome.render.status == r::software::Status::ok && sink.encoded.status == g::EncodeStatus::ok);
+      uploads[f] = sink.list.atlas_uploads.size();
+    }
+    std::printf("panel grande: %zu subidas al atlas en el primer cuadro y %zu en el segundo (%.1f y %.1f ms con la emulación)\n", uploads[0],
+                uploads[1], ms[0], ms[1]);
+    CHECK(uploads[0] > 0 && uploads[1] == 0);
+  }
+
+  // 3c. T6.8: el panel con una miniatura por tarjeta. Las imágenes van por la
+  // GPU (un tramo por miniatura visible, una sola subida al atlas) y el cuadro
+  // es el de la CPU; a escala 1 y 2.
+  {
+    aether_image_store_t images = nullptr;
+    CHECK(aether_image_store_create(&images) == AETHER_OK);
+    gpu_pages::add_thumb(images);
+    const std::string html = gpu_pages::thumb_cards_html(), css = gpu_pages::thumb_cards_css();
+    for (const int quarters : {4, 8}) {
+      gpu_pages::Scene scene;
+      gpu_pages::build(scene, host, html.c_str(), css.c_str(), 1920, 1080, images);
+      const float dpi = float(quarters) / 4.0f;
+      const int w = (1920 * quarters + 2) / 4, h = (1080 * quarters + 2) / 4;
+      r::FrameStore store;
+      CHECK(store.resize({w, h, dpi}) == r::FrameStatus::ok);
+      EmulatingSink sink{std::uint32_t(w), std::uint32_t(h), double(dpi)};
+      gen::Report report;
+      const auto outcome = gen::render_display_list(store, scene.list, &host->host, 0, dpi, report, &images->registry, &sink);
+      CHECK(!outcome.preparation && outcome.render.status == r::software::Status::ok && sink.encoded.status == g::EncodeStatus::ok);
+      std::size_t tiles = 0;
+      for (const auto& sh : sink.list.shapes) tiles += sh.flags[2] == std::uint32_t(g::ShapeKind::image);
+      std::span<const std::uint8_t> view;
+      r::Viewport v;
+      std::uint64_t seq = 0;
+      CHECK(store.confirmed_view(view, v, seq) == r::FrameStatus::ok && view.size() == sink.pixels.size());
+      int worst = 0;
+      std::size_t over1 = 0;
+      for (std::size_t i = 0; i < view.size() && i < sink.pixels.size(); ++i) {
+        const int d = std::abs(int(view[i]) - int(sink.pixels[i]));
+        if (d > 1) ++over1;
+        worst = std::max(worst, d);
+      }
+      std::printf("panel con miniaturas a escala %.0f: %zu tramos de imagen por la GPU, %zu subidas de imagen, como mucho %d/255 de la CPU (%zu bytes a mas de 1/255)\n",
+                  double(dpi), tiles, sink.list.image_uploads.size(), worst, over1);
+      // Las que caben en la ventana (las filas de abajo quedan fuera). Una
+      // muestra bilineal que cae justo en medio de dos bytes puede redondear
+      // al otro lado en float que en double, en la opacidad y en el canal, y
+      // dar 2/255: se admite en muy pocos bytes, como en T6.15.
+      CHECK(tiles >= 20 && worst <= 2 && over1 * 10000 <= view.size());
+    }
+    aether_image_store_destroy(images);
   }
 
   // 4. Lista creada desde comandos.

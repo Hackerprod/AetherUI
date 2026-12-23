@@ -18,6 +18,7 @@
 #include "gpu_capabilities.h"
 #include "../resolved/resolved_frame.h"
 #include "../text/glyph_mask_a8.h"
+#include <aether/rendering/preparation/paint_snapshot.hpp>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -60,9 +61,15 @@ inline constexpr std::size_t max_data_texels = std::size_t(16384) * 1024;
 // render_general) y el atlas donde viven. Con `atlas` nulo se usa uno nuevo
 // en cada llamada y la lista sube todas las máscaras que usa; con un atlas
 // que dura entre cuadros solo se sube lo nuevo (DrawList::atlas_uploads).
+// T6.8: los píxeles de cada imagen del cuadro, en el orden de
+// resolved::Frame::images (los da resolved::Bindings), y su atlas. Sin
+// `images` las imágenes se rechazan (Refusal::resource); con `image_atlas`
+// nulo se usa uno nuevo en cada llamada, como con las máscaras.
 struct GlyphInputs {
   std::span<const std::shared_ptr<const text::GlyphMaskA8>> masks;
   GlyphAtlas* atlas{};
+  std::span<const std::shared_ptr<const preparation::DecodedImage>> images{};
+  ImageAtlas* image_atlas{};
 };
 
 // `list` se vacía y se rellena; en caso de error queda vacía. Sin máscaras,

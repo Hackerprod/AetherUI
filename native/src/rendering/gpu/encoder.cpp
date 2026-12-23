@@ -10,6 +10,8 @@
 
 #include "../software/rounded_dash.h"
 #include "../software/rounded_dot.h"
+#include "../software/rounded_shadow.h"
+#include "../software/shadow_math.h"
 
 #include "../resolved/resolve.h"
 
@@ -24,6 +26,9 @@
 
 namespace aether::rendering::gpu {
 namespace {
+// Primer campo de la clave de una baldosa de sombra en el atlas de glifos: no
+// es el id de ninguna fuente (las fuentes usan resolved::font_id).
+constexpr std::uint64_t shadow_tile_tag = 0x5348414457ull << 24;
 
 using resolved::Refusal;
 namespace rs = aether::rendering::resolved;
@@ -143,6 +148,7 @@ class Encoder {
         case rs::OperationKind::borders: failed = borders(o); break;
         case rs::OperationKind::glyphs: failed = glyphs(o); break;
         case rs::OperationKind::box_shadow: failed = box_shadow(o); break;
+        case rs::OperationKind::image: failed = image(o); break;
         default: failed = refuse(Refusal::command); break;
       }
       if (failed.status != EncodeStatus::ok) {
@@ -152,6 +158,7 @@ class Encoder {
     }
     if (early.status != EncodeStatus::ok) return finish(early);
     if (atlas_) out_.atlas = atlas_->commit();
+    if (image_atlas_) out_.images = image_atlas_->commit();
     return {};
   }
 
@@ -172,6 +179,7 @@ class Encoder {
   EncodeResult fail_now(EncodeStatus s, Refusal why, std::uint32_t op, std::uint32_t source) {
     // Las máscaras subidas en este cuadro no llegan al dispositivo.
     if (atlas_ && !out_.atlas_uploads.empty()) atlas_->forget_frame();
+    if (image_atlas_ && !out_.image_uploads.empty()) image_atlas_->forget_frame();
     out_.clear();
     return {s, why, op, source};
   }
@@ -263,7 +271,9 @@ class Encoder {
   // T6.7: sombra exterior rectangular, con los rechazos de la CPU en su orden
   // (render_kernel.h, rama BoxShadow): forma, recorte con radio, extensión,
   // coordenadas de la caja, desenfoque y coordenadas de la figura y su soporte
-  // de 4 sigma. Las sombras con radios esperan a rounded_shadows.
+  // de 4 sigma. Con radios (segunda parte), la figura sigue la regla de CSS
+  // para la extensión (rounded_shadow::spread_radii) y el hueco es la caja
+  // redondeada; bajo un recorte con radio la GPU aún no la pinta.
   Failure box_shadow(const rs::Operation& o) {
     const auto& v = f_.shadows[o.payload];
     double dx, dy;
@@ -278,7 +288,7 @@ class Encoder {
       if (corners.x[k] != 0 || corners.y[k] != 0) round_box = true;
     if (v.inset || (round_box && !caps_.rounded_shadows)) return refuse(Refusal::shadow_shape);
     if (round_box && !radii_fit(corners, v.rect.width, v.rect.height)) return refuse(Refusal::shadow_shape);
-    if (curved_clip(o) && !caps_.shadows_in_rounded_clip) return refuse(Refusal::nested_rounded_clip);
+    if (curved_clip(o) && (!caps_.shadows_in_rounded_clip || round_box)) return refuse(Refusal::nested_rounded_clip);
     const double extent = caps_.shadow_max_extent;
     if (v.rect.width > extent || v.rect.height > extent || std::abs(v.offset_x) > extent || std::abs(v.offset_y) > extent ||
         std::abs(v.spread) > extent)
@@ -292,7 +302,205 @@ class Encoder {
     if (empty(source)) return {};
     const Box r = intersect(clip, support);
     if (empty(r)) return {};
-    return emit_shadow(o, v.color, r, source, box, sigma);
+    if (!round_box) return emit_shadow(o, v.color, r, source, box, sigma);
+    namespace rsh = software::rounded_shadow;
+    rsh::Radii hole{};
+    for (int k = 0; k < 4; ++k)
+      if (corners.x[k] > 0 && corners.y[k] > 0) { hole.x[k] = corners.x[k]; hole.y[k] = corners.y[k]; }
+    const rsh::Radii figure = rsh::spread_radii(hole, spread, source.r - source.l, source.b - source.t);
+    if (!rsh::shape_fits(figure, sigma)) return refuse(Refusal::shadow_extent);
+    if (!(rsh::any_radius(hole) || rsh::any_radius(figure))) return emit_shadow(o, v.color, r, source, box, sigma);
+    return emit_round_shadow(o, v.color, r, source, box, sigma, figure, hole);
+  }
+
+  // T6.7, segunda parte: la sombra rectangular más, cerca de cada esquina, una
+  // baldosa del atlas con los bytes de cobertura que da la CPU
+  // (rounded_shadow::Tables, como render_kernel.h con tablas locales). La
+  // baldosa de la esquina k cubre los píxeles de la zona de su muesca y de la
+  // caja de esquina del hueco (sin desenfoque, las cajas de esquina de la
+  // figura y del hueco): fuera de ellas la CPU da la cobertura rectangular.
+  // Se calcula en coordenadas locales al primer píxel del dibujo, así dos
+  // sombras con la misma geometría local comparten baldosas, también entre
+  // cuadros (las guarda el atlas de glifos).
+  Failure emit_round_shadow(const rs::Operation& o, const rs::Color& color, Box rect, Box source, Box excluded, double sigma,
+                            const software::rounded_shadow::Radii& figure, const software::rounded_shadow::Radii& hole) {
+    namespace rsh = software::rounded_shadow;
+    namespace sm = software::shadow_math;
+    if (!atlas_) {
+      atlas_ = &local_atlas_;
+      atlas_->begin_frame();
+    }
+    const double x0 = std::floor(rect.l), y0 = std::floor(rect.t), x1 = std::ceil(rect.r), y1 = std::ceil(rect.b);
+    const int nx = int(x1 - x0), ny = int(y1 - y0);
+    const rsh::Box ls{source.l - x0, source.t - y0, source.r - x0, source.b - y0};
+    const rsh::Box lb{excluded.l - x0, excluded.t - y0, excluded.r - x0, excluded.b - y0};
+    const rsh::Box lr{rect.l - x0, rect.t - y0, rect.r - x0, rect.b - y0};
+    // Caja de píxeles [a, b) de un intervalo, acotada al dibujo.
+    struct Tile { int l{}, t{}, r{}, b{}; };
+    const auto cover_box = [](Tile& t, double l, double tp, double r, double b) {
+      const Tile n{int(std::floor(l)), int(std::floor(tp)), int(std::ceil(r)), int(std::ceil(b))};
+      if (n.l >= n.r || n.t >= n.b) return;
+      if (t.l >= t.r) t = n;
+      else t = {std::min(t.l, n.l), std::min(t.t, n.t), std::max(t.r, n.r), std::max(t.b, n.b)};
+    };
+    Tile tiles[4];
+    for (int k = 0; k < 4; ++k) {
+      Tile& t = tiles[k];
+      const bool fig = figure.x[k] > 0 && figure.y[k] > 0, hol = hole.x[k] > 0 && hole.y[k] > 0;
+      if (sigma > 0) {
+        if (fig) {
+          const rsh::Corner c = rsh::corner_of(ls, figure, k, sigma);
+          cover_box(t, c.zone.l, c.zone.t, c.zone.r, c.zone.b);
+        }
+      } else if (fig) {
+        const rsh::Box q = rsh::corner_box(ls, figure, k);
+        cover_box(t, q.l, q.t, q.r, q.b);
+      }
+      if (hol) {
+        const rsh::Box q = rsh::corner_box(lb, hole, k);
+        cover_box(t, q.l, q.t, q.r, q.b);
+      }
+      t = {std::max(t.l, 0), std::max(t.t, 0), std::min(t.r, nx), std::min(t.b, ny)};
+      if (t.l >= t.r || t.t >= t.b) t = {};
+      if (std::uint32_t(t.r - t.l) > atlas_page_size || std::uint32_t(t.b - t.t) > atlas_page_size)
+        return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    }
+    // Identidad de la geometría local: dos hashes de sus números.
+    std::uint64_t h1 = 0xcbf29ce484222325ull, h2 = 0x84222325cbf29ce4ull;
+    const auto mix = [&](double v) {
+      std::uint64_t bits;
+      std::memcpy(&bits, &v, sizeof bits);
+      for (int b = 0; b < 8; ++b) {
+        const auto byte = std::uint64_t((bits >> (8 * b)) & 0xffu);
+        h1 = (h1 ^ byte) * 0x100000001b3ull;
+        h2 = (h2 ^ (byte + 0x9eu)) * 0x100000001b3ull;
+      }
+    };
+    for (double v : {ls.l, ls.t, ls.r, ls.b, lb.l, lb.t, lb.r, lb.b, lr.l, lr.t, lr.r, lr.b, sigma, double(nx), double(ny)}) mix(v);
+    for (int k = 0; k < 4; ++k) {
+      mix(figure.x[k]);
+      mix(figure.y[k]);
+      mix(hole.x[k]);
+      mix(hole.y[k]);
+    }
+    // Tablas y ejes de la CPU, solo si alguna baldosa es nueva.
+    std::optional<rsh::Tables<std::vector<double>, std::vector<int>>> tables;
+    std::vector<double> axes;
+    const auto prepare = [&] {
+      if (tables) return;
+      tables.emplace(std::vector<double>{}, std::vector<double>{}, std::vector<double>{}, std::vector<double>{},
+                     std::vector<double>{}, std::vector<int>{});
+      tables->shape(ls, figure, lb, hole, sigma, lr, 0, nx, 0, ny);
+      tables->fill();
+      axes.resize(2 * std::size_t(nx + ny));
+      const auto axis = [&](int n, double low, double high, double a, double b, double el, double eh, double* all, double* part) {
+        for (int i = 0; i < n; ++i) {
+          const double lo = std::max(double(i), low), hi = std::min(double(i) + 1, high);
+          const double v = lo < hi ? sm::integral(lo, hi, a, b, sigma) : 0.0;
+          const double e = lo < hi ? sm::integral(std::max(lo, el), std::min(hi, eh), a, b, sigma) : 0.0;
+          all[i] = std::clamp(v, 0.0, std::max(0.0, hi - lo));
+          part[i] = std::clamp(e, 0.0, all[i]);
+        }
+      };
+      axis(nx, lr.l, lr.r, ls.l, ls.r, lb.l, lb.r, axes.data(), axes.data() + nx);
+      axis(ny, lr.t, lr.b, ls.t, ls.b, lb.t, lb.b, axes.data() + 2 * nx, axes.data() + 2 * nx + ny);
+    };
+    if (out_.data_texels() + 8 > max_data_texels) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    const auto record = std::uint32_t(out_.data.size());
+    for (int k = 0; k < 4; ++k) {
+      const Tile t = tiles[k];
+      if (t.l >= t.r) {
+        out_.data.insert(out_.data.end(), {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f});
+        continue;
+      }
+      const auto w = std::uint32_t(t.r - t.l), h = std::uint32_t(t.b - t.t);
+      const GlyphKey key{shadow_tile_tag, h1, std::uint32_t(k), std::int32_t(t.l), std::uint32_t(t.t), w, h, std::uint32_t(h2)};
+      bool failed = false;
+      const auto slot = atlas_->place(key, w, h,
+                                      [&](std::uint8_t* to) {
+                                        prepare();
+                                        const double* cols = axes.data();
+                                        const double* rows = axes.data() + 2 * nx;
+                                        for (int y = t.t; y < t.b; ++y) {
+                                          const auto inside = tables->inside_hole(y);
+                                          for (int x = t.l; x < t.r; ++x) {
+                                            double covered = sm::cover(cols[x], rows[y], cols[nx + x], rows[ny + y]);
+                                            if (x >= inside.first && x < inside.second) covered = 0;
+                                            else covered = tables->cover(x, y, covered, cols[x], rows[y]);
+                                            if (!std::isfinite(covered)) failed = true;
+                                            *to++ = std::uint8_t(covered > 0 ? unsigned(std::min(covered, 1.0) * 255 + 0.5) : 0u);
+                                          }
+                                        }
+                                      },
+                                      out_.atlas_uploads);
+      if (!slot || failed) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+      out_.data.insert(out_.data.end(), {float(t.l), float(t.t), float(t.r), float(t.b), float(slot->page), float(slot->x), float(slot->y), 0.0f});
+    }
+    return emit_shadow(o, color, rect, source, excluded, sigma, record);
+  }
+
+  // T6.8: un tramo de imagen, como la rama de imágenes de la CPU
+  // (render_kernel.h): se recorta a la cadena de recortes y se muestrea desde
+  // el tramo entero. Los píxeles viven en el atlas de imágenes, que solo sube
+  // lo nuevo; una imagen más grande que una página va por la CPU.
+  Failure image(const rs::Operation& o) {
+    const auto& v = f_.image_draws[o.payload];
+    if (!glyphs_ || v.image >= glyphs_->images.size() || !glyphs_->images[v.image]) return refuse(Refusal::resource);
+    const auto& decoded = *glyphs_->images[v.image];
+    const auto& resource = f_.images[v.image];
+    if (decoded.width <= 0 || decoded.height <= 0 || std::uint32_t(decoded.width) != resource.width ||
+        std::uint32_t(decoded.height) != resource.height || decoded.pixels.size() != std::size_t(decoded.width) * std::size_t(decoded.height) * 4)
+      return refuse(Refusal::resource);
+    double dx, dy;
+    Box clip;
+    bool displaced;
+    if (!place(o, dx, dy, clip, displaced)) return refuse(Refusal::transform);
+    (void)displaced;
+    const Box original = translated(v.destination, dx, dy);
+    // El muestreo se mide contra el tramo entero: en el rango del float.
+    if (!bounded(original)) return refuse(Refusal::coordinates);
+    const Box r = intersect(clip, original);
+    if (empty(r)) return {};
+    const auto w = std::uint32_t(decoded.width), h = std::uint32_t(decoded.height);
+    if (w > image_page_size || h > image_page_size) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    if (!image_atlas_) {
+      image_atlas_ = glyphs_->image_atlas ? glyphs_->image_atlas : &local_image_atlas_;
+      image_atlas_->begin_frame();
+    }
+    const GlyphKey key{resource.id.high, resource.id.low, 0, 0, w, h, 0, 0};
+    const auto slot = image_atlas_->place(key, w, h,
+                                          [&decoded](std::uint8_t* to) { std::memcpy(to, decoded.pixels.data(), decoded.pixels.size()); },
+                                          out_.image_uploads);
+    if (!slot) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    if (out_.shapes.size() >= max_shapes) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
+    ShapeInstance s{};
+    const double x0 = std::floor(r.l), y0 = std::floor(r.t), x1 = std::ceil(r.r), y1 = std::ceil(r.b);
+    s.box[0] = std::int32_t(x0);
+    s.box[1] = std::int32_t(y0);
+    s.box[2] = std::int32_t(x1);
+    s.box[3] = std::int32_t(y1);
+    const auto local = [&](Box b, float* to) {
+      to[0] = float(b.l - x0);
+      to[1] = float(b.t - y0);
+      to[2] = float(b.r - x0);
+      to[3] = float(b.b - y0);
+    };
+    local(r, s.rect);
+    local(original, s.original);
+    s.inner_original[0] = float(v.source.x);
+    s.inner_original[1] = float(v.source.y);
+    s.inner_original[2] = float(v.source.width);
+    s.inner_original[3] = float(v.source.height);
+    s.inner[0] = float(slot->x);
+    s.inner[1] = float(slot->y);
+    s.inner[2] = float(w);
+    s.inner[3] = float(h);
+    s.inner_radii_x[0] = float(o.opacity);
+    s.flags[0] = slot->page;
+    s.flags[2] = std::uint32_t(ShapeKind::image);
+    if (const Failure f = clip_chain(o, s); f.status != EncodeStatus::ok) return f;
+    push(o, s);
+    return {};
   }
 
   bool curved_clip(const rs::Operation& o) const {
@@ -301,7 +509,9 @@ class Encoder {
     return false;
   }
 
-  Failure emit_shadow(const rs::Operation& o, const rs::Color& color, Box rect, Box source, Box excluded, double sigma) {
+  // tiles: registro de baldosas de una sombra con radios (no_clip si no hay).
+  Failure emit_shadow(const rs::Operation& o, const rs::Color& color, Box rect, Box source, Box excluded, double sigma,
+                      std::uint32_t tiles = no_clip) {
     if (out_.shapes.size() >= max_shapes) return {EncodeStatus::limit_exceeded, Refusal::none, current_, source_};
     ShapeInstance s{};
     const double x0 = std::floor(rect.l), y0 = std::floor(rect.t), x1 = std::ceil(rect.r), y1 = std::ceil(rect.b);
@@ -319,6 +529,10 @@ class Encoder {
     local(source, s.original);
     local(excluded, s.inner_original);
     s.inner[0] = float(sigma);
+    if (tiles != no_clip) {
+      s.flags[0] = 1;
+      s.flags[1] = tiles;
+    }
     s.color[0] = byte(color.b);
     s.color[1] = byte(color.g);
     s.color[2] = byte(color.r);
@@ -826,6 +1040,8 @@ class Encoder {
   const GlyphInputs* glyphs_{};
   GlyphAtlas local_atlas_;
   GlyphAtlas* atlas_{};
+  ImageAtlas local_image_atlas_;
+  ImageAtlas* image_atlas_{};
   std::map<GlyphKey, const text::GlyphMaskA8*> masks_;
   std::size_t glyph_uses_{};
 };
