@@ -534,14 +534,14 @@ struct Displacement {
  double x()const noexcept{return tx+sx;}
  double y()const noexcept{return ty+sy;}
 };
-struct Placed { std::shared_ptr<const text::ShapedRun> run; float baseline{}; };
+struct Placed { std::shared_ptr<const text::ShapedRun> run; float baseline{}; TextHost::RunColor color{}; };
 struct TextInput { const std::string* text; p::Rect rect; const std::string* family; float font_size; std::int32_t weight,align; float spacing; double extra_x,extra_y; std::int32_t style{}; };
 // Convierte una linea en uno o mas runs (uno por cara) ya colocados en la
 // rejilla de dispositivo: linea base en pixel entero, pluma en cuartos de pixel.
 // Memoria de trabajo de `place` que se conserva entre lineas del mismo cuadro,
 // para no reservar y hacer crecer los mismos vectores en cada comando de texto.
 struct PlaceScratch {
- struct Pending { TextHost::Face* face{}; std::vector<text::Glyph> glyphs; std::vector<std::int64_t> at; };
+ struct Pending { TextHost::Face* face{}; std::vector<text::Glyph> glyphs; std::vector<std::int64_t> at; TextHost::RunColor color{}; };
  std::vector<Pending> runs; std::size_t used{};
  std::vector<std::int64_t> at;
 };
@@ -587,13 +587,29 @@ bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& 
   const std::int64_t at=origin_x+std::llround((pen+g.offset_x)*4)*16;
   const std::int64_t rise=std::llround(g.offset_y)*64;
   pen+=g.advance+spacing;
-  if(!g.drawable)continue;
-  if(scratch.used==0||runs[scratch.used-1].face!=g.face) {
+  const auto fresh_run=[&](TextHost::RunColor color)->PlaceScratch::Pending&{
    if(scratch.used==runs.size())runs.emplace_back();
-   auto& fresh=runs[scratch.used++];fresh.face=g.face;fresh.glyphs.clear();fresh.at.clear();
+   auto& fresh=runs[scratch.used++];fresh.face=g.face;fresh.glyphs.clear();fresh.at.clear();fresh.color=color;
+   return fresh;
+  };
+  const auto clamped_rise=std::int32_t(std::clamp<std::int64_t>(rise,-65536LL*64,65536LL*64));
+  // Glifo en color (COLR version 0): una capa por run, en orden, cada una con
+  // el color de su paleta o, la capa 0xFFFF, con el del texto. Un glifo base
+  // sin capas o una cara sin COLR se pintan como siempre, con el del texto.
+  if(const auto* color=host.color_of(*g.face)) if(const auto layers=color->layers(g.glyph);!layers.empty()) {
+   for(const auto& layer:layers) {
+    TextHost::RunColor c{};
+    text::truetype::ColorGlyphs::Rgba8 rgba{};
+    if(color->color(layer.palette,rgba))c={true,float(rgba.r)/255.f,float(rgba.g)/255.f,float(rgba.b)/255.f,float(rgba.a)/255.f};
+    auto& run=fresh_run(c);
+    run.glyphs.push_back({layer.glyph,g.cluster,0,0,0,clamped_rise});run.at.push_back(at);
+   }
+   continue;
   }
+  if(!g.drawable)continue;
+  if(scratch.used==0||runs[scratch.used-1].face!=g.face||runs[scratch.used-1].color.set)fresh_run({});
   auto& current=runs[scratch.used-1];
-  current.glyphs.push_back({g.glyph,g.cluster,0,0,0,std::int32_t(std::clamp<std::int64_t>(rise,-65536LL*64,65536LL*64))});current.at.push_back(at);
+  current.glyphs.push_back({g.glyph,g.cluster,0,0,0,clamped_rise});current.at.push_back(at);
  }
  for(std::size_t r=0;r<scratch.used;++r) {
   auto& pending=runs[r];
@@ -617,7 +633,7 @@ bool place(TextHost& host,const TextInput& in,double dx,double dy,std::int32_t& 
    kept[k].offset_x=std::int32_t(offset_x);kept[k].offset_y=std::int32_t(offset_y);kept[k].advance_x=std::int32_t(advance);
   }
   report.glyphs+=std::uint32_t(kept.size());
-  out.push_back({std::make_shared<const text::ShapedRun>(std::move(font),*in.text,std::move(kept),run_metrics),absolute});
+  out.push_back({std::make_shared<const text::ShapedRun>(std::move(font),*in.text,std::move(kept),run_metrics),absolute,pending.color});
  }
  return true;
 }
@@ -705,7 +721,8 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
    // reutilizan sus runs y sus mascaras, que son identicos (T2.3).
    line_key(key,shifted,displacement.x(),displacement.y());
    if(const auto* kept=host->find_line(key)) {
-    for(const auto& r:kept->runs)placed.push_back({r.first,r.second});
+    for(std::size_t r=0;r<kept->runs.size();++r)
+     placed.push_back({kept->runs[r].first,kept->runs[r].second,r<kept->colors.size()?kept->colors[r]:TextHost::RunColor{}});
     for(const auto& m:kept->masks)if(seen.insert(m.get()))masks.push_back(m);
     size_26_6=kept->size_26_6;geometry=kept->geometry;w.report->glyphs+=kept->glyphs;w.report->missing_glyphs+=kept->missing;ok=true;
    } else {
@@ -715,7 +732,9 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
     if(ok) {
      TextHost::PlacedLine line;
      line.runs.reserve(placed.size());
-     for(const auto& r:placed)line.runs.emplace_back(r.run,r.baseline);
+     bool any_color=false;
+     for(const auto& r:placed){line.runs.emplace_back(r.run,r.baseline);any_color|=r.color.set;}
+     if(any_color){line.colors.reserve(placed.size());for(const auto& r:placed)line.colors.push_back(r.color);}
      std::sort(line_masks.begin(),line_masks.end());
      line_masks.erase(std::unique(line_masks.begin(),line_masks.end()),line_masks.end());
      line.masks=line_masks;
@@ -745,7 +764,11 @@ std::vector<std::shared_ptr<const text::GlyphMaskA8>> resolve_text(Work& w,TextH
   };
   if(decoration.lines&&!decorate(next,decoration,line_color,geometry,displacement.x(),displacement.y(),w.origin[i],w.tag[i],false))too_many();
   for(auto& run:placed) {
-   if(t){auto copy=*t;copy.font_size=float(size_26_6)/64.f;copy.wrap=AETHER_FALSE;copy.native=p::NativeText{std::move(run.run),run.baseline};next.push(std::move(copy),w.origin[i],w.tag[i]);}
+   if(t){auto copy=*t;copy.font_size=float(size_26_6)/64.f;copy.wrap=AETHER_FALSE;copy.native=p::NativeText{std::move(run.run),run.baseline};
+    // Capa de un emoji en color: el color de su paleta, sin mezclar con el del
+    // texto (el color CSS solo tine las capas 0xFFFF, como en Chrome y DirectWrite).
+    if(run.color.set)copy.color={run.color.r,run.color.g,run.color.b,run.color.a};
+    next.push(std::move(copy),w.origin[i],w.tag[i]);}
    else {auto copy=*sh;copy.font_size=float(size_26_6)/64.f;copy.wrap=AETHER_FALSE;copy.native=p::NativeText{std::move(run.run),run.baseline};next.push(std::move(copy),w.origin[i],w.tag[i]);}
   }
   if(decoration.lines&&!decorate(next,decoration,line_color,geometry,displacement.x(),displacement.y(),w.origin[i],w.tag[i],true))too_many();

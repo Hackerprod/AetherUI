@@ -650,6 +650,64 @@ int main(int argc,char** argv) {
   }
  }
 
+ // Simbolos y emoji: reserva con preferencia por la cara en color, secuencias
+ // con ZWJ y banderas juntadas por ccmp aunque el modelado este apagado, y las
+ // capas de COLR de la cara en color.
+ {
+  const auto complex=slurp(dir+"/aethercomplex-400.ttf"),symbol=slurp(dir+"/aethersymbol-400.ttf"),color=slurp(dir+"/aethercolor-400.ttf");
+  TextHost h;
+  CHECK(h.add_font("AetherComplex",400,complex)==TextHost::AddStatus::ok);
+  CHECK(h.add_font("AetherSymbol",400,symbol)==TextHost::AddStatus::ok);
+  CHECK(h.add_font("AetherColor",400,color)==TextHost::AddStatus::ok);
+  h.set_fallback_families({"AetherSymbol","AetherColor"});
+  auto* base=h.select("AetherComplex",400);auto* sym=h.select("AetherSymbol",400);auto* col=h.select("AetherColor",400);
+  CHECK(base&&sym&&col);
+  if(base&&sym&&col) {
+   CHECK(!h.shaping());
+   CHECK(h.color_of(*col)!=nullptr&&h.color_of(*sym)==nullptr&&h.color_of(*base)==nullptr);
+   if(const auto* c=h.color_of(*col)) {
+    const auto layers=c->layers(3); // u1F600
+    CHECK(layers.size()==3);
+    if(layers.size()==3)CHECK(layers[0].glyph==11&&layers[0].palette==0&&layers[1].glyph==12&&layers[1].palette==1&&layers[2].glyph==13&&layers[2].palette==0xFFFF);
+    CHECK(c->layers(11).empty()&&c->layers(1).empty());
+    aether::rendering::text::truetype::ColorGlyphs::Rgba8 rgba{};
+    CHECK(c->color(1,rgba)&&rgba.r==0&&rgba.g==0&&rgba.b==255&&rgba.a==255);
+    CHECK(!c->color(0xFFFF,rgba)&&!c->color(4,rgba));
+   }
+   const auto one=[&](const char* text,TextHost::Face* face,std::uint32_t glyph){
+    const auto l=h.shape(text,*base,20);
+    return l.glyphs.size()==1&&l.glyphs[0].face==face&&l.glyphs[0].glyph==glyph&&l.missing==0;
+   };
+   // U+1F600 es Emoji_Presentation: la cara en color aunque la de simbolos vaya antes.
+   CHECK(one("\xF0\x9F\x98\x80",col,3));
+   // U+25B6 se pinta como texto por defecto: la primera de la reserva; con U+FE0F, la de color.
+   CHECK(one("\xE2\x96\xB6",sym,2));
+   CHECK(one("\xE2\x96\xB6\xEF\xB8\x8F",col,4));
+   CHECK(one("\xE2\x8F\xAE",sym,3));
+   // Persona + ZWJ + portatil: un solo glifo de la cara en color, con el avance del ligado.
+   const auto tech=h.shape("\xF0\x9F\xA7\x91\xE2\x80\x8D\xF0\x9F\x92\xBB",*base,20);
+   CHECK(tech.glyphs.size()==1&&tech.missing==0);
+   if(tech.glyphs.size()==1){CHECK(tech.glyphs[0].face==col&&tech.glyphs[0].glyph==9);NEAR(tech.width,20.0);}
+   // Bandera (dos indicadores regionales).
+   CHECK(one("\xF0\x9F\x87\xAA\xF0\x9F\x87\xB8",col,10));
+   // Dentro de una palabra con letras: la letra de la primaria y el emoji de la de color.
+   const auto mixed=h.shape("A\xF0\x9F\x98\x80" "A",*base,20);
+   CHECK(mixed.glyphs.size()==3);
+   if(mixed.glyphs.size()==3)CHECK(mixed.glyphs[0].face==base&&mixed.glyphs[1].face==col&&mixed.glyphs[2].face==base);
+   // Con U+FE0E (presentacion de texto), el emoji sale de la de simbolos (monocromo).
+   CHECK(one("\xF0\x9F\x98\x80\xEF\xB8\x8E",sym,4));
+   // Las secuencias y las preferencias valen igual con el modelado encendido.
+   h.set_shaping(true);
+   CHECK(one("\xF0\x9F\xA7\x91\xE2\x80\x8D\xF0\x9F\x92\xBB",col,9));
+   CHECK(one("\xE2\x96\xB6",sym,2));
+   // Con el modelado, el selector se queda como glifo invisible sin avance (como HarfBuzz).
+   {const auto l=h.shape("\xE2\x96\xB6\xEF\xB8\x8F",*base,20);
+    CHECK(!l.glyphs.empty()&&l.glyphs[0].face==col&&l.glyphs[0].glyph==4&&l.missing==0);NEAR(l.width,20.0);}
+   CHECK(one("\xF0\x9F\x98\x80",col,3));
+   h.set_shaping(false);
+  }
+ }
+
  std::printf("text-typography: %d/%d comprobaciones\n",checks-failures,checks);
  if(failures){std::fprintf(stderr,"text-typography: %d fallos\n",failures);return 1;}
  std::printf("text-typography: OK\n");

@@ -401,6 +401,9 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(Lib, EntryPoint = "aether_text_host_add_alias", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int TextHostAddAlias(IntPtr host, string alias, string family);
 
+    [LibraryImport(Lib, EntryPoint = "aether_text_host_set_fallback_families")]
+    internal static partial int TextHostSetFallbackFamilies(IntPtr host, IntPtr* families, nuint count);
+
     [LibraryImport(Lib, EntryPoint = "aether_text_host_measure_contextual", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial NativeTextMetrics TextHostMeasureContextual(string text, IntPtr style, float usedLineHeight, float maxWidth, IntPtr host);
 

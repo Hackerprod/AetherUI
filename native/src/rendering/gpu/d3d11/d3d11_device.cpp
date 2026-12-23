@@ -37,6 +37,7 @@
 #include "../shaders/compiled/shape_vs.h"
 
 #include <d3d11.h>
+#include <d3d11_1.h>
 #include <d3d11sdklayers.h>
 #include <dxgi1_2.h>
 #include <dxgi1_5.h>
@@ -133,13 +134,26 @@ class D3D11Swapchain final : public SwapchainTarget {
   DeviceStatus bind_back_buffer();
   Com<IDXGISwapChain> chain;
   Com<ID3D11RenderTargetView> rtv;
+  std::uint32_t buffer_age() const noexcept override { return preserved && presents_ >= buffers ? buffers : 0; }
+  DeviceStatus present_region(PresentMode mode, const PaintRegion& changed) override;
+  bool shown() const noexcept override { return shown_; }
+  DeviceStatus read_back_buffer(std::vector<std::uint8_t>& bgra) override;
+  Com<IDXGISwapChain1> chain1;
+  static constexpr std::uint32_t buffers = 2;
+  // FLIP_SEQUENTIAL: cada búfer conserva lo que se pintó en él, y con dos
+  // búferes el trasero guarda el cuadro de hace dos presentaciones.
+  bool preserved{};
   const char* model_{"?"};
   // Modelo flip con DXGI_FEATURE_PRESENT_ALLOW_TEARING: la cadena se crea con
   // ALLOW_TEARING y la presentación inmediata no espera al refresco.
   bool tearing{};
  private:
+  DeviceStatus after_present(HRESULT hr);
   D3D11Device& device_;
   std::uint32_t width_, height_;
+  std::uint32_t presents_{};  // presentaciones mostradas desde que los búferes son válidos
+  bool shown_{};
+  bool dirty_rects_{true};  // el sistema admite Present1 con rectángulos
 };
 
 class D3D11Device final : public Device {
@@ -212,8 +226,9 @@ class D3D11Device final : public Device {
     if (!window || !valid_size(w, h) || !factory_) return nullptr;
     const HWND hwnd = static_cast<HWND>(window);
     auto t = std::make_unique<D3D11Swapchain>(*this, w, h);
-    // Modelo flip (T6.2): Windows 10 en adelante con FLIP_DISCARD, Windows 8 con
-    // FLIP_SEQUENTIAL; si ninguno está, el modelo clásico con copia del DWM.
+    // Modelo flip (T6.2): FLIP_SEQUENTIAL (Windows 8 en adelante), que conserva
+    // los búferes y admite rectángulos de daño (T6.17); si no, FLIP_DISCARD, que
+    // obliga a repintar entero; si ninguno está, el modelo clásico con copia del DWM.
     if (auto factory2 = factory_.as<IDXGIFactory2>()) {
       DXGI_SWAP_CHAIN_DESC1 d{};
       d.Width = w;
@@ -221,7 +236,7 @@ class D3D11Device final : public Device {
       d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
       d.SampleDesc.Count = 1;
       d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-      d.BufferCount = 2;
+      d.BufferCount = D3D11Swapchain::buffers;
       d.Scaling = DXGI_SCALING_STRETCH;
       d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
       // Sin ALLOW_TEARING, el modelo flip en ventana presenta como mucho una
@@ -231,11 +246,13 @@ class D3D11Device final : public Device {
       if (auto factory5 = factory_.as<IDXGIFactory5>())
         if (FAILED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof allow))) allow = FALSE;
       if (allow) d.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
-      for (const auto effect : {DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL}) {
+      for (const auto effect : {DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_SWAP_EFFECT_FLIP_DISCARD}) {
         d.SwapEffect = effect;
         Com<IDXGISwapChain1> chain;
         if (SUCCEEDED(factory2->CreateSwapChainForHwnd(device_.get(), hwnd, &d, nullptr, nullptr, chain.put()))) {
           t->chain = chain.as<IDXGISwapChain>();
+          t->preserved = effect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+          t->chain1 = std::move(chain);
           t->tearing = allow != FALSE;
           t->model_ = effect == DXGI_SWAP_EFFECT_FLIP_DISCARD ? (t->tearing ? "flip-discard con tearing" : "flip-discard")
                                                               : (t->tearing ? "flip-sequential con tearing" : "flip-sequential");
@@ -289,29 +306,41 @@ class D3D11Device final : public Device {
     return DeviceStatus::ok;
   }
 
-  DeviceStatus render(const DrawList& list, Target& target) override {
+  DeviceStatus render(const DrawList& list, Target& target) override { return paint(list, nullptr, target); }
+  DeviceStatus render_cut(const DrawList& list, const Cut& cut, Target& target) override {
+    if (cut.regions.size() != cut.commands.size()) return DeviceStatus::invalid;
+    return paint(list, &cut, target);
+  }
+
+  // Pinta la lista entera en un destino limpio o, con `cut`, solo sus cajas
+  // sobre lo que el destino ya tiene.
+  DeviceStatus paint(const DrawList& list, const Cut* cut, Target& target) {
+    const auto& shapes = cut ? cut->shapes : list.shapes;
+    const auto& commands = cut ? cut->commands : list.commands;
     ID3D11RenderTargetView* rtv = nullptr;
     if (auto* o = dynamic_cast<D3D11Offscreen*>(&target)) rtv = o->surface.rtv.get();
     else if (auto* s = dynamic_cast<D3D11Swapchain*>(&target)) rtv = s->rtv.get();
     if (!rtv || list.width != target.width() || list.height != target.height()) return DeviceStatus::invalid;
-    for (const auto& c : list.commands)
-      if (c.kind == CommandKind::shapes && (c.first > list.shapes.size() || c.count > list.shapes.size() - c.first)) return DeviceStatus::invalid;
+    for (const auto& c : commands)
+      if (c.kind == CommandKind::shapes && (c.first > shapes.size() || c.count > shapes.size() - c.first)) return DeviceStatus::invalid;
     if (list.data.size() % 4 != 0 || list.data_texels() > std::size_t(D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) * data_width)
       return DeviceStatus::invalid;
-    if (const auto s = upload(list); s != DeviceStatus::ok) return s;
-    if (const auto s = upload_data(list); s != DeviceStatus::ok) return s;
     if (const auto s = upload_atlas(list); s != DeviceStatus::ok) return s;
     if (const auto s = upload_images(list); s != DeviceStatus::ok) return s;
+    if (cut && cut->clears.empty()) return DeviceStatus::ok;  // nada que repintar
+    if (const auto s = upload(shapes); s != DeviceStatus::ok) return s;
+    if (const auto s = upload_data(list); s != DeviceStatus::ok) return s;
     if (const auto s = ensure_layers(list.width, list.height, list.max_layer_depth); s != DeviceStatus::ok) return s;
 
     auto* ctx = context_.get();
     TimingSlot* timing = begin_timing();
     const float clear[4] = {0, 0, 0, 0};
-    ctx->ClearRenderTargetView(rtv, clear);
+    if (cut) clear_boxes(rtv, cut->clears.data(), cut->clears.size());
+    else ctx->ClearRenderTargetView(rtv, clear);
     if (timing_detail_) stamp(timing, gpu_timing_kinds - 1);
     D3D11_VIEWPORT viewport{0, 0, float(list.width), float(list.height), 0, 1};
     ctx->RSSetViewports(1, &viewport);
-    ctx->RSSetState(rasterizer_.get());
+    ctx->RSSetState(cut ? scissor_rasterizer_.get() : rasterizer_.get());
     ctx->OMSetBlendState(blend_.get(), nullptr, 0xffffffffu);
     ctx->OMSetDepthStencilState(nullptr, 0);
     FrameConstants k{{float(list.width), float(list.height)}, 0, 255};
@@ -324,7 +353,12 @@ class D3D11Device final : public Device {
     std::vector<ID3D11RenderTargetView*> stack{rtv};
     bool shapes_bound = false;
     ID3D11PixelShader* bound_ps = nullptr;
-    for (const auto& c : list.commands) {
+    for (const auto& c : commands) {
+      const PixelBox* const part = cut ? &cut->regions[std::size_t(&c - commands.data())] : nullptr;
+      if (part && c.kind != CommandKind::begin_layer) {
+        const D3D11_RECT scissor{part->l, part->t, part->r, part->b};
+        ctx->RSSetScissorRects(1, &scissor);
+      }
       if (c.kind == CommandKind::shapes) {
         if (!shapes_bound) {
           bind_shapes();
@@ -336,7 +370,7 @@ class D3D11Device final : public Device {
         // con radios, border_arc_ps, glifos (T6.5) con glyph_ps, degradados (T6.6) con gradient_ps y sombras (T6.7) con shadow_ps. Las figuras
         // dentro de un recorte con radios (T6.9) usan la variante _clip de cada
         // uno; las demás no pagan el recorte.
-        const auto variant = [&](std::uint32_t i) { return shader_variant(list.shapes[i]); };
+        const auto variant = [&](std::uint32_t i) { return shader_variant(shapes[i]); };
         ID3D11PixelShader* const pixel[shader_variants] = {
             shape_ps_.get(),          border_ps_.get(),      border_arc_ps_.get(),     glyph_ps_.get(),         gradient_ps_.get(),
             shadow_ps_.get(),         shape_clip_ps_.get(),  border_clip_ps_.get(),    border_arc_clip_ps_.get(), glyph_clip_ps_.get(),
@@ -362,7 +396,8 @@ class D3D11Device final : public Device {
         }
       } else if (c.kind == CommandKind::begin_layer) {
         ID3D11RenderTargetView* layer = layers_[stack.size() - 1].rtv.get();
-        ctx->ClearRenderTargetView(layer, clear);
+        if (part) clear_boxes(layer, part, 1);
+        else ctx->ClearRenderTargetView(layer, clear);
         ctx->OMSetRenderTargets(1, &layer, nullptr);
         stack.push_back(layer);
       } else {
@@ -405,6 +440,18 @@ class D3D11Device final : public Device {
     }
     info_queue_->ClearStoredMessages();
     return out;
+  }
+
+  // Copia una textura BGRA8 a memoria a través de otra de lectura de su tamaño.
+  DeviceStatus read_texture(ID3D11Texture2D* from, ID3D11Texture2D* staging, std::uint32_t w, std::uint32_t h, std::vector<std::uint8_t>& bgra) {
+    context_->CopyResource(staging, from);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (auto s = check(context_->Map(staging, 0, D3D11_MAP_READ, 0, &m)); s != DeviceStatus::ok) return s;
+    bgra.resize(std::size_t(w) * h * 4);
+    for (std::uint32_t y = 0; y < h; ++y)
+      std::memcpy(bgra.data() + std::size_t(y) * w * 4, static_cast<const std::uint8_t*>(m.pData) + std::size_t(y) * m.RowPitch, std::size_t(w) * 4);
+    context_->Unmap(staging, 0);
+    return DeviceStatus::ok;
   }
 
   DeviceStatus check(HRESULT hr) {
@@ -487,7 +534,36 @@ class D3D11Device final : public Device {
     r.FillMode = D3D11_FILL_SOLID;
     r.CullMode = D3D11_CULL_NONE;
     r.DepthClipEnable = TRUE;
-    return check(device_->CreateRasterizerState(&r, rasterizer_.put()));
+    if (auto s = check(device_->CreateRasterizerState(&r, rasterizer_.put())); s != DeviceStatus::ok) return s;
+    r.ScissorEnable = TRUE;
+    if (auto s = check(device_->CreateRasterizerState(&r, scissor_rasterizer_.put())); s != DeviceStatus::ok) return s;
+    // Borrar cajas sueltas de un destino: ClearView, de Direct3D 11.1.
+    D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
+    if (SUCCEEDED(device_->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS, &options, sizeof options)) && options.ClearView)
+      context1_ = context_.as<ID3D11DeviceContext1>();
+    return DeviceStatus::ok;
+  }
+
+  // Deja a transparente unas cajas de un destino (T6.17). Sin ClearView
+  // (Windows 7), sube ceros.
+  void clear_boxes(ID3D11RenderTargetView* rtv, const PixelBox* boxes, std::size_t count) {
+    if (!count) return;
+    if (context1_) {
+      const float clear[4] = {0, 0, 0, 0};
+      clear_rects_.clear();
+      for (std::size_t i = 0; i < count; ++i) clear_rects_.push_back({boxes[i].l, boxes[i].t, boxes[i].r, boxes[i].b});
+      context1_->ClearView(rtv, clear, clear_rects_.data(), UINT(count));
+      return;
+    }
+    Com<ID3D11Resource> resource;
+    rtv->GetResource(resource.put());
+    for (std::size_t i = 0; i < count; ++i) {
+      const auto& b = boxes[i];
+      const std::size_t stride = std::size_t(b.r - b.l) * 4;
+      zeros_.assign(std::max(zeros_.size(), stride * std::size_t(b.b - b.t)), 0);
+      const D3D11_BOX box{UINT(b.l), UINT(b.t), 0, UINT(b.r), UINT(b.b), 1};
+      context_->UpdateSubresource(resource.get(), 0, &box, zeros_.data(), UINT(stride), 0);
+    }
   }
 
   DeviceStatus create_surface(std::uint32_t w, std::uint32_t h, bool shader_resource, Surface& s) {
@@ -522,8 +598,8 @@ class D3D11Device final : public Device {
   }
 
   // Sube las figuras del cuadro al búfer de instancias (crece por potencias de dos).
-  DeviceStatus upload(const DrawList& list) {
-    const std::size_t n = list.shapes.size();
+  DeviceStatus upload(const std::vector<ShapeInstance>& shapes) {
+    const std::size_t n = shapes.size();
     if (!n) return DeviceStatus::ok;
     if (n > instance_capacity_) {
       std::size_t capacity = 256;
@@ -543,7 +619,7 @@ class D3D11Device final : public Device {
     }
     D3D11_MAPPED_SUBRESOURCE m{};
     if (auto s = check(context_->Map(instances_.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m)); s != DeviceStatus::ok) return s;
-    std::memcpy(m.pData, list.shapes.data(), n * sizeof(ShapeInstance));
+    std::memcpy(m.pData, shapes.data(), n * sizeof(ShapeInstance));
     context_->Unmap(instances_.get(), 0);
     return DeviceStatus::ok;
   }
@@ -769,7 +845,10 @@ class D3D11Device final : public Device {
   Com<ID3D11ShaderResourceView> data_srv_;
   std::size_t data_rows_{};
   Com<ID3D11BlendState> blend_;
-  Com<ID3D11RasterizerState> rasterizer_;
+  Com<ID3D11RasterizerState> rasterizer_, scissor_rasterizer_;
+  Com<ID3D11DeviceContext1> context1_;  // solo si admite ClearView
+  std::vector<D3D11_RECT> clear_rects_;
+  std::vector<std::uint8_t> zeros_;
   std::size_t instance_capacity_{};
   std::vector<Surface> layers_;
   std::uint32_t layer_width_{}, layer_height_{};
@@ -777,15 +856,7 @@ class D3D11Device final : public Device {
 };
 
 DeviceStatus D3D11Offscreen::read_pixels(std::vector<std::uint8_t>& bgra) {
-  auto* ctx = device_.context();
-  ctx->CopyResource(staging.get(), surface.texture.get());
-  D3D11_MAPPED_SUBRESOURCE m{};
-  if (auto s = device_.check(ctx->Map(staging.get(), 0, D3D11_MAP_READ, 0, &m)); s != DeviceStatus::ok) return s;
-  bgra.resize(std::size_t(width_) * height_ * 4);
-  for (std::uint32_t y = 0; y < height_; ++y)
-    std::memcpy(bgra.data() + std::size_t(y) * width_ * 4, static_cast<const std::uint8_t*>(m.pData) + std::size_t(y) * m.RowPitch, std::size_t(width_) * 4);
-  ctx->Unmap(staging.get(), 0);
-  return DeviceStatus::ok;
+  return device_.read_texture(surface.texture.get(), staging.get(), width_, height_, bgra);
 }
 
 DeviceStatus D3D11Swapchain::bind_back_buffer() {
@@ -797,6 +868,8 @@ DeviceStatus D3D11Swapchain::bind_back_buffer() {
 DeviceStatus D3D11Swapchain::resize(std::uint32_t w, std::uint32_t h) {
   if (w == 0 || h == 0) return DeviceStatus::invalid;  // ventana minimizada: quien llama no pinta
   if (w == width_ && h == height_) return DeviceStatus::ok;
+  presents_ = 0;  // los búferes nuevos no guardan nada
+  shown_ = false;
   // El búfer trasero no puede tener referencias vivas al redimensionar.
   rtv.reset();
   device_.context()->OMSetRenderTargets(0, nullptr, nullptr);
@@ -811,11 +884,58 @@ DeviceStatus D3D11Swapchain::present(PresentMode mode) {
   // ALLOW_TEARING solo con intervalo 0 (y nunca en pantalla completa exclusiva,
   // que esta cadena no usa).
   const bool vsync = mode == PresentMode::vsync;
-  const HRESULT hr = chain->Present(vsync ? 1 : 0, !vsync && tearing ? UINT(DXGI_PRESENT_ALLOW_TEARING) : 0u);
-  if (hr == DXGI_STATUS_OCCLUDED) return DeviceStatus::ok;  // ventana tapada o minimizada: nada que mostrar
+  return after_present(chain->Present(vsync ? 1 : 0, !vsync && tearing ? UINT(DXGI_PRESENT_ALLOW_TEARING) : 0u));
+}
+
+DeviceStatus D3D11Swapchain::present_region(PresentMode mode, const PaintRegion& changed) {
+  // Los rectángulos se miden contra el cuadro que se ve: la primera
+  // presentación de una cadena, o tras una que no se mostró, va entera.
+  if (!preserved || !chain1 || !dirty_rects_ || !shown_ || changed.full || changed.count == 0) return present(mode);
+  RECT rects[software::damage::max_boxes];
+  for (int i = 0; i < changed.count; ++i) rects[i] = {changed.boxes[i].l, changed.boxes[i].t, changed.boxes[i].r, changed.boxes[i].b};
+  DXGI_PRESENT_PARAMETERS parameters{};
+  parameters.DirtyRectsCount = UINT(changed.count);
+  parameters.pDirtyRects = rects;
+  const bool vsync = mode == PresentMode::vsync;
+  const HRESULT hr = chain1->Present1(vsync ? 1 : 0, !vsync && tearing ? UINT(DXGI_PRESENT_ALLOW_TEARING) : 0u, &parameters);
+  if (hr == DXGI_ERROR_INVALID_CALL || hr == E_INVALIDARG) {
+    // Este sistema no los admite así: no se presentó nada; se presenta entero.
+    dirty_rects_ = false;
+    return present(mode);
+  }
+  return after_present(hr);
+}
+
+DeviceStatus D3D11Swapchain::after_present(HRESULT hr) {
+  if (hr == DXGI_STATUS_OCCLUDED) {
+    // Ventana tapada o minimizada: nada que mostrar. No se sabe si los
+    // búferes giraron, así que lo que guardan deja de valer.
+    presents_ = 0;
+    shown_ = false;
+    return DeviceStatus::ok;
+  }
   // Con flip, Direct3D 11 rota los búferes por debajo: el 0 sigue siendo el
   // trasero y la vista de destino sigue valiendo.
+  if (SUCCEEDED(hr)) {
+    presents_ = std::min(presents_ + 1, buffers);
+    shown_ = true;
+  }
   return device_.check(hr);
+}
+
+DeviceStatus D3D11Swapchain::read_back_buffer(std::vector<std::uint8_t>& bgra) {
+  Com<ID3D11Texture2D> back, staging;
+  if (auto s = device_.check(chain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(back.put()))); s != DeviceStatus::ok) return s;
+  D3D11_TEXTURE2D_DESC d{};
+  d.Width = width_;
+  d.Height = height_;
+  d.MipLevels = d.ArraySize = 1;
+  d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  d.SampleDesc.Count = 1;
+  d.Usage = D3D11_USAGE_STAGING;
+  d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+  if (auto s = device_.check(device_.device()->CreateTexture2D(&d, nullptr, staging.put())); s != DeviceStatus::ok) return s;
+  return device_.read_texture(back.get(), staging.get(), width_, height_, bgra);
 }
 
 }  // namespace
@@ -825,6 +945,12 @@ std::unique_ptr<Device> create_device(const Options& options, DeviceStatus& stat
   status = device->create(options);
   if (status != DeviceStatus::ok) return nullptr;
   return device;
+}
+
+bool environment_flag(const char* name) noexcept {
+  char value[8]{};
+  const DWORD n = GetEnvironmentVariableA(name, value, DWORD(sizeof value));
+  return n >= sizeof value || (n > 0 && !(value[0] == '0' && value[1] == 0));
 }
 
 std::vector<std::string> debug_messages(Device& device) {

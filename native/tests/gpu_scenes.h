@@ -629,6 +629,46 @@ inline std::vector<Scene> scenes(int random_count = 60) {
           p::PushScroll{3, 0, 12.5f}, rshadow({90, 60, 50, 40}, radii(14), -4, 4, 20, 0, ink), p::PopScroll{}, p::PopClip{}},
          false);
   }
+  // Sombras con radios bajo recortes con radio que no tocan ningún píxel de
+  // ellas: la CPU las calcula sin el recorte y la GPU también. Una tarjeta en
+  // un panel redondeado con margen, anidados, elípticos y con desplazamiento.
+  {
+    const auto rshadow = [](p::Rect r, p::Radii k, float dx, float dy, float blur, float spread, p::Color c) {
+      return p::BoxShadow{r, k, {dx, dy, blur, spread, c, 0}};
+    };
+    const p::Color ink{0, 0, 0, .5f}, blue{.1f, .2f, .7f, .8f}, white{1, 1, 1, 1}, panel{.94f, .95f, .97f, 1};
+    same("sombras con radios bajo recorte con radio",
+         {bg, p::PushClip{{4, 4, 152, 112}, radii(16)}, p::Fill{{4, 4, 152, 112}, {}, panel},
+          rshadow({30, 28, 60, 40}, radii(8), 0, 2, 6, 0, ink), p::Fill{{30, 28, 60, 40}, radii(8), white},
+          rshadow({100.5f, 30.25f, 35.5f, 50.75f}, {10, 4, 0, 6, 6, 10, 0, 3}, -1.5f, 2.25f, 4, 1, blue), p::PopClip{}},
+         false);
+    same("sombras con radios bajo recortes con radio anidados y desplazados",
+         {bg, p::PushClip{{2, 2, 156, 116}, {20, 10, 8, 8, 14, 12, 6, 6}}, p::PushTransform{{1, 0, 0, 1, 3.5f, -2.25f}},
+          p::PushClip{{10, 12, 140, 96}, radii(12)}, p::PushScroll{3, 0, 6.5f},
+          rshadow({40, 40, 70, 40}, radii(10), 2, 3, 8, -1, ink), p::Fill{{40, 40, 70, 40}, radii(10), white}, p::PopScroll{},
+          p::PopClip{}, p::PopTransform{}, p::PopClip{}},
+         false);
+  }
+  // Sombras con radios que un recorte con radio corta: la CPU las calcula en el
+  // dispositivo, con el recorte, y la GPU usa esos mismos bytes en baldosas.
+  {
+    const auto rshadow = [](p::Rect r, p::Radii k, float dx, float dy, float blur, float spread, p::Color c) {
+      return p::BoxShadow{r, k, {dx, dy, blur, spread, c, 0}};
+    };
+    const p::Color ink{0, 0, 0, .5f}, blue{.1f, .2f, .6f, .8f}, white{1, 1, 1, 1}, panel{.94f, .95f, .97f, 1};
+    same("sombras con radios cortadas por un recorte con radio",
+         {bg, p::PushClip{{10, 10, 100, 90}, radii(12)}, rshadow({40, 40, 60, 50}, radii(6), 3, 4, 4, 1, blue), p::PopClip{},
+          p::PushClip{{24, 24, 120, 70}, radii(12)}, p::Fill{{24, 24, 120, 70}, {}, panel}, rshadow({20, 20, 80, 40}, radii(10), 0, 2, 6, 0, ink),
+          p::Fill{{20, 20, 80, 40}, radii(10), white}, p::PopClip{}},
+         false);
+    same("sombras con radios cortadas por recortes elípticos y anidados",
+         {bg, p::PushClip{{6, 8, 148, 104}, {24, 12, 6, 18, 10, 30, 14, 8}}, p::PushTransform{{1, 0, 0, 1, 2.5f, 1.25f}},
+          p::PushClip{{12, 14, 120, 80}, radii(16)}, rshadow({8, 10, 70, 50}, {14, 8, 4, 10, 6, 12, 2, 9}, -2, 3, 10, 2, ink),
+          rshadow({90.5f, 60.25f, 50, 40}, radii(12), 4, 4, 0, 1.5f, blue), p::PopClip{}, p::PopTransform{}, p::PopClip{}},
+         false);
+    same("sombra con radios grande cortada por un recorte con radio",
+         {bg, p::PushClip{{20, 15, 120, 90}, radii(30)}, rshadow({10, 5, 140, 110}, radii(20), 0, 0, 24, 4, ink), p::PopClip{}}, false);
+  }
   // T4.2: desenfoque menor que 1 px (la CPU, en forma cerrada), rectas y con radios.
   {
     const p::Color ink{0, 0, 0, .6f}, blue{.1f, .2f, .7f, .9f}, white{1, 1, 1, 1};
@@ -659,6 +699,36 @@ inline std::vector<Scene> scenes(int random_count = 60) {
       if (shrnd.next() % 2) cmds.push_back(p::Fill{{x, y, w, h}, k, shrnd.color()});
     }
     out.push_back({"sombras con radios aleatorias " + std::to_string(scene), std::move(cmds), false, 1});
+  }
+  // Sombras con radios bajo recortes con radio aleatorios (uno o dos, con
+  // radios uniformes o por esquina): cortadas o no, la GPU las pinta.
+  Random scrnd{8128};
+  for (int scene = 0; scene < random_count / 3; ++scene) {
+    std::vector<p::Command> cmds{bg};
+    const int depth = 1 + int(scrnd.next() % 2);
+    for (int d = 0; d < depth; ++d) {
+      const float x = scrnd.range(-10, 60), y = scrnd.range(-10, 40), w = scrnd.range(40, 150), h = scrnd.range(30, 110);
+      const float m = std::min(w, h) / 2;
+      p::Radii k = radii(scrnd.range(1, m));
+      if (scrnd.next() % 2) {
+        const float a = scrnd.range(0, m), b = scrnd.range(0, m), c = scrnd.range(0, m), e = scrnd.range(0, m);
+        k = p::Radii{a, b, c, e, e, c, b, a};
+      }
+      cmds.push_back(p::PushClip{{x, y, w, h}, k});
+    }
+    const int count = 1 + int(scrnd.next() % 3);
+    for (int i = 0; i < count; ++i) {
+      const float x = scrnd.range(-20, 130), y = scrnd.range(-20, 90), w = scrnd.range(8, 90), h = scrnd.range(8, 70);
+      const float m = std::min(w, h) / 2;
+      const p::Radii k = scrnd.next() % 2 ? radii(scrnd.range(1, m)) : p::Radii{scrnd.range(0, m), scrnd.range(0, m), scrnd.range(0, m), scrnd.range(0, m),
+                                                                                    scrnd.range(0, m), scrnd.range(0, m), scrnd.range(0, m), scrnd.range(0, m)};
+      const float blur = scrnd.next() % 4 == 0 ? 0.0f : scrnd.range(1, 30);
+      const float spread = scrnd.next() % 3 == 0 ? 0.0f : scrnd.range(-4, 8);
+      cmds.push_back(p::BoxShadow{{x, y, w, h}, k, {scrnd.range(-10, 10), scrnd.range(-10, 10), blur, spread, scrnd.color(), 0}});
+      if (scrnd.next() % 2) cmds.push_back(p::Fill{{x, y, w, h}, k, scrnd.color()});
+    }
+    for (int d = 0; d < depth; ++d) cmds.push_back(p::PopClip{});
+    out.push_back({"sombras con radios bajo recortes con radio aleatorios " + std::to_string(scene), std::move(cmds), false, 1});
   }
   // Recortes con radio aleatorios: hasta tres anidados, con traslaciones, y
   // dentro rellenos, trazos y bordes.

@@ -73,6 +73,43 @@ internal static class NativeGpuModuleTests
     }
 
     /// <summary>Con la superficie: pinta por la GPU en una ventana. Sin backend en el núcleo cargado, solo lo anuncia.</summary>
+    /// <summary>
+    /// La reserva de símbolos y emoji (NativeTextHost.SetFallbackFamilies) con las fuentes sintéticas del repo:
+    /// AetherComplex no tiene ▶ ni 😀; con la reserva, ▶ mide con AetherSymbol (600 unidades) y 😀 con la cara en
+    /// color AetherColor (1000), aunque AetherSymbol también lo tenga en monocromo.
+    /// </summary>
+    internal static void FallbackFamiliesReachSymbolsAndEmoji()
+    {
+        var fonts = Path.Combine(FindRepositoryRoot(), "native", "tests", "fixtures", "fonts");
+        using var host = new NativeTextHost();
+        host.AddFont("AetherComplex", 400, File.ReadAllBytes(Path.Combine(fonts, "aethercomplex-400.ttf")));
+        host.AddFont("AetherSymbol", 400, File.ReadAllBytes(Path.Combine(fonts, "aethersymbol-400.ttf")));
+        host.AddFont("AetherColor", 400, File.ReadAllBytes(Path.Combine(fonts, "aethercolor-400.ttf")));
+        var style = new NativeTextStyle("AetherComplex", "AetherComplex", 20, 400, 0, 0);
+        host.SetFallbackFamilies(["AetherSymbol", "AetherColor"]);
+        var play = host.Measure("\u25B6", style, -1, 0).Width;
+        var emoji = host.Measure("\U0001F600", style, -1, 0).Width;
+        var technologist = host.Measure("\U0001F9D1\u200D\U0001F4BB", style, -1, 0).Width;
+        Expect.True(Math.Abs(play - 12) < .01f, $"▶ con AetherSymbol: {play}");
+        Expect.True(Math.Abs(emoji - 20) < .01f, $"😀 con AetherColor: {emoji}");
+        Expect.True(Math.Abs(technologist - 20) < .01f, $"persona + ZWJ + portátil en un glifo: {technologist}");
+        host.SetFallbackFamilies(["AetherSymbol"]);
+        var text = host.Measure("\U0001F600\uFE0E", style, -1, 0).Width;
+        Expect.True(Math.Abs(text - 12) < .01f, $"😀 con presentación de texto, de AetherSymbol: {text}");
+        host.SetFallbackFamilies([]);
+        var threw = false;
+        try { host.SetFallbackFamilies([""]); } catch (ArgumentException) { threw = true; }
+        Expect.True(threw, "una familia vacía se rechaza");
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "native", "include", "aether", "aether.h")))
+                return dir.FullName;
+        throw new InvalidOperationException("Raíz del repositorio (native/include/aether/aether.h) no encontrada sobre " + AppContext.BaseDirectory);
+    }
+
     internal static void WindowPaintsThroughGpu()
     {
         var window = CreateWindowExW(0, "STATIC", "AetherUI GPU", 0x10CF0000u, 0, 0, 320, 200, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
@@ -106,17 +143,40 @@ internal static class NativeGpuModuleTests
                 backend.Render(list, new ColorRgba(1, 1, 1));
                 Expect.True(backend.LastStatus == 0, $"estado del cuadro {backend.LastStatus}");
                 Expect.True(backend.LastFrame.Path == NativeGpuSurfacePath.Gpu, $"el cuadro debía ir por la GPU: {backend.LastFrame}");
-                // Una sombra con radio la pinta la GPU; bajo un recorte con radio
-                // todavía cae a la CPU, y el cuadro se pinta igual.
+                // Una sombra con radio la pinta la GPU, también bajo un recorte con
+                // radio que la corta.
                 var rounded = new DrawBoxShadowCommand(new RectF(20, 20, 80, 40), CornerRadii.Uniform(10),
                     new BoxShadow(0, 2, 6, 0, new ColorRgba(0, 0, 0, .3f), false));
                 backend.Render(new DisplayList([rounded]), new ColorRgba(1, 1, 1));
                 Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Gpu,
                     $"sombra con radio por la GPU: {backend.LastFrame}");
-                backend.Render(new DisplayList([new PushClipCommand(new RectF(10, 10, 120, 70), CornerRadii.Uniform(12)), rounded,
+                backend.Render(new DisplayList([new PushClipCommand(new RectF(24, 24, 120, 70), CornerRadii.Uniform(12)), rounded,
                     new PopClipCommand()]), new ColorRgba(1, 1, 1));
+                Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Gpu,
+                    $"sombra con radio bajo recorte con radio por la GPU: {backend.LastFrame}");
+                // Una sombra con más desenfoque del que se pinta (80 px, tope 64), como la
+                // del reproductor de música: se aproxima, el resto del cuadro se pinta y
+                // el informe dice cuál y por qué.
+                var blurred = new DisplayList(
+                [
+                    new FillRoundedRectangleCommand(new RectF(10, 10, 120, 40), CornerRadii.Uniform(8), new ColorRgba(.2f, .4f, .9f)),
+                    new DrawBoxShadowCommand(new RectF(20, 20, 80, 40), CornerRadii.Uniform(12),
+                        new BoxShadow(0, 25, 80, -12, new ColorRgba(0, 0, 0, .25f), false)),
+                ]);
+                backend.Render(blurred, new ColorRgba(1, 1, 1));
+                Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Gpu &&
+                                backend.LastFrame.Approximated + backend.LastFrame.Omitted >= 1 && backend.LastFrame.FirstIssueCommand >= 0 &&
+                                backend.LastFrame.FirstIssueReason == 32, $"sombra de 80 px aproximada: {backend.LastFrame}");
+                // Una imagen más ancha que una página del atlas (4096 px) cae a la
+                // CPU, y el cuadro se pinta igual.
+                var wide = new byte[4096 * 4 * 4];
+                for (var i = 3; i < wide.Length; i += 4) wide[i] = 255;
+                var strip = new RectF(0, 10, 4096, 4);
+                backend.Render(new DisplayList([new DrawBackgroundImageCommand("franja", strip, default, default, BackgroundImageSizeKind.Auto,
+                    default, default, BackgroundRepeat.NoRepeat, BackgroundRepeat.NoRepeat, 1, new RectF(0, 0, 4096, 4), strip, true,
+                    new(new(4096, 4), wide))]), new ColorRgba(1, 1, 1));
                 Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Cpu &&
-                                backend.LastFrame.Refusal == NativeGpuRefusal.Unsupported, $"vuelta a la CPU: {backend.LastFrame}");
+                                backend.LastFrame.Refusal == NativeGpuRefusal.Limit, $"vuelta a la CPU: {backend.LastFrame}");
                 backend.Resize(200, 120, 1);
                 backend.Render(list, new ColorRgba(1, 1, 1));
                 Expect.True(backend.LastStatus == 0 && backend.LastFrame.Path == NativeGpuSurfacePath.Gpu, "tras cambiar de tamaño");

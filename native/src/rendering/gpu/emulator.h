@@ -11,6 +11,7 @@
 #define AETHER_RENDERING_GPU_EMULATOR_H
 
 #include "draw_list.h"
+#include "list_damage.h"
 #include <cstdint>
 #include <vector>
 
@@ -35,6 +36,10 @@ struct AtlasImage {
 // Con atlas, vacío si la lista no le sigue (como el dispositivo).
 std::vector<std::uint8_t> emulate(const DrawList& list);
 std::vector<std::uint8_t> emulate(const DrawList& list, AtlasImage& atlas);
+// T6.17: como Device::render_cut, repinta en `pixels` (lo que guarda el
+// destino) solo las cajas del corte. false si el atlas no sigue a la lista o
+// el tamaño no es el suyo.
+bool emulate_cut(const DrawList& list, const Cut& cut, AtlasImage& atlas, std::vector<std::uint8_t>& pixels);
 
 }  // namespace aether::rendering::gpu
 #endif
