@@ -204,7 +204,8 @@ inline ResolveResult resolve(const preparation::PreparedFrame& prepared,std::uin
    if(found==images.end()) {
     if(f.images.size()>=limits::max_resources) return fail(ResolveError::limit);
     const auto& img=*c->image;
-    f.images.push_back({content_id(img.pixels.data(),img.pixels.size(),(std::uint64_t(std::uint32_t(img.width))<<32)|std::uint32_t(img.height)),
+    f.images.push_back({img.content_high||img.content_low?ResourceId{img.content_high,img.content_low}:
+                         content_id(img.pixels.data(),img.pixels.size(),(std::uint64_t(std::uint32_t(img.width))<<32)|std::uint32_t(img.height)),
                         std::uint32_t(img.width),std::uint32_t(img.height)});
     if(bindings) bindings->images.push_back(c->image);
     found=images.emplace(c->image.get(),Index(f.images.size()-1)).first;

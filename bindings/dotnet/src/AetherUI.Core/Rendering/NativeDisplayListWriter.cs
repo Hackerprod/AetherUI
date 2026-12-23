@@ -9,7 +9,7 @@ namespace AetherUI.Rendering;
 
 /// <summary>Qué hizo <see cref="NativeDisplayListWriter"/> con los comandos que la ruta general del núcleo no pinta.</summary>
 public readonly record struct NativeDisplayListWriteReport(
-    int Commands, int ScrollOffsets, int ScrollbarChromes, int SkippedBackdropFilters, int ApproximatedTextGradients, int SkippedImages);
+    int Commands, int ScrollOffsets, int ScrollbarChromes, int SkippedBackdropFilters, int SkippedImages);
 
 /// <summary>
 /// Render propio, T6.16: escribe una <see cref="DisplayList"/> gestionada como una lista nativa
@@ -20,8 +20,6 @@ public readonly record struct NativeDisplayListWriteReport(
 /// <item>el desplazamiento de un contenedor con scroll se resuelve aquí con <paramref name="scrollState"/> y va como una traslación;</item>
 /// <item>la barra de scroll va como rellenos redondeados, con los mismos colores que el backend Direct2D;</item>
 /// <item>el filtro de fondo (backdrop-filter) se omite y se cuenta en el informe;</item>
-/// <item>el texto con degradado se pinta con el color medio de sus paradas (la misma aproximación que declara el modo
-/// diagnóstico del núcleo), y se cuenta;</item>
 /// <item>una imagen de fondo sin píxeles todavía (<see cref="DrawBackgroundImageCommand.Resource"/> nulo) se omite, y se cuenta.</item>
 /// </list>
 /// Lo que la lista gestionada no lleva (font-style y decoraciones del texto) sale con su valor por defecto.
@@ -43,7 +41,7 @@ public static class NativeDisplayListWriter
         ArgumentNullException.ThrowIfNull(displayList);
         var size = (int)NativeMethods.PaintCommandSize();
         using var writer = new Writer(size, displayList.Count + 4);
-        int scrolls = 0, chromes = 0, skipped = 0, textGradients = 0, images = 0;
+        int scrolls = 0, chromes = 0, skipped = 0, images = 0;
         if (clearColor.A > 0) writer.Fill(viewport, CornerRadii.Zero, clearColor);
         foreach (var command in displayList.Commands)
         {
@@ -88,11 +86,11 @@ public static class NativeDisplayListWriter
                 }
                 case DrawTextGradientCommand c:
                 {
-                    var b = writer.Begin(4);
+                    var b = writer.Begin(5);
                     writer.Text(b, c.Text, c.Rectangle, c.FontFamily, c.FontSize, c.FontWeight, c.Alignment);
-                    Color(b, NativePaintCommandLayout.TextColor, MeanColor(c.Gradient, c.Opacity));
-                    Float(b, NativePaintCommandLayout.TextLetterSpacing, c.LetterSpacing);
-                    textGradients++;
+                    writer.Gradient(b, NativePaintCommandLayout.TextGradientData, c.Gradient);
+                    Float(b, NativePaintCommandLayout.TextGradientOpacity, c.Opacity);
+                    Float(b, NativePaintCommandLayout.TextGradientLetterSpacing, c.LetterSpacing);
                     break;
                 }
                 case PushClipCommand c:
@@ -190,7 +188,7 @@ public static class NativeDisplayListWriter
         }
 
         var list = writer.Finish();
-        report = new NativeDisplayListWriteReport(writer.Count, scrolls, chromes, skipped, textGradients, images);
+        report = new NativeDisplayListWriteReport(writer.Count, scrolls, chromes, skipped, images);
         return list;
     }
 
@@ -309,23 +307,6 @@ public static class NativeDisplayListWriter
             foreach (var memory in _allocations) Marshal.FreeCoTaskMem(memory);
             _allocations.Clear();
         }
-    }
-
-    // Como el modo diagnóstico de la ruta general: media de las paradas ponderada por su alfa.
-    private static ColorRgba MeanColor(LinearGradient gradient, float opacity)
-    {
-        var stops = gradient.Stops ?? [];
-        float r = 0, g = 0, bl = 0, a = 0;
-        foreach (var stop in stops)
-        {
-            r += stop.Color.R * stop.Color.A;
-            g += stop.Color.G * stop.Color.A;
-            bl += stop.Color.B * stop.Color.A;
-            a += stop.Color.A;
-        }
-        if (stops.Count == 0 || a <= 0) return ColorRgba.Transparent;
-        static float Unit(float v) => float.IsFinite(v) ? Math.Clamp(v, 0f, 1f) : 0f;
-        return new ColorRgba(Unit(r / a), Unit(g / a), Unit(bl / a), Unit(a / stops.Count * Math.Clamp(opacity, 0f, 1f)));
     }
 
     private static void Float(Span<byte> b, int offset, float value) => BinaryPrimitives.WriteSingleLittleEndian(b.Slice(offset), value);

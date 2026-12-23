@@ -138,6 +138,34 @@ inline const char* fallback_css =
     ".strip{width:4096px;height:4px;background-image:url('franja.png');background-repeat:no-repeat}";
 inline constexpr int wide_width = 4096, wide_height = 4;
 
+// T4.5 y T4.8: títulos con degradado (background-clip: text), sombras de texto
+// con desenfoque, los dos juntos, girados y bajo un recorte con radio.
+inline const char* text_effects_html =
+    "<html><body><p class='hero'>Render propio</p><p class='sub'>Texto con degradado y sombra difusa</p>"
+    "<div class='night'><p class='glow'>Resplandor</p><p class='soft'>Sombra suave de 24 px</p></div>"
+    "<p class='turn'>Girado seis grados</p></body></html>";
+inline const char* text_effects_css =
+    "html{font-family:sans-serif;font-size:15px;line-height:22px;color:#1f2933}"
+    "body{background-color:#f7f8fb;padding:16px}"
+    ".hero{font-size:40px;line-height:50px;font-weight:700;background:linear-gradient(in srgb 80deg, #ff3d00, #ffb300 45%, #5b2bd6);"
+    "background-clip:text;color:transparent;text-shadow:0 3px 8px rgba(30,20,90,0.45)}"
+    ".sub{font-size:18px;line-height:26px;background:linear-gradient(in srgb 180deg, #0b7285, #1864ab 50%, #c2255c 50%);background-clip:text;color:transparent}"
+    ".night{margin-top:10px;width:330px;height:88px;padding:10px;overflow:hidden;border-radius:16px;background-color:#12141c;color:#ffffff}"
+    ".glow{font-size:26px;line-height:36px;font-weight:700;text-shadow:0 0 4px #ffffff,0 0 12px #37b5ff,0 0 30px #7a2bd6}"
+    ".soft{font-size:18px;line-height:28px;text-shadow:0 6px 24px #ff3d7f}"
+    ".turn{width:220px;margin-top:22px;font-size:20px;line-height:28px;background:linear-gradient(in srgb 90deg, #2b8a3e, #e8590c);background-clip:text;"
+    "color:transparent;text-shadow:1px 2px 5px rgba(0,0,0,0.5);transform:rotate(6deg)}";
+
+// Letras de mas de 128 px, por baldosas: lisa, en negrita con sombra difusa y
+// con degradado, cortadas por la ventana.
+inline const char* large_text_html = "<html><body><p class='a'>R&amp;8</p><p class='b'>Sg</p><p class='c'>@Ñ</p></body></html>";
+inline const char* large_text_css =
+    "html{font-family:sans-serif;color:#102040}"
+    "body{background-color:#ffffff}"
+    ".a{font-size:150px;line-height:160px;margin-left:-20px;white-space:nowrap}"
+    ".b{font-size:210px;line-height:170px;font-weight:700;color:#c2255c;text-shadow:4px 8px 18px rgba(20,20,60,0.6)}"
+    ".c{font-size:260px;line-height:220px;white-space:nowrap;background:linear-gradient(in srgb 70deg, #ff3d00, #5b2bd6);background-clip:text;color:transparent}";
+
 // Tarjeta girada (T4.1): la ruta general pinta el ámbito en una capa en la CPU
 // y deja en el cuadro su imagen remuestreada, que dibuja la GPU (T6.8).
 inline const char* rotated_html =
@@ -199,6 +227,8 @@ inline const Page pages[] = {
     {"formulario", form_html, form_css, 400, 340},
     {"bordes y recortes", borders_html, borders_css, 320, 300},
     {"sombras con radio", rounded_shadow_html, rounded_shadow_css, 260, 180},
+    {"efectos de texto", text_effects_html, text_effects_css, 380, 300},
+    {"letras grandes", large_text_html, large_text_css, 420, 500},
 };
 
 // Página grande para medir: un panel de 1920x1080 px CSS con 40 tarjetas como
@@ -222,6 +252,14 @@ inline const char* big_cards_css =
     ".head{height:24px;line-height:24px;padding-left:8px;border-radius:6px;font-weight:700;color:#ffffff;"
     "background-image:linear-gradient(in srgb 90deg, #1d8f6e, #2bb3a3)}"
     ".big{font-size:24px;line-height:32px;font-weight:700}";
+
+// T4.5 y T4.8: el panel grande con la cifra de cada tarjeta en degradado y con
+// sombra difusa, y el título de cada cabecera con sombra difusa.
+inline std::string effects_cards_css() {
+  return std::string(big_cards_css) +
+         ".big{background:linear-gradient(in srgb 90deg, #e8590c, #5b2bd6);background-clip:text;color:transparent;text-shadow:0 2px 6px rgba(40,20,90,0.4)}"
+         ".head{text-shadow:0 1px 4px rgba(0,0,0,0.6)}";
+}
 
 // T6.8: el panel grande con una miniatura en cada tarjeta, una imagen de
 // 32x24 px que background-size:cover escala a 48x36 px CSS (a escala 2, 96x72).

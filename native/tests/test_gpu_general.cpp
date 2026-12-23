@@ -392,7 +392,43 @@ int main(int argc, char** argv) {
     aether_image_store_destroy(images);
   }
 
-  // 3d. T6.17: el panel con un cambio pequeño (una cifra), uno mediano (14
+  // 3d. T4.5 y T4.8: el panel con la cifra de cada tarjeta en degradado y con
+  // sombra difusa. Todo va por la GPU, las teselas se suben una vez y el
+  // segundo cuadro, distinto, no sube ninguna.
+  {
+    const std::string html = gpu_pages::big_cards_html(), css = gpu_pages::effects_cards_css();
+    const std::string css_b = css + ".bar{background-image:none;background-color:#7a2bd6}";
+    for (const int quarters : {4, 8}) {
+      gpu_pages::Scene scenes[2];
+      gpu_pages::build(scenes[0], host, html.c_str(), css.c_str(), 1920, 1080);
+      gpu_pages::build(scenes[1], host, html.c_str(), css_b.c_str(), 1920, 1080);
+      const float dpi = float(quarters) / 4.0f;
+      const int w = (1920 * quarters + 2) / 4, h = (1080 * quarters + 2) / 4;
+      r::FrameStore store;
+      CHECK(store.resize({w, h, dpi}) == r::FrameStatus::ok);
+      EmulatingSink sink{std::uint32_t(w), std::uint32_t(h), double(dpi)};
+      std::size_t tiles = 0, uploads[2] = {}, different = 0;
+      for (int f = 0; f < 2; ++f) {
+        gen::Report report;
+        const auto outcome = gen::render_display_list(store, scenes[f].list, &host->host, 0, dpi, report, nullptr, &sink);
+        CHECK(!outcome.preparation && outcome.render.status == r::software::Status::ok && sink.encoded.status == g::EncodeStatus::ok);
+        CHECK(report.issue_count == 0);
+        uploads[f] = sink.list.image_uploads.size() + sink.list.atlas_uploads.size();
+        tiles = 0;
+        for (const auto& sh : sink.list.shapes) tiles += sh.flags[2] == std::uint32_t(g::ShapeKind::image);
+        std::span<const std::uint8_t> view;
+        r::Viewport v;
+        std::uint64_t seq = 0;
+        CHECK(store.confirmed_view(view, v, seq) == r::FrameStatus::ok && view.size() == sink.pixels.size());
+        for (std::size_t i = 0; i < view.size() && i < sink.pixels.size(); ++i) different += std::abs(int(view[i]) - int(sink.pixels[i])) > 1;
+      }
+      std::printf("panel con efectos de texto a escala %.0f: %zu teselas de degradado, %zu subidas en el primer cuadro y %zu en el segundo, %zu bytes a mas de 1/255 de la CPU\n",
+                  double(dpi), tiles, uploads[0], uploads[1], different);
+      CHECK(tiles >= 20 && uploads[0] > 0 && uploads[1] == 0 && different == 0);
+    }
+  }
+
+  // 3e. T6.17: el panel con un cambio pequeño (una cifra), uno mediano (14
   // tarjetas) y uno total (el fondo), sobre dos búferes que se alternan como
   // los de la cadena de intercambio: el repintado parcial deja el mismo cuadro
   // que el entero, y el cambio pequeño repinta poco.
